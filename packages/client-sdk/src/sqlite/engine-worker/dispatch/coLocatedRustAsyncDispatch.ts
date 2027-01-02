@@ -188,7 +188,6 @@ async function dispatchOrgSliceExtra(
       const updated = await engine.setOrgSyncPause(
         command.organizationId,
         command.paused,
-        command.resumeNonce,
       );
       if (updated.paused) {
         await sync.kickAfterWrite();

@@ -1,8 +1,7 @@
 //! Repositories for `organization_provisioning_attempts`,
-//! `organization_sync_pauses`, `organization_sync_resume_resets`, and
-//! `organization_data_usage_snapshots`.
+//! `organization_sync_pauses`, and `organization_data_usage_snapshots`.
 
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::StringSet;
 
 use crate::ports::{SqlValue, StoragePort};
 
@@ -262,128 +261,47 @@ pub fn delete_ordinary_org_provisioning_attempt_by_organization_id<S: StoragePor
     )
 }
 
-/// Combined state of `organization_sync_pauses` and `organization_sync_resume_resets`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct OrgSyncPauseState {
-    /// Currently paused organization ids.
-    pub paused: StringSet,
-    /// Pending resume-reset nonces keyed by `organization_id`.
-    pub resume_resets: StringMap<String>,
-}
-
-/// Reads both `organization_sync_pauses` and `organization_sync_resume_resets`.
+/// Lists the organizations whose sync is paused.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn read_org_sync_pause_state<S: StoragePort + ?Sized>(
+pub fn read_org_sync_pauses<S: StoragePort + ?Sized>(
     storage: &mut S,
-) -> Result<OrgSyncPauseState, RepoError> {
-    let paused_res = exec_sql(
+) -> Result<StringSet, RepoError> {
+    let result = exec_sql(
         storage,
         r#"SELECT organization_id FROM "organization_sync_pauses" ORDER BY organization_id ASC"#,
         Vec::new(),
     )?;
-    let resets_res = exec_sql(
-        storage,
-        r#"SELECT organization_id, resume_nonce FROM "organization_sync_resume_resets"
-           ORDER BY organization_id ASC"#,
-        Vec::new(),
-    )?;
     let mut paused = StringSet::new();
-    for row in &paused_res.rows {
+    for row in &result.rows {
         paused.insert(req_text(
             row,
             "organization_sync_pauses",
             "organization_id",
         )?);
     }
-    let mut resume_resets = StringMap::new();
-    for row in &resets_res.rows {
-        let org_id = req_text(row, "organization_sync_resume_resets", "organization_id")?;
-        let nonce = req_text(row, "organization_sync_resume_resets", "resume_nonce")?;
-        resume_resets.insert(org_id, nonce);
-    }
-    Ok(OrgSyncPauseState {
-        paused,
-        resume_resets,
-    })
+    Ok(paused)
 }
 
-/// Atomically replaces `organization_sync_pauses`, clears `newly_paused` from
-/// `organization_sync_resume_resets`, and upserts `newly_resumed` nonces.
+/// Replaces the organizations whose sync is paused.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
-pub fn write_org_sync_pause_change<S: StoragePort + ?Sized>(
+pub fn write_org_sync_pauses<S: StoragePort + ?Sized>(
     storage: &mut S,
-    next_paused: &StringSet,
-    newly_paused: &[String],
-    newly_resumed: &[(String, String)],
+    paused: &StringSet,
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "org_sync_pause_change", |tx| {
         run_sql(tx, r#"DELETE FROM "organization_sync_pauses""#, Vec::new())?;
-        if !next_paused.is_empty() {
-            let pause_rows: Vec<Vec<SqlValue>> = next_paused
-                .iter()
-                .map(|org_id| text_binds(&[org_id]))
-                .collect();
+        if !paused.is_empty() {
+            let rows: Vec<Vec<SqlValue>> =
+                paused.iter().map(|org_id| text_binds(&[org_id])).collect();
             let _ = tx.exec_many(
                 r#"INSERT INTO "organization_sync_pauses" (organization_id) VALUES (?1)"#,
-                &pause_rows,
-            )?;
-        }
-        if !newly_paused.is_empty() {
-            let del_rows: Vec<Vec<SqlValue>> = newly_paused
-                .iter()
-                .map(|org_id| text_binds(&[org_id]))
-                .collect();
-            let _ = tx.exec_many(
-                r#"DELETE FROM "organization_sync_resume_resets" WHERE organization_id = ?1"#,
-                &del_rows,
-            )?;
-        }
-        if !newly_resumed.is_empty() {
-            let upsert_rows: Vec<Vec<SqlValue>> = newly_resumed
-                .iter()
-                .map(|(org_id, nonce)| text_binds(&[org_id, nonce]))
-                .collect();
-            let _ = tx.exec_many(
-                r#"INSERT INTO "organization_sync_resume_resets"
-                     (organization_id, resume_nonce)
-                   VALUES (?1, ?2)
-                   ON CONFLICT (organization_id) DO UPDATE SET
-                     resume_nonce = excluded.resume_nonce"#,
-                &upsert_rows,
+                &rows,
             )?;
         }
         Ok(())
-    })
-}
-
-/// Conditionally deletes `organization_sync_resume_resets` rows whose
-/// `resume_nonce` still matches `expected`, so a stale crawl never clears a
-/// newer pause/resume cycle.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn delete_matching_org_resume_resets<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    expected: &[(String, String)],
-) -> Result<u64, RepoError> {
-    if expected.is_empty() {
-        return Ok(0);
-    }
-    run_in_savepoint(storage, "delete_org_resume_resets", |tx| {
-        let mut deleted = 0_u64;
-        for (org_id, nonce) in expected {
-            let res = exec_sql(
-                tx,
-                r#"DELETE FROM "organization_sync_resume_resets"
-                   WHERE organization_id = ?1 AND resume_nonce = ?2"#,
-                text_binds(&[org_id, nonce]),
-            )?;
-            deleted = deleted.saturating_add(res.rows_affected);
-        }
-        Ok(deleted)
     })
 }

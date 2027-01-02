@@ -8,7 +8,6 @@ use tearleads_client::sync::http_slots::{
     BackgroundPass, HttpSlotClass, HttpSlotRefusal, HttpSlotUse, MAX_FOREGROUND_CONCURRENT_HTTP,
     SessionGate,
 };
-use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 
@@ -267,10 +266,7 @@ impl WasmSyncRuntime {
                 "sync session is required before starting HTTP workflows".to_owned(),
             ));
         }
-        if matches!(
-            self.engine.pause_read_state(),
-            OrganizationSyncPauseRead::Unread
-        ) {
+        if self.engine.organization_pauses_are_unread() {
             let mut storage = HostStoragePort::new(host);
             load_org_pauses_from_storage(&mut storage, &mut self.engine);
         }

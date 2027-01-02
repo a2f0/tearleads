@@ -378,7 +378,6 @@ pub(crate) fn set_org_sync_pause_proto(
         &pb::SetOrgSyncPauseRequest {
             organization_id: organization_id.to_owned(),
             paused,
-            resume_nonce: None,
         },
     );
 }

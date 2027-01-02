@@ -82,7 +82,6 @@ pub(super) fn pause_org(
         payload: SetOrgSyncPauseRequest {
             organization_id: org_id.to_owned(),
             paused,
-            resume_nonce: None,
         }
         .encode_to_vec(),
     };

@@ -472,10 +472,8 @@ fn start_org_warm_harness(
                 1,
             ),
         );
-        rt.engine.load_organization_pauses(
-            tearleads_core::canonical::StringSet::new(),
-            tearleads_core::canonical::StringMap::new(),
-        );
+        rt.engine
+            .load_organization_pauses(tearleads_core::canonical::StringSet::new());
         rt.checks.org_policy_warm.want(ORG_ID);
         let pass = rt.checks.org_policy_warm.start();
         rt.start_organization_check(

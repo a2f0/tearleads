@@ -5,7 +5,7 @@ use tearleads_client::repos::containers::list_all_containers;
 use tearleads_client::repos::display_identities::load_org_directory_display_names;
 use tearleads_client::repos::group_names::{StoredGroupName, list_group_names};
 use tearleads_client::repos::org_ops::{
-    OrganizationDataUsageSnapshot, load_org_data_usage_snapshot, read_org_sync_pause_state,
+    OrganizationDataUsageSnapshot, load_org_data_usage_snapshot, read_org_sync_pauses,
 };
 use tearleads_client::repos::org_read_model::{
     OrgContainerGrantRow, OrgDirectoryUserRow, OrgGroupMemberRow, OrgGroupRow,
@@ -128,12 +128,12 @@ pub(crate) fn get_org_read_model_core<H: EngineHostCallbacks>(
     } else {
         None
     };
-    let pauses = read_org_sync_pause_state(&mut storage).map_err(crate::cmd_errors::repo_err)?;
+    let paused = read_org_sync_pauses(&mut storage).map_err(crate::cmd_errors::repo_err)?;
     let folder_names =
         load_folder_names(&mut storage, org_id).map_err(crate::cmd_errors::repo_err)?;
     Ok(OrgReadModelCore {
         organization_id: org_id.to_owned(),
-        paused: pauses.paused.contains(org_id),
+        paused: paused.contains(org_id),
         requester_is_admin: requester_user_id
             .is_some_and(|id| is_admin(id, &directory_users, &groups, &group_members)),
         folder_names,

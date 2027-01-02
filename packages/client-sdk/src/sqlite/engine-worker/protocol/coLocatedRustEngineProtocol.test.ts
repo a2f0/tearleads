@@ -327,7 +327,6 @@ describe("coLocatedRustEngineProtocol request validation", () => {
         method: "setOrgSyncPause",
         organizationId: "org-1",
         paused: true,
-        resumeNonce: "n1",
       },
       {
         id: 114,

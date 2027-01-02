@@ -131,7 +131,6 @@ fn proto_slice_revisions_isolate_container_contact_and_org_mutations() -> TestRe
         &SetOrgSyncPauseRequest {
             organization_id: "org-slice-1".to_owned(),
             paused: true,
-            resume_nonce: None,
         },
     )?;
     let r4 = slice_rev_map(&mut h)?;

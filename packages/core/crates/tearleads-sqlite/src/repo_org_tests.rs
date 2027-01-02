@@ -9,12 +9,11 @@ use tearleads_client::repos::device_enrollments::{
 };
 use tearleads_client::repos::org_ops::{
     ORGANIZATION_DATA_USAGE_PROJECTION_VERSION, OrganizationDataUsageSnapshot,
-    OrganizationProvisioningAttempt, delete_matching_org_resume_resets,
-    delete_ordinary_org_provisioning_attempt_by_organization_id, delete_org_provisioning_attempt,
-    get_org_provisioning_attempt, get_org_provisioning_attempt_by_organization_id,
-    load_or_save_org_provisioning_attempt, load_org_data_usage_snapshot,
-    purge_org_data_usage_snapshots, read_org_sync_pause_state, save_org_data_usage_snapshot,
-    upsert_org_provisioning_attempt, write_org_sync_pause_change,
+    OrganizationProvisioningAttempt, delete_ordinary_org_provisioning_attempt_by_organization_id,
+    delete_org_provisioning_attempt, get_org_provisioning_attempt,
+    get_org_provisioning_attempt_by_organization_id, load_or_save_org_provisioning_attempt,
+    load_org_data_usage_snapshot, purge_org_data_usage_snapshots, read_org_sync_pauses,
+    save_org_data_usage_snapshot, upsert_org_provisioning_attempt, write_org_sync_pauses,
 };
 use tearleads_client::repos::org_read_model::{
     OrgPresentationProjection, has_org_presentation_denial, record_org_presentation_denials,
@@ -241,30 +240,11 @@ fn org_provisioning_pauses_and_data_usage_snapshots() {
     );
 
     let paused: StringSet = ["org-a".to_owned(), "org-b".to_owned()].into();
-    write_org_sync_pause_change(
-        &mut db,
-        &paused,
-        &[],
-        &[("org-c".to_owned(), "nonce-1".to_owned())],
-    )
-    .unwrap();
-    let state = read_org_sync_pause_state(&mut db).unwrap();
-    assert_eq!(state.paused, paused);
-    assert_eq!(
-        state.resume_resets.get("org-c").map(String::as_str),
-        Some("nonce-1")
-    );
-
-    assert_eq!(
-        delete_matching_org_resume_resets(&mut db, &[("org-c".to_owned(), "wrong".to_owned())])
-            .unwrap(),
-        0
-    );
-    assert_eq!(
-        delete_matching_org_resume_resets(&mut db, &[("org-c".to_owned(), "nonce-1".to_owned())])
-            .unwrap(),
-        1
-    );
+    write_org_sync_pauses(&mut db, &paused).unwrap();
+    assert_eq!(read_org_sync_pauses(&mut db).unwrap(), paused);
+    let paused: StringSet = ["org-b".to_owned()].into();
+    write_org_sync_pauses(&mut db, &paused).unwrap();
+    assert_eq!(read_org_sync_pauses(&mut db).unwrap(), paused);
 }
 
 pub(crate) fn sample_provisioning_attempt(

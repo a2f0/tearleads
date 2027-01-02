@@ -182,10 +182,7 @@ pub(crate) fn clear_remote_sync_state_core<H: EngineHostCallbacks>(
         drop_reset_sync_lanes(&mut storage, sync);
         sync.held_by_moves.clear();
         sync.org_read_model_syncs.clear_org(organization_id);
-        let pause_unread = matches!(
-            sync.engine.pause_read_state(),
-            tearleads_client::sync::pauses::OrganizationSyncPauseRead::Unread
-        );
+        let pause_unread = sync.engine.organization_pauses_are_unread();
         if replacement_in.is_none()
             && sync.is_realtime_acknowledged()
             && sync.active_organization_id() == Some(organization_id)

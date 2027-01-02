@@ -5,7 +5,6 @@ use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, HttpResponse, PortError, RngPort, StoragePort,
     WebSocketPort,
 };
-use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 
 use crate::blobs::BlobStorePort;
 use crate::sync::SyncError;
@@ -119,7 +118,7 @@ impl SyncEngine {
         R: RngPort + ?Sized,
         E: SyncLaneExecutor<S, H, B, C, K, R> + ?Sized,
     {
-        if !matches!(self.pause_read_state(), OrganizationSyncPauseRead::Read) {
+        if !self.has_read_organization_pauses() {
             return Ok(false);
         }
         let paused = self.paused_organization_ids();

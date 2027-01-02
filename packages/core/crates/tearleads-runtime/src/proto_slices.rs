@@ -3,7 +3,7 @@
 
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::get_document_projection;
-use tearleads_client::repos::org_ops::read_org_sync_pause_state;
+use tearleads_client::repos::org_ops::read_org_sync_pauses;
 use tearleads_client::repos::search::search_containers_hybrid;
 use tearleads_client::schema::{LOCAL_SCHEMA_LATEST_VERSION, all_tables};
 use tearleads_proto::engine::v1::{
@@ -67,8 +67,7 @@ fn validate_favorite_ids<'a>(
 impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
     fn build_runtime_slice_proto(&mut self) -> Result<RuntimeSliceState, EngineProtoError> {
         let mut storage = HostStoragePort::new(self.host);
-        let pauses =
-            read_org_sync_pause_state(&mut storage).map_err(crate::cmd_errors::repo_err)?;
+        let paused = read_org_sync_pauses(&mut storage).map_err(crate::cmd_errors::repo_err)?;
         let sync_status = self.state.sync_status_proto();
         Ok(RuntimeSliceState {
             version: tearleads_core::CORE_VERSION.to_owned(),
@@ -79,7 +78,7 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
             authenticated: sync_status.as_ref().is_some_and(|s| s.authenticated),
             realtime_state: sync_status.as_ref().map(|s| s.realtime_state),
             tree_ready: sync_status.as_ref().is_some_and(|s| s.tree_ready),
-            paused_organization_count: usize_to_u64(pauses.paused.len()),
+            paused_organization_count: usize_to_u64(paused.len()),
         })
     }
 
@@ -273,7 +272,6 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
             };
         Ok(OrgManagerSliceState {
             paused_organization_ids: pauses.paused_organization_ids,
-            resume_resets: pauses.resume_resets,
             read_model,
         })
     }

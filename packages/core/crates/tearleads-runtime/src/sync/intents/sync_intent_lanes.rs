@@ -6,7 +6,6 @@ use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::intents::LocalIntentLane;
-use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::AdmittedLane;
@@ -67,10 +66,7 @@ impl WasmSyncRuntime {
         admitted: &AdmittedLane,
         effects: &mut Vec<HostEffect>,
     ) -> Result<LaneStartOutcome, (&'static str, String)> {
-        if !matches!(
-            self.engine.pause_read_state(),
-            OrganizationSyncPauseRead::Read
-        ) {
+        if !self.engine.has_read_organization_pauses() {
             self.engine
                 .park_lane(admitted.key.clone(), admitted.kind.clone());
             self.engine.settle_lane(&admitted.key, admitted.token);

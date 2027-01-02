@@ -121,7 +121,6 @@ fn org_service_orgs_pauses_intents_incidents_and_usage() -> TestRes<()> {
         &SetOrgSyncPauseRequest {
             organization_id: "org-1".to_owned(),
             paused: true,
-            resume_nonce: None,
         },
     )?;
     assert!(paused_resp.paused);
@@ -133,7 +132,6 @@ fn org_service_orgs_pauses_intents_incidents_and_usage() -> TestRes<()> {
         &SetOrgSyncPauseRequest {
             organization_id: "org-1".to_owned(),
             paused: false,
-            resume_nonce: Some("resume-custom-1".to_owned()),
         },
     )?;
     assert!(!resumed.paused);
@@ -142,10 +140,6 @@ fn org_service_orgs_pauses_intents_incidents_and_usage() -> TestRes<()> {
     let pause_list: ListOrgSyncPausesResponse =
         h.call(&org_rpc("ListOrgSyncPauses"), &ListOrgSyncPausesRequest {})?;
     assert_eq!(pause_list.paused_organization_ids.len(), 0);
-    assert_eq!(
-        pause_list.resume_resets.get("org-1").map(String::as_str),
-        Some("resume-custom-1")
-    );
 
     let read_model = h.org_read_model("org-1", Some("user-1"))?;
     assert_eq!(read_model.organization_id, "org-1");
