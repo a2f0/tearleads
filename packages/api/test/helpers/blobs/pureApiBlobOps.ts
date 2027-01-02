@@ -37,7 +37,9 @@ interface StagedRouteBlob {
 }
 
 async function requireOk(response: Response): Promise<Response> {
-  if (!response.ok) expect(response.status, await response.text()).toBe(200);
+  if (response.status !== 200) {
+    expect(response.status, await response.text()).toBe(200);
+  }
   return response;
 }
 

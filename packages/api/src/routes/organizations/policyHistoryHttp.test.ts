@@ -90,10 +90,11 @@ test.each([1, 8])(
       clearPrincipalPolicySignatureCaches();
       clearStoredPolicySnapshotCache();
       const historyPath = `policy-history?stateHash=${target.stateHash}`;
-      const { evidence } =
+      const readHistory = async (path: string) =>
         getOrganizationPolicyHistoryOperation.responses[200].parse(
-          await send("GET", historyPath),
+          await send("GET", path),
         );
+      const { evidence } = await readHistory(historyPath);
       expect(evidence.organizationPayloads).toHaveLength(33);
       for (const id of groupIds) {
         const source = evidence.groups.find(
@@ -112,7 +113,7 @@ test.each([1, 8])(
           ),
         ).toBe(true);
       }
-      const older = await send("GET", `${historyPath}&beforeVersion=34`);
+      const older = await readHistory(`${historyPath}&beforeVersion=34`);
       expect(older).toMatchObject({
         stateHash: target.stateHash,
         beforeVersion: 34,
