@@ -76,7 +76,7 @@ lists the documents that the device holds. Choose by what the caller shows:
   reads again only what changed.
 - `digestEngineDocumentFolders` says how many documents each container holds and
   whether they changed, without reading them
-  ([fingerprints](device-first/architecture.md#layer-a--localprojectionstore)).
+  ([fingerprints](device-first/architecture.md#layer-a--localprojectionview)).
 - Projected list rows and document metadata carry an optional
   `avatar?: DocumentListAvatar`
   ([`documentSummary.ts`](../../../packages/client-sdk/src/data/documents/documentSummary.ts),

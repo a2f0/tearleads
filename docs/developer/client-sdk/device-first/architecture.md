@@ -7,10 +7,10 @@ Part of [device-first reads, writes, and background reconciliation](../device-fi
 Both layers call data-layer functions from SDK services, never from React
 effects.
 
-### Layer A — `LocalProjectionStore`
+### Layer A — `LocalProjectionView`
 
 Modules:
-[`tearleads-engine/src/editing/local_projection.rs`](../../../../packages/core/crates/tearleads-engine/src/editing/local_projection.rs)
+[`app/src/stores/device-first/engineLocalProjectionView.ts`](../../../../packages/app/src/stores/device-first/engineLocalProjectionView.ts)
 and
 [`tearleads-viewmodels/src/slices/explorer.rs`](../../../../packages/core/crates/tearleads-viewmodels/src/slices/explorer.rs),
 exposed to hosts through
@@ -61,11 +61,12 @@ Hydration and key methods:
   loaded the local tree
   ([`containers.rs`](../../../../packages/core/crates/tearleads-client/src/repos/containers.rs));
   the active container's summaries then load from the local projection
-  ([`local_projection_queries.rs`](../../../../packages/core/crates/tearleads-engine/src/editing/local_projection_queries.rs)).
+  ([`commands_queries.rs`](../../../../packages/core/crates/tearleads-runtime/src/queries/commands_queries.rs)).
   Auth plays no part.
 - `getSnapshot()` / `subscribe(listener)` — React-free external store contract.
-- `applyReconciled(delta)` — called by Layer B to patch tree/summaries from
-  remote results; emits to subscribers.
+- A remote result reaches the view through SQLite: Layer B stores it, the engine
+  reports the change, and the view reads what changed. It reads in one pass at a
+  time, and a change during a pass asks for one more.
 - `updateRuntime(runtime)` — on `dbStatus` loss, or a new executor or domain
   scope, resets the projection (storage is gone or replaced). A regained sync
   prerequisite (auth, connectivity, or key pair) does **not** reset; it signals
@@ -130,8 +131,8 @@ Scheduling policy (active-first, then idle backfill):
    online-regain, also reset the session suppression set and, once the
    connect attempt in flight settles, enqueue all other known containers at
    idle priority, behind any catch-up an acknowledgement owes.
-2. The active container reconciles first (background, post-paint). Its results
-   `applyReconciled` into Layer A, patching the list in place with no re-blank.
+2. The active container reconciles first (background, post-paint). Layer A
+   reads its results from SQLite and patches the list in place with no re-blank.
 3. Idle priority drains as the coordinator goes quiet
    (`coordinator.waitForIdle` boundary), so the active view freshens first and
    siblings catch up without a thundering herd.

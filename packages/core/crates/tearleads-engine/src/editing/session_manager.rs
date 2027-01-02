@@ -81,12 +81,6 @@ impl DocumentSessionManager {
         self.sessions.is_empty()
     }
 
-    /// Returns sorted `local_id`s of all currently open sessions.
-    #[must_use]
-    pub fn open_local_ids(&self) -> Vec<String> {
-        self.sessions.keys().cloned().collect()
-    }
-
     /// Returns `true` if a live session is open for `local_id`.
     #[must_use]
     pub fn is_open(&self, local_id: &str) -> bool {
@@ -433,21 +427,6 @@ impl DocumentSessionManager {
         let (queued_update_id, slice_changes) =
             session.persist_dirty_delta(storage, rng, false, now_iso, at_ms)?;
         Ok(session.snapshot(queued_update_id, slice_changes))
-    }
-
-    /// Flushes any coalesced in-memory edits (`StageOnly`) on `local_id` into
-    /// SQLite history + projections atomically in one savepoint.
-    ///
-    /// # Errors
-    /// Returns [`EditingError`] if the session is not open, read-only, or SQLite fails.
-    pub fn flush_session<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
-        &mut self,
-        storage: &mut S,
-        rng: &mut R,
-        local_id: &str,
-        now_iso: &str,
-    ) -> Result<DocumentSessionSnapshot, EditingError> {
-        self.persist_session_delta_at(storage, rng, local_id, now_iso, None, false)
     }
 
     /// Like [`Self::flush_session`], recording `at_ms` for idle FTS5 flush scheduling.

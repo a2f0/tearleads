@@ -13,10 +13,8 @@ use crate::crdt::{
 use crate::editing::{
     DOCUMENTS_APP_KIND, DocumentAttributionInterval, DocumentHistoryViewer,
     DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionManager, EditingError,
-    HistoryVerificationVerdict, OpenDocumentSessionOptions, compute_document_blame_report,
-    order_history_stops, order_history_stops_by_lamport, read_founding_update,
-    read_local_founding_update_from_storage, verify_remote_history_against_local,
-    verify_update_sequence_in_scratch,
+    OpenDocumentSessionOptions, compare_local_and_signed_docs, compute_document_blame_report,
+    order_history_stops, read_founding_update, read_local_founding_update_from_storage,
 };
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
@@ -45,10 +43,6 @@ fn history_viewer_causal_ordering_view_diff_and_hostile_clock_skew()
     assert_eq!(stops.len(), 2);
     assert_eq!(stops.first().map(|s| s.peer_id), Some(10));
     assert_eq!(stops.get(1).map(|s| s.peer_id), Some(20));
-
-    let lamport_stops = order_history_stops_by_lamport(&merged)?;
-    assert_eq!(lamport_stops.len(), 2);
-    assert_eq!(lamport_stops.first().map(|s| s.peer_id), Some(10));
 
     let mut viewer = DocumentHistoryViewer::from_doc(merged)?;
     let empty_view = viewer.view_at(-1)?;
@@ -214,47 +208,33 @@ fn founding_update_and_scratch_verification_match_ahead_and_forgery()
     assert_eq!(f_direct.content.text, "Genesis");
     assert_eq!(f_direct.writer_user_id.as_deref(), Some("alice"));
 
-    let scratch = verify_update_sequence_in_scratch(&[u_genesis.as_slice()])?;
-    assert_eq!(scratch.view.text, "Genesis");
-    assert!(scratch.stop_count >= 1);
+    // The signed history is what its updates give in a document of their own.
+    let against = |updates: &[u8]| -> Result<_, Box<dyn std::error::Error>> {
+        let signed = LoroDoc::new();
+        import_updates(&signed, &[updates])?;
+        let compared = compare_local_and_signed_docs(&doc_local, &signed);
+        Ok((compared.matches, compared.server_ahead))
+    };
 
-    // Exact match -> Verified (server_ahead == false).
-    let exact = verify_remote_history_against_local(&doc_local, &[u_genesis.as_slice()])?;
-    assert!(matches!(
-        exact,
-        HistoryVerificationVerdict::Verified {
-            server_ahead: false,
-            ..
-        }
-    ));
+    // The same history on both sides.
+    assert_eq!(against(&u_genesis)?, (true, false));
 
-    // Remote has extra causal op from peer 60 -> Verified (server_ahead == true), local untouched!
+    // The server has one more change, from peer 60. The local document stays as it is.
     let remote_ahead = create_document_with_peer_id(60)?;
     import_updates(&remote_ahead, &[u_genesis.as_slice()])?;
     remote_ahead.get_text("text").insert(7, " + remote")?;
     remote_ahead.commit();
     let u_remote = export_all_updates(&remote_ahead)?;
-    let ahead = verify_remote_history_against_local(&doc_local, &[u_remote.as_slice()])?;
-    assert!(matches!(
-        ahead,
-        HistoryVerificationVerdict::Verified {
-            server_ahead: true,
-            ..
-        }
-    ));
+    assert_eq!(against(&u_remote)?, (true, true));
     assert_eq!(doc_local.get_text("text").to_string(), "Genesis");
 
-    // Forged history reusing peer 50 with different content -> Mismatch, local untouched!
+    // A forged history has other changes under the same IDs of peer 50.
     let forged = create_document_with_peer_id(50)?;
     initialize_document_kind(&forged, "note")?;
     set_document_text(&forged, "TAMPERED")?;
     forged.commit();
     let u_forged = export_all_updates(&forged)?;
-    let verdict = verify_remote_history_against_local(&doc_local, &[u_forged.as_slice()])?;
-    assert!(matches!(
-        verdict,
-        HistoryVerificationVerdict::Mismatch { .. }
-    ));
+    assert!(!against(&u_forged)?.0);
     assert_eq!(doc_local.get_text("text").to_string(), "Genesis");
     Ok(())
 }
