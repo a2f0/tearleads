@@ -16,7 +16,6 @@ use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::device::progress::HeldSigningKey;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
-use super::http::AdminHttpClient;
 use super::policy_history_walk::{HistoryWalkState, VerifiedPageSlice};
 use super::policy_signer_identities::{
     authorizing_projection, external_authority_projections, walk_and_page_projections,
@@ -34,6 +33,7 @@ use crate::sync::device_chain_history::{
     StagedVerifiedDeviceChain, fetch_and_verify_staged_device_chain_history,
     fetch_user_identity_unpinned,
 };
+use crate::sync::http::SyncHttpClient;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 
 /// In-memory staged pin and verified device-chain cache. Never writes to SQLite
@@ -72,7 +72,7 @@ impl StagedAdmissionCache {
     pub(super) fn load_pin<S, H, K>(
         &mut self,
         storage: &mut S,
-        client: &mut AdminHttpClient<'_, H, K>,
+        client: &mut SyncHttpClient<'_, H, K>,
         user_id: &str,
     ) -> Result<Option<TrustedUserIdentityPin>, SyncError>
     where
@@ -85,7 +85,7 @@ impl StagedAdmissionCache {
         }
         let fetched = fetch_user_identity_unpinned(
             storage,
-            client.as_sync_client_mut(),
+            client,
             user_id,
             IdentityPinProvenance::Observed,
             &self.now_iso,
@@ -102,7 +102,7 @@ impl StagedAdmissionCache {
     pub(super) fn load_chain<S, H, K>(
         &mut self,
         storage: &mut S,
-        client: &mut AdminHttpClient<'_, H, K>,
+        client: &mut SyncHttpClient<'_, H, K>,
         user_id: &str,
         pin: &TrustedUserIdentityPin,
     ) -> Result<Option<&StagedVerifiedDeviceChain>, SyncError>
@@ -115,7 +115,7 @@ impl StagedAdmissionCache {
             let (root_sig, root_rec) = decode_pin_root_keys(pin)?;
             let fetched = fetch_and_verify_staged_device_chain_history(
                 storage,
-                client.as_sync_client_mut(),
+                client,
                 user_id,
                 &root_sig,
                 &root_rec,

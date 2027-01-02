@@ -2,7 +2,6 @@
 //! derived read-only collaborator share) for `tearleads seed-sync-refusals`.
 
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::SeedError;
 use tearleads_engine::seed::deterministic::{
@@ -358,7 +357,7 @@ struct CollaboratorRefusalAttempt<'a> {
 fn admit_and_seed_collaborator_once<H, HA, R>(
     collab_store: &mut NativeAccountStore,
     collab_client: &mut SyncHttpClient<'_, H, NativeClock>,
-    admin_client: &mut AdminHttpClient<'_, HA, NativeClock>,
+    admin_client: &mut SyncHttpClient<'_, HA, NativeClock>,
     rng: &mut R,
     collab_account: &mut PersonalAccountContext,
     ctx: &CollaboratorRefusalAttempt<'_>,

@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::http::SessionContext;
+use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::mutations::{ContainerMutationPlanHead, MAX_ROTATION_CONTAINER_REKEYS};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -19,7 +19,6 @@ use serde_json::{Value, json};
 use tearleads_client::ports::HttpMethod;
 use tearleads_core::canonical::StringMap;
 
-use super::super::http::AdminHttpClient;
 use super::super::personal_org_rotation::{
     PersonalOrgRotationActor, PersonalOrgRotationEffects, RotationPorts,
 };
@@ -318,7 +317,7 @@ fn run_personal_driver_case(
     let trace = Arc::new(Mutex::new(DriverTrace::default()));
     let mut http = make_personal_stage_http(behavior, Arc::clone(&trace));
     let clock = FixedClock(5_000);
-    let mut client = AdminHttpClient::new("https://api.test", &mut http, &clock).unwrap();
+    let mut client = SyncHttpClient::new("https://api.test", &mut http, &clock).unwrap();
     let _ = client.set_session(SessionContext {
         user_id: TEST_USER_ID.to_owned(),
         token: "tok".to_owned(),

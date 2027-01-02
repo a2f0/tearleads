@@ -22,13 +22,13 @@ use super::register_priming::{PrimedBootstrapProjections, build_primed_bootstrap
 use super::register_types::{
     ProvisionedSystemContainerSpec, assemble_org_provisioning_body_fields,
 };
-use crate::admin::http::AdminHttpClient;
 use crate::admin::org_create::{
     CreateOrganizationOutcome, CreateOrganizationSubmitRequest,
     OrganizationReplacementAuthorization, sign_organization_replacement_authorization,
     submit_organization_creation,
 };
 use crate::sync::document_write::random_uuid_v4;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::{SyncError, hex_lower};
 
@@ -94,7 +94,7 @@ pub struct ProvisionedOrganization {
 /// local SQLite persistence fails.
 pub fn provision_organization<S, H, K, C>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut dyn RngPort,
     input: &ProvisionOrganizationInput<'_>,
@@ -109,7 +109,7 @@ where
     loop {
         let enrollment = load_current_enrollment(
             storage,
-            client.as_sync_client_mut(),
+            client,
             crypto,
             input.user_id,
             read_again,
@@ -129,7 +129,7 @@ where
 #[allow(clippy::too_many_lines)]
 pub(crate) fn provision_with_enrollment<S, H, K, C>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut dyn RngPort,
     input: &ProvisionOrganizationInput<'_>,
@@ -151,7 +151,7 @@ where
         ));
     }
 
-    let api_origin = client.as_sync_client().api_origin().to_owned();
+    let api_origin = client.api_origin().to_owned();
     let device_keys = decode_enrollment_keys(enrollment)?;
     let epoch_secrets = decode_key_epoch_secrets(&enrollment.key_epoch_secrets)?;
     let latest_epoch_secret = epoch_secrets.last().ok_or_else(|| {
@@ -206,17 +206,16 @@ where
         signed_at: input.now_iso,
     };
 
-    let commit_ts_secs = i64::try_from(client.as_sync_client().now_ms() / 1_000).unwrap_or(0);
     let spec = FoundingOrgSpec {
         root_container_id: &root_container_id,
         org_metadata_container_id: &org_metadata_container_id,
         organization_profile_name: input.organization_profile_name,
         roster_profile_nickname: input.roster_profile_nickname,
         system_containers: input.system_containers,
-        commit_ts_secs,
+        now_ms: client.now_ms(),
+        checkpoints: RecipientCheckpoints::load(storage)?,
     };
-    let checkpoints = RecipientCheckpoints::load(storage)?;
-    let bundle = build_founding_organization_bundle(crypto, rng, &checkpoints, &ctx, &spec)?;
+    let bundle = build_founding_organization_bundle(crypto, rng, &ctx, &spec)?;
 
     let mut req_map = serde_json::Map::new();
     assemble_org_provisioning_body_fields(&mut req_map, &ctx, &bundle);
@@ -355,25 +354,7 @@ where
         }
     }
 
-    if let Some(sys_arr) = response
-        .raw
-        .get("systemContainers")
-        .and_then(Value::as_array)
-    {
-        let ack_cids: tearleads_core::canonical::StringSet = sys_arr
-            .iter()
-            .filter_map(|e| {
-                e.get("container")
-                    .and_then(|c| c.get("containerId"))
-                    .and_then(Value::as_str)
-            })
-            .collect();
-        for (plan, meta_doc, _) in &bundle.custom_containers {
-            if ack_cids.contains(plan.container_id.as_str()) {
-                let _ = committed_set.insert(meta_doc.seed_update_id.clone());
-            }
-        }
-    }
+    bundle.add_committed_container_updates(&response.raw, &mut committed_set);
 
     let containers_to_persist = bundle.containers_to_persist();
     let profile_docs = bundle.profile_docs_to_persist();
@@ -383,11 +364,7 @@ where
             founder_user_id: input.user_id,
             organization_id: &response.organization_id,
             root_signing_public_key: None,
-            policies: &[
-                &bundle.admin_policy,
-                &bundle.member_policy,
-                &bundle.org_policy,
-            ],
+            policies: &bundle.policies(),
             containers: &containers_to_persist,
             profile_docs: &profile_docs,
             committed_update_ids: &committed_set,

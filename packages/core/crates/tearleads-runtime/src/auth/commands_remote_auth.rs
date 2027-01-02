@@ -4,7 +4,6 @@
 use std::cell::Cell;
 
 use serde_json::Value;
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::auth::register::{RegisterUserInput, RegisterUserOutcome, register_user};
 use tearleads_engine::auth::sessions::{list_active_sessions, revoke_session};
 use tearleads_engine::auth::two_factor::{
@@ -37,7 +36,7 @@ pub(crate) struct AuthExecCtx<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
 
 pub(crate) struct AuthWorkflowExecCtx<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
     pub(crate) storage: &'a mut HostStoragePort<'s, H>,
-    pub(crate) admin: &'a mut AdminHttpClient<'c, StepHttpPort, FixedClock>,
+    pub(crate) admin: &'a mut SyncHttpClient<'c, StepHttpPort, FixedClock>,
     pub(crate) rng: &'a mut HostRng<'r, H>,
     pub(crate) held: &'a mut HeldProjectionCitations,
     pub(crate) executor: Option<&'a mut DefaultSyncLaneExecutor>,
@@ -51,7 +50,7 @@ impl<'a, 's, 'c, 'r, H: EngineHostCallbacks> AuthWorkflowExecCtx<'a, 's, 'c, 'r,
         (
             AuthExecCtx {
                 storage: self.storage,
-                client: self.admin.as_sync_client_mut(),
+                client: self.admin,
                 rng: self.rng,
                 executor: self.executor,
                 now_iso: self.now_iso,

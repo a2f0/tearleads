@@ -15,8 +15,8 @@ use tearleads_client::ports::{
 use tearleads_client::repos::containers::get_container;
 
 use crate::admin::group_metadata::GroupMetadataKey;
-use crate::admin::http::AdminHttpClient;
 use crate::blobs::MemoryBlobStore;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, authed_mock_client,
@@ -60,7 +60,7 @@ impl ContactsSlotFixture {
         epoch1_key: &[u8],
         container_projections: BTreeMap<String, Value>,
         roster: Option<(
-            &mut AdminHttpClient<'_, HA, FixedClock>,
+            &mut SyncHttpClient<'_, HA, FixedClock>,
             &mut M,
             &mut RosterProvisioningContext<'_>,
         )>,

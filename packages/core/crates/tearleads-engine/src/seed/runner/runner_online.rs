@@ -10,10 +10,10 @@ use tearleads_client::repos::org_read_model::OrgContainerGrantRow;
 use tearleads_core::canonical::StringMap;
 use zeroize::Zeroizing;
 
-use crate::admin::http::AdminHttpClient;
 use crate::blobs::BlobStorePort;
 use crate::sync::WriterKeyMap;
 use crate::sync::coordinator::SyncLanePorts;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
 
 use super::SeedError;
@@ -191,7 +191,7 @@ pub fn seed_continuity_online_with_progress<S, B, H, HA, C, R, K, A, M>(
     asset_source: &mut A,
     mut input: SeedContinuityOnlineInput<'_>,
     mut roster_opt: Option<(
-        &mut AdminHttpClient<'_, HA, K>,
+        &mut SyncHttpClient<'_, HA, K>,
         &mut M,
         &mut RosterProvisioningContext<'_>,
     )>,

@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use tearleads_client::ports::HttpResponse;
 use tearleads_core::canonical::{StringMap, StringSet};
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::{VerifiedWriterProjection, check_unread_people_of_folders};
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -173,9 +173,8 @@ fn run_append_carried(
         body,
     }));
     let clock = FixedClock(1_780_358_400_000);
-    let mut client = AdminHttpClient::new(API, &mut step_http, &clock).unwrap();
+    let mut client = SyncHttpClient::new(API, &mut step_http, &clock).unwrap();
     client
-        .as_sync_client_mut()
         .set_session(tearleads_engine::sync::http::SessionContext {
             user_id: USER_ID.to_owned(),
             token: "tok".to_owned(),

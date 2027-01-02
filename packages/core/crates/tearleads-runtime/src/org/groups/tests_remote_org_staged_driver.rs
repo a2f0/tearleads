@@ -12,7 +12,6 @@ use tearleads_client::ports::{
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::admin::group_commit::GroupCommitChange;
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_journal::{
     AuthoredPrincipalMutation, JournalSubmitOutcome, PrincipalMutationJournalScope,
 };
@@ -23,7 +22,7 @@ use tearleads_engine::admin::policy_mutations::{
 use tearleads_engine::sync::WriterKeyMap;
 use tearleads_engine::sync::executor::SignedAccessSideEffects;
 use tearleads_engine::sync::hex_lower;
-use tearleads_engine::sync::http::SessionContext;
+use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
 use tearleads_engine::sync::mutations::{CallerUnwrapKeys, ContainerMutationAuthor};
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -308,7 +307,7 @@ fn run_group_driver_case(
                 })
                 .collect(),
         );
-        let mut client = AdminHttpClient::new("https://api.test", &mut http, &clock).unwrap();
+        let mut client = SyncHttpClient::new("https://api.test", &mut http, &clock).unwrap();
         let _ = client.set_session(SessionContext {
             user_id: STAGE_USER_ID.to_owned(),
             token: "tok".to_owned(),

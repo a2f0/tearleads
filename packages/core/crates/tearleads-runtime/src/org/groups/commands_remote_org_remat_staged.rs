@@ -48,7 +48,7 @@ fn resign_stale_group_entries<H: EngineHostCallbacks>(
     let none_deleted = StringSet::new();
     let read = query_folders_to_rewrite(
         ports.storage,
-        ports.client.as_sync_client_mut(),
+        ports.client,
         ports.held,
         to_resign,
         &none_deleted,
@@ -129,7 +129,7 @@ impl<'c, H: EngineHostCallbacks> PolicyStageDriver<'c>
     type Outcome = JournalSubmitOutcome;
 
     fn sync_client_mut(&mut self) -> &mut SyncHttpClient<'c, Self::Http, Self::Clock> {
-        self.ports.client.as_sync_client_mut()
+        self.ports.client
     }
 
     fn resign_stale(

@@ -9,7 +9,6 @@ use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, list_attachment_blob_projections, upsert_pending_attachment,
 };
 use tearleads_core::hash::sha256_bytes;
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_read_model::{
     OrgReadModelReconcileOutcome, reconcile_organization_read_model,
 };
@@ -255,11 +254,10 @@ pub fn run_principal_policy_and_org_read_model_scenario(provision: &ProvisionDat
     ));
 
     for client_actor in [&mut alice, &mut bob] {
-        let sync_http = client_actor
+        let mut admin_http = client_actor
             .engine
             .http_client(&mut client_actor.http, &client_actor.clock)
             .unwrap();
-        let mut admin_http = AdminHttpClient::from_sync_client(sync_http);
         let outcome = reconcile_organization_read_model(
             client_actor.store.db_mut(),
             &mut admin_http,

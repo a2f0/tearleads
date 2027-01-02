@@ -74,13 +74,7 @@ fn assert_projection_rollback_on_400_fallback(
         expected_references: Vec::new(),
         now_epoch_ms: NOW_EPOCH_MS + 2000,
     });
-    let proj_err = run_verified_read(
-        &mut proj_step,
-        db,
-        client_rb.as_sync_client_mut(),
-        SIGNED_AT,
-    )
-    .unwrap_err();
+    let proj_err = run_verified_read(&mut proj_step, db, &mut client_rb, SIGNED_AT).unwrap_err();
     drop(client_rb);
     assert_eq!(http_rb.seen.len(), 2);
     assert!(

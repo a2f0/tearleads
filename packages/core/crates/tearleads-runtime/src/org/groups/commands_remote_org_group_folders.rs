@@ -3,11 +3,11 @@
 use tearleads_client::repos::org_anchors::record_principal_grant_retirement;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::admin::group_commit::GrantedContainers;
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_journal::{AuthoredPrincipalMutation, JournalSubmitOutcome};
 use tearleads_engine::admin::policy_mutations::PrincipalHeadRef;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::UserEncryptionTarget;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
@@ -30,7 +30,7 @@ pub(super) enum Submission {
 
 pub(super) struct GroupCommitPorts<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
     pub(super) storage: &'a mut HostStoragePort<'s, H>,
-    pub(super) client: &'a mut AdminHttpClient<'c, StepHttpPort, FixedClock>,
+    pub(super) client: &'a mut SyncHttpClient<'c, StepHttpPort, FixedClock>,
     pub(super) rng: &'a mut HostRng<'r, H>,
     pub(super) held: &'a mut HeldProjectionCitations,
     pub(super) exec: &'a mut DefaultSyncLaneExecutor,

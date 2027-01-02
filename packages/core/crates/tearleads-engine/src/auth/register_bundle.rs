@@ -1,7 +1,9 @@
 //! Founding organization bundle builder (policies, containers, metadata, and
 //! profile documents) shared by user registration and organization creation.
 
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::base64::encode_canonical_base64;
 
 use super::register_containers::{
@@ -53,6 +55,30 @@ pub(super) struct FoundingOrgBundle<'a> {
 }
 
 impl FoundingOrgBundle<'_> {
+    /// The founding policies, in the order in which they are stored.
+    pub(super) const fn policies(&self) -> [&BuiltPrincipalPolicy; 3] {
+        [&self.admin_policy, &self.member_policy, &self.org_policy]
+    }
+
+    /// Adds to `committed` the first updates of the custom containers that `answer` names.
+    pub(super) fn add_committed_container_updates(
+        &self,
+        answer: &Value,
+        committed: &mut StringSet,
+    ) {
+        let created = answer.get("systemContainers").and_then(Value::as_array);
+        let created: StringSet = created
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry.pointer("/container/containerId")?.as_str())
+            .collect();
+        for (plan, meta_doc, _) in &self.custom_containers {
+            if created.contains(plan.container_id.as_str()) {
+                let _ = committed.insert(meta_doc.seed_update_id.clone());
+            }
+        }
+    }
+
     pub(super) fn containers_to_persist(&self) -> Vec<SeededContainerPersistence<'_>> {
         let mut out = vec![
             SeededContainerPersistence {
@@ -236,17 +262,26 @@ pub(super) struct FoundingOrgSpec<'a, 's> {
     pub(super) organization_profile_name: Option<&'a str>,
     pub(super) roster_profile_nickname: Option<&'a str>,
     pub(super) system_containers: &'s [ProvisionedSystemContainerSpec],
-    pub(super) commit_ts_secs: i64,
+    pub(super) now_ms: u64,
+    /// What this device has verified of the founder's own devices, if anything.
+    pub(super) checkpoints: RecipientCheckpoints,
+}
+
+impl FoundingOrgSpec<'_, '_> {
+    /// When the founding documents say that they were written.
+    fn commit_ts_secs(&self) -> i64 {
+        i64::try_from(self.now_ms / 1_000).unwrap_or(0)
+    }
 }
 
 pub(super) fn build_founding_organization_bundle<'s, C: BulkCryptoPort + ?Sized>(
     crypto: &C,
     rng: &mut dyn RngPort,
-    checkpoints: &RecipientCheckpoints,
     ctx: &RegistrationAuthorContext<'_>,
     spec: &FoundingOrgSpec<'_, 's>,
 ) -> Result<FoundingOrgBundle<'s>, SyncError> {
-    checkpoints.check_user(ctx.user_id, ctx.user_device_state_hash)?;
+    spec.checkpoints
+        .check_user(ctx.user_id, ctx.user_device_state_hash)?;
     let mut roster_container_id = random_uuid_v4(rng)?;
     while roster_container_id == spec.root_container_id
         || roster_container_id == spec.org_metadata_container_id
@@ -271,7 +306,7 @@ pub(super) fn build_founding_organization_bundle<'s, C: BulkCryptoPort + ?Sized>
         None,
     )?;
     let (root_upd, root_vv) =
-        build_container_metadata_loro_update(rng, "/", None, spec.commit_ts_secs)?;
+        build_container_metadata_loro_update(rng, "/", None, spec.commit_ts_secs())?;
     let root_meta_doc = build_single_container_doc(
         crypto,
         rng,
@@ -298,7 +333,7 @@ pub(super) fn build_founding_organization_bundle<'s, C: BulkCryptoPort + ?Sized>
         &root_container,
         &admin_policy,
         spec.system_containers,
-        spec.commit_ts_secs,
+        spec.commit_ts_secs(),
     )?;
 
     let ReservedRootSection {
@@ -357,7 +392,7 @@ fn org_meta_section_spec<'a>(
         profile_local_id: format!("org-profile:{}", ctx.organization_id),
         profile_kind: "organization_profile",
         profile_fields,
-        commit_ts_secs: spec.commit_ts_secs,
+        commit_ts_secs: spec.commit_ts_secs(),
     }
 }
 
@@ -387,6 +422,6 @@ fn roster_section_spec<'a>(
         profile_local_id: format!("org-profile:{}:{}", ctx.organization_id, ctx.user_id),
         profile_kind: "contact",
         profile_fields,
-        commit_ts_secs: spec.commit_ts_secs,
+        commit_ts_secs: spec.commit_ts_secs(),
     }
 }

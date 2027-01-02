@@ -17,9 +17,6 @@ pub mod group_name_in_use;
 pub mod group_name_schedule;
 /// The names of custom groups, read out of their signed policies.
 pub mod group_names;
-/// Authenticated JSON HTTP client with `GET`/`POST`/`PUT`/`DELETE` body support,
-/// Bearer auth, API version tracking, and `202` principal-history preparation retry.
-pub mod http;
 /// Whether an organization's member keys should be looked at now.
 pub mod key_look_schedule;
 /// Verification of pending leave requests before the directory shows them.

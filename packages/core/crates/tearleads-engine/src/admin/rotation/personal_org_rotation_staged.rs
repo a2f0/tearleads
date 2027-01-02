@@ -5,7 +5,6 @@ use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::StringSet;
 
-use super::http::AdminHttpClient;
 use super::personal_org_rotation::{
     PersonalOrgRotationActor, PersonalOrgRotationEffects, RotationPorts,
 };
@@ -153,7 +152,7 @@ where
     type Outcome = JournalSubmitOutcome;
 
     fn sync_client_mut(&mut self) -> &mut SyncHttpClient<'c, H, K> {
-        self.ports.client.as_sync_client_mut()
+        self.ports.client
     }
 
     fn resign_stale(
@@ -208,7 +207,7 @@ where
 
 fn submit_personal_policy_compound<S, H, K, R>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
     submit: &mut CompoundPolicySubmit<'_>,
     effects: &mut PersonalOrgRotationEffects,
@@ -264,7 +263,7 @@ where
     C: BulkCryptoPort + ?Sized,
 {
     let scope = build_rotation_journal_scope(
-        ports.client.as_sync_client().api_origin(),
+        ports.client.api_origin(),
         input.organization_id.as_str(),
         input.actor,
     );

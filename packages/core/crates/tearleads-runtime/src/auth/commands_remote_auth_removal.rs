@@ -187,7 +187,7 @@ pub(crate) fn execute_device_removal<H: EngineHostCallbacks>(
     let signer = DeviceChangeSigner::pick(exec.storage, &api_origin, user_id, actor)?;
     let res = remove_user_device(
         exec.storage,
-        exec.admin.as_sync_client_mut(),
+        exec.admin,
         crypto,
         exec.rng,
         &RemoveUserDeviceInput {

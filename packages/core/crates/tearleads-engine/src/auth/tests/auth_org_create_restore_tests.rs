@@ -14,7 +14,6 @@ use tearleads_client::repos::documents::list_document_container_links;
 use tearleads_client::repos::org_ops::get_org_provisioning_attempt;
 
 use super::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
-use crate::admin::http::AdminHttpClient;
 use crate::admin::org_create::remove_native_restore_provisioning_attempt;
 use crate::auth::derive_registration_organization_id;
 use crate::auth::device_enrollment::{DeviceEnrollmentOutcome, EnrollUserDeviceInput};
@@ -106,7 +105,7 @@ fn setup(
 #[test]
 fn ordinary_provision_omits_restore_flag_and_clears_attempt_on_success() {
     let (_dir, mut db, mut server) = setup("org-provision-ordinary");
-    let client = authed_mock_client(&mut server, &CLOCK);
+    let mut client = authed_mock_client(&mut server, &CLOCK);
     let input = ProvisionOrganizationInput {
         user_id: USER,
         organization_profile_name: Some("Ordinary Org"),
@@ -118,7 +117,7 @@ fn ordinary_provision_omits_restore_flag_and_clears_attempt_on_success() {
     };
     let created = provision_organization(
         &mut db,
-        &mut AdminHttpClient::from_sync_client(client),
+        &mut client,
         &PureRustBulkCrypto,
         &mut SplitMixRng(11),
         &input,
@@ -177,7 +176,7 @@ fn native_restore_provision_replays_until_removed_then_starts_fresh() {
     server.fail_next = true;
     let first_err = provision_organization(
         &mut db,
-        &mut AdminHttpClient::from_sync_client(authed_mock_client(&mut server, &CLOCK)),
+        &mut authed_mock_client(&mut server, &CLOCK),
         &PureRustBulkCrypto,
         &mut SplitMixRng(101),
         &input,
@@ -194,7 +193,7 @@ fn native_restore_provision_replays_until_removed_then_starts_fresh() {
     //    the attempt until server claim confirmation triggers removal.
     let second = provision_organization(
         &mut db,
-        &mut AdminHttpClient::from_sync_client(authed_mock_client(&mut server, &CLOCK)),
+        &mut authed_mock_client(&mut server, &CLOCK),
         &PureRustBulkCrypto,
         &mut SplitMixRng(202),
         &input,
@@ -213,7 +212,7 @@ fn native_restore_provision_replays_until_removed_then_starts_fresh() {
     // 3. A third call before removal (e.g. claim failed) still returns the same org.
     let third = provision_organization(
         &mut db,
-        &mut AdminHttpClient::from_sync_client(authed_mock_client(&mut server, &CLOCK)),
+        &mut authed_mock_client(&mut server, &CLOCK),
         &PureRustBulkCrypto,
         &mut SplitMixRng(303),
         &input,
@@ -248,7 +247,7 @@ fn native_restore_provision_replays_until_removed_then_starts_fresh() {
     );
     let next = provision_organization(
         &mut db,
-        &mut AdminHttpClient::from_sync_client(authed_mock_client(&mut server, &CLOCK)),
+        &mut authed_mock_client(&mut server, &CLOCK),
         &PureRustBulkCrypto,
         &mut SplitMixRng(404),
         &input,
@@ -273,7 +272,7 @@ fn a_replacement_of_the_personal_organization_derives_its_id_from_the_root() {
     };
     let created = provision_organization(
         &mut db,
-        &mut AdminHttpClient::from_sync_client(authed_mock_client(&mut server, &CLOCK)),
+        &mut authed_mock_client(&mut server, &CLOCK),
         &PureRustBulkCrypto,
         &mut SplitMixRng(606),
         &input,
@@ -303,7 +302,7 @@ fn native_restore_cannot_combine_with_purged_replacement() {
     };
     let err = provision_organization(
         &mut db,
-        &mut AdminHttpClient::from_sync_client(authed_mock_client(&mut server, &CLOCK)),
+        &mut authed_mock_client(&mut server, &CLOCK),
         &PureRustBulkCrypto,
         &mut SplitMixRng(505),
         &input,

@@ -7,7 +7,6 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_core::canonical::StringSet;
 
-use super::http::AdminHttpClient;
 use super::member_key_look::{LookedAtMembers, ReadMemberChain, UnfinishedKeyLook};
 use super::personal_org_rotation_trust::{
     ResolvedRotationTrust, find_group_head_hash, read_device_chain,
@@ -18,6 +17,7 @@ use super::roster_vouching_cache::decode_pin_root_keys;
 use super::roster_vouching_session::{RosterVouching, record_refused_user};
 use super::shared_org_rotation::{ROTATION_OPERATION, RotationRun};
 use crate::sync::SyncError;
+use crate::sync::http::SyncHttpClient;
 
 /// Whether a step of the look got through all members.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,7 +96,7 @@ pub(super) fn resume_look_chains<S: StoragePort + ?Sized>(
 /// Reads the current key of every user in `user_ids`.
 pub(super) fn read_member_keys<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     trust: &mut ResolvedRotationTrust,
     look: &mut UnfinishedKeyLook,
     run: &RotationRun<'_>,
@@ -111,7 +111,7 @@ where
         if trust.member_targets.contains_key(user_id) || look.refused.contains_key(user_id) {
             continue;
         }
-        if client.as_sync_client().requests_sent() >= run.stop_at {
+        if client.requests_sent() >= run.stop_at {
             return Ok(Progress::OutOfRequests);
         }
         match read_member_key(storage, client, trust, look, run, user_id) {
@@ -127,7 +127,7 @@ where
 
 fn read_member_key<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     trust: &mut ResolvedRotationTrust,
     look: &mut UnfinishedKeyLook,
     run: &RotationRun<'_>,
@@ -138,7 +138,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let api_origin = client.as_sync_client().api_origin().to_owned();
+    let api_origin = client.api_origin().to_owned();
     let pin = match get_effective_user_identity_pin(
         storage,
         &api_origin,
@@ -185,7 +185,7 @@ where
 /// A pin made on first sight is enough to read a key, but not to wrap to it.
 pub(super) fn admit_recipients<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     trust: &mut ResolvedRotationTrust,
     look: &mut UnfinishedKeyLook,
     run: &RotationRun<'_>,
@@ -203,7 +203,7 @@ where
         {
             continue;
         }
-        if client.as_sync_client().requests_sent() >= run.stop_at {
+        if client.requests_sent() >= run.stop_at {
             return Ok(Progress::OutOfRequests);
         }
         match admitted_identity(storage, client, trust, look, run, &user_id) {
@@ -222,7 +222,7 @@ where
 /// signed `Members` list that this rotation uses vouches for.
 fn admitted_identity<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     trust: &ResolvedRotationTrust,
     look: &mut UnfinishedKeyLook,
     run: &RotationRun<'_>,
@@ -239,11 +239,7 @@ where
         .ok_or_else(|| SyncError::protocol("the Members group has not been read"))?;
     let known_chain = look.chain_of(user_id).cloned();
     let vouching = look.vouching.get_or_insert_with(|| {
-        RosterVouching::new(
-            client.as_sync_client().api_origin(),
-            run.organization_id,
-            run.now_iso,
-        )
+        RosterVouching::new(client.api_origin(), run.organization_id, run.now_iso)
     });
     if let Some(chain) = known_chain {
         vouching.know_chain(user_id, &chain.synced)?;

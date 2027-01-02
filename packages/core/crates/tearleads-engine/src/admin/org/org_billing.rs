@@ -5,7 +5,6 @@
 
 use tearleads_client::ports::{ClockPort, HttpPort};
 
-use super::http::AdminHttpClient;
 #[cfg(test)]
 pub(crate) use super::org_billing_parse::parse_iso_ms as parse_iso_ms_for_test;
 use super::org_billing_parse::{
@@ -20,6 +19,7 @@ pub use super::org_billing_types::{
     StripeCheckoutIntent, StripePlanChange, StripeSyncOption, SyncBillingTierId,
 };
 use super::wire::{opt_i64, opt_str, push_query_param, req_non_empty_str, req_obj, req_str};
+use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, validate_path_segment};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -29,7 +29,7 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// # Errors
 /// Returns [`SyncError`] on invalid org ID, HTTP error, or malformed response.
 pub fn get_organization_billing<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
 ) -> Result<OrganizationBilling, SyncError> {
     validate_path_segment(organization_id, "organizationId")?;
@@ -43,7 +43,7 @@ pub fn get_organization_billing<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 /// # Errors
 /// Returns [`SyncError`] on invalid org ID, HTTP error, or malformed response.
 pub fn get_organization_billing_history<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
 ) -> Result<OrganizationBillingHistory, SyncError> {
     validate_path_segment(organization_id, "organizationId")?;
@@ -60,7 +60,7 @@ pub fn get_organization_billing_history<H: HttpPort + ?Sized, K: ClockPort + ?Si
 /// # Errors
 /// Returns [`SyncError`] on invalid org ID, HTTP error, or malformed response.
 pub fn get_organization_billing_management_url<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
 ) -> Result<Option<String>, SyncError> {
     validate_path_segment(organization_id, "organizationId")?;
@@ -78,7 +78,7 @@ pub fn get_organization_billing_management_url<H: HttpPort + ?Sized, K: ClockPor
 /// # Errors
 /// Returns [`SyncError`] on invalid org ID, HTTP error, or malformed response.
 pub fn check_native_purchase_eligibility<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     store: NativeSubscriptionStore,
 ) -> Result<OrganizationNativePurchaseEligibility, SyncError> {
@@ -95,7 +95,7 @@ pub fn check_native_purchase_eligibility<H: HttpPort + ?Sized, K: ClockPort + ?S
 /// # Errors
 /// Returns [`SyncError`] on invalid org ID, HTTP error, or malformed response.
 pub fn start_organization_trial<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
 ) -> Result<OrganizationBilling, SyncError> {
     validate_path_segment(organization_id, "organizationId")?;
@@ -113,7 +113,7 @@ pub fn start_organization_trial<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 /// # Errors
 /// Returns [`SyncError`] on invalid org ID, HTTP error, or malformed response.
 pub fn claim_native_organization_subscription<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     store: NativeSubscriptionStore,
 ) -> Result<OrganizationBilling, SyncError> {
@@ -132,7 +132,7 @@ pub fn claim_native_organization_subscription<H: HttpPort + ?Sized, K: ClockPort
 /// # Errors
 /// Returns [`SyncError`] on invalid org ID, HTTP error, or malformed response.
 pub fn get_stripe_checkout_options<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
 ) -> Result<Vec<StripeSyncOption>, SyncError> {
     validate_path_segment(organization_id, "organizationId")?;
@@ -149,7 +149,7 @@ pub fn get_stripe_checkout_options<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 /// # Errors
 /// Returns [`SyncError`] on invalid IDs, HTTP error (including `409`), or malformed response.
 pub fn create_stripe_checkout<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     price_id: &str,
 ) -> Result<StripeCheckoutIntent, SyncError> {
@@ -177,7 +177,7 @@ pub fn create_stripe_checkout<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 /// # Errors
 /// Returns [`SyncError`] on invalid params, HTTP error, or malformed response.
 pub fn create_stripe_checkout_session<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     price_id: &str,
     return_url: &str,
@@ -205,7 +205,7 @@ pub fn create_stripe_checkout_session<H: HttpPort + ?Sized, K: ClockPort + ?Size
 /// # Errors
 /// Returns [`SyncError`] on invalid org ID, HTTP error, or malformed response.
 pub fn cancel_stripe_subscription<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
 ) -> Result<Option<i64>, SyncError> {
     validate_path_segment(organization_id, "organizationId")?;
@@ -228,7 +228,7 @@ pub fn cancel_stripe_subscription<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 /// # Errors
 /// Returns [`SyncError`] on invalid params, non-503 HTTP error, or malformed response.
 pub fn change_stripe_plan<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     price_id: &str,
     current_seat_count: u64,

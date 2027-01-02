@@ -8,13 +8,12 @@ use std::cell::RefCell;
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse};
 use tearleads_core::canonical::{StringMap, StringSet};
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_journal::{AuthoredPrincipalMutation, JournalSubmitOutcome};
 use tearleads_engine::admin::policy_mutations::{PrincipalHeadRef, compute_authored_policy_head};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::WriterKeyMap;
 use tearleads_engine::sync::executor::SignedAccessSideEffects;
-use tearleads_engine::sync::http::SessionContext;
+use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
 use tearleads_engine::sync::mutations::carried_rekey_stages_policy::PlannedContainerMutation;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerRotationPlan, ContainerRotationPlanInput, UserEncryptionTarget,
@@ -384,7 +383,7 @@ fn drive_group_resign_tape(
                 })
                 .collect(),
         );
-        let mut client = AdminHttpClient::new("https://api.test", &mut http, &clock).unwrap();
+        let mut client = SyncHttpClient::new("https://api.test", &mut http, &clock).unwrap();
         let _ = client.set_session(SessionContext {
             user_id: STAGE_USER_ID.to_owned(),
             token: "tok".to_owned(),

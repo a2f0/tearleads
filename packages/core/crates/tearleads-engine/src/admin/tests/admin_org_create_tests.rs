@@ -8,7 +8,6 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::ml_dsa87_keygen;
 
 use super::test_admin_client;
-use crate::admin::http::AdminHttpClient;
 #[cfg(feature = "billing")]
 use crate::admin::org_create::remove_native_restore_provisioning_attempt;
 use crate::admin::org_create::{
@@ -19,6 +18,7 @@ use crate::admin::org_replacement::{
     OrganizationReplacementAuthorization, sign_organization_replacement_authorization,
     verify_organization_replacement_response,
 };
+use crate::sync::http::SyncHttpClient;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::sync::{SyncError, hex_lower};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -337,7 +337,7 @@ fn replacement_request(
 
 fn assert_replacement_submit_and_finalize(
     db: &mut tearleads_sqlite::NativeSqliteConnection,
-    client: &mut AdminHttpClient<'_, ScriptedHttp, FixedClock>,
+    client: &mut SyncHttpClient<'_, ScriptedHttp, FixedClock>,
     req: &CreateOrganizationSubmitRequest,
     pk: &[u8],
 ) {

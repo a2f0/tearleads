@@ -5,7 +5,6 @@ use std::cell::Cell;
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::transparency::TransparencyTrustManifest;
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::{DefaultSyncLaneExecutor, PinnedProjections};
 use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
@@ -130,17 +129,13 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
     )?;
     match input.spec {
         RemoteTapeSpec::ContainerMutation(s) => {
-            let mut admin = AdminHttpClient::from_sync_client(sync_client);
-            if let Some(refusal) = refuse_unknown_person(ports.tx, &mut admin, s, input.now_iso)? {
+            if let Some(refusal) =
+                refuse_unknown_person(ports.tx, &mut sync_client, s, input.now_iso)?
+            {
                 return Ok(refusal);
             }
-            let ctx = container_exec_ctx(
-                ports.tx,
-                admin.as_sync_client_mut(),
-                ports.rng,
-                ports.held,
-                executor,
-            );
+            let ctx =
+                container_exec_ctx(ports.tx, &mut sync_client, ports.rng, ports.held, executor);
             execute_container_mutation(ctx, s, &input.refused, input.now_iso)
         }
         RemoteTapeSpec::ContainerDeletePurge(s) => {
@@ -153,11 +148,10 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
         RemoteTapeSpec::AuthWorkflow(s) => {
             let scratch =
                 auth.ok_or_else(|| SyncError::Protocol("missing auth runtime scratch".to_owned()))?;
-            let mut admin = AdminHttpClient::from_sync_client(sync_client);
             let res = execute_auth_workflow(
                 AuthWorkflowExecCtx {
                     storage: ports.tx,
-                    admin: &mut admin,
+                    admin: &mut sync_client,
                     rng: ports.rng,
                     held: ports.held,
                     executor,
@@ -173,42 +167,30 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
             }
             res
         }
-        RemoteTapeSpec::OrgWorkflow(s) => {
-            let mut admin = AdminHttpClient::from_sync_client(sync_client);
-            execute_org_workflow(
-                OrgWorkflowExecCtx {
-                    storage: ports.tx,
-                    client: &mut admin,
-                    rng: ports.rng,
-                    held: ports.held,
-                    executor,
-                    now_ms: input.now_ms,
-                    now_iso: input.now_iso,
-                },
-                s,
-                last_ok_body,
-            )
-        }
-        RemoteTapeSpec::RootAdmin(s) => {
-            let mut admin = AdminHttpClient::from_sync_client(sync_client);
-            execute_root_admin(&mut admin, s)
-        }
+        RemoteTapeSpec::OrgWorkflow(s) => execute_org_workflow(
+            OrgWorkflowExecCtx {
+                storage: ports.tx,
+                client: &mut sync_client,
+                rng: ports.rng,
+                held: ports.held,
+                executor,
+                now_ms: input.now_ms,
+                now_iso: input.now_iso,
+            },
+            s,
+            last_ok_body,
+        ),
+        RemoteTapeSpec::RootAdmin(s) => execute_root_admin(&mut sync_client, s),
         #[cfg(feature = "billing")]
-        RemoteTapeSpec::BillingWorkflow(s) => {
-            let mut admin = AdminHttpClient::from_sync_client(sync_client);
-            execute_org_billing(
-                &mut admin,
-                &s.organization_id,
-                &s.action,
-                input.now_ms,
-                last_ok_body,
-            )
-        }
+        RemoteTapeSpec::BillingWorkflow(s) => execute_org_billing(
+            &mut sync_client,
+            &s.organization_id,
+            &s.action,
+            input.now_ms,
+            last_ok_body,
+        ),
         #[cfg(feature = "billing")]
-        RemoteTapeSpec::RootBillingAdmin(s) => {
-            let mut admin = AdminHttpClient::from_sync_client(sync_client);
-            execute_root_billing_admin(&mut admin, s)
-        }
+        RemoteTapeSpec::RootBillingAdmin(s) => execute_root_billing_admin(&mut sync_client, s),
     }
 }
 

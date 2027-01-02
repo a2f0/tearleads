@@ -15,7 +15,6 @@ use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
-use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_history::{
     PrincipalHistoryFetchRequest, VerifiedPolicyAuthority, VerifiedPrincipalHistorySummary,
     fetch_and_verify_principal_policy_history,
@@ -30,6 +29,7 @@ use crate::admin::tests::admin_roster_vouching_fixtures::{
     ADMIN_GRP, ALICE, EVE, MEMBER_GRP, MockRosterHttp, NOW_ISO, ORG_ID, ORIGIN, RosterUser,
     init_group,
 };
+use crate::sync::http::SyncHttpClient;
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, ack_from_mutation_request,
@@ -366,7 +366,7 @@ pub(in crate::sync) fn read_on_the_page_as(
     authority: Option<&VerifiedPolicyAuthority>,
 ) -> Result<VerifiedPrincipalHistorySummary, SyncError> {
     const PAGE_CLOCK: FixedClock = FixedClock(1_775_100_000_000);
-    let mut client = AdminHttpClient::new(ORIGIN, server, &PAGE_CLOCK).unwrap();
+    let mut client = SyncHttpClient::new(ORIGIN, server, &PAGE_CLOCK).unwrap();
     let session = SessionContext {
         user_id: ALICE.to_owned(),
         token: "tok".to_owned(),
