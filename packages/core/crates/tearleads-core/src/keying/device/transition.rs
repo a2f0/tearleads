@@ -25,70 +25,47 @@ use crate::keying::limits::{
 };
 use crate::keying::{KeyingRefusal, KeyingVerificationCode};
 
-/// Why a state may not follow a verified chain.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TransitionMismatch {
-    /// An added device is not stamped with the state's signing time.
-    DeviceAddedAtMismatch,
-    /// A device signed what only the root identity may sign.
-    DeviceCapRequiresRoot,
-    /// A held device's keys or admission time changed.
-    DeviceIdentityChanged,
-    /// A device id or key the chain has held returns.
-    DeviceKeyReuse,
-    /// The chain would hold more devices than it ever may.
-    DeviceLifetimeLimit,
-    /// The key epoch advances under the key it had.
-    EpochAdvanceWithoutKeyChange,
-    /// Genesis is not signed by the root identity.
-    GenesisNotRootSigned,
-    /// The user encryption key changes within a key epoch.
-    KeyChangeWithoutEpoch,
-    /// The key epoch goes back.
-    KeyEpochDecrease,
-    /// The key epoch advances by more than one.
-    KeyEpochJump,
-    /// A new key epoch opens under a key the chain has used.
-    KeyReuse,
-    /// The state does not name the head's hash.
-    PreviousHashMismatch,
-    /// A device is removed without a new key epoch.
-    RemovalWithoutKeyRotation,
-    /// The state names another root identity.
-    RootIdentityChanged,
-    /// The signing device is not one the head holds active.
-    SignerNotActive,
-    /// The state belongs to another user.
-    UserMismatch,
-    /// The state is not the head's next version.
-    VersionNotContiguous,
+closed_names! {
+    /// Why a state may not follow a verified chain.
+    TransitionMismatch {
+        /// An added device is not stamped with the state's signing time.
+        DeviceAddedAtMismatch => "device_added_at_mismatch",
+        /// A device signed what only the root identity may sign.
+        DeviceCapRequiresRoot => "device_cap_requires_root",
+        /// A held device's keys or admission time changed.
+        DeviceIdentityChanged => "device_identity_changed",
+        /// A device id or key the chain has held returns.
+        DeviceKeyReuse => "device_key_reuse",
+        /// The chain would hold more devices than it ever may.
+        DeviceLifetimeLimit => "device_lifetime_limit",
+        /// The key epoch advances under the key it had.
+        EpochAdvanceWithoutKeyChange => "epoch_advance_without_key_change",
+        /// Genesis is not signed by the root identity.
+        GenesisNotRootSigned => "genesis_not_root_signed",
+        /// The user encryption key changes within a key epoch.
+        KeyChangeWithoutEpoch => "key_change_without_epoch",
+        /// The key epoch goes back.
+        KeyEpochDecrease => "key_epoch_decrease",
+        /// The key epoch advances by more than one.
+        KeyEpochJump => "key_epoch_jump",
+        /// A new key epoch opens under a key the chain has used.
+        KeyReuse => "key_reuse",
+        /// The state does not name the head's hash.
+        PreviousHashMismatch => "previous_hash_mismatch",
+        /// A device is removed without a new key epoch.
+        RemovalWithoutKeyRotation => "removal_without_key_rotation",
+        /// The state names another root identity.
+        RootIdentityChanged => "root_identity_changed",
+        /// The signing device is not one the head holds active.
+        SignerNotActive => "signer_not_active",
+        /// The state belongs to another user.
+        UserMismatch => "user_mismatch",
+        /// The state is not the head's next version.
+        VersionNotContiguous => "version_not_contiguous",
+    }
 }
 
 impl TransitionMismatch {
-    /// The mismatch as `@tearleads/crypto` spells it.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::DeviceAddedAtMismatch => "device_added_at_mismatch",
-            Self::DeviceCapRequiresRoot => "device_cap_requires_root",
-            Self::DeviceIdentityChanged => "device_identity_changed",
-            Self::DeviceKeyReuse => "device_key_reuse",
-            Self::DeviceLifetimeLimit => "device_lifetime_limit",
-            Self::EpochAdvanceWithoutKeyChange => "epoch_advance_without_key_change",
-            Self::GenesisNotRootSigned => "genesis_not_root_signed",
-            Self::KeyChangeWithoutEpoch => "key_change_without_epoch",
-            Self::KeyEpochDecrease => "key_epoch_decrease",
-            Self::KeyEpochJump => "key_epoch_jump",
-            Self::KeyReuse => "key_reuse",
-            Self::PreviousHashMismatch => "previous_hash_mismatch",
-            Self::RemovalWithoutKeyRotation => "removal_without_key_rotation",
-            Self::RootIdentityChanged => "root_identity_changed",
-            Self::SignerNotActive => "signer_not_active",
-            Self::UserMismatch => "user_mismatch",
-            Self::VersionNotContiguous => "version_not_contiguous",
-        }
-    }
-
     /// The code a verifier refuses the mismatch with.
     #[must_use]
     pub const fn code(self) -> KeyingVerificationCode {

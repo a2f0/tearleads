@@ -17,6 +17,39 @@ import {
   listVersionVectorSpans,
 } from "./index";
 
+async function twoAuthors() {
+  return {
+    alice: await createDocument("alice-seed"),
+    alicePeer: await derivePeerId("alice-seed"),
+    bob: await createDocument("bob-seed"),
+    bobPeer: await derivePeerId("bob-seed"),
+  };
+}
+
+/** Bob's document with "heXYllo": he inserted "XY" into Alice's "hello". */
+async function proseByTwoAuthors() {
+  const { alice, alicePeer, bob, bobPeer } = await twoAuthors();
+  const base = encodeVersionVector(alice);
+  alice.getText("text").update("hello");
+  importUpdates(bob, [exportUpdatesSince(alice, base)]);
+  bob.getText("text").insert(2, "XY");
+  bob.commit();
+  return {
+    bob,
+    // Alice's counters are kept, so each character stays with the operation
+    // that inserted it.
+    opIds: [
+      { peerId: alicePeer, counter: 0 }, // h
+      { peerId: alicePeer, counter: 1 }, // e
+      { peerId: bobPeer, counter: 0 }, // X
+      { peerId: bobPeer, counter: 1 }, // Y
+      { peerId: alicePeer, counter: 2 }, // l
+      { peerId: alicePeer, counter: 3 }, // l
+      { peerId: alicePeer, counter: 4 }, // o
+    ],
+  };
+}
+
 test("loro peers converge on the same text via exported updates", async () => {
   const aliceDoc = await createDocument("alice-seed");
   const bobDoc = await createDocument("bob-seed");
@@ -166,29 +199,10 @@ test("importUpdates applies an out-of-order batch with in-batch deps", async () 
 });
 
 test("listTextCharOpIds maps each character to its inserting op id", async () => {
-  const alice = await createDocument("alice-seed");
-  const bob = await createDocument("bob-seed");
-  const alicePeer = await derivePeerId("alice-seed");
-  const bobPeer = await derivePeerId("bob-seed");
-
-  const base = encodeVersionVector(alice);
-  alice.getText("text").update("hello");
-  importUpdates(bob, [exportUpdatesSince(alice, base)]);
-  // bob inserts in the middle; alice's original op counters are preserved, so
-  // each character stays blamed to the op that actually inserted it.
-  bob.getText("text").insert(2, "XY");
-  bob.commit();
+  const { bob, opIds } = await proseByTwoAuthors();
 
   expect(getTextValue(bob)).toBe("heXYllo");
-  expect(listTextCharOpIds(bob)).toEqual([
-    { peerId: alicePeer, counter: 0 }, // h
-    { peerId: alicePeer, counter: 1 }, // e
-    { peerId: bobPeer, counter: 0 }, // X
-    { peerId: bobPeer, counter: 1 }, // Y
-    { peerId: alicePeer, counter: 2 }, // l
-    { peerId: alicePeer, counter: 3 }, // l
-    { peerId: alicePeer, counter: 4 }, // o
-  ]);
+  expect(listTextCharOpIds(bob)).toEqual(opIds);
 });
 
 test("listTextCharOpIds returns an empty array for empty prose", async () => {
@@ -230,46 +244,20 @@ test("listTextCharOpIds yields one op id per code point for astral characters", 
 });
 
 test("listSnapshotCharOpIds reconstructs op ids from a persisted snapshot", async () => {
-  const alice = await createDocument("alice-seed");
-  const bob = await createDocument("bob-seed");
-  const alicePeer = await derivePeerId("alice-seed");
-  const bobPeer = await derivePeerId("bob-seed");
-
-  const base = encodeVersionVector(alice);
-  alice.getText("text").update("hello");
-  importUpdates(bob, [exportUpdatesSince(alice, base)]);
-  bob.getText("text").insert(2, "XY");
-  bob.commit();
+  const { bob, opIds: liveOpIds } = await proseByTwoAuthors();
 
   // Reading blame off a rebuilt doc must match reading it off the live doc —
   // including the original per-peer authorship of every surviving character.
   const snapshot = exportFullHistorySnapshot(bob);
   const opIds = listSnapshotCharOpIds(snapshot, 100);
   expect(opIds).toEqual(listTextCharOpIds(bob));
-  expect(opIds).toEqual([
-    { peerId: alicePeer, counter: 0 },
-    { peerId: alicePeer, counter: 1 },
-    { peerId: bobPeer, counter: 0 },
-    { peerId: bobPeer, counter: 1 },
-    { peerId: alicePeer, counter: 2 },
-    { peerId: alicePeer, counter: 3 },
-    { peerId: alicePeer, counter: 4 },
-  ]);
+  expect(opIds).toEqual(liveOpIds);
   // "heXYllo" is 7 chars; a tighter cap refuses to scan oversized prose.
   expect(listSnapshotCharOpIds(snapshot, 6)).toBeNull();
 });
 
 test("listSnapshotCharBlameSource returns aligned code points and op ids", async () => {
-  const alice = await createDocument("alice-seed");
-  const bob = await createDocument("bob-seed");
-  const alicePeer = await derivePeerId("alice-seed");
-  const bobPeer = await derivePeerId("bob-seed");
-
-  const base = encodeVersionVector(alice);
-  alice.getText("text").update("hello");
-  importUpdates(bob, [exportUpdatesSince(alice, base)]);
-  bob.getText("text").insert(2, "XY");
-  bob.commit();
+  const { bob, opIds: liveOpIds } = await proseByTwoAuthors();
 
   const snapshot = exportFullHistorySnapshot(bob);
   const source = listSnapshotCharBlameSource(snapshot, 100);
@@ -277,24 +265,13 @@ test("listSnapshotCharBlameSource returns aligned code points and op ids", async
   // per-range blame view can render the text it blames from a single pass.
   expect(source?.codePoints.join("")).toBe("heXYllo");
   expect(source?.opIds).toEqual(listSnapshotCharOpIds(snapshot, 100) ?? []);
-  expect(source?.opIds).toEqual([
-    { peerId: alicePeer, counter: 0 },
-    { peerId: alicePeer, counter: 1 },
-    { peerId: bobPeer, counter: 0 },
-    { peerId: bobPeer, counter: 1 },
-    { peerId: alicePeer, counter: 2 },
-    { peerId: alicePeer, counter: 3 },
-    { peerId: alicePeer, counter: 4 },
-  ]);
+  expect(source?.opIds).toEqual(liveOpIds);
   // Same soft cap as listSnapshotCharOpIds.
   expect(listSnapshotCharBlameSource(snapshot, 6)).toBeNull();
 });
 
 test("listSnapshotFieldEditors names the last editor of each field", async () => {
-  const alice = await createDocument("alice-seed");
-  const bob = await createDocument("bob-seed");
-  const alicePeer = await derivePeerId("alice-seed");
-  const bobPeer = await derivePeerId("bob-seed");
+  const { alice, alicePeer, bob, bobPeer } = await twoAuthors();
 
   const base = encodeVersionVector(alice);
   alice.getMap("fields").set("firstName", "Ada");

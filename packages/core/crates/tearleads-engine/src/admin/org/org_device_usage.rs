@@ -3,9 +3,7 @@
 
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 
-use super::org_usage::{
-    ALL_DOCUMENT_USAGE_CATEGORIES, OrganizationBlobDataUsage, OrganizationDocumentUsageCategory,
-};
+use super::org_usage::{OrganizationBlobDataUsage, OrganizationDocumentUsageCategory};
 use crate::sync::SyncError;
 
 /// Per-category local on-device SQLite document usage.
@@ -22,7 +20,7 @@ pub struct OrganizationDeviceDocumentUsageCategoryBreakdown {
 /// Local on-device SQLite document usage summary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrganizationDeviceDocumentDataUsage {
-    /// Every category in [`ALL_DOCUMENT_USAGE_CATEGORIES`] order.
+    /// Every category in [`OrganizationDocumentUsageCategory::ALL`] order.
     pub breakdown: Vec<OrganizationDeviceDocumentUsageCategoryBreakdown>,
     /// Total local document bytes.
     pub byte_length: u64,
@@ -214,10 +212,10 @@ pub fn measure_organization_device_data_usage<S: StoragePort + ?Sized>(
             )));
         }
     }
-    let mut breakdown = Vec::with_capacity(ALL_DOCUMENT_USAGE_CATEGORIES.len());
+    let mut breakdown = Vec::with_capacity(OrganizationDocumentUsageCategory::ALL.len());
     let mut doc_bytes = 0_u64;
     let mut doc_count = 0_u64;
-    for category in ALL_DOCUMENT_USAGE_CATEGORIES {
+    for &category in OrganizationDocumentUsageCategory::ALL {
         let (byte_length, document_count) =
             by_cat.get(category as usize).copied().unwrap_or((0, 0));
         doc_bytes = doc_bytes.saturating_add(byte_length);

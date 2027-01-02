@@ -18,9 +18,11 @@ pub use super::org_billing_types::{
     OrganizationNativePurchaseEligibility, OrganizationNativePurchaseIneligibilityReason,
     StripeCheckoutIntent, StripePlanChange, StripeSyncOption, SyncBillingTierId,
 };
-use super::wire::{opt_i64, opt_str, push_query_param, req_non_empty_str, req_obj, req_str};
+use super::wire::{
+    opt_i64, opt_str, org_path, push_query_param, req_name, req_non_empty_str, req_obj,
+};
+use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::{SyncError, validate_path_segment};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -32,8 +34,7 @@ pub fn get_organization_billing<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
 ) -> Result<OrganizationBilling, SyncError> {
-    validate_path_segment(organization_id, "organizationId")?;
-    let resp = client.get_json(&format!("/organizations/{organization_id}/billing"), true)?;
+    let resp = client.get_json(&org_path(organization_id, "/billing")?, true)?;
     parse_organization_billing(&resp)
 }
 
@@ -46,11 +47,7 @@ pub fn get_organization_billing_history<H: HttpPort + ?Sized, K: ClockPort + ?Si
     client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
 ) -> Result<OrganizationBillingHistory, SyncError> {
-    validate_path_segment(organization_id, "organizationId")?;
-    let resp = client.get_json(
-        &format!("/organizations/{organization_id}/billing/history"),
-        true,
-    )?;
+    let resp = client.get_json(&org_path(organization_id, "/billing/history")?, true)?;
     parse_organization_billing_history(&resp)
 }
 
@@ -63,11 +60,7 @@ pub fn get_organization_billing_management_url<H: HttpPort + ?Sized, K: ClockPor
     client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
 ) -> Result<Option<String>, SyncError> {
-    validate_path_segment(organization_id, "organizationId")?;
-    let resp = client.get_json(
-        &format!("/organizations/{organization_id}/billing/management-url"),
-        true,
-    )?;
+    let resp = client.get_json(&org_path(organization_id, "/billing/management-url")?, true)?;
     let root = req_obj(&resp, "billing_management_url")?;
     opt_str(root, "managementUrl", "billing_management_url")
 }
@@ -82,8 +75,7 @@ pub fn check_native_purchase_eligibility<H: HttpPort + ?Sized, K: ClockPort + ?S
     organization_id: &str,
     store: NativeSubscriptionStore,
 ) -> Result<OrganizationNativePurchaseEligibility, SyncError> {
-    validate_path_segment(organization_id, "organizationId")?;
-    let mut path = format!("/organizations/{organization_id}/billing/native/eligibility");
+    let mut path = org_path(organization_id, "/billing/native/eligibility")?;
     push_query_param(&mut path, "store", store.as_str());
     let resp = client.get_json(&path, true)?;
     parse_native_eligibility(&resp)
@@ -98,12 +90,8 @@ pub fn start_organization_trial<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
 ) -> Result<OrganizationBilling, SyncError> {
-    validate_path_segment(organization_id, "organizationId")?;
-    let resp = client.post_json(
-        &format!("/organizations/{organization_id}/billing/trial"),
-        None,
-        true,
-    )?;
+    let path = org_path(organization_id, "/billing/trial")?;
+    let resp = client.post_json(&path, None, true)?;
     parse_organization_billing(&resp)
 }
 
@@ -117,11 +105,8 @@ pub fn claim_native_organization_subscription<H: HttpPort + ?Sized, K: ClockPort
     organization_id: &str,
     store: NativeSubscriptionStore,
 ) -> Result<OrganizationBilling, SyncError> {
-    validate_path_segment(organization_id, "organizationId")?;
-    let path = format!(
-        "/organizations/{organization_id}/billing/native/{}/claim",
-        store.as_str()
-    );
+    let route = format!("/billing/native/{}/claim", store.as_str());
+    let path = org_path(organization_id, &route)?;
     let resp = client.post_json(&path, None, true)?;
     parse_organization_billing(&resp)
 }
@@ -135,11 +120,7 @@ pub fn get_stripe_checkout_options<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
 ) -> Result<Vec<StripeSyncOption>, SyncError> {
-    validate_path_segment(organization_id, "organizationId")?;
-    let resp = client.get_json(
-        &format!("/organizations/{organization_id}/billing/stripe/options"),
-        true,
-    )?;
+    let resp = client.get_json(&org_path(organization_id, "/billing/stripe/options")?, true)?;
     parse_stripe_options(&resp)
 }
 
@@ -153,16 +134,12 @@ pub fn create_stripe_checkout<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     organization_id: &str,
     price_id: &str,
 ) -> Result<StripeCheckoutIntent, SyncError> {
-    validate_path_segment(organization_id, "organizationId")?;
+    let path = org_path(organization_id, "/billing/stripe/checkout")?;
     if price_id.is_empty() {
         return Err(SyncError::protocol("priceId must be non-empty"));
     }
     let body = crate::json_obj! { "priceId": price_id };
-    let resp = client.post_json(
-        &format!("/organizations/{organization_id}/billing/stripe/checkout"),
-        Some(&body),
-        true,
-    )?;
+    let resp = client.post_json(&path, Some(&body), true)?;
     let root = req_obj(&resp, "stripe_checkout_intent")?;
     Ok(StripeCheckoutIntent {
         subscription_id: req_non_empty_str(root, "subscriptionId", "stripe_checkout_intent")?,
@@ -182,18 +159,14 @@ pub fn create_stripe_checkout_session<H: HttpPort + ?Sized, K: ClockPort + ?Size
     price_id: &str,
     return_url: &str,
 ) -> Result<Option<String>, SyncError> {
-    validate_path_segment(organization_id, "organizationId")?;
+    let path = org_path(organization_id, "/billing/stripe/checkout-session")?;
     if price_id.is_empty() || return_url.is_empty() {
         return Err(SyncError::protocol(
             "priceId and returnUrl must be non-empty",
         ));
     }
     let body = crate::json_obj! { "priceId": price_id, "returnUrl": return_url };
-    let resp = client.post_json(
-        &format!("/organizations/{organization_id}/billing/stripe/checkout-session"),
-        Some(&body),
-        true,
-    )?;
+    let resp = client.post_json(&path, Some(&body), true)?;
     let root = req_obj(&resp, "stripe_checkout_session")?;
     opt_str(root, "url", "stripe_checkout_session")
 }
@@ -208,12 +181,8 @@ pub fn cancel_stripe_subscription<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
 ) -> Result<Option<i64>, SyncError> {
-    validate_path_segment(organization_id, "organizationId")?;
-    let resp = client.post_json(
-        &format!("/organizations/{organization_id}/billing/stripe/cancel"),
-        None,
-        true,
-    )?;
+    let path = org_path(organization_id, "/billing/stripe/cancel")?;
+    let resp = client.post_json(&path, None, true)?;
     let root = req_obj(&resp, "stripe_cancel")?;
     opt_i64(root, "cancelAt", "stripe_cancel")
 }
@@ -233,28 +202,26 @@ pub fn change_stripe_plan<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     price_id: &str,
     current_seat_count: u64,
 ) -> Result<Option<StripePlanChange>, SyncError> {
-    validate_path_segment(organization_id, "organizationId")?;
+    let path = org_path(organization_id, "/billing/stripe/plan")?;
     if price_id.is_empty() || current_seat_count == 0 {
         return Err(SyncError::protocol(
             "priceId must be non-empty and currentSeatCount >= 1",
         ));
     }
     let body = crate::json_obj! { "priceId": price_id, "currentSeatCount": current_seat_count };
-    let resp = match client.post_json(
-        &format!("/organizations/{organization_id}/billing/stripe/plan"),
-        Some(&body),
-        true,
-    ) {
+    let resp = match client.post_json(&path, Some(&body), true) {
         Ok(v) => v,
         Err(SyncError::HttpStatus(http)) if http.status == 503 => return Ok(None),
         Err(err) => return Err(err),
     };
     let root = req_obj(&resp, "stripe_plan_change")?;
-    let raw = req_str(root, "change", "stripe_plan_change")?;
-    let change = StripePlanChange::parse(&raw).ok_or_else(|| {
-        SyncError::Protocol(format!("invalid stripe plan change outcome '{raw}'"))
-    })?;
-    Ok(Some(change))
+    req_name(
+        root,
+        "change",
+        "stripe_plan_change",
+        StripePlanChange::parse,
+    )
+    .map(Some)
 }
 
 /// Projects an [`OrganizationBilling`] snapshot into a presentation/gating view

@@ -11,20 +11,15 @@ import {
   within,
 } from "@testing-library/react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
-import { renderLifecyclePane } from "../../../test/helpers/pane/paneLifecycleTestUtils";
+import {
+  createDocumentInExplorer,
+  findEnabledTextbox,
+  getReadRowText,
+} from "../../../test/helpers/pane/documentRestart";
 import {
   cleanupPaneTestEnvironment,
-  createTestHostConfig,
-  generateIdentityAndWaitForDb,
-  getPaneStatusText,
-  openExplorer,
-  openExplorerNewStructuredDocumentRoute,
   PANE_ASYNC_TEST_TIMEOUT_MS,
-  renderPane,
-  waitForPersistedPaneLocalIdentity,
 } from "../../../test/helpers/pane/paneTestUtils";
-import { createPersistedPaneStorage } from "../../../test/helpers/persistedPaneStorage";
-import { hasPendingPageDocumentWrites } from "../../providers/db/pageDocumentWrites";
 import { InsurancePolicyFields } from "./InsurancePolicyApp";
 
 afterEach(async () => {
@@ -145,25 +140,12 @@ test("read mode shows the type's label and skips other variants' empty fields", 
 test(
   "Explorer records a health card with a PDF policy and reads it back after a restart",
   async () => {
-    const storage = createPersistedPaneStorage();
-    const localIdentityNamespace = "insurance-policy-reopen";
-    const hostConfig = createTestHostConfig({
-      localIdentityNamespace,
-    }).withOverrides(storage.hostOverrides());
-    const { view } = renderLifecyclePane(hostConfig);
-    await generateIdentityAndWaitForDb(view);
-    const explorer = await openExplorer(view);
-    const panel = within(explorer);
-    await openExplorerNewStructuredDocumentRoute(explorer);
-    fireEvent.click(panel.getByRole("button", { name: "Insurance Policy" }));
+    const { panel, reopen } = await createDocumentInExplorer(
+      "Insurance Policy",
+      "insurance-policy-reopen",
+    );
 
-    const insurer = await waitFor(() => {
-      const control = panel.getByRole<HTMLInputElement>("textbox", {
-        name: "Insurer",
-      });
-      expect(control.disabled).toBe(false);
-      return control;
-    });
+    const insurer = await findEnabledTextbox(panel, "Insurer");
     fireEvent.change(insurer, { target: { value: "Acme Mutual" } });
     fireEvent.click(panel.getByRole("combobox", { name: "Policy type" }));
     fireEvent.click(
@@ -184,30 +166,9 @@ test(
     await panel.findByText("policy.pdf");
     fireEvent.click(panel.getByRole("button", { name: "Done" }));
     expect(await panel.findByText("PDF document")).toBeTruthy();
-    await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
-    await waitForPersistedPaneLocalIdentity(localIdentityNamespace);
-    view.unmount();
-    await waitFor(() => expect(storage.closedEngineClients.size).toBe(1), {
-      timeout: PANE_ASYNC_TEST_TIMEOUT_MS,
-    });
-
-    const reopened = renderPane({ hostConfig });
-    await waitFor(
-      () =>
-        expect(getPaneStatusText(reopened)).toMatch(/sqlite worker:\s*ready/u),
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-    );
-    const restarted = await openExplorer(reopened);
-    fireEvent.click(
-      await within(restarted).findByRole("button", {
-        name: "Acme Mutual Health Insurance",
-      }),
-    );
-    const restored = within(restarted);
+    const restored = await reopen("Acme Mutual Health Insurance");
     await waitFor(() => {
-      expect(
-        restored.getByText("Rx BIN").closest(".mini-app-row")?.textContent,
-      ).toContain("610014");
+      expect(getReadRowText(restored, "Rx BIN")).toContain("610014");
       expect(restored.getByText("policy.pdf")).toBeTruthy();
     });
   },

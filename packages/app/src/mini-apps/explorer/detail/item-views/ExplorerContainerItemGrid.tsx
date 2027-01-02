@@ -88,17 +88,7 @@ export function ExplorerContainerItemGrid(
     totalCount: params.totalCount,
   });
 
-  useExplorerItemAutoFocus({
-    focusIndex: keyboard.focusIndex,
-    frame: params.frame,
-    getContainerNode: keyboard.getContainerNode,
-    isLoading: params.isLoading,
-    onAutoFocusListConsumed: params.onAutoFocusListConsumed,
-    originFocus: params.listAutoFocusOriginFocus,
-    rowCount: params.rows.length,
-    rowOffset: params.rowOffset,
-    shouldAutoFocusList: params.shouldAutoFocusList,
-  });
+  useExplorerItemAutoFocus(params, keyboard);
 
   return (
     <MiniAppTableFrame

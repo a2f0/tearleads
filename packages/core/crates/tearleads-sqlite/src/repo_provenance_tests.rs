@@ -90,25 +90,31 @@ fn blob_verified_attribution_roundtrips_backfills_nullable_fields_and_keeps_sign
         uploader: None,
         ..bind
     };
+    let stored = [
+        BlobVerifiedAttributionRecord {
+            binder_user_id: "alice".to_owned(),
+            ..backfill.clone()
+        },
+        detach.clone(),
+    ];
     record_blob_verified_attribution(&mut db, &[backfill, detach]).unwrap();
 
     let by_blob =
         list_blob_verified_attribution_by_blob_ids(&mut db, &["blob-1".to_owned()]).unwrap();
-    assert_eq!(by_blob.len(), 2);
-    assert_eq!(by_blob[0].event_type, BlobAttributionEventType::Bind);
-    assert_eq!(by_blob[0].binder_user_id, "alice");
-    assert_eq!(by_blob[0].local_id.as_deref(), Some("local-doc-1"));
-    assert_eq!(
-        by_blob[0].uploader.as_ref().map(|u| u.user_id.as_str()),
-        Some("bob")
-    );
-    assert_eq!(by_blob[0].transparency.leaf_index, Some(7));
-    assert_eq!(by_blob[1].event_type, BlobAttributionEventType::Detach);
-    assert_eq!(by_blob[1].binder_user_id, "carol");
+    assert_eq!(by_blob, stored);
 
     let by_doc =
         list_blob_verified_attribution_for_document(&mut db, None, Some("local-doc-1")).unwrap();
     assert_eq!(by_doc, by_blob);
+
+    // An uploader is whole, or there is none.
+    query(
+        &mut db,
+        "UPDATE blob_verified_attribution SET uploader_device_id = '' WHERE binder_user_id = 'alice'",
+    );
+    let rows = list_blob_verified_attribution_by_blob_ids(&mut db, &["blob-1".to_owned()]).unwrap();
+    assert_eq!(rows[0].binder_user_id, "alice");
+    assert_eq!(rows[0].uploader, None);
 }
 
 /// Event `n` on container `ctr-1`, signed by Alice's device, without manifests.
@@ -146,6 +152,11 @@ fn container_verified_attribution_orders_epochs_then_terminal_events_and_rejects
         previous_manifest_hash: Some("m1".to_owned()),
         signed_at: "2026-04-10T10:30:00.000Z".to_owned(),
         detail_json: r#"{"accessLevel":"write","subjectId":"bob","subjectType":"user"}"#.to_owned(),
+        transparency: TransparencyProofCoords {
+            log_id: Some("log-1".to_owned()),
+            tree_size: Some(42),
+            leaf_index: Some(7),
+        },
         ..access_event(2, 2, "container.grant")
     };
     let create_ev = VerifiedAccessEventAttributionRecord {
@@ -163,6 +174,7 @@ fn container_verified_attribution_orders_epochs_then_terminal_events_and_rejects
         signed_at: "2026-04-10T13:00:00.000Z".to_owned(),
         ..access_event(9, 3, "document.link")
     };
+    let stored = [create_ev.clone(), grant_ev.clone(), delete_ev.clone()];
     record_container_verified_attribution(
         &mut db,
         &[delete_ev, grant_ev, create_ev, bogus_cross_kind],
@@ -172,9 +184,5 @@ fn container_verified_attribution_orders_epochs_then_terminal_events_and_rejects
     let rows =
         list_container_verified_attribution(&mut db, VerifiedAccessObjectKind::Container, "ctr-1")
             .unwrap();
-    let types: Vec<&str> = rows.iter().map(|r| r.event_type.as_str()).collect();
-    assert_eq!(
-        types,
-        vec!["container.create", "container.grant", "container.delete"]
-    );
+    assert_eq!(rows, stored);
 }

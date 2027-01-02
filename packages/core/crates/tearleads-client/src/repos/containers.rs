@@ -14,7 +14,7 @@ pub use super::containers_removal::{
 };
 use super::{
     RepoError, TableRow, WritableRow, binds, exec_changed, exec_sql, query_first, req_bool,
-    req_i64, req_text, run_in_savepoint, run_sql, text_binds, writable_row,
+    req_i64, req_name, req_text, run_in_savepoint, run_sql, text_binds, writable_row,
 };
 
 /// Materialized local container row from `containers`.
@@ -198,33 +198,13 @@ pub fn list_all_containers<S: StoragePort + ?Sized>(
     ContainerRecord::all(storage, "ORDER BY id ASC", Vec::new())
 }
 
-/// Reason recorded on a `container_hydration_tombstones` row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TombstoneReason {
-    /// Server-confirmed container deletion (sticky over `AccessRevoked`).
-    Deleted,
-    /// Loss of access without confirmed deletion.
-    AccessRevoked,
-}
-
-impl TombstoneReason {
-    /// Canonical SQL tag.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Deleted => "deleted",
-            Self::AccessRevoked => "access_revoked",
-        }
-    }
-
-    /// Parses canonical SQL tag.
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "deleted" => Some(Self::Deleted),
-            "access_revoked" => Some(Self::AccessRevoked),
-            _ => None,
-        }
+tearleads_core::closed_names! {
+    /// Reason recorded on a `container_hydration_tombstones` row.
+    TombstoneReason {
+        /// Server-confirmed container deletion (sticky over `AccessRevoked`).
+        Deleted => "deleted",
+        /// Loss of access without confirmed deletion.
+        AccessRevoked => "access_revoked",
     }
 }
 
@@ -301,14 +281,12 @@ pub fn get_container_tombstone<S: StoragePort + ?Sized>(
            FROM "container_hydration_tombstones" WHERE container_id = ?1"#,
         text_binds(&[container_id]),
         |row| {
-            let raw_reason = req_text(row, "container_hydration_tombstones", "reason")?;
-            let reason = TombstoneReason::parse(&raw_reason).ok_or_else(|| {
-                RepoError::corrupt_row(
-                    "container_hydration_tombstones",
-                    "reason",
-                    format!("unknown reason {raw_reason}"),
-                )
-            })?;
+            let reason = req_name(
+                row,
+                "container_hydration_tombstones",
+                "reason",
+                TombstoneReason::parse,
+            )?;
             Ok(ContainerHydrationTombstone {
                 container_id: req_text(row, "container_hydration_tombstones", "container_id")?,
                 generation: req_i64(row, "container_hydration_tombstones", "generation")?,

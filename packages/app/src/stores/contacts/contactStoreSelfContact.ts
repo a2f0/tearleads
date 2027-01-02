@@ -14,6 +14,7 @@ import type { ContactsStoreState } from "./contactStoreTypes";
 import {
   captureContactsScope,
   contactsRuntimeWritable,
+  queueBackgroundContactWrite,
   queueContactWrite,
 } from "./contactStoreWriteQueue";
 import {
@@ -64,31 +65,26 @@ function writeSelectedSelfContactIdentity(
   contactId: string,
   store: DocumentStore,
   identity: ResolvedSelfContactIdentity,
-  deferRemoteSync: boolean,
-  targetCurrent: () => boolean,
+  write: {
+    readonly deferRemoteSync: boolean;
+    readonly guard: () => boolean;
+    readonly nothingToLose: boolean;
+  },
 ): boolean | Promise<boolean> {
   const entry = contactEntryFromDocumentStore(contactId, store);
   // A signed-out ensure preserves a promoted canonical identity. It must
   // still flush a failed persist before acknowledging the live fields.
   const preservesRemoteIdentity =
-    deferRemoteSync &&
+    write.deferRemoteSync &&
     identity.userId === null &&
     identity.encapsulationPublicKey === null &&
     entry?.isSelf === true;
   const alreadyCurrent =
     preservesRemoteIdentity || isSelfContactCurrent(entry, identity);
-  if (alreadyCurrent && deferRemoteSync) {
+  if (alreadyCurrent && write.deferRemoteSync) {
     return store.hasUnsavedLocalEdits()
-      ? writeContactPatch(
-          state,
-          contactId,
-          {},
-          {
-            deferRemoteSync,
-            guard: targetCurrent,
-          },
-        )
-      : targetCurrent();
+      ? writeContactPatch(state, contactId, {}, write)
+      : write.guard();
   }
   return writeContactPatch(
     state,
@@ -98,7 +94,7 @@ function writeSelectedSelfContactIdentity(
       isSelf: true,
       userId: identity.userId,
     },
-    { deferRemoteSync, guard: targetCurrent },
+    write,
   );
 }
 
@@ -118,7 +114,11 @@ export async function ensureSelfContactFromRuntime(
   if (selection.status === "refused" || !current()) return null;
   const { contactId } = selection;
   const deferRemoteSync = input.deferRemoteSync === true;
-  const saved = await queueContactWrite(
+  const isBackground = !input.requestedByUser;
+  const queueWrite = isBackground
+    ? queueBackgroundContactWrite
+    : queueContactWrite;
+  const saved = await queueWrite(
     state,
     "Contacts: failed to ensure self contact.",
     async () => {
@@ -142,7 +142,9 @@ export async function ensureSelfContactFromRuntime(
             }
           : {}),
       });
-      const ready = await store.ensureInitialized();
+      const ready = await store.ensureInitialized({
+        nothingToLose: isBackground,
+      });
       if (!ready || !current()) return false;
       const loaded = await loadSelfContactSelection(state, identity, current);
       if (
@@ -168,8 +170,7 @@ export async function ensureSelfContactFromRuntime(
         contactId,
         store,
         identity,
-        deferRemoteSync,
-        targetCurrent,
+        { deferRemoteSync, guard: targetCurrent, nothingToLose: isBackground },
       );
     },
   );

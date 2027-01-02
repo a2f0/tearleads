@@ -8,6 +8,11 @@ import {
   panelProps,
   renderDocumentInfoPanel,
 } from "../../../../../test/helpers/explorer/documentInfoPanelFixtures";
+import {
+  getCurrentPickerIconName,
+  openIconTab,
+  pickBundledIcon,
+} from "../../../../../test/helpers/explorer/iconTab";
 import type { SetExplorerDocumentIconResult } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
 import {
   INITIAL_SAVED_ICON_OVERRIDE_STATE,
@@ -17,32 +22,10 @@ import { ExplorerDocumentInfoPanel } from "./ExplorerDocumentInfoPanel";
 
 afterEach(() => cleanup());
 
-function openIconTab(view: ReturnType<typeof renderDocumentInfoPanel>) {
-  fireEvent.click(view.getByRole("tab", { name: "Icon" }));
-}
-
 function getHeaderIcon(view: ReturnType<typeof renderDocumentInfoPanel>) {
   return view.container
     .querySelector(".mini-app-header .explorer-detail-header-icon")
     ?.getAttribute("data-icon");
-}
-
-function getCurrentPickerIconName(
-  view: ReturnType<typeof renderDocumentInfoPanel>,
-) {
-  return view.container.querySelector(".bundled-icon-picker-current-name")
-    ?.textContent;
-}
-
-async function pickBundledIcon(
-  view: ReturnType<typeof renderDocumentInfoPanel>,
-  query: string,
-  label: string,
-) {
-  const search = await view.findByRole("searchbox", { name: "Search icons" });
-  fireEvent.change(search, { target: { value: query } });
-  const tile = await view.findByRole("button", { name: label });
-  fireEvent.click(tile);
 }
 
 // A blob store holding the avatar the document info names.

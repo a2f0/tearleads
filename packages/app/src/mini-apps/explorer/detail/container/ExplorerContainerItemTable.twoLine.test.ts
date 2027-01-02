@@ -1,19 +1,20 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  type ContainerItemRow,
-  type ContainerItemSort,
-  syncedContainerDocumentObjectSyncState,
+import type {
+  ContainerItemRow,
+  ContainerItemSort,
 } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, type RenderResult } from "@testing-library/react";
 import {
   type ExplorerContainerItemTableProps,
   noteRow,
   renderContainerItemTable,
+  archiveRow as undatedArchiveRow,
 } from "../../../../../test/helpers/explorer/containerItemTableFixtures";
 import {
   mockExplorerLayout,
   restoreAllLifo,
 } from "../../../../../test/helpers/explorer/layoutMockFixtures";
+import { expectEmptyRow } from "../../../../../test/helpers/tableLayout";
 import { EXPLORER_LABELS } from "../../labels";
 
 /**
@@ -37,11 +38,8 @@ function mockPhoneLayout() {
 }
 
 const archiveRow: ContainerItemRow = {
+  ...undatedArchiveRow,
   createdAt: "2026-05-20T12:00:00.000Z",
-  id: "archive-container",
-  itemKind: "container",
-  name: "Archive",
-  syncState: syncedContainerDocumentObjectSyncState,
   updatedAt: "2026-05-21T12:00:00.000Z",
 };
 
@@ -205,12 +203,7 @@ test("phone container item table sizes the virtual spacer from the same pitch", 
 test("phone container item table spans the empty row across both columns", () => {
   const view = renderFoldedItemTable({ rows: [], totalCount: 0 });
 
-  expect(view.getByText(EXPLORER_LABELS.itemTableEmpty)).toBeTruthy();
-  expect(
-    view.container
-      .querySelector(".mini-app-table-empty")
-      ?.getAttribute("colspan"),
-  ).toBe("2");
+  expectEmptyRow(view, EXPLORER_LABELS.itemTableEmpty, 2);
 });
 
 test("phone container item table sorts from the summary header", () => {

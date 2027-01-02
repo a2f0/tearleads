@@ -15,6 +15,7 @@ import {
   mockExplorerLayout,
   restoreAllLifo,
 } from "../../../../../test/helpers/explorer/layoutMockFixtures";
+import { expectColumnsMenuAtTableEdge } from "../../../../../test/helpers/tableLayout";
 import { EXPLORER_LABELS } from "../../labels";
 import { getNextExplorerItemSort } from "./ExplorerContainerDetail";
 import type { ExplorerItemColumnId } from "./explorerItemColumnIds";
@@ -240,19 +241,8 @@ test("tablet container item table keeps the columns menu on the trailing actions
     rows: [archiveRow],
     totalCount: 1,
   });
-  const lastHeaderCell = Array.from(
-    view.container.querySelectorAll("thead th"),
-  ).at(-1);
-  const columnsButton = view.getByRole("button", {
-    name: EXPLORER_LABELS.columnsMenuButton,
-  });
 
-  // The kebab column is the table's trailing edge here, so the trigger rides
-  // in its header instead of sitting one narrow column in from the edge.
-  expect(
-    lastHeaderCell?.classList.contains("mini-app-row-actions-column"),
-  ).toBe(true);
-  expect(lastHeaderCell?.contains(columnsButton)).toBe(true);
+  expectColumnsMenuAtTableEdge(view, EXPLORER_LABELS.columnsMenuButton);
 });
 
 test("desktop container item table shows the actions kebab too", () => {
@@ -270,49 +260,42 @@ test("desktop container item table shows the actions kebab too", () => {
   expect(rows).toEqual([archiveRow]);
 });
 
-test("container item table highlights the row matching the open context menu", () => {
-  const view = renderContainerItemTable({
-    contextTarget: { containerId: "archive-container", kind: "container" },
-    rows: [archiveRow, noteRow],
-    totalCount: 2,
+const highlights: ReadonlyArray<
+  [
+    rows: string,
+    contextTarget: ExplorerContainerItemTableProps["contextTarget"],
+    highlighted: ReadonlyArray<string>,
+  ]
+> = [
+  [
+    "the row matching the open context menu",
+    { containerId: "archive-container", kind: "container" },
+    [archiveRow.name],
+  ],
+  [
+    "the document row matching the context menu",
+    { containerId: "root-container", kind: "document", localId: "note-local" },
+    [noteRow.name],
+  ],
+  ["no row when the context menu is closed", null, []],
+];
+
+for (const [name, contextTarget, highlighted] of highlights) {
+  test(`container item table highlights ${name}`, () => {
+    const view = renderContainerItemTable({
+      contextTarget,
+      rows: [archiveRow, noteRow],
+      totalCount: 2,
+    });
+    const buttons = view.container.querySelectorAll(
+      ".mini-app-table-row--selected .explorer-item-row-button",
+    );
+
+    expect([...buttons].map((button) => button.textContent)).toEqual([
+      ...highlighted,
+    ]);
   });
-  const selectedRows = view.container.querySelectorAll(
-    ".mini-app-table-row--selected",
-  );
-
-  expect(selectedRows.length).toBe(1);
-  expect(selectedRows[0]?.textContent).toContain("Archive");
-});
-
-test("container item table highlights the document row matching the context menu", () => {
-  const view = renderContainerItemTable({
-    contextTarget: {
-      containerId: "root-container",
-      kind: "document",
-      localId: "note-local",
-    },
-    rows: [archiveRow, noteRow],
-    totalCount: 2,
-  });
-  const selectedRows = view.container.querySelectorAll(
-    ".mini-app-table-row--selected",
-  );
-
-  expect(selectedRows.length).toBe(1);
-  expect(selectedRows[0]?.textContent).toContain("Note");
-});
-
-test("container item table highlights no row when the context menu is closed", () => {
-  const view = renderContainerItemTable({
-    contextTarget: null,
-    rows: [archiveRow, noteRow],
-    totalCount: 2,
-  });
-
-  expect(
-    view.container.querySelectorAll(".mini-app-table-row--selected").length,
-  ).toBe(0);
-});
+}
 
 test("container item table labels only the current self contact as You", () => {
   const view = renderContainerItemTable({

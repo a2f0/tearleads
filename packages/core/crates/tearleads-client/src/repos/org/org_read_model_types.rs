@@ -2,33 +2,13 @@
 
 use crate::repos::table_row;
 
-/// Projection scope stored in `organization_presentation_denials.projection`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum OrgPresentationProjection {
-    /// Organization directory/groups/grants read model (`"readModel"`).
-    ReadModel,
-    /// Organization data usage snapshot (`"usage"`).
-    Usage,
-}
-
-impl OrgPresentationProjection {
-    /// Canonical SQL representation.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::ReadModel => "readModel",
-            Self::Usage => "usage",
-        }
-    }
-
-    /// Parses SQL representation.
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "readModel" => Some(Self::ReadModel),
-            "usage" => Some(Self::Usage),
-            _ => None,
-        }
+tearleads_core::closed_names! {
+    /// Projection scope stored in `organization_presentation_denials.projection`.
+    OrgPresentationProjection {
+        /// Organization directory/groups/grants read model.
+        ReadModel => "readModel",
+        /// Organization data usage snapshot.
+        Usage => "usage",
     }
 }
 
@@ -80,33 +60,13 @@ pub struct OrgReadModelRequesterRow {
     pub updated_at: String,
 }
 
-/// Status of a directory user in `organization_read_model_directory_users`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum OrgDirectoryUserStatus {
-    /// Active member (`"active"`).
-    Active,
-    /// Disabled member (`"disabled"`).
-    Disabled,
-}
-
-impl OrgDirectoryUserStatus {
-    /// Canonical SQL representation.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Active => "active",
-            Self::Disabled => "disabled",
-        }
-    }
-
-    /// Parses SQL representation.
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "active" => Some(Self::Active),
-            "disabled" => Some(Self::Disabled),
-            _ => None,
-        }
+tearleads_core::closed_names! {
+    /// Status of a directory user in `organization_read_model_directory_users`.
+    OrgDirectoryUserStatus {
+        /// Active member.
+        Active => "active",
+        /// Disabled member.
+        Disabled => "disabled",
     }
 }
 
@@ -185,33 +145,13 @@ pub struct OrgGroupRow {
     pub members_state_hash: Option<String>,
 }
 
-/// Role of a group member in `organization_read_model_group_members`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum OrgGroupMemberRole {
-    /// Regular member (`"member"`).
-    Member,
-    /// Group administrator (`"admin"`).
-    Admin,
-}
-
-impl OrgGroupMemberRole {
-    /// Canonical SQL representation.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Member => "member",
-            Self::Admin => "admin",
-        }
-    }
-
-    /// Parses SQL representation.
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "member" => Some(Self::Member),
-            "admin" => Some(Self::Admin),
-            _ => None,
-        }
+tearleads_core::closed_names! {
+    /// Role of a group member in `organization_read_model_group_members`.
+    OrgGroupMemberRole {
+        /// Regular member.
+        Member => "member",
+        /// Group administrator.
+        Admin => "admin",
     }
 }
 

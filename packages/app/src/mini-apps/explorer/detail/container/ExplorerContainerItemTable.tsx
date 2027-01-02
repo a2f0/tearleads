@@ -248,17 +248,7 @@ export function ExplorerContainerItemTable(params: ItemTableProps) {
     totalCount: params.totalCount,
   });
 
-  useExplorerItemAutoFocus({
-    focusIndex: keyboard.focusIndex,
-    frame,
-    getContainerNode: keyboard.getContainerNode,
-    isLoading: params.isLoading,
-    onAutoFocusListConsumed: params.onAutoFocusListConsumed,
-    originFocus: params.listAutoFocusOriginFocus,
-    rowCount: params.rows.length,
-    rowOffset: params.rowOffset,
-    shouldAutoFocusList: params.shouldAutoFocusList,
-  });
+  useExplorerItemAutoFocus(params, keyboard);
 
   const getKeyboardRowProps = (row: ContainerItemRow, globalIndex: number) =>
     keyboard.getItemProps({
@@ -294,27 +284,12 @@ export function ExplorerContainerItemTable(params: ItemTableProps) {
         ref={keyboard.setContainerNode}
       >
         <ExplorerContainerItemTableBody
+          {...params}
           columnIds={columnIds}
           columns={columns}
-          avatarUrlByLocalId={params.avatarUrlByLocalId}
-          contextTarget={params.contextTarget}
-          currentSigningFingerprint={params.currentSigningFingerprint}
-          currentSelfContactLocalId={params.currentSelfContactLocalId}
-          currentUserId={params.currentUserId}
-          error={params.error}
-          emptyLabel={params.emptyLabel}
           getKeyboardRowProps={getKeyboardRowProps}
-          isLoading={params.isLoading}
           largeRows={params.view === "large-rows"}
-          online={params.online}
-          onItemContextMenu={params.onItemContextMenu}
-          onOpenContainer={params.onOpenContainer}
-          rows={params.rows}
           rowHeight={rowHeight}
-          rowOffset={params.rowOffset}
-          selectDocumentProjection={params.selectDocumentProjection}
-          setSelectedId={params.setSelectedId}
-          totalCount={params.totalCount}
         />
       </MiniAppTable>
     </MiniAppTableFrame>

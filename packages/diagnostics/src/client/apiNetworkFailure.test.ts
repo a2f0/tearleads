@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Event } from "@sentry/core";
 import type { SentryPrivacyConfig } from "../core/privacyCore";
-import { sanitizeServerSentryEvent } from "../server/serverPrivacy";
 import {
   type ApiNetworkFailureInput,
   apiNetworkFailureTags,
@@ -9,7 +8,12 @@ import {
 } from "./apiNetworkFailure";
 import { sanitizeBrowserSentryEvent } from "./browserPrivacy";
 import {
+  expectDroppedWithTags,
+  expectRefusedByServer,
+  sentEventFields,
   sentEvents,
+  TEST_EVENT_ID,
+  testPrivacyConfig as unroutedConfig,
   withBrowserDiagnostics,
 } from "./browserTransport.testFixtures";
 
@@ -25,16 +29,19 @@ const routes: ReadonlySet<string> = new Set(
 const secret = "SYNTHETIC_SECRET_TOKEN";
 const id = "3f2a9c1e-7b44-4d1a-9e0f-5a6b7c8d9e0f";
 const concreteUrl = `https://api.tearleads.com/containers/${id}/share?token=${secret}`;
-const unroutedConfig: SentryPrivacyConfig = {
-  origin: "https://app.tearleads.com",
-  scriptPath: "/chunk-abc123.js",
-  environment: "production",
-  release: `tearleads-web@${"a".repeat(40)}`,
-  dist: "production-app",
-};
 const config: SentryPrivacyConfig = {
   ...unroutedConfig,
   routeTemplates: routes,
+};
+
+/** What a reviewed breadcrumb holds. */
+const offlineCrumb = {
+  api_network_class: "offline",
+  api_network_method: "GET",
+  api_network_route: "/auth/sessions",
+  api_network_attempt: "1",
+  api_network_elapsed: "lt-100ms",
+  api_network_online: "offline",
 };
 
 function failure(
@@ -70,7 +77,7 @@ function reviewedEvent(input: ApiNetworkFailureInput): Event {
   const tags = apiNetworkFailureTags(input, config.origin, routes);
   if (!tags) throw new Error("expected a reportable failure");
   return {
-    event_id: "b".repeat(32),
+    event_id: TEST_EVENT_ID,
     level: "warning",
     tags: { area: "app", diagnostic_source: "api-network", ...tags },
     exception: { values: [{ type: "ApiNetworkError", value: secret }] },
@@ -80,27 +87,12 @@ function reviewedEvent(input: ApiNetworkFailureInput): Event {
     breadcrumbs: [
       {
         category: "api.network",
-        data: {
-          api_network_class: "offline",
-          api_network_method: "GET",
-          api_network_route: "/auth/sessions",
-          api_network_attempt: "1",
-          api_network_elapsed: "lt-100ms",
-          api_network_online: "offline",
-          secret,
-        },
+        data: { ...offlineCrumb, secret },
         timestamp: 10,
       },
       {
         category: "api.network",
-        data: {
-          api_network_class: "offline",
-          api_network_method: "GET",
-          api_network_route: `/containers/${id}`,
-          api_network_attempt: "1",
-          api_network_elapsed: "lt-100ms",
-          api_network_online: "offline",
-        },
+        data: { ...offlineCrumb, api_network_route: `/containers/${id}` },
       },
     ],
   };
@@ -109,15 +101,7 @@ function reviewedEvent(input: ApiNetworkFailureInput): Event {
 test("a network failure event carries exactly the reviewed coarse fields", () => {
   const event = sanitizeBrowserSentryEvent(reviewedEvent(failure()), config);
   expect(event).toEqual({
-    type: undefined,
-    event_id: "b".repeat(32),
-    timestamp: expect.any(Number),
-    platform: "javascript",
-    level: "warning",
-    environment: "production",
-    release: config.release,
-    dist: "production-app",
-    user: { ip_address: "0.0.0.0" },
+    ...sentEventFields,
     tags: {
       area: "app",
       diagnostic_source: "api-network",
@@ -150,14 +134,7 @@ test("a network failure event carries exactly the reviewed coarse fields", () =>
       {
         category: "api.network",
         level: "warning",
-        data: {
-          api_network_class: "offline",
-          api_network_method: "GET",
-          api_network_route: "/auth/sessions",
-          api_network_attempt: "1",
-          api_network_elapsed: "lt-100ms",
-          api_network_online: "offline",
-        },
+        data: offlineCrumb,
         timestamp: 10,
       },
     ],
@@ -245,36 +222,23 @@ test("cancellations and unknown classes are never reported", () => {
 });
 
 test("the event boundary drops a network event whose tags leave the vocabulary", () => {
-  for (const [name, value] of [
-    ["api_network_route", `/containers/${id}`],
-    ["api_network_route", "/containers/private-document"],
-    ["api_network_api_origin", "https://self-hosted.example"],
-    ["api_network_message", secret],
-    ["api_network_class", "aborted"],
-    ["api_network_elapsed", "1234"],
-  ] as const) {
-    const event = reviewedEvent(failure());
-    event.tags = { ...event.tags, [name]: value };
-    expect(sanitizeBrowserSentryEvent(event, config)).toBeNull();
-  }
-  const missing = reviewedEvent(failure());
-  missing.tags = Object.fromEntries(
-    Object.entries(missing.tags ?? {}).filter(
-      ([name]) => name !== "api_network_probe",
-    ),
+  expectDroppedWithTags(
+    reviewedEvent(failure()),
+    [
+      ["api_network_route", `/containers/${id}`],
+      ["api_network_route", "/containers/private-document"],
+      ["api_network_api_origin", "https://self-hosted.example"],
+      ["api_network_message", secret],
+      ["api_network_class", "aborted"],
+      ["api_network_elapsed", "1234"],
+    ],
+    "api_network_probe",
+    config,
   );
-  expect(sanitizeBrowserSentryEvent(missing, config)).toBeNull();
 });
 
 test("server runtimes never admit network events", () => {
-  expect(
-    sanitizeServerSentryEvent(reviewedEvent(failure()), {
-      ...config,
-      dist: "production",
-      runtime: "api",
-      serverSourceRoot: "/srv",
-    }),
-  ).toBeNull();
+  expectRefusedByServer(reviewedEvent(failure()), config);
 });
 
 test("one event per class per page load, then deduplicated breadcrumbs", () => {

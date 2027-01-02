@@ -57,6 +57,12 @@ export interface EngineDocumentSessionConfig {
 export type EngineDocumentOpenOutcome =
   "engine-lost" | "failed" | "open" | "unstored";
 
+export interface EngineDocumentOpenWaiter {
+  /** As in `DocumentInitializeOptions`. */
+  readonly nothingToLose: boolean;
+  readonly resolve: (outcome: EngineDocumentOpenOutcome) => void;
+}
+
 export interface EngineDocumentStoreState {
   readonly closeWaiters: Array<() => void>;
   readonly config: EngineDocumentSessionConfig;
@@ -64,7 +70,7 @@ export interface EngineDocumentStoreState {
   engineSession: EngineDocumentSessionSnapshot | null;
   readonly listeners: Set<() => void>;
   nextRequestId: number;
-  readonly openWaiters: Array<(outcome: EngineDocumentOpenOutcome) => void>;
+  readonly openWaiters: EngineDocumentOpenWaiter[];
   fieldWriteSeq: number;
   queuedWriteCount: number;
   retainCount: number;
@@ -121,6 +127,21 @@ export function unsavedInputOf(
   };
 }
 
+/** Whether the document is to hold something from the start. */
+export function hasInitialContent(
+  options: Pick<
+    EngineDocumentStoreOptions,
+    "initialRows" | "initialStructuredFields" | "initialText"
+  >,
+): boolean {
+  const fields = Object.values(options.initialStructuredFields ?? {});
+  return (
+    Boolean(options.initialText) ||
+    (options.initialRows ?? []).length > 0 ||
+    fields.some((value) => value !== undefined)
+  );
+}
+
 export function creationOf(
   options: Pick<
     EngineDocumentStoreOptions,
@@ -132,12 +153,7 @@ export function creationOf(
   >,
 ): EngineDocumentSessionConfig["creation"] {
   if (options.createIfMissing === false) return "never";
-  const fields = Object.values(options.initialStructuredFields ?? {});
-  const hasContent =
-    Boolean(options.initialText) ||
-    (options.initialRows ?? []).length > 0 ||
-    fields.some((value) => value !== undefined);
-  return options.createOnFirstWrite && !hasContent
+  return options.createOnFirstWrite && !hasInitialContent(options)
     ? "on-first-write"
     : "on-opening";
 }

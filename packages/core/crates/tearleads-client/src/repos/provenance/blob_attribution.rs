@@ -5,38 +5,18 @@ use crate::ports::{SqlRow, StoragePort};
 use crate::repos::document_attribution::TransparencyProofCoords;
 
 use super::{
-    RepoError, RowReader, binds, exec_sql, in_batches, query_all, run_in_savepoint, run_sql,
-    text_binds,
+    RepoError, RowReader, binds, exec_sql, in_batches, query_all, req_name, run_in_savepoint,
+    run_sql, text_binds,
 };
 
-/// Verified attachment event kind stored in `blob_verified_attribution`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BlobAttributionEventType {
-    /// Verified `attachment.bind` (initial bind or slot replacement when
-    /// `previous_binding_id` is `Some`).
-    Bind,
-    /// Verified `attachment.detach`.
-    Detach,
-}
-
-impl BlobAttributionEventType {
-    /// Canonical wire/SQL string representation.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Bind => "attachment.bind",
-            Self::Detach => "attachment.detach",
-        }
-    }
-
-    /// Parses the canonical SQL/wire string.
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "attachment.bind" => Some(Self::Bind),
-            "attachment.detach" => Some(Self::Detach),
-            _ => None,
-        }
+tearleads_core::closed_names! {
+    /// Verified attachment event kind stored in `blob_verified_attribution`.
+    BlobAttributionEventType {
+        /// Verified `attachment.bind` (initial bind or slot replacement when
+        /// `previous_binding_id` is `Some`).
+        Bind => "attachment.bind",
+        /// Verified `attachment.detach`.
+        Detach => "attachment.detach",
     }
 }
 
@@ -98,69 +78,43 @@ const SELECT_COLUMNS: &str = r"blob_id, event_hash, document_id, local_id, slot_
     transparency_log_id, transparency_tree_size, transparency_leaf_index";
 
 fn decode_row(row: &SqlRow) -> Result<BlobVerifiedAttributionRecord, RepoError> {
-    let mut r = RowReader::new(row, "blob_verified_attribution");
-    let blob_id = r.req_text("blob_id");
-    let event_hash = r.req_text("event_hash");
-    let document_id = r.req_text("document_id");
-    let local_id = r.opt_text("local_id");
-    let slot_id = r.req_text("slot_id");
-    let binding_id = r.req_text("binding_id");
-    let previous_binding_id = r.opt_text("previous_binding_id");
-    let event_type_raw = r.req_text("event_type");
-    let binder_user_id = r.req_text("binder_user_id");
-    let binder_device_id = r.req_text("binder_device_id");
-    let binder_key_fingerprint = r.req_text("binder_key_fingerprint");
-    let binder_signed_at = r.req_text("binder_signed_at");
-    let uploader_user_id = r.opt_text("uploader_user_id");
-    let uploader_device_id = r.opt_text("uploader_device_id");
-    let uploader_key_fingerprint = r.opt_text("uploader_key_fingerprint");
-    let uploader_signed_at = r.opt_text("uploader_signed_at");
-    let write_header_hash = r.opt_text("write_header_hash");
-    let document_manifest_hash = r.req_text("document_manifest_hash");
-    let transparency = TransparencyProofCoords {
-        log_id: r.opt_text("transparency_log_id"),
-        tree_size: r.opt_i64("transparency_tree_size"),
-        leaf_index: r.opt_i64("transparency_leaf_index"),
-    };
-    let mut record = r.finish(BlobVerifiedAttributionRecord {
-        blob_id,
-        event_hash,
-        document_id,
-        local_id,
-        slot_id,
-        binding_id,
-        previous_binding_id,
-        event_type: BlobAttributionEventType::Bind,
-        binder_user_id,
-        binder_device_id,
-        binder_key_fingerprint,
-        binder_signed_at,
+    let table = "blob_verified_attribution";
+    let event_type = req_name(row, table, "event_type", BlobAttributionEventType::parse)?;
+    let mut r = RowReader::new(row, table);
+    let mut record = BlobVerifiedAttributionRecord {
+        blob_id: r.req_text("blob_id"),
+        event_hash: r.req_text("event_hash"),
+        document_id: r.req_text("document_id"),
+        local_id: r.opt_text("local_id"),
+        slot_id: r.req_text("slot_id"),
+        binding_id: r.req_text("binding_id"),
+        previous_binding_id: r.opt_text("previous_binding_id"),
+        event_type,
+        binder_user_id: r.req_text("binder_user_id"),
+        binder_device_id: r.req_text("binder_device_id"),
+        binder_key_fingerprint: r.req_text("binder_key_fingerprint"),
+        binder_signed_at: r.req_text("binder_signed_at"),
         uploader: None,
-        document_manifest_hash,
-        transparency,
-    })?;
-    record.event_type = BlobAttributionEventType::parse(&event_type_raw).ok_or_else(|| {
-        RepoError::corrupt_row(
-            "blob_verified_attribution",
-            "event_type",
-            format!("unknown attachment attribution event_type: {event_type_raw}"),
-        )
-    })?;
+        document_manifest_hash: r.req_text("document_manifest_hash"),
+        transparency: TransparencyProofCoords::read(&mut r),
+    };
+    let mut text = |column| r.opt_text(column).filter(|text| !text.is_empty());
+    let write_header_hash = text("write_header_hash");
     if let (Some(user_id), Some(device_id), Some(key_fingerprint), Some(signed_at)) = (
-        uploader_user_id.filter(|s| !s.is_empty()),
-        uploader_device_id.filter(|s| !s.is_empty()),
-        uploader_key_fingerprint.filter(|s| !s.is_empty()),
-        uploader_signed_at.filter(|s| !s.is_empty()),
+        text("uploader_user_id"),
+        text("uploader_device_id"),
+        text("uploader_key_fingerprint"),
+        text("uploader_signed_at"),
     ) {
         record.uploader = Some(VerifiedBlobUploader {
             user_id,
             device_id,
             key_fingerprint,
             signed_at,
-            write_header_hash: write_header_hash.filter(|s| !s.is_empty()),
+            write_header_hash,
         });
     }
-    Ok(record)
+    r.finish(record)
 }
 
 fn upsert_one_in_tx<S: StoragePort + ?Sized>(

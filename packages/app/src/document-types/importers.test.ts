@@ -22,69 +22,44 @@ function createFile(
   });
 }
 
+function classify(cases: ReadonlyArray<[fileName: string, type: string]>) {
+  return cases.map(
+    ([fileName, type]) =>
+      getDocumentFileImporter(createFile(fileName, "x", { type })).documentKind,
+  );
+}
+
 test("file importers classify by MIME type before extension", () => {
   expect(
-    getDocumentFileImporter(
-      createFile("looks-like-a.pdf", "audio", { type: "audio/mpeg" }),
-    ).documentKind,
-  ).toBe("audio");
-  expect(
-    getDocumentFileImporter(
-      createFile("looks-like-a.mp3", "video", { type: "video/mp4" }),
-    ).documentKind,
-  ).toBe("video");
-  expect(
-    getDocumentFileImporter(
-      createFile("looks-like-a.mp3", "pdf", { type: "application/pdf" }),
-    ).documentKind,
-  ).toBe("pdf");
-  expect(
-    getDocumentFileImporter(
-      createFile("contacts.bin", "name,email", { type: "text/csv" }),
-    ).documentKind,
-  ).toBe("note");
-  expect(
-    getDocumentFileImporter(
-      createFile("config.bin", "{}", { type: "application/json" }),
-    ).documentKind,
-  ).toBe("json_file");
+    classify([
+      ["looks-like-a.pdf", "audio/mpeg"],
+      ["looks-like-a.mp3", "video/mp4"],
+      ["looks-like-a.mp3", "application/pdf"],
+      ["contacts.bin", "text/csv"],
+      ["config.bin", "application/json"],
+    ]),
+  ).toEqual(["audio", "video", "pdf", "note", "json_file"]);
 });
 
+const kindByFileName = {
+  "dl_front.jpeg": "image",
+  "logo.svg": "image",
+  "Skiff_Whitepaper_2023.pdf": "pdf",
+  "voice.mp3": "audio",
+  "clip.webm": "video",
+  "contacts.csv": "note",
+  "config.json": "json_file",
+  ".env.local": "env_file",
+  "app.env.local": "env_file",
+  "my.env.file.txt": "note",
+  "archive.bin": "generic_file",
+};
+
 test("file importers classify by extension when MIME type is unavailable", () => {
-  expect(
-    getDocumentFileImporter(createFile("dl_front.jpeg", "x")).documentKind,
-  ).toBe("image");
-  expect(
-    getDocumentFileImporter(createFile("logo.svg", "x")).documentKind,
-  ).toBe("image");
-  expect(
-    getDocumentFileImporter(createFile("Skiff_Whitepaper_2023.pdf", "x"))
-      .documentKind,
-  ).toBe("pdf");
-  expect(
-    getDocumentFileImporter(createFile("voice.mp3", "x")).documentKind,
-  ).toBe("audio");
-  expect(
-    getDocumentFileImporter(createFile("clip.webm", "x")).documentKind,
-  ).toBe("video");
-  expect(
-    getDocumentFileImporter(createFile("contacts.csv", "x")).documentKind,
-  ).toBe("note");
-  expect(
-    getDocumentFileImporter(createFile("config.json", "x")).documentKind,
-  ).toBe("json_file");
-  expect(
-    getDocumentFileImporter(createFile(".env.local", "x")).documentKind,
-  ).toBe("env_file");
-  expect(
-    getDocumentFileImporter(createFile("app.env.local", "x")).documentKind,
-  ).toBe("env_file");
-  expect(
-    getDocumentFileImporter(createFile("my.env.file.txt", "x")).documentKind,
-  ).toBe("note");
-  expect(
-    getDocumentFileImporter(createFile("archive.bin", "x")).documentKind,
-  ).toBe("generic_file");
+  const fileNames = Object.keys(kindByFileName);
+  expect(classify(fileNames.map((fileName) => [fileName, ""]))).toEqual(
+    Object.values(kindByFileName),
+  );
 });
 
 test("text files import as note text without attachments", async () => {
@@ -155,56 +130,50 @@ test("env files import as key value documents before text MIME handling", async 
   });
 });
 
-test("binary file importers attach original bytes and stable metadata", async () => {
-  const bytes = TEXT_ENCODER.encode("jpeg-bytes");
-  const file = createFile("dl_front.jpeg", bytes, { type: "image/jpeg" });
-  const importer = getDocumentFileImporter(file);
-
-  const result = await importer.importFile(file);
-
-  expect(importer.maxByteLength).toBe(BINARY_FILE_IMPORT_MAX_BYTES);
-  expect(result.documentKind).toBe("image");
-  expect(result.initialText).toBe("");
-  expect(result.structuredFields).toMatchObject({
-    byteLength: String(bytes.byteLength),
+const binaryFiles = [
+  {
+    documentKind: "image",
     fileName: "dl_front.jpeg",
+    kindFields: {},
     mimeType: "image/jpeg",
-    sourceLastModified: "2026-05-29T12:00:00.000Z",
-  });
-  expect(result.attachment?.name).toBe("dl_front.jpeg");
-  expect(result.attachment?.mimeType).toBe("image/jpeg");
-  const attachmentBytes = result.attachment
-    ? await readBlobByteSource(createBlobByteSource(result.attachment.bytes))
-    : null;
-  expect(Array.from(attachmentBytes ?? [])).toEqual(Array.from(bytes));
-});
-
-test("video file importer attaches original bytes and stable metadata", async () => {
-  const bytes = TEXT_ENCODER.encode("video-bytes");
-  const file = createFile("demo.mp4", bytes, { type: "video/mp4" });
-  const importer = getDocumentFileImporter(file);
-
-  const result = await importer.importFile(file);
-
-  expect(importer.maxByteLength).toBe(BINARY_FILE_IMPORT_MAX_BYTES);
-  expect(result.documentKind).toBe("video");
-  expect(result.initialText).toBe("");
-  expect(result.structuredFields).toMatchObject({
-    byteLength: String(bytes.byteLength),
-    durationMs: "",
+    name: "binary file importers attach original bytes and stable metadata",
+  },
+  {
+    documentKind: "video",
     fileName: "demo.mp4",
-    height: "",
+    kindFields: { durationMs: "", height: "", width: "" },
     mimeType: "video/mp4",
-    sourceLastModified: "2026-05-29T12:00:00.000Z",
-    width: "",
+    name: "video file importer attaches original bytes and stable metadata",
+  },
+];
+
+for (const expected of binaryFiles) {
+  test(expected.name, async () => {
+    const { fileName, mimeType } = expected;
+    const bytes = TEXT_ENCODER.encode(`${expected.documentKind}-bytes`);
+    const file = createFile(fileName, bytes, { type: mimeType });
+    const importer = getDocumentFileImporter(file);
+
+    const result = await importer.importFile(file);
+
+    expect(importer.maxByteLength).toBe(BINARY_FILE_IMPORT_MAX_BYTES);
+    expect(result.documentKind).toBe(expected.documentKind);
+    expect(result.initialText).toBe("");
+    expect(result.structuredFields).toMatchObject({
+      byteLength: String(bytes.byteLength),
+      fileName,
+      mimeType,
+      sourceLastModified: "2026-05-29T12:00:00.000Z",
+      ...expected.kindFields,
+    });
+    expect(result.attachment?.name).toBe(fileName);
+    expect(result.attachment?.mimeType).toBe(mimeType);
+    const attachmentBytes = result.attachment
+      ? await readBlobByteSource(createBlobByteSource(result.attachment.bytes))
+      : null;
+    expect(Array.from(attachmentBytes ?? [])).toEqual(Array.from(bytes));
   });
-  expect(result.attachment?.name).toBe("demo.mp4");
-  expect(result.attachment?.mimeType).toBe("video/mp4");
-  const attachmentBytes = result.attachment
-    ? await readBlobByteSource(createBlobByteSource(result.attachment.bytes))
-    : null;
-  expect(Array.from(attachmentBytes ?? [])).toEqual(Array.from(bytes));
-});
+}
 
 test("binary file importers prefer extension metadata for generic octet-stream drops", async () => {
   const file = createFile("Skiff_Whitepaper_2023.pdf", "pdf", {

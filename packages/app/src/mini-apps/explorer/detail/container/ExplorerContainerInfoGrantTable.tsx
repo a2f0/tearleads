@@ -27,15 +27,15 @@ import {
 import type { MiniAppWindowPosition } from "../../types";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
 import { compactId } from "../compactId";
-import { getContainerInfoPermissionLabel } from "../sharing/containerInfoShareTargets";
+import {
+  type ExplorerContainerInfoGrantRowItem,
+  getContainerInfoPermissionLabel,
+} from "../sharing/containerInfoShareTargets";
 
 type ExplorerContainerInfoRemoteInfo = NonNullable<ContainerInfo["remoteInfo"]>;
 
 type ExplorerContainerInfoGrantSubjectType =
   ExplorerContainerInfoRemoteInfo["grants"][number]["subjectType"];
-
-type ExplorerContainerInfoGrantRow =
-  ExplorerContainerInfoRemoteInfo["grantRows"][number];
 
 export interface ExplorerContainerInfoGrantRouteTarget {
   containerId: string;
@@ -67,7 +67,7 @@ const GRANT_SECONDARY_LABEL = GRANT_SECONDARY_COLUMNS.map(
 ).join(GRANT_SECONDARY_SEPARATOR);
 
 function principalLabel(
-  grant: ExplorerContainerInfoGrantRow,
+  grant: ExplorerContainerInfoGrantRowItem,
   containerInfo: ExplorerContainerInfoRemoteInfo,
   resolveUserLabel: ExplorerAttributionUserLabelResolver | undefined,
 ): string {
@@ -89,7 +89,7 @@ function principalLabel(
 }
 
 function grantSourceLabel(
-  grant: ExplorerContainerInfoGrantRow,
+  grant: ExplorerContainerInfoGrantRowItem,
   containerNamesById: ReadonlyMap<string, string>,
 ): string {
   if (!grant.inherited) {
@@ -128,7 +128,7 @@ function getMouseEventPosition(
 // An inherited row's grant lives on its source container, so that is the grant
 // Org Manager opens.
 function getGrantRouteTarget(
-  grant: ExplorerContainerInfoGrantRow,
+  grant: ExplorerContainerInfoGrantRowItem,
 ): ExplorerContainerInfoGrantRouteTarget {
   return {
     containerId: grant.sourceContainerId,
@@ -177,7 +177,7 @@ function getGrantColumns(compact: boolean): ReadonlyArray<MiniAppTableColumn> {
 }
 
 function getGrantSecondaryFields(
-  grant: ExplorerContainerInfoGrantRow,
+  grant: ExplorerContainerInfoGrantRowItem,
   containerNamesById: ReadonlyMap<string, string>,
 ): ReadonlyArray<MiniAppCompactTableField> {
   const [type, permission, source] = GRANT_SECONDARY_COLUMNS;
@@ -200,7 +200,7 @@ function getGrantSecondaryFields(
 
 function getGrantFoldedSecondaryField(
   fields: ReadonlyArray<MiniAppCompactTableField>,
-  grant: ExplorerContainerInfoGrantRow,
+  grant: ExplorerContainerInfoGrantRowItem,
 ): MiniAppCompactTableField {
   return {
     id: "details",
@@ -210,14 +210,14 @@ function getGrantFoldedSecondaryField(
   };
 }
 
-function getGrantRowKey(grant: ExplorerContainerInfoGrantRow): string {
+function getGrantRowKey(grant: ExplorerContainerInfoGrantRowItem): string {
   return `${grant.sourceContainerId}:${grant.subjectType}:${grant.subjectId}`;
 }
 
 function GrantRow(params: {
   compact: boolean;
   containerNamesById: ReadonlyMap<string, string>;
-  grant: ExplorerContainerInfoGrantRow;
+  grant: ExplorerContainerInfoGrantRowItem;
   keyboardRowProps: {
     "data-keyboard-item-index": number;
     "data-keyboard-item-key": string;
@@ -228,7 +228,7 @@ function GrantRow(params: {
   onOpenGrant: (position?: MiniAppWindowPosition) => void;
   openGrantRowMenu: (
     event: MouseEvent<HTMLElement>,
-    grant: ExplorerContainerInfoGrantRow,
+    grant: ExplorerContainerInfoGrantRowItem,
   ) => void;
   principal: string;
 }) {
@@ -290,38 +290,39 @@ function GrantRow(params: {
   );
 }
 
-export function ExplorerContainerInfoGrantList(params: {
+export interface ExplorerContainerInfoGrantListProps {
   canChangeGrantPermission?:
-    | ((grant: ExplorerContainerInfoGrantRow) => boolean)
+    | ((grant: ExplorerContainerInfoGrantRowItem) => boolean)
     | undefined;
   containerNamesById: ReadonlyMap<string, string>;
-  containerInfo: ExplorerContainerInfoRemoteInfo;
+  remoteInfo: ExplorerContainerInfoRemoteInfo;
   onChangeGrantPermission?:
-    | ((grant: ExplorerContainerInfoGrantRow) => void)
+    | ((grant: ExplorerContainerInfoGrantRowItem) => void)
     | undefined;
   onOpenGrant: (
     grant: ExplorerContainerInfoGrantRouteTarget,
     position?: MiniAppWindowPosition,
   ) => void;
   resolveUserLabel: ExplorerAttributionUserLabelResolver | undefined;
-}) {
-  const {
-    canChangeGrantPermission,
-    containerInfo,
-    onChangeGrantPermission,
-    onOpenGrant,
-  } = params;
+}
+
+export function ExplorerContainerInfoGrantList(
+  params: ExplorerContainerInfoGrantListProps,
+) {
+  const { canChangeGrantPermission, onChangeGrantPermission, onOpenGrant } =
+    params;
+  const { grantRows } = params.remoteInfo;
   const { compact, frameRef, rowHeight } = useMiniAppCompactTableFrame();
   const columns = useMemo(() => getGrantColumns(compact), [compact]);
   const keyboard = useKeyboardListNavigation({
     getItemKey: getGrantRowKey,
-    items: containerInfo.grantRows,
+    items: grantRows,
     rowHeight,
   });
   // Open, plus Change Permission for direct editable grants; revoking stays in
   // Org Manager.
   const { grantRowMenu, openGrantRowMenu } =
-    useGrantRowMenu<ExplorerContainerInfoGrantRow>({
+    useGrantRowMenu<ExplorerContainerInfoGrantRowItem>({
       changePermission:
         canChangeGrantPermission && onChangeGrantPermission
           ? {
@@ -336,7 +337,7 @@ export function ExplorerContainerInfoGrantList(params: {
           offsetGrantRouteWindowPosition(position),
         ),
     });
-  if (containerInfo.grantRows.length === 0) {
+  if (grantRows.length === 0) {
     return (
       <MiniAppStatus>{EXPLORER_LABELS.containerInfoNoGrants}</MiniAppStatus>
     );
@@ -358,7 +359,7 @@ export function ExplorerContainerInfoGrantList(params: {
           columns={columns}
           ref={keyboard.setContainerNode}
         >
-          {containerInfo.grantRows.map((grant, index) => {
+          {grantRows.map((grant, index) => {
             const key = getGrantRowKey(grant);
             return (
               <GrantRow
@@ -376,7 +377,7 @@ export function ExplorerContainerInfoGrantList(params: {
                 openGrantRowMenu={openGrantRowMenu}
                 principal={principalLabel(
                   grant,
-                  containerInfo,
+                  params.remoteInfo,
                   params.resolveUserLabel,
                 )}
               />

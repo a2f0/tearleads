@@ -8,73 +8,35 @@
 use tearleads_proto::v1 as proto;
 use thiserror::Error;
 
-/// Why a keying verifier refused its input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum KeyingVerificationCode {
-    /// A set held the same entry twice.
-    DuplicateEntry,
-    /// Two artifacts claim the same position.
-    Equivocation,
-    /// A hash is malformed or does not match what it commits to.
-    HashMismatch,
-    /// A domain, version, or kind is not one this verifier supports.
-    InvalidDomain,
-    /// The input does not have the shape its artifact requires.
-    InvalidShape,
-    /// A key epoch reuses key material or an epoch id.
-    KeyEpochReuse,
-    /// An artifact the input depends on is absent.
-    MissingDependency,
-    /// The input is about another object than the one expected.
-    ObjectMismatch,
-    /// The input is older than a state already accepted.
-    Rollback,
-    /// A signature does not verify.
-    SignatureMismatch,
-    /// The signer is not the one the artifact names.
-    SignerMismatch,
-    /// The input does not build on the current predecessor.
-    StalePredecessor,
-    /// The signer may not make this change.
-    Unauthorized,
-}
-
-impl KeyingVerificationCode {
-    /// Every code, in the order `@tearleads/crypto` lists them.
-    pub const ALL: [Self; 13] = [
-        Self::DuplicateEntry,
-        Self::Equivocation,
-        Self::HashMismatch,
-        Self::InvalidDomain,
-        Self::InvalidShape,
-        Self::KeyEpochReuse,
-        Self::MissingDependency,
-        Self::ObjectMismatch,
-        Self::Rollback,
-        Self::SignatureMismatch,
-        Self::SignerMismatch,
-        Self::StalePredecessor,
-        Self::Unauthorized,
-    ];
-
-    /// The code as `@tearleads/crypto` spells it, such as `invalid_shape`.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::DuplicateEntry => "duplicate_entry",
-            Self::Equivocation => "equivocation",
-            Self::HashMismatch => "hash_mismatch",
-            Self::InvalidDomain => "invalid_domain",
-            Self::InvalidShape => "invalid_shape",
-            Self::KeyEpochReuse => "key_epoch_reuse",
-            Self::MissingDependency => "missing_dependency",
-            Self::ObjectMismatch => "object_mismatch",
-            Self::Rollback => "rollback",
-            Self::SignatureMismatch => "signature_mismatch",
-            Self::SignerMismatch => "signer_mismatch",
-            Self::StalePredecessor => "stale_predecessor",
-            Self::Unauthorized => "unauthorized",
-        }
+closed_names! {
+    /// Why a keying verifier refused its input.
+    KeyingVerificationCode {
+        /// A set held the same entry twice.
+        DuplicateEntry => "duplicate_entry",
+        /// Two artifacts claim the same position.
+        Equivocation => "equivocation",
+        /// A hash is malformed or does not match what it commits to.
+        HashMismatch => "hash_mismatch",
+        /// A domain, version, or kind is not one this verifier supports.
+        InvalidDomain => "invalid_domain",
+        /// The input does not have the shape its artifact requires.
+        InvalidShape => "invalid_shape",
+        /// A key epoch reuses key material or an epoch id.
+        KeyEpochReuse => "key_epoch_reuse",
+        /// An artifact the input depends on is absent.
+        MissingDependency => "missing_dependency",
+        /// The input is about another object than the one expected.
+        ObjectMismatch => "object_mismatch",
+        /// The input is older than a state already accepted.
+        Rollback => "rollback",
+        /// A signature does not verify.
+        SignatureMismatch => "signature_mismatch",
+        /// The signer is not the one the artifact names.
+        SignerMismatch => "signer_mismatch",
+        /// The input does not build on the current predecessor.
+        StalePredecessor => "stale_predecessor",
+        /// The signer may not make this change.
+        Unauthorized => "unauthorized",
     }
 }
 
@@ -164,7 +126,7 @@ mod tests {
                 "unauthorized",
             ]
         );
-        for (index, code) in KeyingVerificationCode::ALL.into_iter().enumerate() {
+        for (index, code) in KeyingVerificationCode::ALL.iter().copied().enumerate() {
             let wire = proto::KeyingVerificationCode::from(code);
             // Wire values follow the list order, after the unspecified zero.
             assert_eq!(i32::from(wire), i32::try_from(index).unwrap() + 1);

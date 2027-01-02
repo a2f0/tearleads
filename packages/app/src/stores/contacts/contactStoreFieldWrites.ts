@@ -14,6 +14,8 @@ export async function writeContactPatch(
   options: {
     readonly deferRemoteSync?: boolean | undefined;
     readonly guard?: (() => boolean) | undefined;
+    /** As in `DocumentInitializeOptions`. */
+    readonly nothingToLose?: boolean | undefined;
     /** A contact this write creates opens with the patch as its birth. */
     readonly seedBirth?: boolean | undefined;
   } = {},
@@ -26,7 +28,9 @@ export async function writeContactPatch(
     deferRemoteSync: options.deferRemoteSync,
     ...(options.seedBirth ? { initialFields: fields } : {}),
   });
-  const ready = await store.ensureInitialized();
+  const ready = await store.ensureInitialized({
+    nothingToLose: options.nothingToLose,
+  });
   if (!ready || options.guard?.() === false) return false;
   const snapshot = store.getSnapshot();
   if (!snapshot.ready || !snapshot.canWrite) {

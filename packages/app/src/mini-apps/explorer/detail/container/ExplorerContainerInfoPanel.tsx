@@ -104,12 +104,9 @@ function ExplorerContainerInfoSharingSections(params: {
   return (
     <>
       <ExplorerContainerInfoPrincipalGrantsSection
+        {...params}
         canChangeGrantPermission={params.shareDraft.canChangeGrantPermission}
-        containerNamesById={params.containerNamesById}
-        remoteInfo={params.remoteInfo}
         onChangeGrantPermission={params.shareDraft.onChangeGrantPermission}
-        onOpenGrant={params.onOpenGrant}
-        resolveUserLabel={params.resolveUserLabel}
       />
       {params.canShareContainer ? (
         <ExplorerContainerInfoNewShareSection
@@ -244,17 +241,8 @@ function ExplorerContainerInfoTabPanel(params: {
       />
       {params.activeTab === "sharing" && remoteInfo ? (
         <ExplorerContainerInfoSharingSections
-          containerNamesById={params.containerNamesById}
-          canShareContainer={params.canShareContainer}
-          canShareWithPeer={params.canShareWithPeer}
-          isSubmitting={params.isSubmitting}
+          {...params}
           remoteInfo={remoteInfo}
-          onOpenGrant={params.onOpenGrant}
-          onShareWithPeer={params.onShareWithPeer}
-          peerUserId={params.peerUserId}
-          resolveUserLabel={params.resolveUserLabel}
-          setPanelError={params.setPanelError}
-          shareDraft={params.shareDraft}
         />
       ) : null}
       {params.activeTab === "security" && remoteInfo ? (

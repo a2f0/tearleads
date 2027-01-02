@@ -16,6 +16,7 @@ export type {
   EngineTransportPushHandlers,
   EngineWasmSyncStatus,
 } from "./engineClientTypes";
+export { EngineClosedError, isEngineClosedError } from "./engineClosedError";
 export {
   createBrowserEngineIdentityKeys,
   createEngineIdentityKeys,

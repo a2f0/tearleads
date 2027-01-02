@@ -169,22 +169,12 @@ function ExplorerDocumentInfoRemoteSecuritySection(params: {
         <MiniAppKeyValueRow
           label={EXPLORER_LABELS.documentInfoDocumentManifestHistoryRow}
         >
-          {getExplorerDocumentInfoManifestHistoryLabel({
-            documentContainerManifestHistoryCount:
-              remoteInfo.documentContainerManifestHistoryCount,
-            documentManifestHistoryCount:
-              remoteInfo.documentManifestHistoryCount,
-          })}
+          {getExplorerDocumentInfoManifestHistoryLabel(remoteInfo)}
         </MiniAppKeyValueRow>
         <MiniAppKeyValueRow
           label={EXPLORER_LABELS.documentInfoLinkedContainersRow}
         >
-          {getExplorerDocumentInfoLinkedContainersLabel({
-            linkedContainerKeyEpochCount:
-              remoteInfo.linkedContainerKeyEpochCount,
-            linkedContainerManifestCount:
-              remoteInfo.linkedContainerManifestCount,
-          })}
+          {getExplorerDocumentInfoLinkedContainersLabel(remoteInfo)}
         </MiniAppKeyValueRow>
         <MiniAppKeyValueRow
           label={EXPLORER_LABELS.documentInfoContentKeyEpochRow}
@@ -200,10 +190,7 @@ function ExplorerDocumentInfoRemoteSecuritySection(params: {
           value={remoteInfo.documentKeyTargetHash}
         />
         <MiniAppKeyValueRow label={EXPLORER_LABELS.documentInfoTargetCountRow}>
-          {getExplorerDocumentInfoTargetCountsLabel({
-            contentKeyTargetCount: remoteInfo.contentKeyTargetCount,
-            documentKekTargetCount: remoteInfo.documentKekTargetCount,
-          })}
+          {getExplorerDocumentInfoTargetCountsLabel(remoteInfo)}
         </MiniAppKeyValueRow>
       </MiniAppKeyValueList>
     </MiniAppInfoSection>

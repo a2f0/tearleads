@@ -80,6 +80,15 @@ export interface DocumentStoreOpenOptions {
   remoteSyncMode?: "on-demand" | "startup" | undefined;
 }
 
+export interface DocumentInitializeOptions {
+  /**
+   * The document is opened only to be shown, or for work that is done again
+   * with the next engine. Nothing is lost if this engine is closed first, so
+   * that is not logged. Leave it out before a write that the user asked for.
+   */
+  readonly nothingToLose?: boolean | undefined;
+}
+
 export interface DocumentAttachmentUpload {
   bytes: BlobByteSourceInput;
   name: string;
@@ -209,7 +218,7 @@ export interface DocumentStore {
    * move-pending, and identity-mismatched documents.
    */
   discardLocalState: (expectedDocumentId: string) => Promise<boolean>;
-  ensureInitialized: () => Promise<boolean>;
+  ensureInitialized: (options?: DocumentInitializeOptions) => Promise<boolean>;
   getSnapshot: () => DocumentSnapshot;
   /** Whether local writes are queued that have not reached SQLite yet. */
   hasQueuedWrites: () => boolean;
