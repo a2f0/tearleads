@@ -130,6 +130,11 @@ test(
       (await listVaultContainers(restoredEngine)).filter(isContactsNode),
     ).toEqual([]);
 
+    await waitForCondition(
+      () => listings.heldCount() > 0,
+      "The restore boot did not list the account root's children.",
+      CONTACTS_FOLD_TIMEOUT_MS,
+    );
     // Reload before the held listing reaches the restore boot.
     restoring.view.unmount();
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
