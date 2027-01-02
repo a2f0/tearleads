@@ -6,10 +6,9 @@ use serde_json::{Value, json};
 use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_engine::admin::policy_history::PolicyHistorySource;
 use tearleads_engine::admin::policy_mutations::{
-    InitialOrgPolicyInput, PrincipalSigner, build_initial_organization_policy,
+    InitialOrgPolicyInput, build_initial_organization_policy,
 };
 use tearleads_engine::admin::policy_types::{PrincipalHeadRef, SignedPrincipalPolicyOutput};
-use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_proto::engine::v1::{RemoteOrgWorkflowOperation, RemoteOrgWorkflowRequest};
 use tearleads_proto::v1::ErrorCode;
 
@@ -80,13 +79,7 @@ pub(crate) fn hold_directory_with(
     let mut storage = HostStoragePort::new(host);
     let directory = build_initial_organization_policy(
         &mut HostRng::new(host),
-        &PrincipalSigner {
-            user_id: USER_ID,
-            device_id: "root",
-            signing_public_key: &alice.verify_key,
-            signing_secret_key: &alice.sign_key,
-            checkpoints: RecipientCheckpoints::load_with_identities(&mut storage).unwrap(),
-        },
+        &alice.signer(host, USER_ID),
         &InitialOrgPolicyInput {
             organization_id: ORG_ID,
             admin_group_id: &head.principal_id,

@@ -41,6 +41,23 @@ fn sample_leave_request(requested_at: &str) -> Value {
     })
 }
 
+/// The first policy of an organization, with a well-formed hash and without the
+/// signed fields.
+pub(super) fn unsigned_policy_of(organization_id: &str) -> Value {
+    json!({
+        "currentState": {
+            "principalType": "organization",
+            "principalId": organization_id,
+            "version": 1,
+            "stateHash": "a".repeat(64),
+        },
+        "currentProjection": [],
+        "currentGrants": [],
+        "previousStates": [],
+        "historyPage": { "afterVersion": 0, "nextAfterVersion": null },
+    })
+}
+
 fn roster_response(leave_request: &Value) -> Value {
     json!({
         "userId": BOB_ID,
@@ -224,27 +241,10 @@ fn trust_epoch_advance_requeues_leave_request_checks_and_invalidates_org_manager
         "expected background leave-request policy fetch, got {url}"
     );
 
-    // Delivering a malformed policy state (valid 64-hex stateHash, missing
-    // signed fields) triggers a keying refusal that records a security incident
-    // and invalidates system-monitor.
-    let done = deliver_json(
-        &host,
-        &mut state,
-        req_id,
-        200,
-        &json!({
-            "currentState": {
-                "principalType": "organization",
-                "principalId": ORG_ID,
-                "version": 1,
-                "stateHash": "a".repeat(64),
-            },
-            "currentProjection": [],
-            "currentGrants": [],
-            "previousStates": [],
-            "historyPage": { "afterVersion": 0, "nextAfterVersion": null },
-        }),
-    );
+    // Delivering a malformed policy state triggers a keying refusal that records
+    // a security incident and invalidates system-monitor.
+    let policy = unsigned_policy_of(ORG_ID);
+    let done = deliver_json(&host, &mut state, req_id, 200, &policy);
     assert!(
         has_slice_invalidation(&done, "system-monitor"),
         "expected system-monitor invalidation on keying refusal, got {done}"

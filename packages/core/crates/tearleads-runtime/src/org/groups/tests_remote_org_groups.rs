@@ -102,14 +102,7 @@ fn fixture_for(
     let mut rng = HostRng::new(host);
     alice.verify_as(host, founder_id);
     bob.verify_as(host, BOB_ID);
-    let mut storage = HostStoragePort::new(host);
-    let signer = PrincipalSigner {
-        user_id: founder_id,
-        device_id: "root",
-        signing_public_key: &alice.verify_key,
-        signing_secret_key: &alice.sign_key,
-        checkpoints: RecipientCheckpoints::load_with_identities(&mut storage).unwrap(),
-    };
+    let signer = alice.signer(host, founder_id);
     let (alice_proj, alice_tgt) = alice.group_member(founder_id, "admin");
     let make_grp = |rng: &mut HostRng<'_, NativeCallbackHost>, gid: &str, grants: &[_]| {
         let colleagues = colleagues.iter().filter(|_| gid == MEMBER_GRP).cloned();

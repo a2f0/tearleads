@@ -50,13 +50,7 @@ impl SharedFolder {
         };
         let alice = live_actor(&fx.alice, ORG_ID);
         let mut storage = HostStoragePort::new(host);
-        let signer = PrincipalSigner {
-            user_id: USER_ID,
-            device_id: "root",
-            signing_public_key: &fx.alice.verify_key,
-            signing_secret_key: &fx.alice.sign_key,
-            checkpoints: RecipientCheckpoints::load_with_identities(&mut storage).unwrap(),
-        };
+        let signer = fx.alice.signer(host, USER_ID);
         let directory = policy_of(host, ORG_ID)["currentState"]["stateHash"].clone();
         let input = GroupCommitInput {
             without_grant: &StringSet::new(),

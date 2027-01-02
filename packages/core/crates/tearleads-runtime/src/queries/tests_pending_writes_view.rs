@@ -77,24 +77,15 @@ fn file_row() -> PendingAttachmentRow {
 
 fn moved_folder_intent() -> LocalIntentRecord {
     LocalIntentRecord {
-        id: "entry".to_owned(),
-        lane: LocalIntentLane::ContainerMove,
-        intent_type: "container.move".to_owned(),
-        subject_id: "moved-folder".to_owned(),
-        local_id: None,
-        target_container_id: "folder".to_owned(),
         source_container_id: Some("drafts".to_owned()),
-        replace_linked_containers: false,
-        remote_container_id: None,
-        remote_metadata_document_id: None,
-        remote_metadata_access_state_hash: None,
-        sync_status: LocalIntentSyncStatus::Pending,
-        hold: LocalIntentHold::None,
         failure_code: Some(REASON.to_owned()),
-        last_error: None,
-        created_at: AT.to_owned(),
-        updated_at: AT.to_owned(),
-        last_attempted_at: None,
+        ..crate::test_host::pending_intent(
+            "entry",
+            (LocalIntentLane::ContainerMove, "container.move"),
+            "moved-folder",
+            "folder",
+            AT,
+        )
     }
 }
 
