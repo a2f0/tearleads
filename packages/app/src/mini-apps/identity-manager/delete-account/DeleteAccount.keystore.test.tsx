@@ -45,7 +45,6 @@ test(
     installIndexedDb(restores);
     let clearNativeCacheCalls = 0;
     const deleteGate = createDeferred<typeof BASE_DELETE_ACCOUNT_RESULT>();
-    restores.push(() => deleteGate.resolve(BASE_DELETE_ACCOUNT_RESULT));
     const { identityRef, lockRef, tearleads, view } =
       await renderToggleableDeleteAccountRuntime(restores, {
         browserManagedKeyring: true,
@@ -83,19 +82,23 @@ test(
     });
     authenticateDeleteAccountSession(tearleads);
     fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
-    await openAndSubmitAccountDeletion(view, KEYSTORE_WAIT_OPTIONS);
+    try {
+      await openAndSubmitAccountDeletion(view, KEYSTORE_WAIT_OPTIONS);
 
-    // Lock pane and unmount Identity Manager while DELETE /auth/account is in flight.
-    act(() => {
-      expect(lockRef.current?.lock()).toBe(true);
-    });
-    fireEvent.click(view.getByRole("button", { name: "Toggle Manager" }));
-    await waitFor(
-      () => expect(lockRef.current?.isLocked).toBe(true),
-      KEYSTORE_WAIT_OPTIONS,
-    );
-
-    deleteGate.resolve(BASE_DELETE_ACCOUNT_RESULT);
+      // Lock pane and unmount Identity Manager while DELETE /auth/account is in flight.
+      act(() => {
+        expect(lockRef.current?.lock()).toBe(true);
+      });
+      fireEvent.click(view.getByRole("button", { name: "Toggle Manager" }));
+      await waitFor(
+        () => expect(lockRef.current?.isLocked).toBe(true),
+        KEYSTORE_WAIT_OPTIONS,
+      );
+    } finally {
+      // Before anything is taken down, or the deletion would go on without the
+      // page's storage.
+      deleteGate.resolve(BASE_DELETE_ACCOUNT_RESULT);
+    }
     await waitFor(
       () =>
         expect(getOrCreateDeleteAccountStore(tearleads).snapshot.status).toBe(
