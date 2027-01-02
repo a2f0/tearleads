@@ -20,7 +20,7 @@ use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::enums::ManagedPrincipalKind;
-use tearleads_core::provenance::parse_provenance_bundle;
+use tearleads_core::provenance::{ProvenanceUserIdentity, parse_provenance_bundle};
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
@@ -46,6 +46,33 @@ use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_http::{StepHttpEnv, SyncStepProgress};
 use crate::test_support::{TestRng, author_with_keys, step_deps};
+
+const EXPORT_ENV: StepHttpEnv<'static> = StepHttpEnv {
+    api_origin: API_ORIGIN,
+    bearer_token: Some("tok-export"),
+    now_ms: NOW_MS,
+    now_iso: NOW_ISO,
+};
+
+fn answer(status: u16, body: &Value) -> HttpResponse {
+    HttpResponse {
+        status,
+        headers: Vec::new(),
+        body: serde_json::to_vec(body).unwrap(),
+    }
+}
+
+/// The answer of a server that is still preparing the history.
+fn preparing(progress_token: &str) -> HttpResponse {
+    answer(
+        202,
+        &json!({
+            "code": "principal_history_preparation_pending",
+            "committed": false,
+            "progressToken": progress_token,
+        }),
+    )
+}
 
 fn user_identity_wire(user_id: &str, user: &UserWorld) -> Value {
     json!({
@@ -188,18 +215,7 @@ fn run_export_step_loop(world: &ExportTestWorld, rng: &mut TestRng) -> (Value, V
     let mut sent_policy_202 = false;
     let mut incoming = None;
     let done_val = loop {
-        let mut deps = step_deps(
-            &mut exec,
-            &mut conn,
-            rng,
-            &mut held,
-            StepHttpEnv {
-                api_origin: API_ORIGIN,
-                bearer_token: Some("tok-export"),
-                now_ms: NOW_MS,
-                now_iso: NOW_ISO,
-            },
-        );
+        let mut deps = step_deps(&mut exec, &mut conn, rng, &mut held, EXPORT_ENV);
         match machine.step(&mut deps, incoming.take()).unwrap() {
             SyncStepProgress::Done(val) => break val,
             SyncStepProgress::NeedHttp(req) => {
@@ -213,24 +229,11 @@ fn run_export_step_loop(world: &ExportTestWorld, rng: &mut TestRng) -> (Value, V
                     && !sent_policy_202
                 {
                     sent_policy_202 = true;
-                    incoming = Some(Ok(HttpResponse {
-                        status: 202,
-                        headers: Vec::new(),
-                        body: serde_json::to_vec(&json!({
-                            "code": "principal_history_preparation_pending",
-                            "committed": false,
-                            "progressToken": "tok-prep-1",
-                        }))
-                        .unwrap(),
-                    }));
+                    incoming = Some(Ok(preparing("tok-prep-1")));
                     continue;
                 }
                 let body_val = serve_scripted_request(world, &path, &req.body);
-                incoming = Some(Ok(HttpResponse {
-                    status: 200,
-                    headers: Vec::new(),
-                    body: serde_json::to_vec(&body_val).unwrap(),
-                }));
+                incoming = Some(Ok(answer(200, &body_val)));
             }
         }
     };
@@ -329,18 +332,7 @@ fn assert_policy_prep_exhaustion(work: &mut ExportWork) {
     );
     let mut held = HeldProjectionCitations::default();
     let mut rng = TestRng(0x41);
-    let deps = step_deps(
-        &mut exec,
-        &mut db,
-        &mut rng,
-        &mut held,
-        StepHttpEnv {
-            api_origin: API_ORIGIN,
-            bearer_token: Some("tok-1"),
-            now_ms: NOW_MS,
-            now_iso: NOW_ISO,
-        },
-    );
+    let deps = step_deps(&mut exec, &mut db, &mut rng, &mut held, EXPORT_ENV);
     let expected_url = format!("{API_ORIGIN}/principals/history?grant=grant-org-1&afterVersion=0");
     for attempt in 1..=MAX_POLICY_PREP_ATTEMPTS {
         let req = advance_policy_history_step(&deps, work, None)
@@ -348,17 +340,11 @@ fn assert_policy_prep_exhaustion(work: &mut ExportWork) {
             .expect("expected identical GET /principals/history request");
         assert_eq!(req.url, expected_url);
         let resp = HttpResponse {
-            status: 202,
             headers: vec![HttpHeader {
                 name: "Retry-After".to_owned(),
                 value: "2".to_owned(),
             }],
-            body: serde_json::to_vec(&json!({
-                "code": "principal_history_preparation_pending",
-                "committed": false,
-                "progressToken": "tok-prep-last",
-            }))
-            .unwrap(),
+            ..preparing("tok-prep-last")
         };
         let step_res = advance_policy_history_step(&deps, work, Some(Ok(resp)));
         if attempt < MAX_POLICY_PREP_ATTEMPTS {
@@ -384,11 +370,13 @@ fn export_rejects_stalled_device_states_and_dek_log_pagination() {
     let mut work = make_empty_export_work(
         None,
         Some(PendingUserIdentity {
-            user_id: ALICE_ID.to_owned(),
-            root_signing_public_key: String::new(),
-            root_recovery_public_key: String::new(),
-            root_identity_pop_json: String::new(),
-            device_state_chain: Vec::new(),
+            identity: ProvenanceUserIdentity {
+                user_id: ALICE_ID.to_owned(),
+                root_signing_public_key: String::new(),
+                root_recovery_public_key: String::new(),
+                root_identity_pop_json: String::new(),
+                device_state_chain: Vec::new(),
+            },
             next_after_version: Some(2),
             pages_fetched: 0,
         }),

@@ -14,6 +14,7 @@ use tearleads_core::transparency::{
 
 use super::export_bundle::{collect_peer_claim_authors_from_updates, encode_log_id_segment};
 use super::export_test_fixture::make_empty_export_work;
+use super::report::VerifiedProvenanceBundleReport;
 use super::report::verify_provenance_report_to_json;
 use super::test_fixture::{
     DOC_ID, DocManifestChainMode, FixtureOptions, LOG_ID, ORG_ID, RevokeDevBMode, TestFixture,
@@ -50,19 +51,20 @@ fn assert_mutated_bundle_err(
     assert_offline_err(&json, &f.manifest_json, expected_substrings, ctx);
 }
 
+/// The report of the unchanged proof in `f`.
+#[track_caller]
+fn accepted(f: &TestFixture, why: &str) -> VerifiedProvenanceBundleReport {
+    let now = Some(f.witnessed_ts_final + 10);
+    verify_provenance_bundle_offline(&f.bundle_json, Some(&f.manifest_json), now, false).expect(why)
+}
+
 #[test]
 fn valid_tlproof_bundle_verifies_offline_with_authored_relayed_and_historical_bounds() {
     let f = build_valid_fixture(false, false);
     let parsed = parse_provenance_bundle(&f.bundle_json).expect("roundtrip parse");
     assert_eq!(parsed.document_id, DOC_ID);
 
-    let report = verify_provenance_bundle_offline(
-        &f.bundle_json,
-        Some(&f.manifest_json),
-        Some(f.witnessed_ts_final + 10),
-        false,
-    )
-    .expect("valid .tlproof must verify");
+    let report = accepted(&f, "valid .tlproof must verify");
     assert!(!report.used_embedded_trust_manifest);
     assert_eq!(report.updates.len(), 2);
     assert_eq!(
@@ -349,13 +351,10 @@ fn tlproof_supports_empty_predecessor_dek_epoch_and_rejects_epoch_gap() {
     assert!(!f.bundle.content_keys.contains_key(&1));
     assert!(f.bundle.content_keys.contains_key(&2));
 
-    let report = verify_provenance_bundle_offline(
-        &f.bundle_json,
-        Some(&f.manifest_json),
-        Some(f.witnessed_ts_final + 10),
-        false,
-    )
-    .expect("empty epoch 1 -> active epoch 2 bundle must verify cleanly");
+    let report = accepted(
+        &f,
+        "empty epoch 1 -> active epoch 2 bundle must verify cleanly",
+    );
     assert_eq!(report.updates.len(), 2);
     assert_eq!(report.updates[0].content_key_epoch, 2);
 
@@ -381,13 +380,10 @@ fn tlproof_accepts_more_than_1024_inclusions_while_online_envelope_parser_refuse
         "fixture must exceed online MAX_ENVELOPE_INCLUSIONS (1024)"
     );
 
-    let report = verify_provenance_bundle_offline(
-        &f.bundle_json,
-        Some(&f.manifest_json),
-        Some(f.witnessed_ts_final + 10),
-        false,
-    )
-    .expect(".tlproof bundle with >1024 inclusions must parse and verify cleanly");
+    let report = accepted(
+        &f,
+        ".tlproof bundle with >1024 inclusions must parse and verify cleanly",
+    );
     assert_eq!(report.updates.len(), 2);
 
     // Online envelope parser retains the strict 1,024 per-log cap.
@@ -422,13 +418,10 @@ fn tlproof_ignores_foreign_peer_overwrite_of_other_peer_claim() {
         .expect("export PeerClaim harvest must ignore foreign overwrite of another peer's key");
     assert!(authors.contains(super::test_fixture::ALICE_ID));
 
-    let report = verify_provenance_bundle_offline(
-        &f.bundle_json,
-        Some(&f.manifest_json),
-        Some(f.witnessed_ts_final + 10),
-        false,
-    )
-    .expect("offline verifier must ignore foreign peer overwrite of peerClaim:<other>");
+    let report = accepted(
+        &f,
+        "offline verifier must ignore foreign peer overwrite of peerClaim:<other>",
+    );
     assert_eq!(report.spans.len(), 2);
     assert_eq!(report.spans[0].authority_kind.as_str(), "authored");
     assert_eq!(report.spans[1].authority_kind.as_str(), "relayed");

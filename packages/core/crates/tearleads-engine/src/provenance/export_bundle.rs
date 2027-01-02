@@ -4,15 +4,14 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use loro::{ContainerID, ContainerType, JsonMapOp, JsonOpContent, LoroDoc, LoroValue};
+use loro::LoroDoc;
 use serde_json::Value;
+use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
-use tearleads_core::keying::document::peer_claim::{
-    PEER_CLAIM_METADATA_KEY_PREFIX, parse_signed_document_peer_claim,
-};
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+use tearleads_core::keying::document::peer_claim::parse_signed_document_peer_claim;
 use tearleads_core::provenance::{
-    ProvenanceBundle, ProvenancePrincipalPolicy, ProvenanceUpdateEntry, ProvenanceUserIdentity,
+    MAX_PROVENANCE_UPDATES, ProvenanceBundle, ProvenancePrincipalPolicy, ProvenanceUpdateEntry,
+    ProvenanceUserIdentity,
 };
 use tearleads_core::transparency::{
     LogProofBundle, SignedTransparencyCheckpoint, TransparencyInclusionProofEntry,
@@ -21,9 +20,11 @@ use tearleads_core::transparency::{
 use zeroize::Zeroizing;
 
 use super::export_policy::PendingPolicySource;
-use crate::crdt::document_shape::DOCUMENT_METADATA_MAP_KEY;
+use super::export_read::{
+    canonical_json_of_value, cite_user, filled_text, list, number, own_peer_claims, required,
+};
 use crate::crdt::import_update_slice;
-use crate::sync::{SyncError, artifact_from_json};
+use crate::sync::SyncError;
 
 pub(super) struct ExportWork {
     pub(super) doc_projection: Value,
@@ -49,12 +50,9 @@ pub(super) struct ExportWork {
     pub(super) inclusions_by_log: BTreeMap<String, Vec<TransparencyInclusionProofEntry>>,
 }
 
+/// An identity whose device states are still being read.
 pub(super) struct PendingUserIdentity {
-    pub(super) user_id: String,
-    pub(super) root_signing_public_key: String,
-    pub(super) root_recovery_public_key: String,
-    pub(super) root_identity_pop_json: String,
-    pub(super) device_state_chain: Vec<String>,
+    pub(super) identity: ProvenanceUserIdentity,
     pub(super) next_after_version: Option<u64>,
     pub(super) pages_fetched: u32,
 }
@@ -93,155 +91,94 @@ const fn hex_upper(nibble: u8) -> char {
     }
 }
 
-pub(super) fn canonical_json_of_value(val: &Value) -> Result<String, SyncError> {
-    Ok(artifact_from_json(val)?.json)
+/// Signed manifests of one kind of object, each of them once.
+#[derive(Default)]
+struct ManifestList {
+    seen_hashes: BTreeSet<String>,
+    bundles: Vec<String>,
 }
 
-fn push_unique_manifest(
-    val: &Value,
-    seen_hashes: &mut BTreeSet<String>,
-    out: &mut Vec<String>,
-    cited_user_ids: &mut BTreeSet<String>,
-) -> Result<(), SyncError> {
-    let Some(obj) = val.as_object() else {
-        return Ok(());
-    };
-    let hash = obj
-        .get("manifestHash")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    if hash.is_empty() || !seen_hashes.insert(hash.to_owned()) {
-        return Ok(());
-    }
-    let event_wrapper = obj.get("event").and_then(Value::as_object);
-    let (body_val, signed_event_val) =
-        if let Some(inner_ev) = event_wrapper.and_then(|e| e.get("event")) {
-            let body = event_wrapper
-                .and_then(|e| e.get("body"))
-                .cloned()
-                .unwrap_or(Value::Null);
-            (body, inner_ev.clone())
-        } else {
-            (
-                obj.get("body").cloned().unwrap_or(Value::Null),
-                obj.get("event").cloned().unwrap_or(Value::Null),
-            )
+impl ManifestList {
+    fn add(
+        &mut self,
+        manifest: &Value,
+        cited_user_ids: &mut BTreeSet<String>,
+    ) -> Result<(), SyncError> {
+        let Some(hash) = filled_text(manifest, "manifestHash") else {
+            return Ok(());
         };
-    if let Some(uid) = signed_event_val.get("signerUserId").and_then(Value::as_str)
-        && !uid.is_empty()
-    {
-        cited_user_ids.insert(uid.to_owned());
+        if !self.seen_hashes.insert(hash.to_owned()) {
+            return Ok(());
+        }
+        // The event comes with its body, either in an object of its own or next to the manifest.
+        let signed = manifest
+            .get("event")
+            .filter(|event| event.get("event").is_some())
+            .unwrap_or(manifest);
+        let part = |of: &Value, field| of.get(field).cloned().unwrap_or(Value::Null);
+        let event = part(signed, "event");
+        cite_user(cited_user_ids, &event, "signerUserId");
+        self.bundles
+            .push(canonical_json_of_value(&crate::json_obj! {
+                "body": part(signed, "body"),
+                "event": event,
+                "manifest": part(manifest, "manifest"),
+            })?);
+        Ok(())
     }
-    let bundle_obj = crate::json_obj! {
-        "body": body_val,
-        "event": signed_event_val,
-        "manifest": obj.get("manifest").cloned().unwrap_or(Value::Null),
-    };
-    out.push(canonical_json_of_value(&bundle_obj)?);
-    Ok(())
+
+    fn add_all(
+        &mut self,
+        manifests: &[Value],
+        cited_user_ids: &mut BTreeSet<String>,
+    ) -> Result<(), SyncError> {
+        manifests
+            .iter()
+            .try_for_each(|manifest| self.add(manifest, cited_user_ids))
+    }
 }
 
 pub(super) fn extract_projection_artifacts(
     doc_projection: &Value,
     organization_id: &str,
 ) -> Result<CollectedProjectionArtifacts, SyncError> {
-    let mut cited_user_ids = BTreeSet::new();
-    let mut doc_manifests = Vec::new();
-    let mut seen_doc = BTreeSet::new();
+    let cited = &mut BTreeSet::new();
+    let all = |object, field| list(object, field).unwrap_or_default();
+    let mut documents = ManifestList::default();
     for field in ["documentManifestHistory", "documentManifestPredecessors"] {
-        if let Some(arr) = doc_projection.get(field).and_then(Value::as_array) {
-            for item in arr {
-                push_unique_manifest(item, &mut seen_doc, &mut doc_manifests, &mut cited_user_ids)?;
-            }
-        }
+        documents.add_all(all(doc_projection, field), cited)?;
     }
     if let Some(head) = doc_projection.get("documentManifest") {
-        push_unique_manifest(head, &mut seen_doc, &mut doc_manifests, &mut cited_user_ids)?;
+        documents.add(head, cited)?;
     }
 
-    let mut container_manifests = Vec::new();
-    let mut seen_container = BTreeSet::new();
-    if let Some(arr) = doc_projection
-        .get("documentContainerManifestHistory")
-        .and_then(Value::as_array)
-    {
-        for item in arr {
-            push_unique_manifest(
-                item,
-                &mut seen_container,
-                &mut container_manifests,
-                &mut cited_user_ids,
-            )?;
+    let mut containers = ManifestList::default();
+    containers.add_all(
+        all(doc_projection, "documentContainerManifestHistory"),
+        cited,
+    )?;
+    for entry in all(doc_projection, "authorizingContainerPaths") {
+        containers.add_all(all(entry, "path"), cited)?;
+        for kek in all(entry, "containerKeks") {
+            containers.add_all(all(kek, "containerManifestHistory"), cited)?;
         }
     }
-    if let Some(paths) = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-    {
-        for entry in paths {
-            if let Some(arr) = entry.get("path").and_then(Value::as_array) {
-                for item in arr {
-                    push_unique_manifest(
-                        item,
-                        &mut seen_container,
-                        &mut container_manifests,
-                        &mut cited_user_ids,
-                    )?;
-                }
-            }
-            if let Some(keks) = entry.get("containerKeks").and_then(Value::as_array) {
-                for kek in keks {
-                    if let Some(hist) = kek
-                        .get("containerManifestHistory")
-                        .and_then(Value::as_array)
-                    {
-                        for item in hist {
-                            push_unique_manifest(
-                                item,
-                                &mut seen_container,
-                                &mut container_manifests,
-                                &mut cited_user_ids,
-                            )?;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if let Some(paths) = doc_projection
-        .get("documentManifestContainerPaths")
-        .and_then(Value::as_array)
-    {
-        for path in paths {
-            if let Some(arr) = path.as_array() {
-                for item in arr {
-                    push_unique_manifest(
-                        item,
-                        &mut seen_container,
-                        &mut container_manifests,
-                        &mut cited_user_ids,
-                    )?;
-                }
-            }
-        }
+    for path in all(doc_projection, "documentManifestContainerPaths") {
+        containers.add_all(path.as_array().map_or(&[], Vec::as_slice), cited)?;
     }
 
     let mut content_key_bundles_by_epoch = BTreeMap::new();
     if let Some(bundle) = doc_projection.get("contentKeyBundle") {
-        record_signed_content_key_bundle(
-            bundle,
-            &mut content_key_bundles_by_epoch,
-            &mut cited_user_ids,
-        )?;
+        record_signed_content_key_bundle(bundle, &mut content_key_bundles_by_epoch, cited)?;
     }
 
     Ok(CollectedProjectionArtifacts {
         organization_id: organization_id.to_owned(),
-        container_manifests,
-        document_manifests: doc_manifests,
+        container_manifests: containers.bundles,
+        document_manifests: documents.bundles,
         content_key_bundles_by_epoch,
         principal_policies: Vec::new(),
-        cited_user_ids,
+        cited_user_ids: std::mem::take(cited),
     })
 }
 
@@ -251,16 +188,32 @@ pub(super) fn record_signed_content_key_bundle(
     cited_user_ids: &mut BTreeSet<String>,
 ) -> Result<(), SyncError> {
     let signed = wrapper.get("signedBundle").unwrap_or(wrapper);
-    let Some(epoch) = signed.get("contentKeyEpoch").and_then(Value::as_u64) else {
+    let Some(epoch) = number(signed, "contentKeyEpoch") else {
         return Ok(());
     };
-    if let Some(uid) = signed.get("signerUserId").and_then(Value::as_str)
-        && !uid.is_empty()
-    {
-        cited_user_ids.insert(uid.to_owned());
-    }
+    cite_user(cited_user_ids, signed, "signerUserId");
     let canonical = canonical_json_of_value(signed)?;
     let _ = out.entry(epoch).or_insert(canonical);
+    Ok(())
+}
+
+/// Keeps the updates of one page until all are there, and notes who wrote them.
+pub(super) fn add_pulled_updates(
+    work: &mut ExportWork,
+    updates: &[Value],
+) -> Result<(), SyncError> {
+    if work.raw_updates.len().saturating_add(updates.len()) > MAX_PROVENANCE_UPDATES {
+        return Err(SyncError::protocol(
+            "document exceeds maximum update count for .tlproof export",
+        ));
+    }
+    for header in updates
+        .iter()
+        .filter_map(|update| update.get("writeHeader"))
+    {
+        cite_user(&mut work.proj.cited_user_ids, header, "writerUserId");
+    }
+    work.raw_updates.extend_from_slice(updates);
     Ok(())
 }
 
@@ -276,21 +229,14 @@ pub(super) fn ingest_dek_log_page(
     {
         return Err(SyncError::protocol("document DEK log documentId mismatch"));
     }
-    let epochs = resp
-        .get("epochs")
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::protocol("document DEK log response missing epochs"))?;
+    let epochs = required(
+        list(resp, "epochs"),
+        "document DEK log response missing epochs",
+    )?;
     for entry in epochs {
-        let raw_ep = entry
-            .get("contentKeyEpoch")
-            .and_then(Value::as_u64)
-            .or_else(|| {
-                entry
-                    .get("signedBundle")
-                    .and_then(|sb| sb.get("contentKeyEpoch"))
-                    .and_then(Value::as_u64)
-            })
-            .ok_or_else(|| SyncError::protocol("document DEK log entry missing contentKeyEpoch"))?;
+        let raw_ep = number(entry, "contentKeyEpoch")
+            .or_else(|| number(entry.get("signedBundle")?, "contentKeyEpoch"));
+        let raw_ep = required(raw_ep, "document DEK log entry missing contentKeyEpoch")?;
         let ep = u32::try_from(raw_ep)
             .map_err(|_| SyncError::protocol("document DEK log epoch exceeds u32"))?;
         if ep == 0 || ep <= *last_epoch {
@@ -317,57 +263,22 @@ pub(super) fn collect_peer_claim_authors_from_updates(
     updates: &[ProvenanceUpdateEntry],
     cited_user_ids: &mut BTreeSet<String>,
 ) -> Result<(), SyncError> {
+    let invalid = |reason: String| SyncError::refused(KeyingVerificationCode::InvalidShape, reason);
     let doc = LoroDoc::new();
     for upd in updates {
         let bytes = decode_canonical_base64(&upd.plaintext_base64).ok_or_else(|| {
-            SyncError::Keying(KeyingRefusal::verification(
-                KeyingVerificationCode::InvalidShape,
-                "decrypted update plaintextBase64 is not canonical base64",
-            ))
+            invalid("decrypted update plaintextBase64 is not canonical base64".to_owned())
         })?;
         import_update_slice(&doc, &bytes).map_err(|err| {
-            SyncError::Keying(KeyingRefusal::verification(
-                KeyingVerificationCode::InvalidShape,
-                format!("Loro replay failed while harvesting PeerClaim authors: {err}"),
+            invalid(format!(
+                "Loro replay failed while harvesting PeerClaim authors: {err}"
             ))
         })?;
     }
-    // Walk only each peer's OWN `peerClaim:<self>` MapSet ops in the oplog so a
-    // collaborator overwriting another peer's metadata key cannot DoS export.
-    let mut raw_claims = Vec::new();
-    let end_vv = doc.oplog_vv();
-    let empty_vv = loro::VersionVector::new();
-    let schema = doc
-        .export_json_updates_without_peer_compression(&empty_vv, &end_vv)
-        .map_err(|err| {
-            SyncError::Keying(KeyingRefusal::verification(
-                KeyingVerificationCode::InvalidShape,
-                format!("Loro oplog export failed while harvesting PeerClaim authors: {err}"),
-            ))
-        })?;
-    let meta_root = ContainerID::new_root(DOCUMENT_METADATA_MAP_KEY, ContainerType::Map);
-    for change in &schema.changes {
-        let expected_key = format!("{PEER_CLAIM_METADATA_KEY_PREFIX}{}", change.id.peer);
-        for op in &change.ops {
-            if op.container == meta_root
-                && let JsonOpContent::Map(JsonMapOp::Insert { key, value }) = &op.content
-                && key.as_str() == expected_key
-            {
-                let LoroValue::String(raw) = value else {
-                    return Err(SyncError::Keying(KeyingRefusal::verification(
-                        KeyingVerificationCode::InvalidShape,
-                        "non-string PeerClaim op authored by peer in document history",
-                    )));
-                };
-                raw_claims.push(raw.to_string());
-            }
-        }
-    }
-    for raw in raw_claims {
+    for (peer_id, raw) in own_peer_claims(&doc)? {
         let claim = parse_signed_document_peer_claim(&raw).map_err(|_| {
-            SyncError::Keying(KeyingRefusal::verification(
-                KeyingVerificationCode::InvalidShape,
-                "malformed PeerClaim metadata entry in document history",
+            invalid(format!(
+                "malformed PeerClaim metadata entry for peer {peer_id}"
             ))
         })?;
         if !claim.payload.author_user_id.is_empty() {

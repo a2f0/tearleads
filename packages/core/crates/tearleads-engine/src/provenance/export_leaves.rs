@@ -2,11 +2,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use serde_json::Value;
 use tearleads_core::encode_lower_hex;
+use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::keying::document::DocumentContentKeyBundle;
 use tearleads_core::keying::document::header::WriteHeader;
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode, read_artifact};
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::provenance::{
     MAX_PROVENANCE_INCLUSIONS, ProvenancePrincipalPolicy, ProvenanceUpdateEntry,
     ProvenanceUserIdentity,
@@ -16,15 +17,9 @@ use tearleads_core::transparency::{
     PrincipalPolicyHeadLeaf, TransparencyLeaf, TransparencyManifestObjectKind,
     TransparencyTrustManifest, UserDeviceStateHeadLeaf, verify_root_identity_pop,
 };
-use tearleads_proto::v1::ArtifactJson;
 
-use crate::sync::{SyncError, artifact_from_json};
-
-fn artifact_from_canonical_str(raw: &str) -> Result<ArtifactJson, SyncError> {
-    let val: Value = serde_json::from_str(raw)
-        .map_err(|err| SyncError::Protocol(format!("invalid canonical artifact JSON: {err}")))?;
-    artifact_from_json(&val)
-}
+use super::export_read::{read_signed, required};
+use crate::sync::SyncError;
 
 pub(super) struct CollectLeavesInput<'a> {
     pub(super) api_origin: &'a str,
@@ -44,12 +39,15 @@ fn collect_identity_leaves(
     leaves: &mut Vec<TransparencyLeaf>,
 ) -> Result<(), SyncError> {
     for id in identities {
-        let root_sig =
-            tearleads_core::keying::base64::decode_canonical_base64(&id.root_signing_public_key)
-                .ok_or_else(|| SyncError::protocol("invalid rootSigningPublicKey base64"))?;
-        let root_rec =
-            tearleads_core::keying::base64::decode_canonical_base64(&id.root_recovery_public_key)
-                .ok_or_else(|| SyncError::protocol("invalid rootRecoveryPublicKey base64"))?;
+        let key = |base64, refusal| required(decode_canonical_base64(base64), refusal);
+        let root_sig = key(
+            &id.root_signing_public_key,
+            "invalid rootSigningPublicKey base64",
+        )?;
+        let root_rec = key(
+            &id.root_recovery_public_key,
+            "invalid rootRecoveryPublicKey base64",
+        )?;
         let pop = verify_root_identity_pop(
             &id.root_identity_pop_json,
             &root_sig,
@@ -60,38 +58,26 @@ fn collect_identity_leaves(
         .map_err(SyncError::Keying)?;
         leaves.push(pop.to_transparency_leaf());
         for link_json in &id.device_state_chain {
-            let v: Value = serde_json::from_str(link_json)
-                .map_err(|e| SyncError::Protocol(format!("invalid device link json: {e}")))?;
-            let st = v
-                .get("state")
-                .ok_or_else(|| SyncError::protocol("device link missing state"))?;
-            let ver = st
-                .get("version")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| SyncError::protocol("device state missing version"))?;
-            let epoch = st
-                .get("keyEpoch")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| SyncError::protocol("device state missing keyEpoch"))?;
-            let enc_fp = st
-                .get("userEncryptionKeyFingerprint")
-                .and_then(Value::as_str)
-                .ok_or_else(|| SyncError::protocol("device state missing enc fp"))?;
-            let prev = st
-                .get("prevStateHash")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned);
-            let hash = compute_device_state_hash(link_json)?;
-            leaves.push(TransparencyLeaf::UserDeviceStateHead(
-                UserDeviceStateHeadLeaf {
-                    user_id: id.user_id.clone(),
-                    device_state_version: ver,
-                    prev_hash: prev,
-                    state_hash: hash,
-                    key_epoch: epoch,
-                    user_encryption_key_fingerprint: enc_fp.to_owned(),
-                },
-            ));
+            leaves.push(read_signed(link_json, "deviceLink", |link| {
+                let link = link.as_record().ok_or_else(|| {
+                    KeyingRefusal::verification(
+                        KeyingVerificationCode::InvalidShape,
+                        "device link must be an object",
+                    )
+                })?;
+                let (state, _) = UserDeviceState::normalize_signed(link.get("state"))?;
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                Ok(TransparencyLeaf::UserDeviceStateHead(
+                    UserDeviceStateHeadLeaf {
+                        user_id: id.user_id.clone(),
+                        device_state_version: state.version as u64,
+                        state_hash: encode_lower_hex(&state.hash()?),
+                        key_epoch: state.key_epoch as u64,
+                        prev_hash: state.prev_state_hash,
+                        user_encryption_key_fingerprint: state.user_encryption_key_fingerprint,
+                    },
+                ))
+            })?);
         }
     }
     Ok(())
@@ -103,8 +89,7 @@ fn collect_policy_leaves(
 ) -> Result<(), SyncError> {
     for pol in policies {
         for state_json in &pol.state_chain {
-            let art = artifact_from_canonical_str(state_json)?;
-            let leaf = read_artifact(Some(&art), "policyState", |val| {
+            leaves.push(read_signed(state_json, "policyState", |val| {
                 let st = tearleads_core::keying::principal::PrincipalState::normalize(val)
                     .map_err(|r| {
                         KeyingRefusal::verification(KeyingVerificationCode::InvalidShape, r.message)
@@ -128,10 +113,7 @@ fn collect_policy_leaves(
                         key_fingerprint: st.key_fingerprint.to_owned(),
                     },
                 ))
-            })
-            .map_err(|e| SyncError::Protocol(e.to_string()))?
-            .map_err(SyncError::Keying)?;
-            leaves.push(leaf);
+            })?);
         }
     }
     Ok(())
@@ -151,8 +133,7 @@ fn collect_manifest_leaves(
         (TransparencyManifestObjectKind::Document, document_manifests),
     ] {
         for raw in list {
-            let art = artifact_from_canonical_str(raw)?;
-            let leaf = read_artifact(Some(&art), "manifestBundle", |val| {
+            leaves.push(read_signed(raw, "manifestBundle", |val| {
                 let rec = val.as_record().ok_or_else(|| {
                     KeyingRefusal::verification(
                         KeyingVerificationCode::InvalidShape,
@@ -178,10 +159,7 @@ fn collect_manifest_leaves(
                         manifest_hash: encode_lower_hex(&hashed.manifest_hash),
                     },
                 ))
-            })
-            .map_err(|e| SyncError::Protocol(e.to_string()))?
-            .map_err(SyncError::Keying)?;
-            leaves.push(leaf);
+            })?);
         }
     }
     Ok(())
@@ -198,13 +176,12 @@ fn collect_document_leaves(
     let mut expected_epoch: u64 = 1;
     for (&epoch, raw) in content_key_bundles {
         if epoch != expected_epoch {
-            return Err(SyncError::Keying(KeyingRefusal::verification(
+            return Err(SyncError::refused(
                 KeyingVerificationCode::MissingDependency,
                 "contentKeyBundles must form a contiguous 1..=N epoch chain for .tlproof export",
-            )));
+            ));
         }
-        let art = artifact_from_canonical_str(raw)?;
-        let (leaf, bh) = read_artifact(Some(&art), "contentKeyBundle", |val| {
+        let (leaf, bh) = read_signed(raw, "contentKeyBundle", |val| {
             let b = DocumentContentKeyBundle::normalize_signed(val)?;
             let bh = encode_lower_hex(&b.hash()?);
             let leaf = TransparencyLeaf::DocumentContentKeyBundle(DocumentContentKeyBundleLeaf {
@@ -217,21 +194,16 @@ fn collect_document_leaves(
                 content_key_commitment: b.content_key_commitment.to_owned(),
             });
             Ok((leaf, bh))
-        })
-        .map_err(|e| SyncError::Protocol(e.to_string()))?
-        .map_err(SyncError::Keying)?;
+        })?;
         leaves.push(leaf);
         prev_bh = Some(bh);
         expected_epoch = expected_epoch.saturating_add(1);
     }
     for u in updates {
-        let art = artifact_from_canonical_str(&u.write_header_json)?;
-        let wh_hash = read_artifact(Some(&art), "writeHeader", |val| {
+        let wh_hash = read_signed(&u.write_header_json, "writeHeader", |val| {
             let h = WriteHeader::normalize(val)?;
             Ok(encode_lower_hex(&h.hash()?))
-        })
-        .map_err(|e| SyncError::Protocol(e.to_string()))?
-        .map_err(SyncError::Keying)?;
+        })?;
         leaves.push(TransparencyLeaf::DocumentContentHead(
             DocumentContentHeadLeaf {
                 document_id: document_id.to_owned(),
@@ -297,23 +269,4 @@ fn collect_required_leaves_for_export(
         &mut leaves,
     )?;
     Ok(leaves)
-}
-
-fn compute_device_state_hash(link_json: &str) -> Result<String, SyncError> {
-    let art = artifact_from_canonical_str(link_json)?;
-    let hash = read_artifact(Some(&art), "deviceLink", |val| {
-        let rec = val.as_record().ok_or_else(|| {
-            KeyingRefusal::verification(
-                KeyingVerificationCode::InvalidShape,
-                "device link must be an object",
-            )
-        })?;
-        let st = tearleads_core::keying::device::state::UserDeviceState::normalize_signed(
-            rec.get("state"),
-        )?;
-        Ok(encode_lower_hex(&st.0.hash()?))
-    })
-    .map_err(|e| SyncError::Protocol(e.to_string()))?
-    .map_err(SyncError::Keying)?;
-    Ok(hash)
 }

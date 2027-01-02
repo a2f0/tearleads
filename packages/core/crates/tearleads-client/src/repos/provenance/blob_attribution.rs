@@ -5,8 +5,8 @@ use crate::ports::{SqlRow, StoragePort};
 use crate::repos::document_attribution::TransparencyProofCoords;
 
 use super::{
-    RepoError, RowReader, binds, exec_sql, in_batches, query_all, req_name, run_in_savepoint,
-    run_sql, text_binds,
+    RepoError, RowReader, binds, in_batches, query_all, req_name, run_in_savepoint, run_sql,
+    text_binds,
 };
 
 tearleads_core::closed_names! {
@@ -130,6 +130,7 @@ fn upsert_one_in_tx<S: StoragePort + ?Sized>(
     {
         return Ok(());
     }
+    let uploader = rec.uploader.as_ref();
     run_sql(
         tx,
         r#"INSERT INTO "blob_verified_attribution" (
@@ -170,13 +171,11 @@ fn upsert_one_in_tx<S: StoragePort + ?Sized>(
             &rec.binder_device_id,
             &rec.binder_key_fingerprint,
             &rec.binder_signed_at,
-            rec.uploader.as_ref().map(|u| u.user_id.as_str()),
-            rec.uploader.as_ref().map(|u| u.device_id.as_str()),
-            rec.uploader.as_ref().map(|u| u.key_fingerprint.as_str()),
-            rec.uploader.as_ref().map(|u| u.signed_at.as_str()),
-            rec.uploader
-                .as_ref()
-                .and_then(|u| u.write_header_hash.as_deref()),
+            uploader.map(|u| &u.user_id),
+            uploader.map(|u| &u.device_id),
+            uploader.map(|u| &u.key_fingerprint),
+            uploader.map(|u| &u.signed_at),
+            uploader.and_then(|u| u.write_header_hash.as_deref()),
             &rec.document_manifest_hash,
             &rec.transparency.log_id,
             rec.transparency.tree_size,
@@ -207,6 +206,16 @@ pub fn record_blob_verified_attribution<S: StoragePort + ?Sized>(
     })
 }
 
+/// The query for the rows that meet `condition`, ordered by `(binder_signed_at, event_hash)`.
+fn select_where(condition: &str) -> String {
+    format!(
+        r#"SELECT {SELECT_COLUMNS}
+           FROM "blob_verified_attribution"
+           WHERE {condition}
+           ORDER BY binder_signed_at ASC, event_hash ASC"#
+    )
+}
+
 /// Lists verified attachment provenance rows for one or more `blob_id`s,
 /// ordered chronologically by `(binder_signed_at, event_hash)`.
 ///
@@ -216,24 +225,10 @@ pub fn list_blob_verified_attribution_by_blob_ids<S: StoragePort + ?Sized>(
     storage: &mut S,
     blob_ids: &[String],
 ) -> Result<Vec<BlobVerifiedAttributionRecord>, RepoError> {
-    if blob_ids.is_empty() {
-        return Ok(Vec::new());
-    }
     let mut out = Vec::new();
     for (placeholders, bindings) in in_batches(&[], blob_ids) {
-        let res = exec_sql(
-            storage,
-            &format!(
-                r#"SELECT {SELECT_COLUMNS}
-                   FROM "blob_verified_attribution"
-                   WHERE blob_id IN ({placeholders})
-                   ORDER BY binder_signed_at ASC, event_hash ASC"#
-            ),
-            bindings,
-        )?;
-        for row in &res.rows {
-            out.push(decode_row(row)?);
-        }
+        let sql = select_where(&format!("blob_id IN ({placeholders})"));
+        out.extend(query_all(storage, &sql, bindings, decode_row)?);
     }
     Ok(out)
 }
@@ -250,35 +245,16 @@ pub fn list_blob_verified_attribution_for_document<S: StoragePort + ?Sized>(
 ) -> Result<Vec<BlobVerifiedAttributionRecord>, RepoError> {
     let doc = document_id.filter(|s| !s.is_empty());
     let loc = local_id.filter(|s| !s.is_empty());
-    let (sql, bindings) = match (doc, loc) {
-        (Some(d), Some(l)) => (
-            format!(
-                r#"SELECT {SELECT_COLUMNS}
-                   FROM "blob_verified_attribution"
-                   WHERE document_id = ?1 OR local_id = ?2
-                   ORDER BY binder_signed_at ASC, event_hash ASC"#
-            ),
-            text_binds(&[d, l]),
-        ),
-        (Some(d), None) => (
-            format!(
-                r#"SELECT {SELECT_COLUMNS}
-                   FROM "blob_verified_attribution"
-                   WHERE document_id = ?1
-                   ORDER BY binder_signed_at ASC, event_hash ASC"#
-            ),
-            text_binds(&[d]),
-        ),
-        (None, Some(l)) => (
-            format!(
-                r#"SELECT {SELECT_COLUMNS}
-                   FROM "blob_verified_attribution"
-                   WHERE local_id = ?1
-                   ORDER BY binder_signed_at ASC, event_hash ASC"#
-            ),
-            text_binds(&[l]),
-        ),
+    let (condition, ids) = match (doc, loc) {
+        (Some(d), Some(l)) => ("document_id = ?1 OR local_id = ?2", vec![d, l]),
+        (Some(d), None) => ("document_id = ?1", vec![d]),
+        (None, Some(l)) => ("local_id = ?1", vec![l]),
         (None, None) => return Ok(Vec::new()),
     };
-    query_all(storage, &sql, bindings, decode_row)
+    query_all(
+        storage,
+        &select_where(condition),
+        text_binds(&ids),
+        decode_row,
+    )
 }
