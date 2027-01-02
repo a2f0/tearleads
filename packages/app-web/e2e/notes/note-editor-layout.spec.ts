@@ -1,8 +1,9 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../appTest";
 import { contrastRatio } from "../colorContrast";
+import { createNote, createNoteInPhoneNotes } from "../newDocument";
 import { enableTrayApps } from "../trayApps";
-import { openWindowedDesktop } from "../windowedDesktop";
+import { openExplorerWindow } from "../windowedDesktop";
 
 /*
  * A note in edit mode is one pane: the editor fills everything above the
@@ -35,39 +36,12 @@ interface NoteLayout {
   readonly trayTop: number;
 }
 
-function noteEditor(page: Page): Locator {
-  return page.getByRole("textbox", { name: "Notes editor" });
-}
-
 async function openNewNote(page: Page, surface: Surface): Promise<Locator> {
-  if (surface === "routed") {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/app/notes");
-    await page
-      .getByRole("button", { name: "No notes. Create one", exact: true })
-      .click({ timeout: 30_000 });
-  } else if (surface === "explorer-mobile") {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/app/explorer");
-    await page
-      .getByRole("button", { name: "New Document" })
-      .first()
-      .click({ timeout: 30_000 });
-    await page.getByRole("button", { name: "Note", exact: true }).click();
-  } else {
-    await openWindowedDesktop(page);
-    await page.locator(".pane-footer-menu-button").first().click();
-    await page
-      .locator(".menu")
-      .getByRole("button", { name: "Explorer", exact: true })
-      .click();
-    const window = page.locator(".window").first();
-    await window.getByRole("button", { name: "New Document" }).click();
-    await window.getByRole("button", { name: "Note", exact: true }).click();
-  }
-  const editor = noteEditor(page);
-  await expect(editor).toBeEditable({ timeout: 30_000 });
-  return editor;
+  if (surface === "routed") return createNoteInPhoneNotes(page);
+  if (surface === "window") return createNote(await openExplorerWindow(page));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/app/explorer");
+  return createNote(page);
 }
 
 function measureNote(editor: Locator): Promise<NoteLayout> {

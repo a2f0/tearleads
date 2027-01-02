@@ -1,6 +1,8 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../appTest";
-import { openWindowedDesktop } from "../windowedDesktop";
+import { boxOf } from "../domMeasure";
+import { createNote } from "../newDocument";
+import { openExplorerWindow } from "../windowedDesktop";
 
 /*
  * An open document's header carries its Find controls directly before the
@@ -12,22 +14,8 @@ import { openWindowedDesktop } from "../windowedDesktop";
 
 const NOTE_TEXT = "Zebra migration plan, zebra crossing";
 
-async function boxOf(locator: Locator) {
-  const box = await locator.boundingBox();
-  if (!box) {
-    throw new Error("Expected a rendered box.");
-  }
-  return box;
-}
-
 async function openNewNote(page: Page): Promise<Locator> {
-  await page
-    .getByRole("button", { name: "New Document" })
-    .first()
-    .click({ timeout: 30_000 });
-  await page.getByRole("button", { name: "Note", exact: true }).click();
-  const editor = page.getByRole("textbox", { name: "Notes editor" });
-  await expect(editor).toBeEditable({ timeout: 30_000 });
+  const editor = await createNote(page);
   await editor.pressSequentially(NOTE_TEXT);
   return editor;
 }
@@ -158,14 +146,7 @@ test("a narrow window gives the document's open Find a row of its own", async ({
 }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1280, height: 900 });
-  await openWindowedDesktop(page);
-  await page.locator(".pane-footer-menu-button").first().click();
-  await page
-    .locator(".menu")
-    .getByRole("button", { name: "Explorer", exact: true })
-    .click();
-  const window = page.locator(".window").first();
-  await expect(window).toBeVisible({ timeout: 30_000 });
+  const window = await openExplorerWindow(page);
   await openNewNote(page);
 
   // Drag the window's corner in until the header is narrow.

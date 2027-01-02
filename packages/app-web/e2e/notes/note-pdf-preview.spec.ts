@@ -1,29 +1,12 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "../appTest";
+import { createNote, createNoteInPhoneNotes } from "../newDocument";
 import { twoPagePdf } from "../pdfFixtures";
-import { openWindowedDesktop } from "../windowedDesktop";
+import { openExplorerWindow } from "../windowedDesktop";
 
 async function openNote(page: Page, surface: "explorer" | "notes") {
-  if (surface === "notes") {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/app/notes");
-    await page
-      .getByRole("button", { name: "No notes. Create one", exact: true })
-      .click();
-  } else {
-    await openWindowedDesktop(page);
-    await page.locator(".pane-footer-menu-button").first().click();
-    await page
-      .locator(".menu")
-      .getByRole("button", { name: "Explorer", exact: true })
-      .click();
-    const window = page.locator(".window").first();
-    await window.getByRole("button", { name: "New Document" }).click();
-    await window.getByRole("button", { name: "Note", exact: true }).click();
-  }
-  await expect(
-    page.getByRole("textbox", { name: "Notes editor" }),
-  ).toBeEditable();
+  if (surface === "notes") await createNoteInPhoneNotes(page);
+  else await createNote(await openExplorerWindow(page));
 }
 
 async function attachPdf(page: Page, name: string, buffer: Buffer) {

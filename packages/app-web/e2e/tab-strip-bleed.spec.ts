@@ -1,11 +1,8 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
 import { measureAttached } from "./domMeasure";
-import {
-  appWindow,
-  openWindowedDesktop,
-  switchToWindowedDesktop,
-} from "./windowedDesktop";
+import { openSettingsFromTray } from "./trayApps";
+import { appWindow, switchToWindowedDesktop } from "./windowedDesktop";
 
 /*
  * A tab strip is chrome, so it spans its surface rather than sitting inset
@@ -211,14 +208,7 @@ test("windowed tab strip spans the window (container info)", async ({
 // on the panel; the strip still has to reach the sides of a wider window.
 test("windowed tab strip spans the window (settings)", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await openWindowedDesktop(page);
-  const pane = page.locator(".pane:not(.pane-hidden)").first();
-  await pane
-    .getByRole("list", { name: "System tray" })
-    .getByRole("button", { name: "Switch to iPad / mobile layout" })
-    .click({ button: "right" });
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = pane.getByRole("region", { name: "Settings", exact: true });
+  const settings = await openSettingsFromTray(page);
   const strip = settings.locator(".mini-app-tabs");
   await expect(strip).toBeVisible({ timeout: 30_000 });
 

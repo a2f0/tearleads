@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../appTest";
-import { settleAnimations } from "../documents/searchPage";
+import { settleAnimations } from "../domMeasure";
 import { SIGNED_IN_APP_URL } from "../signedInServer";
 import { openSignedInWindowedDesktop } from "../windowedDesktop";
 

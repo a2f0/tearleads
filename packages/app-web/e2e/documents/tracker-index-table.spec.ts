@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../appTest";
-import { openWindowedDesktop } from "../windowedDesktop";
+import { startNewDocumentOnPhone } from "../newDocument";
+import { openExplorerFromDesktop } from "../windowedDesktop";
 
 /*
  * A tracker's index (list) view is one table with one set of sortable column
@@ -78,19 +79,7 @@ async function addWindowedReading(
 test("windowed tracker index draws its readings as one column grid", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1400, height: 900 });
-  await openWindowedDesktop(page);
-
-  const pane = page.locator(".pane:not(.pane-hidden)").first();
-  await expect(pane).toBeVisible({ timeout: 30_000 });
-  await pane.click({ button: "right", position: { x: 120, y: 120 } });
-  await page.getByRole("button", { name: "Explorer" }).first().click();
-
-  const explorerWindow = page.locator(".window").first();
-  const toolbar = explorerWindow.locator(".window-toolbar");
-  await expect(
-    toolbar.getByRole("button", { name: "New Document" }),
-  ).toBeVisible({ timeout: 30_000 });
+  const { explorerWindow, toolbar } = await openExplorerFromDesktop(page);
   await toolbar.getByRole("button", { name: "New Document" }).click();
   await explorerWindow
     .getByRole("button", { name: /Blood Pressure/u })
@@ -123,16 +112,7 @@ test("windowed tracker index draws its readings as one column grid", async ({
 test("routed tracker index folds on a phone and unfolds on a tablet", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/app/explorer");
-
-  const newDocument = page.getByRole("button", { name: "New Document" });
-  await expect(newDocument).toBeVisible({ timeout: 30_000 });
-  await newDocument.click();
-  await page
-    .getByRole("button", { name: /Weight/u })
-    .first()
-    .click();
+  await startNewDocumentOnPhone(page, /Weight/u);
   await page.getByRole("button", { name: "Add Entry" }).click();
   await page.getByLabel("Quick add weight").fill("180");
   await page.getByRole("button", { name: "Save Entry" }).click();

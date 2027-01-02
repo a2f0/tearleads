@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../appTest";
+import { boxOf, settleAnimations } from "../domMeasure";
 import { SIGNED_IN_APP_URL } from "../signedInServer";
 
 /*
@@ -9,21 +10,6 @@ import { SIGNED_IN_APP_URL } from "../signedInServer";
  * because registration puts the account's owner in its Admins group.
  */
 test.use({ baseURL: SIGNED_IN_APP_URL });
-
-/** Lets a pane's entrance finish, so boxes are final. */
-async function settle(page: Page): Promise<void> {
-  await page.evaluate(() =>
-    Promise.all(
-      document
-        .getAnimations()
-        .filter(
-          (animation) =>
-            animation.effect?.getComputedTiming().endTime !== Infinity,
-        )
-        .map((animation) => animation.finished.catch(() => undefined)),
-    ),
-  );
-}
 
 /** The owner's row: registration leaves them the group's only member. */
 function memberRow(members: Locator): Locator {
@@ -40,16 +26,8 @@ async function openAdminsMembers(page: Page): Promise<Locator> {
     .click({ timeout: 60_000 });
   const members = page.getByRole("table", { name: "Members" });
   await expect(memberRow(members)).toBeVisible({ timeout: 60_000 });
-  await settle(page);
+  await settleAnimations(page);
   return members;
-}
-
-async function boxOf(locator: Locator) {
-  const box = await locator.boundingBox();
-  if (!box) {
-    throw new Error("Expected a drawn element.");
-  }
-  return box;
 }
 
 test("group members draw a table whose columns can be resized", async ({

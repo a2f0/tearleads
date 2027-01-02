@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../appTest";
+import { startNewDocument } from "../newDocument";
 
 /*
  * A list table's column headings stay at the top of the frame that scrolls it,
@@ -127,14 +128,7 @@ test("a scrolled table keeps an opaque heading pinned over its rows", async ({
 }) => {
   await page.setViewportSize({ width: 900, height: 1000 });
   await page.goto("/app/explorer");
-
-  const newDocument = page.getByRole("button", { name: "New Document" });
-  await expect(newDocument).toBeVisible({ timeout: 30_000 });
-  await newDocument.click();
-  await page
-    .getByRole("button", { name: /Weight/u })
-    .first()
-    .click();
+  await startNewDocument(page, /Weight/u);
   await addWeightEntry(page, 1, "180");
   await addWeightEntry(page, 2, "175");
   await page.getByRole("button", { name: "Save", exact: true }).click();

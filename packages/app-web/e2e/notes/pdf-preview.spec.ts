@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { version as pdfjsVersion } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { expect, test } from "../appTest";
 import {
@@ -7,6 +8,17 @@ import {
   twoPagePdf,
   uploadAndOpenPdf,
 } from "../pdfFixtures";
+import { openFromFooterMenu } from "../windowedDesktop";
+import { countPdfWorkers, waitForPdfWorkersToEnd } from "./pdfWorkers";
+
+/** Opens a PDF that asks for its password. */
+async function openLockedPdf(page: Page, name: string) {
+  const opened = await uploadAndOpenPdf(page, name, passwordProtectedPdf());
+  await expect(
+    opened.preview.getByText("This PDF requires a password."),
+  ).toBeVisible();
+  return opened;
+}
 
 test("PDF pages render inline without an open action", async ({ page }) => {
   test.setTimeout(90_000);
@@ -78,14 +90,7 @@ test("fillable PDF fields are previewed without editable controls", async ({
 });
 
 test("password-protected PDFs support retry and unlock", async ({ page }) => {
-  const { preview } = await uploadAndOpenPdf(
-    page,
-    "encrypted.pdf",
-    passwordProtectedPdf(),
-  );
-  await expect(
-    preview.getByText("This PDF requires a password."),
-  ).toBeVisible();
+  const { preview } = await openLockedPdf(page, "encrypted.pdf");
   await preview.getByLabel("PDF password").fill("wrong");
   await preview.getByRole("button", { name: "Unlock" }).click();
   await expect(
@@ -98,14 +103,7 @@ test("password-protected PDFs support retry and unlock", async ({ page }) => {
 });
 
 test("password prompt can be cancelled", async ({ page }) => {
-  const { preview } = await uploadAndOpenPdf(
-    page,
-    "cancel-encrypted.pdf",
-    passwordProtectedPdf(),
-  );
-  await expect(
-    preview.getByText("This PDF requires a password."),
-  ).toBeVisible();
+  const { preview } = await openLockedPdf(page, "cancel-encrypted.pdf");
   await preview.getByRole("button", { name: "Cancel" }).click();
   await expect(preview.getByText("PDF preview cancelled.")).toBeVisible();
   await expect(preview.getByText("PDF preview unavailable")).toBeVisible();
@@ -115,79 +113,15 @@ test("password prompt can be cancelled", async ({ page }) => {
 test("closing while awaiting a password releases the PDF worker", async ({
   page,
 }) => {
-  await page.addInitScript(() => {
-    const NativeWorker = globalThis.Worker;
-    let created = 0;
-    let terminated = 0;
-    Object.defineProperty(globalThis, "__pdfWorkersCreated", {
-      get: () => created,
-    });
-    Object.defineProperty(globalThis, "__pdfWorkersTerminated", {
-      get: () => terminated,
-    });
-    globalThis.Worker = class extends NativeWorker {
-      private readonly pdfWorker: boolean;
-
-      constructor(url: string | URL, options?: WorkerOptions) {
-        super(url, options);
-        this.pdfWorker = String(url).includes("/pdf.worker.js");
-        if (this.pdfWorker) created += 1;
-      }
-
-      override terminate() {
-        if (this.pdfWorker) terminated += 1;
-        super.terminate();
-      }
-    };
-  });
-  const { preview, window } = await uploadAndOpenPdf(
-    page,
-    "close-encrypted.pdf",
-    passwordProtectedPdf(),
-  );
-  await expect(
-    preview.getByText("This PDF requires a password."),
-  ).toBeVisible();
+  await countPdfWorkers(page);
+  const { window } = await openLockedPdf(page, "close-encrypted.pdf");
   await window.locator(".window-close").click();
-  await page.waitForFunction(() => {
-    const state = globalThis as typeof globalThis & {
-      __pdfWorkersCreated?: number;
-      __pdfWorkersTerminated?: number;
-    };
-    return (
-      state.__pdfWorkersCreated === state.__pdfWorkersTerminated &&
-      (state.__pdfWorkersCreated ?? 0) > 0
-    );
-  });
+  await waitForPdfWorkersToEnd(page);
 });
 
 test("closing and reopening PDFs releases their workers", async ({ page }) => {
   test.setTimeout(90_000);
-  await page.addInitScript(() => {
-    const NativeWorker = globalThis.Worker;
-    let created = 0;
-    let terminated = 0;
-    Object.defineProperty(globalThis, "__pdfWorkersCreated", {
-      get: () => created,
-    });
-    Object.defineProperty(globalThis, "__pdfWorkersTerminated", {
-      get: () => terminated,
-    });
-    globalThis.Worker = class extends NativeWorker {
-      private readonly pdfWorker: boolean;
-
-      constructor(url: string | URL, options?: WorkerOptions) {
-        super(url, options);
-        this.pdfWorker = String(url).includes("/pdf.worker.js");
-        if (this.pdfWorker) created += 1;
-      }
-
-      override terminate() {
-        if (this.pdfWorker) terminated += 1;
-        super.terminate();
-      }
-    };
-  });
+  await countPdfWorkers(page);
 
   const { preview, window } = await uploadAndOpenPdf(
     page,
@@ -196,27 +130,9 @@ test("closing and reopening PDFs releases their workers", async ({ page }) => {
   );
   await expect(preview.locator(".pdfViewer canvas").first()).toBeVisible();
   await window.locator(".window-close").click();
-  await page.waitForFunction(() => {
-    const state = globalThis as typeof globalThis & {
-      __pdfWorkersCreated?: number;
-      __pdfWorkersTerminated?: number;
-    };
-    return (
-      state.__pdfWorkersCreated === state.__pdfWorkersTerminated &&
-      (state.__pdfWorkersCreated ?? 0) > 0
-    );
-  });
-  const firstWorkerCount = await page.evaluate(
-    () =>
-      (globalThis as typeof globalThis & { __pdfWorkersCreated?: number })
-        .__pdfWorkersCreated ?? 0,
-  );
+  const firstWorkerCount = await waitForPdfWorkersToEnd(page);
 
-  await page.locator(".pane-footer-menu-button").first().click();
-  await page
-    .locator(".menu")
-    .getByRole("button", { name: "Explorer", exact: true })
-    .click();
+  await openFromFooterMenu(page, "Explorer");
   const reopenedWindow = page.locator(".window").first();
   await reopenedWindow
     .locator(".explorer-item-row-button", { hasText: "reopen.pdf" })
@@ -226,14 +142,5 @@ test("closing and reopening PDFs releases their workers", async ({ page }) => {
     reopenedWindow.locator(".pdfViewer canvas").first(),
   ).toBeVisible();
   await reopenedWindow.locator(".window-close").click();
-  await page.waitForFunction((previousCount) => {
-    const state = globalThis as typeof globalThis & {
-      __pdfWorkersCreated?: number;
-      __pdfWorkersTerminated?: number;
-    };
-    return (
-      state.__pdfWorkersCreated === state.__pdfWorkersTerminated &&
-      (state.__pdfWorkersCreated ?? 0) > previousCount
-    );
-  }, firstWorkerCount);
+  await waitForPdfWorkersToEnd(page, firstWorkerCount);
 });

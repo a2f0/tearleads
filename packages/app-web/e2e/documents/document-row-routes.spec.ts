@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../appTest";
+import { startNewDocument } from "../newDocument";
 import { expectLinkedBesideSidebar } from "../routedSidebar";
 import { appWindow, switchToWindowedDesktop } from "../windowedDesktop";
 
@@ -15,12 +16,7 @@ const ADDRESS_PATH = /\/app\/contacts\/contact\/[^/]+\/addresses\/[^/]+$/u;
 
 async function createReading(page: Page): Promise<void> {
   await page.goto("/app/explorer");
-  await page
-    .getByRole("button", { name: "New Document" })
-    .click({ timeout: 60_000 });
-  await page
-    .getByRole("button", { exact: true, name: "Blood Pressure" })
-    .click();
+  await startNewDocument(page, "Blood Pressure");
   await page.getByRole("button", { name: "Add Reading" }).click();
   await page.getByLabel("Quick add systolic").fill("120");
   await page.getByLabel("Quick add diastolic").fill("80");

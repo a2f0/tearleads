@@ -6,7 +6,7 @@ export async function switchToWindowedDesktop(page: Page): Promise<void> {
     .locator(".pane:not(.pane-hidden), .routed-pane")
     .first()
     .waitFor({ state: "visible", timeout: 30_000 });
-  const pane = page.locator(".pane:not(.pane-hidden)").first();
+  const pane = visiblePane(page);
   const switchButton = page.getByRole("button", {
     name: "Switch to windowed layout",
     exact: true,
@@ -20,19 +20,73 @@ export async function switchToWindowedDesktop(page: Page): Promise<void> {
   await expect(pane.locator(".pane-footer")).toBeVisible();
 }
 
+/** The desktop, or one of the demo's two. */
+export function visiblePane(page: Page, side?: "left" | "right"): Locator {
+  const sideClass = side ? `.pane-${side}` : "";
+  return page.locator(`${sideClass}.pane:not(.pane-hidden)`).first();
+}
+
 /** The window of one app, by its title. */
 export function appWindow(page: Page, name: string): Locator {
-  return page
-    .locator(".pane:not(.pane-hidden)")
+  return visiblePane(page).getByRole("region", { exact: true, name });
+}
+
+/** Opens an app's window from the menu at the foot of the desktop. */
+export async function openFromFooterMenu(
+  page: Page,
+  name: string,
+): Promise<void> {
+  await page.locator(".pane-footer-menu-button").first().click();
+  await page
+    .locator(".menu")
+    .getByRole("button", { name, exact: true })
+    .click();
+}
+
+/** A desktop whose only window is Explorer. */
+export async function openExplorerWindow(page: Page): Promise<Locator> {
+  await openWindowedDesktop(page);
+  await openFromFooterMenu(page, "Explorer");
+  const window = page.locator(".window").first();
+  await expect(window).toBeVisible({ timeout: 30_000 });
+  return window;
+}
+
+/** Identity Manager's recovery key view, in a window of a desktop. */
+export async function openIdentityManagerWindow(page: Page): Promise<Locator> {
+  await page.goto("/app/identity-manager/recovery-key");
+  await page
+    .getByRole("button", { name: "Switch to windowed layout" })
     .first()
-    .getByRole("region", { exact: true, name });
+    .click();
+  return page.getByRole("region", { exact: true, name: "Identity Manager" });
+}
+
+/** Explorer in a large desktop, opened from its context menu. */
+export async function openExplorerFromDesktop(page: Page): Promise<{
+  explorerWindow: Locator;
+  toolbar: Locator;
+}> {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await openWindowedDesktop(page);
+  const pane = visiblePane(page);
+  await expect(pane).toBeVisible({ timeout: 30_000 });
+  await pane.click({ button: "right", position: { x: 120, y: 120 } });
+  await page.getByRole("button", { name: "Explorer" }).first().click();
+
+  const explorerWindow = page.locator(".window").first();
+  const toolbar = explorerWindow.locator(".window-toolbar");
+  await expect(
+    toolbar.getByRole("button", { name: "New Document" }),
+  ).toBeVisible({ timeout: 30_000 });
+  return { explorerWindow, toolbar };
 }
 
 export async function openWindowedDesktop(page: Page): Promise<void> {
   await page.goto("/");
   await switchToWindowedDesktop(page);
   // These tests open their own windows, starting from an empty desktop.
-  const pane = page.locator(".pane:not(.pane-hidden)").first();
+  const pane = visiblePane(page);
   const explorer = pane.getByRole("region", { name: "Explorer", exact: true });
   await expect(explorer).toBeVisible();
   await explorer.getByRole("button", { name: "Close window" }).click();
