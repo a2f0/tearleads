@@ -78,6 +78,7 @@ export function SessionsSection({
             ref={keyboard.setContainerNode}
           >
             <SessionTableBody
+              columnCount={columns.length}
               compact={compact}
               getKeyboardProps={(session, index) =>
                 keyboard.getItemProps({

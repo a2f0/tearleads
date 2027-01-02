@@ -242,6 +242,7 @@ function SessionTableRow({
 }
 
 export function SessionTableBody({
+  columnCount,
   compact,
   getKeyboardProps,
   loadingSessions,
@@ -252,6 +253,8 @@ export function SessionTableBody({
   sessions,
   visibleColumnIds,
 }: {
+  /** How many columns the table draws: a phone folds them into fewer. */
+  columnCount: number;
   compact: boolean;
   getKeyboardProps: (
     session: UserSession,
@@ -270,7 +273,7 @@ export function SessionTableBody({
 }) {
   if (sessions.length === 0) {
     return (
-      <MiniAppTableEmptyRow colSpan={visibleColumnIds.length}>
+      <MiniAppTableEmptyRow colSpan={columnCount}>
         {loadingSessions ? "Loading sessions..." : "No active sessions."}
       </MiniAppTableEmptyRow>
     );
