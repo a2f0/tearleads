@@ -79,11 +79,12 @@ interface DemoSeedMessages {
  * Attempts the seed until it settles, with a bounded number of retries. Pass
  * `null` while its preconditions do not hold, and the same object for as long
  * as nothing about the seed changes: another one starts over, and the attempt
- * in flight no longer counts.
+ * in flight no longer counts. If that attempt finds an identity that does not
+ * verify, it is still reported.
  */
 export function useDemoSeedLoop(
   seed: DemoSeed | null,
-  messages: DemoSeedMessages,
+  { gaveUp, stopped }: DemoSeedMessages,
 ): void {
   const { logError } = useLog();
   const settledScopeRef = useRef<string | null>(null);
@@ -112,15 +113,13 @@ export function useDemoSeedLoop(
       if (attempts < DEMO_SEED_MAX_ATTEMPTS) {
         retryTimer = setTimeout(start, DEMO_SEED_RETRY_MS);
       } else {
-        logError(
-          `${messages.gaveUp} after ${DEMO_SEED_MAX_ATTEMPTS} attempts.`,
-        );
+        logError(`${gaveUp} after ${DEMO_SEED_MAX_ATTEMPTS} attempts.`);
       }
     };
     const start = (): void => {
       run().catch((error: unknown) => {
         active = false;
-        logError(messages.stopped, error);
+        logError(stopped, error);
       });
     };
 
@@ -129,5 +128,5 @@ export function useDemoSeedLoop(
       active = false;
       clearTimeout(retryTimer);
     };
-  }, [logError, messages, seed]);
+  }, [gaveUp, logError, seed, stopped]);
 }

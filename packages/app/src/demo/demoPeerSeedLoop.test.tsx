@@ -45,7 +45,7 @@ describe.each(SEEDERS)(
   "the $name seed loop",
   ({ gaveUp, seedWith, stopped }) => {
     /** Renders a seeder whose attempts all fail, and counts them. */
-    async function renderFailing(error: Error) {
+    async function renderFailing(error: Error, until?: Promise<void>) {
       jest.useFakeTimers();
       restores.push(() => void jest.useRealTimers());
       const errors: Array<readonly [string, unknown]> = [];
@@ -53,6 +53,7 @@ describe.each(SEEDERS)(
       const pane = renderDemoPeer(restores, {
         ...seedWith(async () => {
           attempts += 1;
+          await until;
           throw error;
         }),
         logError: (message, cause) => errors.push([message, cause]),
@@ -94,6 +95,16 @@ describe.each(SEEDERS)(
       const { attempts, errors, wait } = await renderFailing(error);
       await wait(60_000);
       expect(attempts()).toBe(1);
+      expect(errors).toEqual([[stopped, error]]);
+    });
+
+    test("reports such an identity also after the pane closed", async () => {
+      const error = new KeyingVerificationError("equivocation", "changed");
+      const answer = Promise.withResolvers<void>();
+      const { errors, pane, wait } = await renderFailing(error, answer.promise);
+      pane.unmount();
+      answer.resolve();
+      await wait(0);
       expect(errors).toEqual([[stopped, error]]);
     });
 
