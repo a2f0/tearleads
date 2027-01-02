@@ -8,7 +8,6 @@ use tearleads_client::repos::leave_request_checks::{
     list_organizations_with_unchecked_leave_requests, load_verified_leave_request,
 };
 use tearleads_client::sync::http_slots::BackgroundPass;
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::leave_request_check::check_pending_leave_requests;
 use tearleads_engine::admin::org_grants::OrganizationRosterUser;
 use tearleads_engine::admin::org_leave::OrganizationLeaveRequest;
@@ -106,15 +105,11 @@ impl WasmSyncRuntime {
     /// checkpoint, and pins nobody.
     pub(crate) fn check_leave_requests<H: EngineHostCallbacks>(
         storage: &mut HostStoragePort<'_, H>,
-        client: CheckClient<'_>,
+        mut client: CheckClient<'_>,
         run: &OrganizationCheckRun,
     ) -> Result<CheckReport, SyncError> {
-        let report = check_pending_leave_requests(
-            storage,
-            &mut AdminHttpClient::from_sync_client(client),
-            &run.organization_id,
-            &run.now_iso,
-        )?;
+        let report =
+            check_pending_leave_requests(storage, &mut client, &run.organization_id, &run.now_iso)?;
         let refusals = report.refusal.into_iter();
         Ok(CheckReport {
             settled: report.settled,

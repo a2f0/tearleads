@@ -75,7 +75,3 @@ export const isTwoFactorSetupRequest = schemaGuard(TwoFactorSetupRequestSchema);
 export const isTwoFactorEnableRequest = schemaGuard(
   TwoFactorEnableRequestSchema,
 );
-
-export const isTwoFactorConfirmationRequest = schemaGuard(
-  TwoFactorConfirmationRequestSchema,
-);

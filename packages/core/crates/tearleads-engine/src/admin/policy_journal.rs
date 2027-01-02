@@ -12,13 +12,13 @@ use tearleads_core::canonical::canonicalize_json;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
-use super::http::AdminHttpClient;
 pub use super::policy_journal_codec::{
     OperationReceiptResponseWire, assert_authored_principal_operation_receipt,
     open_principal_mutation, principal_mutation_journal_record_id,
     principal_mutation_journal_scope_id, seal_principal_mutation,
 };
 use super::wire::push_query_param;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, hex_lower, validate_path_segment};
 
 /// Optional device signer binding within a [`PrincipalMutationJournalScope`].
@@ -193,7 +193,7 @@ tearleads_core::debug_fields! { |it| JournalSigningKeypair<'_> {
 /// already-pending journal entry (`RepoError::Conflict`).
 pub fn submit_journaled_principal_mutation<S, H, K, R>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
     scope: &PrincipalMutationJournalScope,
     mutation: &AuthoredPrincipalMutation,
@@ -238,7 +238,7 @@ where
 /// Returns [`SyncError`] if storage read or signature authentication fails.
 pub fn recover_journaled_principal_mutation<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     scope: &PrincipalMutationJournalScope,
     signing_public_key: &[u8],
     read_model_cursor: Option<&str>,
@@ -398,7 +398,7 @@ fn pending_row<S: StoragePort + ?Sized>(
 /// `mutation`. A wrong receipt is a protocol or keying error, never a refusal.
 fn send_mutation<S: StoragePort + ?Sized, H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     scope: &PrincipalMutationJournalScope,
     mutation: &AuthoredPrincipalMutation,
     read_model_cursor: Option<&str>,
@@ -419,7 +419,7 @@ fn send_mutation<S: StoragePort + ?Sized, H: HttpPort + ?Sized, K: ClockPort + ?
 
 fn dispatch_mutation_http<S: StoragePort + ?Sized, H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     mutation: &AuthoredPrincipalMutation,
     read_model_cursor: Option<&str>,

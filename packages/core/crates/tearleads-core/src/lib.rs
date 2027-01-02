@@ -26,7 +26,6 @@ pub mod transparency;
 /// Keying verification refusal codes.
 pub mod verification;
 
-use tearleads_proto::Message;
 use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse};
 use thiserror::Error;
 
@@ -115,32 +114,20 @@ pub fn dispatch_page_request(request: &RpcRequest) -> RpcResponse {
 /// returns the encoded Protobuf [`RpcResponse`].
 #[must_use]
 pub fn dispatch_bytes(request_bytes: &[u8]) -> Vec<u8> {
-    let response = match RpcRequest::decode(request_bytes) {
-        Ok(request) => dispatch_request(&request),
-        Err(err) => tearleads_proto::encode_rpc_result(
-            Err(CoreError::Decode(err.to_string())),
-            CoreError::code,
-        ),
-    };
-    response.encode_to_vec()
+    tearleads_proto::dispatch_encoded_rpc(request_bytes, dispatch_request)
 }
 
 #[cfg(test)]
 mod tests {
-    use tearleads_proto::v1::rpc_response;
-
     use super::*;
 
     #[test]
     fn dispatch_bytes_returns_structured_error_on_invalid_protobuf() {
         let encoded_resp = dispatch_bytes(&[0xff, 0xff, 0xff, 0xff, 0xff]);
-        let resp = RpcResponse::decode(encoded_resp.as_slice()).unwrap();
-        match &resp.result {
-            Some(rpc_response::Result::Error(err)) => {
-                assert_eq!(err.code, i32::from(ErrorCode::DecodeError));
-                assert!(err.message.contains("failed to decode request"));
-            }
-            other => panic!("expected decode error response, got {other:?}"),
-        }
+        let err = tearleads_proto::decode_rpc_response::<()>(&encoded_resp)
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err.code, i32::from(ErrorCode::DecodeError));
+        assert!(err.message.contains("failed to decode request"));
     }
 }

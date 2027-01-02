@@ -34,9 +34,7 @@ export {
   DocumentContentHeadResponseSchema,
   type DocumentContentKeyBundleResponse,
   DocumentContentKeyBundleResponseSchema,
-  type DocumentContentKeyTargetEnvelopeResponse,
   DocumentContentKeyTargetEnvelopeResponseSchema,
-  type DocumentDekLogEpochResponse,
   DocumentDekLogEpochResponseSchema,
   type DocumentDekLogResponse,
   DocumentDekLogResponseSchema,
@@ -218,18 +216,6 @@ export function documentKekTargetsFromContentKeyBundle(
     ),
     targets,
   };
-}
-
-export function isDocumentKekTargetsResponse(
-  value: unknown,
-): value is DocumentKekTargetsResponse {
-  return DocumentKekTargetsResponseSchema.safeParse(value).success;
-}
-
-export function isDocumentContentKeyBundleResponse(
-  value: unknown,
-): value is DocumentContentKeyBundleResponse {
-  return DocumentContentKeyBundleResponseSchema.safeParse(value).success;
 }
 
 export const isDocumentCreateResponse = schemaGuard(

@@ -14,11 +14,11 @@ use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::admin::group_metadata::GroupMetadataKey;
-use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_types::{
     CurrentPrincipalPolicySnapshot, MemberEncryptionTarget, PrincipalHeadRef,
     PrincipalProjectionEntry, PrincipalSigner,
 };
+use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::sync::validate_path_segment;
 
@@ -279,7 +279,7 @@ pub struct RosterSeedReport {
 /// Returns [`SeedError`] on invalid IDs, registration failure, policy authoring
 /// failure, or HTTP error.
 pub fn provision_roster_groups<H, K, C, R, M>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
     registrar: &mut M,
@@ -299,7 +299,7 @@ where
 }
 
 pub(super) fn provision_roster_groups_with_remat<S, HS, H, K, C, R, M>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     mut remat_opt: Option<&mut RosterRematContext<'_, '_, '_, S, HS, K>>,
     crypto: &C,
     rng: &mut R,
@@ -362,7 +362,7 @@ where
 }
 
 pub(super) fn admit_member_to_roster<S, HS, H, K, C, R>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     remat_opt: Option<&mut RosterRematContext<'_, '_, '_, S, HS, K>>,
     crypto: &C,
     rng: &mut R,

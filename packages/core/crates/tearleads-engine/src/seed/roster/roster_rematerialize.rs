@@ -8,7 +8,6 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
 use zeroize::Zeroizing;
 
-use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_types::{
     CurrentPrincipalPolicySnapshot, PrincipalGrantEntry, PrincipalProjectionEntry,
     SignedPrincipalPolicyOutput,
@@ -136,7 +135,7 @@ pub(super) struct GroupPolicyRematCommit<'a> {
 /// via `PUT /organizations/{org}/groups/{group_id}/policy-commit`, verifies &
 /// persists container acknowledgements, and refreshes `container_projections`.
 pub(super) fn commit_group_policy_with_rematerialization<S, H, HA, K, C, R>(
-    admin_client: &mut AdminHttpClient<'_, HA, K>,
+    admin_client: &mut SyncHttpClient<'_, HA, K>,
     mut remat_opt: Option<&mut RosterRematContext<'_, '_, '_, S, H, K>>,
     crypto: &C,
     rng: &mut R,

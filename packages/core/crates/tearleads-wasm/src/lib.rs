@@ -172,16 +172,9 @@ mod tests {
         method: &str,
         request: &Req,
     ) -> Resp {
-        let envelope = RpcRequest {
-            method: method.to_owned(),
-            payload: request.encode_to_vec(),
-        };
-        let encoded = dispatch(envelope.encode_to_vec());
-        let response = RpcResponse::decode(encoded.as_slice()).unwrap();
-        match &response.result {
-            Some(rpc_response::Result::Payload(bytes)) => Resp::decode(bytes.as_slice()).unwrap(),
-            other => panic!("expected payload response, got {other:?}"),
-        }
+        tearleads_proto::call_rpc(|bytes| dispatch(bytes.to_vec()), method, request)
+            .unwrap()
+            .unwrap()
     }
 
     #[test]
@@ -221,18 +214,14 @@ mod tests {
 
         #[cfg(feature = "page-only")]
         {
-            let envelope = RpcRequest {
-                method: "tearleads.core.v1.PqcService/MlDsa87Keygen".to_owned(),
-                payload: Vec::new(),
-            };
-            let encoded = dispatch(envelope.encode_to_vec());
-            let response = RpcResponse::decode(encoded.as_slice()).unwrap();
-            match &response.result {
-                Some(rpc_response::Result::Error(err)) => {
-                    assert_eq!(err.code, i32::from(ErrorCode::Unimplemented));
-                }
-                other => panic!("expected Unimplemented error, got {other:?}"),
-            }
+            let err = tearleads_proto::call_rpc::<_, ()>(
+                |bytes| dispatch(bytes.to_vec()),
+                "tearleads.core.v1.PqcService/MlDsa87Keygen",
+                &(),
+            )
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(err.code, i32::from(ErrorCode::Unimplemented));
         }
 
         let runtime: TransitionAppRuntimeResponse = call(

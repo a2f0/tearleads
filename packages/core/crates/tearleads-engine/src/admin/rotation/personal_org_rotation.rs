@@ -10,7 +10,6 @@ use tearleads_client::repos::device_enrollments::{
 use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
-use super::http::AdminHttpClient;
 use super::personal_org_rotation_acks::{
     GroupRotationState, GroupRotationTarget, GroupSummaryRead, PersonalRotationRun,
     RotationProgress, should_rotate_group,
@@ -28,6 +27,7 @@ use super::policy_mutations::OrganizationAuthorityDescriptor;
 use super::policy_snapshot::parse_snapshot_from_summary;
 use crate::auth::device_enrollment::decode_key_epoch_secrets;
 use crate::sync::SyncError;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::ids::{OrganizationId, PrincipalId, StateHash};
 use crate::sync::mutations::{
     CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED, CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH,
@@ -181,7 +181,7 @@ where
             params.now_iso,
             now_epoch_ms,
         )?;
-    let api_origin = ports.client.as_sync_client().api_origin().to_owned();
+    let api_origin = ports.client.api_origin().to_owned();
     effects.settled_change = resent.settle(
         ports.storage,
         &api_origin,
@@ -368,7 +368,7 @@ where
     R: RngPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    let api_origin = ports.client.as_sync_client().api_origin().to_owned();
+    let api_origin = ports.client.api_origin().to_owned();
     let current_key_epoch = if let Some(ep) = explicit_current_key_epoch {
         ep
     } else {
@@ -412,7 +412,7 @@ where
 
 fn load_initial_personal_groups<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     trust: &ResolvedRotationTrust,
     organization_id: OrganizationId<'_>,
     now_iso: &str,

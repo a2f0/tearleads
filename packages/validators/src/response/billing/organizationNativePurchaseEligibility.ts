@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { loosePlainObject, schemaGuard } from "../../schema";
+import { loosePlainObject } from "../../schema";
 
 export const OrganizationNativePurchaseIneligibilityReasonSchema = z.literal([
   "organization_admin_required",
@@ -34,7 +34,3 @@ export const OrganizationNativePurchaseEligibilityResponseSchema = z.union([
 export type OrganizationNativePurchaseEligibilityResponse = z.infer<
   typeof OrganizationNativePurchaseEligibilityResponseSchema
 >;
-
-export const isOrganizationNativePurchaseEligibilityResponse = schemaGuard(
-  OrganizationNativePurchaseEligibilityResponseSchema,
-);

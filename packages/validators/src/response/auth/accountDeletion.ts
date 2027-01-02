@@ -114,16 +114,6 @@ export const DeleteAccountUnauthorizedResponseSchema = loosePlainObject({
   error: z.string(),
 });
 
-export type DeleteAccountUnauthorizedResponse = z.infer<
-  typeof DeleteAccountUnauthorizedResponseSchema
->;
-
-export const isAccountDeletionStatusResponse = schemaGuard(
-  AccountDeletionStatusResponseSchema,
-);
-
-export const isDeleteAccountResponse = schemaGuard(DeleteAccountResponseSchema);
-
 export const isDeleteAccountErrorResponse = schemaGuard(
   DeleteAccountErrorResponseSchema,
 );

@@ -13,7 +13,6 @@ use tearleads_engine::admin::group_commit::{
 };
 use tearleads_engine::admin::group_metadata::seal_group_name;
 use tearleads_engine::admin::group_name_in_use::is_group_name_in_use;
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::metadata_container::{
     MetadataContainerVerifyContext, current_metadata_container, find_metadata_container,
 };
@@ -27,6 +26,7 @@ use tearleads_engine::admin::policy_journal::{
 use tearleads_engine::admin::policy_mutations::{PrincipalHeadRef, PrincipalSigner};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, UserEncryptionTarget,
 };
@@ -68,7 +68,7 @@ enum CommitAttempt {
 
 pub(crate) fn submit_group_commit<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
     spec: &GroupCommitSpec,
     mutation: &AuthoredPrincipalMutation,
@@ -171,7 +171,7 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
         .exec
         .signers_for_org(Some(organization_id))
         .into_owned();
-    let client = ports.client.as_sync_client_mut();
+    let client = &mut *ports.client;
     let found = find_metadata_container(ports.storage, client, ports.held, &directory)?;
     let verify = MetadataContainerVerifyContext {
         directory: &directory,
@@ -322,7 +322,7 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
         let mut mports = MutationPorts {
             exec: ports.exec,
             storage: ports.storage,
-            client: ports.client.as_sync_client_mut(),
+            client: ports.client,
             crypto: &PureRustBulkCrypto,
             rng: ports.rng,
             held: ports.held,

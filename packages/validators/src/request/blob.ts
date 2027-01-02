@@ -79,8 +79,6 @@ export const BlobStagedBlobRequestSchema = loosePlainObject({
   writeHeader: plainObjectSchema,
 });
 
-export type BlobStagedBlobRequest = z.infer<typeof BlobStagedBlobRequestSchema>;
-
 const OptionalContainerRekeysSchema = arraySchema(
   ContainerMutationRequestSchema,
   MAX_INLINE_CONTAINER_REKEYS,

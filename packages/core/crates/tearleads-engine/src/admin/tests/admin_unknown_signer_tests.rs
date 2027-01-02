@@ -18,12 +18,11 @@ use super::admin_roster_vouching_tests::founded_by;
 use super::admin_roster_vouching_unknown_signer_tests::{
     build_group_chain, mock_org_http, rotate_group,
 };
-use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_history::{PrincipalHistoryFetchRequest, read_principal_history};
 use crate::admin::policy_types::{PrincipalSigner, SignedPrincipalPolicyOutput};
 use crate::sync::SyncError;
 use crate::sync::held_people_fixtures::has_seen_other_devices;
-use crate::sync::http::SessionContext;
+use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
@@ -175,7 +174,7 @@ impl Device {
         is_shared: bool,
     ) -> Result<Vec<String>, SyncError> {
         let clock = FixedClock(1_775_100_000_000);
-        let mut client = AdminHttpClient::new(ORIGIN, http, &clock)?;
+        let mut client = SyncHttpClient::new(ORIGIN, http, &clock)?;
         client.set_session(SessionContext {
             user_id: ALICE.to_owned(),
             token: "tok".to_owned(),

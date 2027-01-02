@@ -9,7 +9,6 @@ use tearleads_client::repos::org_read_model::OrgContainerGrantRow;
 use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
-use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_mutations_ops::{
     GroupPolicyUpdateContext, OrgDirectorySuccessorInput,
     build_organization_directory_successor_policy, build_set_group_container_grant_policy,
@@ -17,6 +16,7 @@ use crate::admin::policy_mutations_ops::{
 use crate::admin::policy_types::{
     PrincipalGrantEntry, PrincipalProjectionEntry, SignedPrincipalPolicyOutput,
 };
+use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_MUTATION_STATE_STALE,
     ContainerMutationContext, ContainerProjectionWire, ContainerShareRecipient,
@@ -48,7 +48,7 @@ use super::spec::{SeedFolderAccess, SeedFolderGrant, SeedFolderGrantSubject};
 /// directory successor via `PUT /organizations/{org}/groups/{gid}/policy-commit`.
 pub(super) fn commit_group_policy_with_org_successor<S, H, K, R>(
     storage: Option<&mut S>,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
     group_id: &str,
     next_admin_projection: Option<&[PrincipalProjectionEntry]>,
@@ -92,7 +92,7 @@ where
     });
     let resp = match storage {
         Some(storage) => client.put_json_verified(storage, &path, Some(&body), true),
-        None => client.put_json(&path, Some(&body), true),
+        None => client.put_json(&path, &body, true),
     }
     .map_err(normalize_policy_commit_error)?;
     ctx.organization_policy.head = signed_org.head;
@@ -141,7 +141,7 @@ pub struct FolderGroupPolicyCommitRequest<'a> {
 /// Returns [`SeedError`] on invalid IDs, policy signing failure, or HTTP error.
 pub fn admit_member_to_roster_online<S, HS, H, K, C, R>(
     lane: &mut SyncLanePorts<'_, '_, S, HS, C, K, R>,
-    admin_client: &mut AdminHttpClient<'_, H, K>,
+    admin_client: &mut SyncHttpClient<'_, H, K>,
     state: &mut RosterOnlineMutationState<'_>,
     member: &RegisteredSeedMember,
     ctx: &mut RosterProvisioningContext<'_>,
@@ -187,7 +187,7 @@ where
 /// Returns [`SeedError`] if the group is missing or the policy commit fails.
 pub fn grant_folder_group_with_policy_commit_online<S, H, HA, K, C, R>(
     lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
-    admin_client: &mut AdminHttpClient<'_, HA, K>,
+    admin_client: &mut SyncHttpClient<'_, HA, K>,
     state: &mut RosterOnlineMutationState<'_>,
     request: &FolderGroupPolicyCommitRequest<'_>,
     folder_projection: &mut Value,
@@ -247,7 +247,7 @@ pub(super) struct FolderGroupPolicyCommitTarget<'a> {
 /// signed principal grant index invariant. Non-group grants in `target.grants`
 /// are ignored.
 pub(super) fn grant_folder_groups_with_policy_commit<S, H, HA, K, C, R>(
-    admin_client: &mut AdminHttpClient<'_, HA, K>,
+    admin_client: &mut SyncHttpClient<'_, HA, K>,
     remat: &mut RosterRematContext<'_, '_, '_, S, H, K>,
     crypto: &C,
     rng: &mut R,

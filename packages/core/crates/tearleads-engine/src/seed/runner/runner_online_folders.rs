@@ -6,9 +6,9 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_client::repos::containers::get_container;
 use tearleads_core::canonical::StringMap;
 
-use crate::admin::http::AdminHttpClient;
 use crate::blobs::BlobStorePort;
 use crate::sync::coordinator::SyncLanePorts;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
 
 use super::SeedError;
@@ -50,7 +50,7 @@ where
 {
     pub(super) group_policies_by_name: &'a mut StringMap<GroupPrincipalPolicyRef>,
     pub(super) roster_opt: Option<(
-        &'a mut AdminHttpClient<'h, HA, K>,
+        &'a mut SyncHttpClient<'h, HA, K>,
         &'a mut RosterProvisioningContext<'r>,
     )>,
 }

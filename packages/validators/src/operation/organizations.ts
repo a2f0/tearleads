@@ -52,16 +52,6 @@ export const OrganizationRosterPathParamsSchema = z.strictObject({
   userId: uuidV4StringSchema,
 });
 
-export type OrganizationPathParams = z.infer<
-  typeof OrganizationPathParamsSchema
->;
-export type OrganizationGroupPathParams = z.infer<
-  typeof OrganizationGroupPathParamsSchema
->;
-export type OrganizationRosterPathParams = z.infer<
-  typeof OrganizationRosterPathParamsSchema
->;
-
 export const createOrganizationOperation = defineJsonOperation({
   auth: "session",
   body: CreateOrganizationRequestSchema,

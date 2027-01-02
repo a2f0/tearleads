@@ -4,7 +4,6 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::ml_dsa87_keygen;
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_journal::{
     AuthoredPrincipalMutation, JournalSigningKeypair, PrincipalMutationJournalScope,
     submit_journaled_principal_mutation,
@@ -95,7 +94,6 @@ impl JournalFixture {
                 login_ws_ticket: None,
             })
             .unwrap();
-        let mut admin = AdminHttpClient::from_sync_client(sync_client);
         let mut rng = HostRng::new(host);
         let mutation = AuthoredPrincipalMutation::GroupDelete {
             group_id: group_id.to_owned(),
@@ -103,7 +101,7 @@ impl JournalFixture {
         };
         let _ = submit_journaled_principal_mutation(
             &mut storage,
-            &mut admin,
+            &mut sync_client,
             &mut rng,
             &self.scope,
             &mutation,

@@ -140,6 +140,9 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
     }
 
     /// Registers a delay callback invoked before each `202` preparation retry.
+    ///
+    /// Without one, the first `202` returns [`SyncError::PreparationExhausted`] with the
+    /// delay that the server asked for, so that the caller can try again later.
     pub fn set_preparation_wait_hook(&mut self, hook: impl FnMut(u64) + 'static) {
         self.preparation_wait = Some(Box::new(hook));
     }

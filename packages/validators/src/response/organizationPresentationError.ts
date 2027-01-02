@@ -15,15 +15,7 @@ export const OrganizationPresentationErrorCodeSchema = codeSchema(
   ORGANIZATION_PRESENTATION_ERROR_CODES,
 );
 
-export type OrganizationPresentationErrorCode = z.infer<
-  typeof OrganizationPresentationErrorCodeSchema
->;
-
 export const OrganizationPresentationFailureResponseSchema = z.looseObject({
   code: OrganizationPresentationErrorCodeSchema,
   error: z.string().min(1),
 });
-
-export type OrganizationPresentationFailureResponse = z.infer<
-  typeof OrganizationPresentationFailureResponseSchema
->;

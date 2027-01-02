@@ -21,7 +21,6 @@ mod parse;
 use self::parse::{AuthoredGroupPolicyRef, StoredGroupPolicyBundle};
 
 use super::group_change_reads::by_signed_lists;
-use super::http::AdminHttpClient;
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::personal_org_rotation_remat::{
     build_rotation_journal_scope, recover_pending_rotation_journal,
@@ -34,6 +33,7 @@ use super::policy_journal::{
 };
 use super::policy_mutations::compute_authored_policy_head;
 use crate::sync::SyncError;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::carried_rekey_stages::{
     parse_carried_rekey_stage_conflict, should_skip_stage_abandon,
 };
@@ -76,7 +76,7 @@ pub fn is_resend_refusal(err: &SyncError) -> bool {
 /// Returns the error of the read.
 pub fn read_organization_history<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     now_iso: &str,
 ) -> Result<VerifiedPrincipalHistorySummary, SyncError>
@@ -213,7 +213,7 @@ pub(super) struct ResentChange {
 /// Returns [`SyncError`] if the server gave no answer, or if the change cannot be read.
 pub(super) fn resend_before_rotation<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     actor: &PersonalOrgRotationActor<'_>,
     organization_id: &str,
     effects: &mut PersonalOrgRotationEffects,

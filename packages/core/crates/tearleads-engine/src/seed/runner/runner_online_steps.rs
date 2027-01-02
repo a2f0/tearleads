@@ -3,8 +3,8 @@
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 
-use crate::admin::http::AdminHttpClient;
 use crate::blobs::BlobStorePort;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
 
 use super::SeedError;
@@ -85,7 +85,7 @@ where
 /// creates the groups.
 pub(super) fn seed_roster_online<S, B, H, HA, C, R, K, A, M>(
     ctx: &mut OnlineSeedCtx<'_, '_, '_, S, B, H, C, R, K, A>,
-    admin_client: &mut AdminHttpClient<'_, HA, K>,
+    admin_client: &mut SyncHttpClient<'_, HA, K>,
     registrar: &mut M,
     roster_ctx: &mut RosterProvisioningContext<'_>,
     merged_group_policies: &mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,

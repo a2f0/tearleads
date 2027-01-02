@@ -18,12 +18,12 @@ use super::admin_roster_vouching_fixtures::{
 use super::admin_roster_vouching_tests::founded_in_org;
 use super::admin_shared_org_rotation_direct_fixtures::FOLDER;
 use super::admin_shared_org_rotation_fixtures::{CAROL, Failure, FounderPin, Member, SharedOrg};
-use crate::admin::http::AdminHttpClient;
 use crate::admin::roster_vouching::{
     RosterRecipientAdmission, VerifyRosterRecipientInput, verify_roster_vouched_recipient,
 };
 use crate::sync::SyncError;
 use crate::sync::executor::DefaultSyncLaneExecutor;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{CallerUnwrapKeys, ContainerMutationAuthor};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
@@ -67,7 +67,7 @@ fn verify_in_org(
     members_hash: &str,
 ) -> Result<RosterRecipientAdmission, SyncError> {
     let clock = FixedClock(1_775_100_000_000);
-    let mut client = AdminHttpClient::new(ORIGIN, http, &clock)?;
+    let mut client = SyncHttpClient::new(ORIGIN, http, &clock)?;
     client.set_session(authed_session(ALICE, "tok", clock.0))?;
     verify_roster_vouched_recipient(
         db,

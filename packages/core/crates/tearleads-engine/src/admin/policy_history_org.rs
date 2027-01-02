@@ -8,8 +8,6 @@ use tearleads_core::keying::principal::principal_state_payload_ciphertext_hash;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 #[cfg(test)]
-use super::http::AdminHttpClient;
-#[cfg(test)]
 use super::policy_history::parse::OrgHistoryPageWire;
 use super::policy_history::parse::parse_head_from_state;
 use super::policy_history_page::VerifiedPageEntry;
@@ -18,6 +16,8 @@ use super::policy_types::{
     parse_organization_authority_descriptor,
 };
 use super::wire::{push_query_param, req_non_empty_str, req_obj};
+#[cfg(test)]
+use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, hex_lower};
 #[cfg(test)]
 use crate::sync::{is_sha256_hex, validate_path_segment};
@@ -123,7 +123,7 @@ pub(crate) struct OrganizationGroupHeadDiff {
 #[cfg(test)]
 pub(crate) fn fetch_organization_policy_history_page<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     state_hash: &str,
     before_version: Option<u64>,

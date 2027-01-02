@@ -49,7 +49,7 @@ pub(super) fn exec_leave_org<H: EngineHostCallbacks>(
             let mut ports = MutationPorts {
                 exec,
                 storage: ctx.storage,
-                client: ctx.client.as_sync_client_mut(),
+                client: ctx.client,
                 crypto: &PureRustBulkCrypto,
                 rng: ctx.rng,
                 held: ctx.held,

@@ -8,8 +8,8 @@ use tearleads_core::canonical::StringMap;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::list_child_containers;
 
-use crate::admin::http::AdminHttpClient;
 use crate::blobs::BlobStorePort;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::SyncLanePorts;
 
 use super::SeedError;
@@ -46,7 +46,7 @@ pub fn seed_continuity_online<S, B, H, HA, C, R, K, A, M>(
     asset_source: &mut A,
     input: SeedContinuityOnlineInput<'_>,
     roster_opt: Option<(
-        &mut AdminHttpClient<'_, HA, K>,
+        &mut SyncHttpClient<'_, HA, K>,
         &mut M,
         &mut RosterProvisioningContext<'_>,
     )>,

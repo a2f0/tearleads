@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { loosePlainObject, schemaGuard } from "../../schema";
+import { loosePlainObject } from "../../schema";
 import {
   SealedUserKeyringSchema,
   UserDeviceStateLinkSchema,
@@ -16,7 +16,3 @@ export const CommitUserDeviceStateRequestSchema = loosePlainObject({
 export type CommitUserDeviceStateRequest = z.infer<
   typeof CommitUserDeviceStateRequestSchema
 >;
-
-export const isCommitUserDeviceStateRequest = schemaGuard(
-  CommitUserDeviceStateRequestSchema,
-);

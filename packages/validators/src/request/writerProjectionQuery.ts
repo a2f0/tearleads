@@ -5,7 +5,6 @@ import {
   boundedNonEmptyArraySchema,
   nonEmptyStringSchema,
   reportIssue,
-  schemaGuard,
   sha256HexStringSchema,
 } from "../schema";
 import {
@@ -69,10 +68,6 @@ export type QueryContainerWriterProjectionsRequest = z.infer<
   typeof QueryContainerWriterProjectionsRequestSchema
 >;
 
-export const isQueryContainerWriterProjectionsRequest = schemaGuard(
-  QueryContainerWriterProjectionsRequestSchema,
-);
-
 const QueryDocumentWriterProjectionsRequestViewSchema = z.strictObject({
   documentIds: boundedNonEmptyArraySchema(
     nonEmptyStringSchema,
@@ -90,7 +85,3 @@ export const QueryDocumentWriterProjectionsRequestSchema = refinedSchema(
 export type QueryDocumentWriterProjectionsRequest = z.infer<
   typeof QueryDocumentWriterProjectionsRequestSchema
 >;
-
-export const isQueryDocumentWriterProjectionsRequest = schemaGuard(
-  QueryDocumentWriterProjectionsRequestSchema,
-);

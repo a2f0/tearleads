@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_rpc::{call_rpc, call_rpc_err};
 
 fn revision_result(rev: i64) -> SqlBatchQueryResult {
     SqlBatchQueryResult {
@@ -267,25 +268,6 @@ fn registry_enforces_scope_isolation_and_capacity() {
     assert!(registry.open("reclaimed".to_owned()).is_ok());
 }
 
-fn rpc_call<Req: tearleads_proto::Message, Resp: tearleads_proto::Message + Default>(
-    method: &str,
-    req: &Req,
-) -> Resp {
-    use tearleads_proto::Message as _;
-    use tearleads_proto::v1::{RpcRequest, RpcResponse, rpc_response};
-
-    let env = RpcRequest {
-        method: method.to_owned(),
-        payload: req.encode_to_vec(),
-    };
-    let out = crate::dispatch_bytes(&env.encode_to_vec());
-    let resp = RpcResponse::decode(out.as_slice()).unwrap();
-    match &resp.result {
-        Some(rpc_response::Result::Payload(bytes)) => Resp::decode(bytes.as_slice()).unwrap(),
-        other => panic!("expected payload, got {other:?}"),
-    }
-}
-
 #[test]
 fn rpc_open_begin_resume_close_round_trips() {
     use tearleads_proto::client::v1::{
@@ -297,7 +279,7 @@ fn rpc_open_begin_resume_close_round_trips() {
     };
 
     let scope = "rpc-storage-session-test".to_owned();
-    let opened: OpenStorageSessionResponse = rpc_call(
+    let opened: OpenStorageSessionResponse = call_rpc(
         "tearleads.client.v1.ClientStorageSessionService/OpenStorageSession",
         &OpenStorageSessionRequest {
             scope_key: scope.clone(),
@@ -306,7 +288,7 @@ fn rpc_open_begin_resume_close_round_trips() {
     assert!(opened.session_id > 0);
     assert_eq!(opened.revision, 0);
 
-    let step1: BeginStorageCommandResponse = rpc_call(
+    let step1: BeginStorageCommandResponse = call_rpc(
         "tearleads.client.v1.ClientStorageSessionService/BeginStorageCommand",
         &BeginStorageCommandRequest {
             session_id: opened.session_id,
@@ -323,7 +305,7 @@ fn rpc_open_begin_resume_close_round_trips() {
     let b1 = s1.sql_batch.unwrap();
     assert_eq!(b1.queries.len(), 3);
 
-    let step2: ResumeStorageCommandResponse = rpc_call(
+    let step2: ResumeStorageCommandResponse = call_rpc(
         "tearleads.client.v1.ClientStorageSessionService/ResumeStorageCommand",
         &ResumeStorageCommandRequest {
             session_id: opened.session_id,
@@ -344,7 +326,7 @@ fn rpc_open_begin_resume_close_round_trips() {
     assert_eq!(s2.status, i32::from(StorageStepStatus::NeedSql));
     let b2 = s2.sql_batch.unwrap();
 
-    let step3: ResumeStorageCommandResponse = rpc_call(
+    let step3: ResumeStorageCommandResponse = call_rpc(
         "tearleads.client.v1.ClientStorageSessionService/ResumeStorageCommand",
         &ResumeStorageCommandRequest {
             session_id: opened.session_id,
@@ -372,7 +354,7 @@ fn rpc_open_begin_resume_close_round_trips() {
     assert_eq!(s3.status, i32::from(StorageStepStatus::Completed));
     assert_eq!(s3.revision, 3);
 
-    let closed: CloseStorageSessionResponse = rpc_call(
+    let closed: CloseStorageSessionResponse = call_rpc(
         "tearleads.client.v1.ClientStorageSessionService/CloseStorageSession",
         &CloseStorageSessionRequest {
             session_id: opened.session_id,
@@ -384,32 +366,21 @@ fn rpc_open_begin_resume_close_round_trips() {
 
 #[test]
 fn rpc_rejects_missing_command_missing_outcome_and_false_is_null() {
-    use tearleads_proto::Message as _;
     use tearleads_proto::client::v1::{
         BeginStorageCommandRequest, CloseStorageSessionRequest, CloseStorageSessionResponse,
         OpenStorageSessionRequest, OpenStorageSessionResponse, QueryCheckpointsSnapshotCommand,
         ResumeStorageCommandRequest, SqlBatchOutcomeMessage, SqlQueryResultMessage, SqlRowMessage,
         SqlValueMessage, StorageCommandMessage, sql_value_message, storage_command_message,
     };
-    use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse, rpc_response};
+    use tearleads_proto::v1::ErrorCode;
 
     fn expect_invalid_arg<Req: tearleads_proto::Message>(method: &str, req: &Req) {
-        let env = RpcRequest {
-            method: method.to_owned(),
-            payload: req.encode_to_vec(),
-        };
-        let out = crate::dispatch_bytes(&env.encode_to_vec());
-        let resp = RpcResponse::decode(out.as_slice()).unwrap();
-        match &resp.result {
-            Some(rpc_response::Result::Error(err)) => {
-                assert_eq!(err.code, i32::from(ErrorCode::InvalidArgument));
-            }
-            other => panic!("expected InvalidArgument for {method}, got {other:?}"),
-        }
+        let err = call_rpc_err(method, req);
+        assert_eq!(err.code, i32::from(ErrorCode::InvalidArgument), "{method}");
     }
 
     let scope = "rpc-validation-test".to_owned();
-    let opened: OpenStorageSessionResponse = rpc_call(
+    let opened: OpenStorageSessionResponse = call_rpc(
         "tearleads.client.v1.ClientStorageSessionService/OpenStorageSession",
         &OpenStorageSessionRequest {
             scope_key: scope.clone(),
@@ -427,7 +398,7 @@ fn rpc_rejects_missing_command_missing_outcome_and_false_is_null() {
     );
 
     // Begin a real command so session awaits an outcome.
-    let step1: tearleads_proto::client::v1::BeginStorageCommandResponse = rpc_call(
+    let step1: tearleads_proto::client::v1::BeginStorageCommandResponse = call_rpc(
         "tearleads.client.v1.ClientStorageSessionService/BeginStorageCommand",
         &BeginStorageCommandRequest {
             session_id: opened.session_id,
@@ -476,7 +447,7 @@ fn rpc_rejects_missing_command_missing_outcome_and_false_is_null() {
         },
     );
 
-    let closed: CloseStorageSessionResponse = rpc_call(
+    let closed: CloseStorageSessionResponse = call_rpc(
         "tearleads.client.v1.ClientStorageSessionService/CloseStorageSession",
         &CloseStorageSessionRequest {
             session_id: opened.session_id,

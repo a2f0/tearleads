@@ -12,7 +12,6 @@ use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_
 use tearleads_client::repos::org_anchors::{OrganizationFounderPin, get_organization_founder};
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
-use super::http::AdminHttpClient;
 use super::policy_history_directory::{directory_in, held_directory};
 use super::policy_types::{OrganizationAuthorityDescriptor, PrincipalHeadRef};
 use super::roster_vouching::{
@@ -27,6 +26,7 @@ pub(super) use super::roster_vouching_session::{
 };
 use crate::sync::device_chain::SyncedUserDeviceChain;
 use crate::sync::device_chain_history::{StagedVerifiedDeviceChain, chain_history_from_genesis};
+use crate::sync::http::SyncHttpClient;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::verified_read::{ask_again_if_older, is_rollback_refusal};
 use crate::sync::{SyncError, validate_path_segment};
@@ -384,7 +384,7 @@ impl RosterVouching {
     pub(super) fn verify<S, H, K>(
         &mut self,
         storage: &mut S,
-        client: &mut AdminHttpClient<'_, H, K>,
+        client: &mut SyncHttpClient<'_, H, K>,
         input: &VerifyRosterRecipientInput<'_>,
     ) -> Result<RosterRecipientAdmission, SyncError>
     where

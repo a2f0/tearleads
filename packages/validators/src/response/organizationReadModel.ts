@@ -60,10 +60,6 @@ const OrganizationReadModelGroupMembershipResponseSchema = z.strictObject({
   stateHash: z.string().min(1),
 });
 
-export type OrganizationReadModelGroupMembershipResponse = z.infer<
-  typeof OrganizationReadModelGroupMembershipResponseSchema
->;
-
 const OrganizationReadModelGroupMembershipsResponseSchema = z.strictObject({
   deletedGroupIds: arraySchema(z.string().min(1)),
   groups: arraySchema(OrganizationReadModelGroupMembershipResponseSchema),

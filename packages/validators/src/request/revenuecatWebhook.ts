@@ -34,10 +34,6 @@ export const RevenueCatSubscriberAttributeSchema = loosePlainObject({
   value: z.string().nullable().optional(),
 });
 
-export type RevenueCatSubscriberAttribute = z.infer<
-  typeof RevenueCatSubscriberAttributeSchema
->;
-
 const RevenueCatSubscriberAttributesSchema = z.record(
   z.string(),
   RevenueCatSubscriberAttributeSchema,

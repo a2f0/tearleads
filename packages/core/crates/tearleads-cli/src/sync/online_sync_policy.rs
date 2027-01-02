@@ -378,11 +378,11 @@ pub(crate) fn new_seed_admin_client_with_manifest<
     tracer: &crate::trace::Tracer,
     manifest: Option<tearleads_core::transparency::TransparencyTrustManifest>,
 ) -> Result<
-    tearleads_engine::admin::http::AdminHttpClient<'a, H, tearleads_host::clock_rng::NativeClock>,
+    tearleads_engine::sync::http::SyncHttpClient<'a, H, tearleads_host::clock_rng::NativeClock>,
     CliError,
 > {
     let mut admin_client =
-        tearleads_engine::admin::http::AdminHttpClient::new(api_origin, admin_http, admin_clock)?;
+        tearleads_engine::sync::http::SyncHttpClient::new(api_origin, admin_http, admin_clock)?;
     admin_client.set_transparency_manifest(manifest);
     let wait_tracer = tracer.clone();
     admin_client.set_preparation_wait_hook(move |delay_ms| {
@@ -403,7 +403,7 @@ pub(crate) fn with_seed_admin_client<F, T, W>(
 where
     F: crate::io_ctx::HttpPortFactory,
     W: FnOnce(
-        &mut tearleads_engine::admin::http::AdminHttpClient<
+        &mut tearleads_engine::sync::http::SyncHttpClient<
             '_,
             crate::trace::TracingHttpPort<F::Port>,
             tearleads_host::clock_rng::NativeClock,

@@ -2,18 +2,13 @@ export {
   type AccessManifestBundleWireResponse,
   isAccessManifestBundleWireResponse,
 } from "../../util";
-export {
-  type EffectiveAccessLevel,
-  EffectiveAccessLevelSchema,
-  isEffectiveAccessLevel,
-} from "../accessLevel";
+export { EffectiveAccessLevelSchema } from "../accessLevel";
 export {
   CARRIED_REKEY_STAGE_ERROR_CODES,
   type CarriedRekeyStageConflictErrorCode,
   CarriedRekeyStageConflictErrorCodeSchema,
   type CarriedRekeyStageConflictErrorResponse,
   CarriedRekeyStageConflictErrorResponseSchema,
-  type CarriedRekeyStageFailureResponse,
   CarriedRekeyStageFailureResponseSchema,
   type CarriedRekeyStageNotFoundErrorResponse,
   CarriedRekeyStageNotFoundErrorResponseSchema,
@@ -27,8 +22,6 @@ export {
   CONTAINER_PROJECTION_STATE_INVALID_ERROR_CODE,
   type ContainerDeleteResponse,
   ContainerDeleteResponseSchema,
-  type ContainerKekKeyringWireResponse,
-  type ContainerKekLogEpochResponse,
   ContainerKekLogEpochResponseSchema,
   type ContainerKekLogResponse,
   ContainerKekLogResponseSchema,
@@ -60,10 +53,7 @@ export {
   type ListContainersResponse,
   ListContainersResponseSchema,
 } from "../containers/container";
-export {
-  CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE,
-  type ContainerCarriedRekeyLimitReachedErrorCode,
-} from "../containers/containerCarriedRekeyLimitError";
+export { CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE } from "../containers/containerCarriedRekeyLimitError";
 export type { ContainerDeletionProof } from "../containers/containerDeletionProofWire";
 export type { ListContainerDocumentLanesResponse } from "../containers/containerDocumentLanes";
 export {
@@ -74,7 +64,6 @@ export {
 export {
   CONTAINER_MUTATION_ERROR_CODES,
   ContainerMutationBehaviorErrorCodeSchema,
-  type ContainerMutationErrorCode,
   ContainerMutationErrorCodeSchema,
   type ContainerMutationFailureResponse,
   ContainerMutationFailureResponseSchema,
@@ -83,7 +72,6 @@ export {
 } from "../containers/containerMutationError";
 export {
   CONTAINER_NOT_FOUND_ERROR_CODE,
-  type ContainerNotFoundErrorResponse,
   ContainerNotFoundErrorResponseSchema,
 } from "../containers/containerNotFoundError";
 export {
@@ -92,10 +80,7 @@ export {
   type ListContainerParentLanesResponse,
   ListContainerParentLanesResponseSchema,
 } from "../containers/containerParentLanes";
-export {
-  CONTAINER_UNAVAILABLE_ERROR_CODE,
-  type ContainerUnavailableErrorCode,
-} from "../containers/containerUnavailableError";
+export { CONTAINER_UNAVAILABLE_ERROR_CODE } from "../containers/containerUnavailableError";
 export {
   type ContainerWriterProjectionBatchItemInput,
   type DecodedContainerWriterProjectionBatchItem,
@@ -104,7 +89,6 @@ export {
 } from "../writerProjectionBatchWire";
 export {
   ContainerDeletionProofWireSchema,
-  type ContainerMetadataDocumentProjectionWire,
   ContainerMetadataDocumentProjectionWireSchema,
   type ContainerWriterProjectionBatchFailure,
   ContainerWriterProjectionBatchFailureSchema,

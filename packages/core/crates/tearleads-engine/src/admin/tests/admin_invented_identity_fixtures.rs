@@ -23,7 +23,6 @@ use super::admin_roster_vouching_fixtures::{
     ADMIN_GRP, ALICE, CAROL, DAVE, MEMBER_GRP, MockRosterHttp, NOW_ISO, ORG_ID, ORIGIN, RosterUser,
     add_member, init_group,
 };
-use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_history::{
     PrincipalHistoryFetchRequest, VerifiedPrincipalHistorySummary,
     fetch_and_verify_principal_policy_history,
@@ -35,7 +34,7 @@ use crate::admin::policy_mutations_ops::{
 };
 use crate::admin::policy_types::SignedPrincipalPolicyOutput;
 use crate::sync::device_chain::{SyncUserDeviceChainParams, sync_user_device_chain};
-use crate::sync::http::SessionContext;
+use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::mutations::{CallerUnwrapKeys, UserEncryptionTarget};
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
@@ -175,9 +174,9 @@ impl Team {
         &mut self,
     ) -> (
         &mut NativeSqliteConnection,
-        AdminHttpClient<'_, DishonestServer, FixedClock>,
+        SyncHttpClient<'_, DishonestServer, FixedClock>,
     ) {
-        let mut client = AdminHttpClient::new(ORIGIN, &mut self.server, &CLOCK).unwrap();
+        let mut client = SyncHttpClient::new(ORIGIN, &mut self.server, &CLOCK).unwrap();
         let session = SessionContext {
             user_id: ALICE.to_owned(),
             token: "tok".to_owned(),
@@ -192,7 +191,7 @@ impl Team {
     /// then the devices that it signed.
     pub(crate) fn resolve(&mut self, user_id: &str) -> UserEncryptionTarget {
         let (db, mut client) = self.session();
-        let client = client.as_sync_client_mut();
+        let client = &mut client;
         let observed = IdentityPinProvenance::Observed;
         let pin = fetch_and_pin_user_identity(db, client, user_id, observed, NOW_ISO).unwrap();
         let synced = sync_user_device_chain(

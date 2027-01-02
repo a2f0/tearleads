@@ -20,9 +20,9 @@ use tearleads_core::keying::{Obligations, read_artifact};
 use tearleads_core::pqc::ml_dsa87_sign;
 use zeroize::Zeroizing;
 
-use super::http::AdminHttpClient;
 use super::org_create::CreateOrganizationResponse;
 use crate::sync::device_chain_history::fetch_and_verify_staged_device_chain_history;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, artifact_from_json, hex_lower, verify_obligations};
 
 /// Identity-signed authorization allowing a fresh personal organization to
@@ -224,7 +224,7 @@ fn verify_replacement_signature(
 /// device chain history (multi-device replacement adoption).
 pub(super) fn resolve_replacement_verifier_key<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     user_id: &str,
     response: &CreateOrganizationResponse,
     local_signer_pk: &[u8],
@@ -243,7 +243,7 @@ where
     {
         return Ok(local_signer_pk.to_vec());
     }
-    let api_origin = client.as_sync_client().api_origin().to_owned();
+    let api_origin = client.api_origin().to_owned();
     let Some(pin) = get_trusted_user_identity_pin(storage, &api_origin, user_id)? else {
         if local_signer_pk.is_empty() {
             return Err(SyncError::protocol(
@@ -268,7 +268,7 @@ where
     } = parse_artifact_signer(&auth.signer_device_id)
         && let Some(staged) = fetch_and_verify_staged_device_chain_history(
             storage,
-            client.as_sync_client_mut(),
+            client,
             user_id,
             &root_sig_pk,
             &root_rec_pk,

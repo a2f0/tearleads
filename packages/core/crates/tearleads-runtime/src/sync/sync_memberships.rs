@@ -12,7 +12,6 @@ use tearleads_client::repos::org_ops::{
     write_org_sync_pause_change,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_grants::{
     OrganizationMembership, OrganizationMembershipsList, list_organization_memberships,
 };
@@ -197,11 +196,10 @@ impl WasmSyncRuntime {
         }
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::replay(response);
-        let Ok(sync_client) = self.build_step_sync_client(&mut http, &clock) else {
+        let Ok(mut client) = self.build_step_sync_client(&mut http, &clock) else {
             return;
         };
-        let mut admin = AdminHttpClient::from_sync_client(sync_client);
-        let Ok(list) = list_organization_memberships(&mut admin) else {
+        let Ok(list) = list_organization_memberships(&mut client) else {
             return;
         };
         let mut storage = HostStoragePort::new(host);

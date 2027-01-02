@@ -5,7 +5,6 @@
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_read_model::{
     OrgReadModelReconcileOutcome, OrgReadModelReconciler, OrgReadModelSnapshot, OrgReadModelStep,
 };
@@ -169,9 +168,7 @@ impl WasmSyncRuntime {
         let mut http = StepHttpPort::replay(response);
         let page_result = self
             .build_step_sync_client(&mut http, &clock)
-            .and_then(|sc| {
-                AdminHttpClient::from_sync_client(sc).get_json(&st.path_and_query, true)
-            });
+            .and_then(|mut client| client.get_json(&st.path_and_query, true));
         let overtaken = st
             .sent_at_epoch
             .is_some_and(|epoch| epoch != self.trust_epoch());
@@ -255,10 +252,9 @@ impl WasmSyncRuntime {
     ) -> Result<HttpRequest, SyncError> {
         let clock = FixedClock(now_ms);
         let mut http = StepHttpPort::capture();
-        let sync_client = self.build_step_sync_client(&mut http, &clock)?;
-        let mut admin = AdminHttpClient::from_sync_client(sync_client);
-        let res = admin.get_json(path_and_query, true);
-        drop(admin);
+        let mut client = self.build_step_sync_client(&mut http, &clock)?;
+        let res = client.get_json(path_and_query, true);
+        drop(client);
         http.take_captured().ok_or_else(|| {
             res.err().unwrap_or_else(|| {
                 SyncError::Protocol("failed to capture admin GET HTTP request".to_owned())

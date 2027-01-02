@@ -7,7 +7,6 @@ use tearleads_client::repos::org_read_model::{
 };
 
 use super::test_admin_client;
-use crate::admin::http::AdminHttpClient;
 use crate::admin::org_read_model::{
     OrgReadModelPageWire, OrgReadModelReconcileOutcome, apply_committed_read_model_delta,
     load_org_read_model_snapshot, reconcile_organization_read_model,
@@ -19,6 +18,7 @@ use crate::admin::org_usage::{
     parse_organization_data_usage, sync_organization_data_usage,
 };
 use crate::sync::SyncError;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{
     FixedClock, TempTestDir, open_chacha_db, seed_container, seed_document_stub,
@@ -33,7 +33,7 @@ pub(crate) const NOW_ISO: &str = "2026-04-01T12:00:00.000Z";
 pub(crate) fn admin_client<'a>(
     http: &'a mut ScriptedHttp,
     clock: &'a FixedClock,
-) -> AdminHttpClient<'a, ScriptedHttp, FixedClock> {
+) -> SyncHttpClient<'a, ScriptedHttp, FixedClock> {
     test_admin_client(http, clock, USER_ID, "tok-admin")
 }
 

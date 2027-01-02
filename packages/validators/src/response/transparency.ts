@@ -92,10 +92,6 @@ export const TransparencyLogStatusSchema = z.literal([
   "retired",
 ]);
 
-export type TransparencyLogStatusResponse = z.infer<
-  typeof TransparencyLogStatusSchema
->;
-
 export const TransparencyLeafKindSchema = z.literal([
   "root_identity_pop",
   "user_device_state_head",
@@ -106,10 +102,6 @@ export const TransparencyLeafKindSchema = z.literal([
   "purge_proof",
   "document_content_head",
 ]);
-
-export type TransparencyLeafKindResponse = z.infer<
-  typeof TransparencyLeafKindSchema
->;
 
 export const TransparencyWitnessCosignatureAlgorithmSchema = z.literal([
   "ed25519-cosignature-v1",
@@ -122,10 +114,6 @@ export const TransparencyWitnessCosignatureResponseSchema = loosePlainObject({
   timestampUnixSeconds: safeNonNegativeIntegerSchema,
   witnessId: nonEmptyStringSchema,
 });
-
-export type TransparencyWitnessCosignatureResponse = z.infer<
-  typeof TransparencyWitnessCosignatureResponseSchema
->;
 
 export const TransparencyCheckpointResponseSchema = loosePlainObject({
   c2spNoteSignature: nonEmptyStringSchema.nullable(),
@@ -153,10 +141,6 @@ export const TransparencySourceCheckpointResponseSchema = loosePlainObject({
   sourceLogRoot: sha256HexStringSchema,
   sourceTreeSize: safeNonNegativeIntegerSchema,
 });
-
-export type TransparencySourceCheckpointResponse = z.infer<
-  typeof TransparencySourceCheckpointResponseSchema
->;
 
 const TransparencyLogCheckpointResponseViewSchema = loosePlainObject({
   c2spLogVkey: nonEmptyStringSchema.nullable(),
@@ -359,19 +343,11 @@ export const TransparencyVisibleEntryResponseSchema = loosePlainObject({
   visible: z.literal(true),
 });
 
-export type TransparencyVisibleEntryResponse = z.infer<
-  typeof TransparencyVisibleEntryResponseSchema
->;
-
 export const TransparencyRedactedEntryResponseSchema = loosePlainObject({
   leafHash: sha256HexStringSchema,
   leafIndex: safeNonNegativeIntegerSchema,
   visible: z.literal(false),
 });
-
-export type TransparencyRedactedEntryResponse = z.infer<
-  typeof TransparencyRedactedEntryResponseSchema
->;
 
 export const TransparencyMonitorEntryResponseSchema = z.union([
   TransparencyVisibleEntryResponseSchema,

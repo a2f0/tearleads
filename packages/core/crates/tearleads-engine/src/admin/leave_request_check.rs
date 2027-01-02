@@ -17,7 +17,6 @@ use tearleads_client::repos::org_read_model::load_org_read_model_state;
 use tearleads_core::canonical::{ArtifactSigner, StringSet, parse_artifact_signer};
 use tearleads_core::keying::device::progress::HeldSigningKey;
 
-use super::http::AdminHttpClient;
 use super::org_leave::{OrganizationLeaveRequest, verify_organization_leave_request};
 use super::roster_vouching::{admission_signer, assert_identity_commitment, state_signer};
 use super::roster_vouching_cache::{StagedAdmissionCache, decode_pin_root_keys};
@@ -25,6 +24,7 @@ use super::roster_vouching_history::{
     MembersHistoryTarget, RosterAdmissionEnv, VerifiedMembersHistory, VerifiedPolicyEntry,
     load_verified_members_history, resolve_verified_founder_root,
 };
+use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, f64_to_u64};
 
 /// What one pass over an organization's unchecked leave requests did.
@@ -65,7 +65,7 @@ impl Judgement {
 /// on a storage failure.
 pub fn check_pending_leave_requests<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     now_iso: &str,
 ) -> Result<LeaveRequestCheckReport, SyncError>
@@ -79,7 +79,7 @@ where
     if pending.is_empty() {
         return Ok(report);
     }
-    let api_origin = client.as_sync_client().api_origin().to_owned();
+    let api_origin = client.api_origin().to_owned();
     let mut cache = StagedAdmissionCache::new(
         api_origin.clone(),
         organization_id.to_owned(),

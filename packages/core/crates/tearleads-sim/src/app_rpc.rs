@@ -2,7 +2,6 @@
 //! the harness calls.
 
 use tearleads_proto::Message;
-use tearleads_proto::v1::{RpcRequest, RpcResponse, rpc_response};
 use tearleads_runtime::{WasmEngineState, dispatch_engine_proto_with_state};
 
 use crate::app_host::AppHost;
@@ -42,21 +41,13 @@ impl AppEngine {
         Req: Message,
         Resp: Message + Default,
     {
-        let envelope = RpcRequest {
-            method: method.to_owned(),
-            payload: request.encode_to_vec(),
-        }
-        .encode_to_vec();
-        let answer = dispatch_engine_proto_with_state(&self.host, &mut self.state, &envelope);
         let failed = |detail: String| SimError::Internal(format!("{method}: {detail}"));
-        let mut answer =
-            RpcResponse::decode(answer.as_slice()).map_err(|err| failed(err.to_string()))?;
-        match answer.result.take() {
-            Some(rpc_response::Result::Payload(payload)) => {
-                Resp::decode(payload.as_slice()).map_err(|err| failed(err.to_string()))
-            }
-            Some(rpc_response::Result::Error(error)) => Err(failed(error.message)),
-            None => Err(failed("empty response".to_owned())),
-        }
+        tearleads_proto::call_rpc(
+            |bytes| dispatch_engine_proto_with_state(&self.host, &mut self.state, bytes),
+            method,
+            request,
+        )
+        .map_err(failed)?
+        .map_err(|error| failed(error.message))
     }
 }

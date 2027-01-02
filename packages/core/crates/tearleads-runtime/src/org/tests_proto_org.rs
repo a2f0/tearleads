@@ -6,7 +6,6 @@ use serde_json::json;
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_journal::{
     AuthoredPrincipalMutation as EngineAuthoredMutation, JournalSigningKeypair,
     PrincipalMutationJournalScope, submit_journaled_principal_mutation,
@@ -382,7 +381,6 @@ fn seed_pending_journal_row(
         issued_at_ms: 1_775_044_800_000,
         login_ws_ticket: None,
     })?;
-    let mut admin = AdminHttpClient::from_sync_client(sync_client);
     let mut rng = HostRng::new(&h.host);
     let mutation = EngineAuthoredMutation::GroupDelete {
         group_id: group_id.to_owned(),
@@ -400,7 +398,7 @@ fn seed_pending_journal_row(
     };
     let _ = submit_journaled_principal_mutation(
         &mut storage,
-        &mut admin,
+        &mut sync_client,
         &mut rng,
         scope,
         &mutation,

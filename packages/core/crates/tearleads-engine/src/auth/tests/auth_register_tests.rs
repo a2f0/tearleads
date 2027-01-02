@@ -75,6 +75,12 @@ impl HttpPort for RegisterCaptureHttp {
             "commitLsn": "0/16B3748",
             "commitLsnMode": "tracked",
             "challenge": "de".repeat(32),
+            // Only the first of the custom containers.
+            "systemContainers": body["initialSystemContainers"].as_array().into_iter().flatten().take(1)
+                .map(|created| json!({
+                    "container": { "containerId": created["container"]["event"]["objectId"] },
+                }))
+                .collect::<Vec<_>>(),
         });
         self.captured_body = Some(body);
         Ok(json_resp(201, &resp))
@@ -95,11 +101,11 @@ fn register_user_verifies_every_artifact_decrypts_loro_seeds_and_persists_sqlite
         captured_body: None,
     };
 
-    let custom = [ProvisionedSystemContainerSpec {
-        slot_namespace: "tearleads.trash".to_owned(),
-        name: "Trash".to_owned(),
-        icon: Some("trash".to_owned()),
-    }];
+    let custom = ["trash", "contacts"].map(|name| ProvisionedSystemContainerSpec {
+        slot_namespace: format!("tearleads.{name}"),
+        name: if name == "trash" { "Trash" } else { "Contacts" }.to_owned(),
+        icon: Some(name.to_owned()),
+    });
     let desc = UserDeviceDescriptor {
         platform: UserDevicePlatform::Desktop,
         os: Some("macOS".to_owned()),
@@ -143,6 +149,14 @@ fn register_user_verifies_every_artifact_decrypts_loro_seeds_and_persists_sqlite
     let admin_sk = assert_genesis_device_and_policies(&body, &registered, &root);
     let (trash_cid, roster_cid) = assert_containers_and_loro_seed(&body, &registered, &admin_sk);
     assert_registration_sqlite_state(&mut db, origin, &registered, &root, trash_cid, roster_cid);
+    // The server named the first custom container as created, and not the second.
+    for (container, is_committed) in [(0, true), (1, false)] {
+        let event = &body["initialSystemContainers"][container]["container"]["event"];
+        let id = event["objectId"].as_str().unwrap();
+        let metadata = get_document(&mut db, "container-metadata", id);
+        let committed = metadata.unwrap().unwrap().committed_version;
+        assert_eq!(committed.is_some(), is_committed, "container {container}");
+    }
 }
 
 fn assert_genesis_device_and_policies(

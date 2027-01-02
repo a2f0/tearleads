@@ -24,7 +24,6 @@ const OrganizationContainerGrantSubjectTypeSchema = z.literal([
   "user",
 ]);
 
-export type OrganizationRole = z.infer<typeof OrganizationRoleSchema>;
 export type OrganizationRosterStatus = z.infer<
   typeof OrganizationRosterStatusSchema
 >;
@@ -121,10 +120,6 @@ export const OrganizationGroupCurrentStateResponseSchema = loosePlainObject(
   OrganizationGroupCurrentStateResponseShape,
 );
 
-export type OrganizationGroupCurrentStateResponse = z.infer<
-  typeof OrganizationGroupCurrentStateResponseSchema
->;
-
 export const OrganizationGroupSummaryResponseShape = {
   createdAt: z.string(),
   currentState: OrganizationGroupCurrentStateResponseSchema.nullable(),
@@ -171,10 +166,6 @@ export const OrganizationGroupMemberResponseShape = {
 export const OrganizationGroupMemberResponseSchema = loosePlainObject(
   OrganizationGroupMemberResponseShape,
 );
-
-export type OrganizationGroupMemberResponse = z.infer<
-  typeof OrganizationGroupMemberResponseSchema
->;
 
 const OrganizationGroupContainerResponseShape = {
   accessLevel: OrganizationGroupContainerAccessLevelSchema,
@@ -238,10 +229,6 @@ export const OrganizationUserDetailGrantsResponseSchema = loosePlainObject({
   groupGrants: arraySchema(OrganizationContainerGrantResponseSchema),
 });
 
-export type OrganizationUserDetailGrantsResponse = z.infer<
-  typeof OrganizationUserDetailGrantsResponseSchema
->;
-
 export const OrganizationUserDetailResponseSchema = loosePlainObject({
   grants: OrganizationUserDetailGrantsResponseSchema,
   groups: arraySchema(OrganizationGroupSummaryResponseSchema),
@@ -277,40 +264,16 @@ export const isOrganizationProfileResponse = schemaGuard(
   OrganizationProfileResponseSchema,
 );
 
-export const isOrganizationGroupCurrentStateResponse = schemaGuard(
-  OrganizationGroupCurrentStateResponseSchema,
-);
-
-export const isOrganizationGroupSummaryResponse = schemaGuard(
-  OrganizationGroupSummaryResponseSchema,
-);
-
 export const isListOrganizationGroupsResponse = schemaGuard(
   ListOrganizationGroupsResponseSchema,
-);
-
-export const isOrganizationGroupMemberResponse = schemaGuard(
-  OrganizationGroupMemberResponseSchema,
-);
-
-export const isOrganizationGroupContainerResponse = schemaGuard(
-  OrganizationGroupContainerResponseSchema,
 );
 
 export const isOrganizationGroupContainersResponse = schemaGuard(
   OrganizationGroupContainersResponseSchema,
 );
 
-export const isOrganizationContainerGrantResponse = schemaGuard(
-  OrganizationContainerGrantResponseSchema,
-);
-
 export const isOrganizationContainerGrantsResponse = schemaGuard(
   OrganizationContainerGrantsResponseSchema,
-);
-
-export const isOrganizationUserDetailGrantsResponse = schemaGuard(
-  OrganizationUserDetailGrantsResponseSchema,
 );
 
 export const isOrganizationUserDetailResponse = schemaGuard(

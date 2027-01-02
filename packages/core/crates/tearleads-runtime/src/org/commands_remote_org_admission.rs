@@ -4,7 +4,6 @@
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingRefusalKind;
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::key_look_schedule::{
     KeyLookScope, KeyLookStart, begin_key_look, record_finished_key_look,
 };
@@ -23,6 +22,7 @@ use tearleads_engine::auth::device_management::DeviceMutationActor;
 use tearleads_engine::auth::enrolled_signer::EnrolledSigner;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::ids::OrganizationId;
 use tearleads_engine::sync::mutations::CallerUnwrapKeys;
 use tearleads_engine::sync::{OwnDeviceFault, SyncError};
@@ -70,7 +70,7 @@ fn keying_refusal_code(err: &SyncError) -> &'static str {
 /// Returns [`SyncError`] if the members of the organization could not be read.
 pub(crate) fn refuse_unless_vouched_for<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
     (organization_id, user_id): (&str, &str),
     operation: &str,
     now_iso: &str,
@@ -251,7 +251,7 @@ fn exec_shared_rotation<H: EngineHostCallbacks>(
     ctx: OrgWorkflowExecCtx<'_, '_, '_, '_, H>,
     spec: &FlushPersonalOrgRotationSpec,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let api_origin = ctx.client.as_sync_client().api_origin().to_owned();
+    let api_origin = ctx.client.api_origin().to_owned();
     let now_epoch_ms = i64::try_from(ctx.now_ms).unwrap_or(i64::MAX);
     let session = ctx
         .executor
@@ -324,7 +324,7 @@ pub(crate) fn exec_flush_personal_org_rotation<H: EngineHostCallbacks>(
     if spec.include_all_members {
         return exec_shared_rotation(ctx, spec);
     }
-    let api_origin = ctx.client.as_sync_client().api_origin().to_owned();
+    let api_origin = ctx.client.api_origin().to_owned();
     let signer = collect_rotation_signer(ctx.storage, &api_origin, spec, ctx.executor.as_deref())?;
     let actor = rotation_actor(spec, &signer);
     let mut ports = RotationPorts {

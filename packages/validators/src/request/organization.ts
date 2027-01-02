@@ -39,10 +39,6 @@ export const OrganizationReadModelQuerySchema = loosePlainObject({
   cursor: z.string().optional(),
 });
 
-export type OrganizationReadModelQuery = z.infer<
-  typeof OrganizationReadModelQuerySchema
->;
-
 /**
  * The organization read-model cursor a mutation's caller holds, as the query
  * of a mutation that may stamp the read model. It stays out of the body, which
@@ -51,10 +47,6 @@ export type OrganizationReadModelQuery = z.infer<
 export const OrganizationReadModelHeldCursorQuerySchema = loosePlainObject({
   readModelCursor: z.string().optional(),
 });
-
-export type OrganizationReadModelHeldCursorQuery = z.infer<
-  typeof OrganizationReadModelHeldCursorQuerySchema
->;
 
 export const UpdateOrganizationRosterEntryRequestSchema = loosePlainObject({
   profileDocumentId: uuidV4StringSchema.nullable(),
@@ -94,24 +86,8 @@ export const isCreateOrganizationGroupRequest = schemaGuard(
   CreateOrganizationGroupRequestSchema,
 );
 
-export const isCreateOrganizationGroupWithPolicyRequest = schemaGuard(
-  CreateOrganizationGroupWithPolicyRequestSchema,
-);
-
-export const isDeleteOrganizationGroupRequest = schemaGuard(
-  DeleteOrganizationGroupRequestSchema,
-);
-
-export const isUpdateOrganizationRosterTwoFactorRequest = schemaGuard(
-  UpdateOrganizationRosterTwoFactorRequestSchema,
-);
-
 export const isUpdateOrganizationRosterEntryRequest = schemaGuard(
   UpdateOrganizationRosterEntryRequestSchema,
-);
-
-export const isUpdateOrganizationMembershipRequest = schemaGuard(
-  UpdateOrganizationMembershipRequestSchema,
 );
 
 export const isUpdateOrganizationProfileRequest = schemaGuard(

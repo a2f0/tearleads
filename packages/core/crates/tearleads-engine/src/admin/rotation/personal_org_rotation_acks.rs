@@ -6,7 +6,6 @@ use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
-use super::http::AdminHttpClient;
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::personal_org_rotation_trust::ResolvedRotationTrust;
 use super::policy_history::VerifiedPrincipalHistorySummary;
@@ -15,6 +14,7 @@ use super::policy_mutations::{
     PrincipalHeadRef, PrincipalMemberEnvelope, SignedPrincipalPolicyOutput,
 };
 use crate::sync::SyncError;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::ids::{OrganizationId, PrincipalId, StateHash};
 pub(super) use crate::sync::mutations::VerifiedWriterProjection as VerifiedRotationProjection;
 use crate::sync::mutations::{
@@ -38,7 +38,7 @@ pub struct RotationPorts<
     /// Local client SQLite storage port.
     pub storage: &'a mut S,
     /// Authenticated admin HTTP client.
-    pub client: &'a mut AdminHttpClient<'c, H, K>,
+    pub client: &'a mut SyncHttpClient<'c, H, K>,
     /// Bulk symmetric/PQC crypto port.
     pub crypto: &'a C,
     /// Cryptographic RNG port.
@@ -276,7 +276,7 @@ pub(super) fn should_rotate_group(
 
 pub(super) fn persist_committed_acks<S, H, K, R>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
     ctx: &ContainerMutationContext<'_>,
     committed: &CommittedAckContext<'_>,
@@ -310,7 +310,7 @@ where
     }
     let recited = recite_pinned_descendants_best_effort(
         storage,
-        client.as_sync_client_mut(),
+        client,
         rng,
         committed.organization_id.as_str(),
         &ancestor_ids,

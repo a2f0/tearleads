@@ -9,7 +9,6 @@
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 
-use super::http::AdminHttpClient;
 use super::member_key_look::{UnfinishedKeyLook, WrappedMember};
 use super::personal_org_rotation::{
     OrgRotationContext, PersonalOrgRotationActor, PersonalOrgRotationEffects, RotationPorts,
@@ -26,6 +25,7 @@ use super::shared_org_rotation_refusals::{
     KeyRefusal, finish_look_outcome, refuse_group, refuse_org_outcome,
 };
 use crate::sync::SyncError;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::ids::OrganizationId;
 use crate::sync::projections_wire::HeldProjectionCitations;
 
@@ -89,7 +89,7 @@ where
     C: BulkCryptoPort + ?Sized,
 {
     pub(super) storage: &'a mut S,
-    pub(super) client: &'a mut AdminHttpClient<'c, H, K>,
+    pub(super) client: &'a mut SyncHttpClient<'c, H, K>,
     pub(super) crypto: &'a C,
     pub(super) rng: &'a mut R,
     pub(super) held: &'a mut HeldProjectionCitations,
@@ -187,7 +187,7 @@ where
             Err(err @ SyncError::OwnDevice(_)) => Err(err),
             Err(err) if err.is_temporary() => Err(err),
             Err(err) => {
-                let api_origin = self.client.as_sync_client().api_origin().to_owned();
+                let api_origin = self.client.api_origin().to_owned();
                 // Only a rotation that did not happen may be left out.
                 if self.effects.committed_requests.len() > committed_before
                     || is_rotation_pending(
@@ -214,14 +214,14 @@ where
         renewed_folder_ids: &mut Vec<String>,
     ) -> Result<bool, SyncError> {
         let progress_before = self.look.progress_counts();
-        let requests_before = self.client.as_sync_client().requests_sent();
+        let requests_before = self.client.requests_sent();
         let outdated = self.look_for_outdated_groups()?;
         let is_unfinished =
             self.renew_next(outdated.as_deref(), rotated_group_ids, renewed_folder_ids)?;
         self.look.check_stall(
             progress_before,
             requests_before,
-            self.client.as_sync_client().requests_sent(),
+            self.client.requests_sent(),
             is_unfinished,
         )?;
         Ok(is_unfinished)
@@ -292,7 +292,7 @@ where
         &mut effects,
     )?;
     let rotated_group_ids: Vec<String> = resent.group_id.iter().cloned().collect();
-    let api_origin = ports.client.as_sync_client().api_origin().to_owned();
+    let api_origin = ports.client.api_origin().to_owned();
     let organization = match load_organization(
         ports.storage,
         ports.client,
@@ -378,7 +378,7 @@ where
 {
     let now_epoch_ms = i64::try_from(params.now_ms).unwrap_or(i64::MAX);
     let stop_at = REQUESTS_PER_RUN
-        .max(ports.client.as_sync_client().requests_sent() + REQUESTS_AFTER_HISTORIES)
+        .max(ports.client.requests_sent() + REQUESTS_AFTER_HISTORIES)
         .min(MAX_REQUESTS_PER_RUN);
     let run = RotationRun {
         organization_id: params.organization_id.as_str(),

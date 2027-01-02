@@ -11,11 +11,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@tearleads/api-client": "workspace:*",
-    "@tearleads/crypto": "workspace:*",
-    "@tearleads/encoding": "workspace:*",
-    "@tearleads/sqlite-worker": "workspace:*",
-    "@tearleads/validators": "workspace:*"
+    "@tearleads/crypto": "workspace:*"
   },
   "devDependencies": {
     "@types/bun": "catalog:"
