@@ -5,7 +5,6 @@ import {
   MiniAppInfoSection,
   MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
-import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/explorerAttributionReadModel";
 import { EXPLORER_LABELS } from "../../labels";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
 import { useExplorerInfoNavigation } from "../row-detail/ExplorerInfoNavigation";
@@ -31,9 +30,6 @@ interface AttributionSectionsProps {
     | ExplorerAttributionUserLabelResolver
     | undefined;
   documentInfo: DocumentInfo | null;
-  requestAttributionProfileHydration?:
-    | ExplorerAttributionProfileHydrationRequester
-    | undefined;
   showDocumentEditRanges: boolean;
 }
 
@@ -67,7 +63,6 @@ function useEditRanges(params: AttributionSectionsProps) {
     });
 
   return {
-    documentScopeId,
     expanded,
     getRowDetailOpeners,
     isAvailable,
@@ -131,24 +126,8 @@ function ExplorerDocumentInfoEditRangesSection(params: {
 export function ExplorerDocumentInfoAttributionSections(
   params: AttributionSectionsProps,
 ) {
-  const {
-    attributionUserLabelResolver,
-    documentInfo,
-    requestAttributionProfileHydration,
-  } = params;
+  const { attributionUserLabelResolver, documentInfo } = params;
   const model = useEditRanges(params);
-  const { documentScopeId, items } = model;
-  useEffect(() => {
-    const contributorUserIds = [
-      ...new Set(items.map((item) => item.writerUserId)),
-    ];
-    if (documentScopeId && contributorUserIds.length > 0) {
-      requestAttributionProfileHydration?.({
-        contributorUserIds,
-        documentId: documentScopeId,
-      });
-    }
-  }, [documentScopeId, items, requestAttributionProfileHydration]);
 
   if (model.openRow) {
     return model.openRow;

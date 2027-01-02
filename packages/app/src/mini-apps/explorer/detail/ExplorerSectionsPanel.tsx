@@ -13,7 +13,6 @@ import {
 } from "../../../components/mini-app/MiniAppLayout";
 import type { ExplorerBlobInfoLoader } from "../../../stores/explorer/blobInfo";
 import type { BlobPickTarget } from "../../shared/blob-pick/BlobPickProvider";
-import type { ExplorerAttributionProfileHydrationRequester } from "../hooks/explorerAttributionReadModel";
 import type { ExplorerUploadManager } from "../hooks/useExplorerUploadManager";
 import { EXPLORER_LABELS } from "../labels";
 import type { ExplorerRoute, OpenExplorerBlobRoute } from "../routes";
@@ -78,9 +77,6 @@ interface ExplorerSectionsPanelProps {
   uploadManager: ExplorerUploadManager;
   /** Explorer's refresh run, shown in the Sync tab beside Rebuild. */
   refreshRun?: ExplorerRefreshRunStatus | undefined;
-  requestAttributionProfileHydration?:
-    | ExplorerAttributionProfileHydrationRequester
-    | undefined;
 }
 
 // Renders the panel the current route selects; the hub component below owns

@@ -73,12 +73,6 @@ function renderViewModel(params: {
       documents: {
         subscribe: () => () => undefined,
       },
-      organizations: {
-        listLocalOrganizations: async () => [],
-        memberships: {
-          subscribeToMemberships: () => () => undefined,
-        },
-      },
     } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>),
   );
   spies.push(

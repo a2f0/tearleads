@@ -1,8 +1,7 @@
 import type {
-  ContainerNode,
+  EngineClient,
   OrganizationDirectory,
 } from "@tearleads/client-sdk";
-import { createEngineDocumentList } from "@tearleads/client-sdk/engine-workflows";
 import {
   type Dispatch,
   type SetStateAction,
@@ -17,30 +16,18 @@ import type {
   useTearleads,
   useTearleadsRuntime,
 } from "../../../providers/sdk/TearleadsProvider";
+import { watchMemberNames } from "../../../stores/org-manager/memberNames";
 import {
-  getLocalRosterProfileDisplayNames,
   getRosterProfileBindings,
-  getRosterProfileBindingsByLocalId,
-  getRosterProfileBindingsWithoutLocalRow,
-  getRosterProfileDocumentIds,
   retainMatchingRosterProfileDisplayNames,
 } from "../../../stores/org-manager/rosterProfileDisplayNames";
 import { EMPTY_PROFILE_DISPLAY_NAMES } from "../display";
-import {
-  MAX_ROSTER_PROFILE_HYDRATIONS_PER_LOAD,
-  type RosterProfileHydrationInput,
-  startRosterProfileHydration,
-} from "./rosterProfileHydrationRunner";
-
-export { MAX_ROSTER_PROFILE_HYDRATIONS_PER_LOAD };
 
 interface OrgManagerProfileDisplayNamesParams {
   appData: ReturnType<typeof useTearleadsRuntime>;
   canLoadAuthenticatedOrgData: boolean;
   directory: OrganizationDirectory | null;
-  findRosterProfileContainer: () => Promise<ContainerNode | null>;
   selectedUserIdRef: { current: string | null };
-  subscribeToContainers: (listener: () => void) => () => void;
   tearleads: ReturnType<typeof useTearleads>;
 }
 
@@ -90,93 +77,43 @@ function retainMatchingDisplayNames(
   });
 }
 
-function startLocalProfileDisplayNameLoad(
-  input: Omit<RosterProfileHydrationInput, "organizationId"> & {
-    readonly directory: OrganizationDirectory;
-    readonly scope: ProfileDisplayNameScope;
-    readonly setState: Dispatch<SetStateAction<ProfileDisplayNameState | null>>;
-  },
-): (() => void) | undefined {
-  const profileBindingsByLocalId = getRosterProfileBindingsByLocalId({
-    organizationId: input.scope.organizationId,
-    users: input.directory.users,
-  });
-  if (profileBindingsByLocalId.size === 0) {
-    return;
-  }
-  const profileDocumentIds = getRosterProfileDocumentIds(
-    profileBindingsByLocalId,
+/**
+ * Shows the members' names and keeps them current. If another member has a
+ * profile but no name here yet, the engine syncs once without waiting for its
+ * next turn. A profile that arrives changes a contact, which reads the names
+ * again.
+ */
+function startProfileDisplayNames(input: {
+  readonly directory: OrganizationDirectory;
+  readonly engineClient: EngineClient;
+  readonly logFailure: (error: unknown) => void;
+  readonly scope: ProfileDisplayNameScope;
+  readonly setState: Dispatch<SetStateAction<ProfileDisplayNameState | null>>;
+}): () => void {
+  const { engineClient, scope } = input;
+  const { users } = input.directory;
+  let askedToSync = false;
+  return watchMemberNames(
+    {
+      engineClient,
+      organizationId: scope.organizationId,
+      userId: scope.userId,
+    },
+    {
+      onFailure: input.logFailure,
+      onNames: (names) => {
+        input.setState({ ...scope, names });
+        const isUnnamed = users.some(
+          ({ profileDocumentId, userId }) =>
+            profileDocumentId && userId !== scope.userId && !names.has(userId),
+        );
+        if (!isUnnamed || askedToSync) return;
+        askedToSync = true;
+        engineClient.dispatch({ method: "syncNow" }).catch(() => undefined);
+      },
+      users,
+    },
   );
-  let cancelled = false;
-  const hydration = startRosterProfileHydration({
-    engineClient: input.engineClient,
-    findRosterProfileContainer: input.findRosterProfileContainer,
-    organizationId: input.scope.organizationId,
-    subscribeToContainers: input.subscribeToContainers,
-    tearleads: input.tearleads,
-  });
-  const contacts = input.engineClient
-    ? createEngineDocumentList(input.engineClient, { documentKind: "contact" })
-    : null;
-  let loadSequence = 0;
-  const reload = async () => {
-    const sequence = ++loadSequence;
-    try {
-      const documents = contacts
-        ? await contacts
-            .read()
-            .then((rows) => ({ rows, totalCount: rows.length }))
-        : await input.tearleads.documents.list({ documentKind: "contact" });
-      const names = getLocalRosterProfileDisplayNames({
-        documents,
-        profileBindingsByLocalId,
-      });
-      if (!cancelled && sequence === loadSequence) {
-        input.setState({ ...input.scope, names });
-        hydration.profilesMissing(
-          getRosterProfileBindingsWithoutLocalRow({
-            documents,
-            profileBindingsByLocalId,
-          }),
-        );
-      }
-    } catch (error) {
-      if (!cancelled) {
-        input.tearleads.logError(
-          "Failed to load local organization roster display names",
-          error,
-        );
-      }
-    }
-  };
-  const unsubscribe = input.engineClient
-    ? (() => {
-        const unsubContacts = input.engineClient.subscribe("contacts", () => {
-          void reload();
-        });
-        const unsubExplorer = input.engineClient.subscribe("explorer", () => {
-          void reload();
-        });
-        return () => {
-          unsubContacts();
-          unsubExplorer();
-        };
-      })()
-    : input.tearleads.documents.subscribe((document) => {
-        if (
-          document.documentId &&
-          profileDocumentIds.has(document.documentId)
-        ) {
-          void reload();
-        }
-      });
-  void reload();
-  return () => {
-    cancelled = true;
-    hydration.stop();
-    loadSequence += 1;
-    unsubscribe();
-  };
 }
 
 function updateSelectedProfileDisplayName(input: {
@@ -270,9 +207,7 @@ export function useOrgManagerProfileDisplayNames(
     appData,
     canLoadAuthenticatedOrgData,
     directory,
-    findRosterProfileContainer,
     selectedUserIdRef,
-    subscribeToContainers,
     tearleads,
   } = params;
   const engineClient = useIdentityEngineClient();
@@ -295,28 +230,29 @@ export function useOrgManagerProfileDisplayNames(
     const activeDirectory = directoryRef.current;
     const activeScope = scopeRef.current;
     if (
+      !engineClient ||
       !activeScope ||
       !activeDirectory ||
       activeDirectory.organizationId !== activeScope.organizationId
     ) {
       return;
     }
-    return startLocalProfileDisplayNameLoad({
+    return startProfileDisplayNames({
       directory: activeDirectory,
       engineClient,
-      findRosterProfileContainer,
+      logFailure: (error) =>
+        tearleads.logError(
+          "Failed to load local organization roster display names",
+          error,
+        ),
       scope: activeScope,
       setState,
-      subscribeToContainers,
-      tearleads,
     });
   }, [
     bindingKey,
     domainScope,
     engineClient,
-    findRosterProfileContainer,
     organizationId,
-    subscribeToContainers,
     tearleads,
     userId,
   ]);

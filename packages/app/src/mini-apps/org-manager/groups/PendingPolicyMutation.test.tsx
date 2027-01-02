@@ -2,7 +2,6 @@ import { afterEach, expect, mock, test } from "bun:test";
 import {
   type AuthoredPrincipalMutation,
   createDomainScope,
-  type Organizations,
   PrincipalMutationOutcomeUnknownError,
   UnreadablePrincipalMutationError,
 } from "@tearleads/client-sdk";
@@ -13,10 +12,8 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
-import {
-  createOrgManagerContextValue,
-  OrgManagerContext,
-} from "../../../stores/org-manager/OrgManagerProvider";
+import { ACTIONS_WITHOUT_ENGINE } from "../../../stores/org-manager/actionsWithoutEngine";
+import { OrgManagerContext } from "../../../stores/org-manager/OrgManagerProvider";
 import { PendingPolicyMutation } from "./PendingPolicyMutation";
 
 afterEach(cleanup);
@@ -92,20 +89,12 @@ async function fixture() {
     return true;
   });
   const unused = async () => null;
-  const organizations = new Proxy(
-    {
-      readPendingPolicyMutation: read,
-      retryPendingPolicyMutation: retry,
-      abandonPendingPolicyMutation: abandon,
-      discardUnreadablePolicyMutation: discard,
-    },
-    {
-      get(target, key) {
-        return Reflect.get(target, key) ?? unused;
-      },
-    },
-  ) as unknown as Organizations;
-  const value = createOrgManagerContextValue(organizations, {
+  const value = {
+    ...ACTIONS_WITHOUT_ENGINE,
+    readPendingPolicyMutation: read,
+    retryPendingPolicyMutation: retry,
+    abandonPendingPolicyMutation: abandon,
+    discardUnreadablePolicyMutation: discard,
     captureOperationScope: () => scope,
     isOperationScopeActive: () => active,
     ensureOrganizationMetadataContainer: unused,
@@ -114,7 +103,7 @@ async function fixture() {
     findRosterProfileContainer: unused,
     subscribeToContainers: () => () => undefined,
     ensureRosterProfileDocument: unused,
-  });
+  };
   const resolved = mock(async () => {});
   const ui = (
     organizationId = "org-a",

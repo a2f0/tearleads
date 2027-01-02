@@ -1,8 +1,6 @@
-import {
-  listEngineLocalOrganizations,
-  refreshEngineUserOrganizations,
-} from "@tearleads/client-sdk/engine-workflows";
+import { refreshEngineUserOrganizations } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useMemo } from "react";
+import { requireEngineClient } from "../../../providers/engine/requireEngineClient";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import {
@@ -11,6 +9,7 @@ import {
 } from "../../../providers/sdk/TearleadsProvider";
 import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
 import { useOptionalDeviceFirstContainerContents } from "../../../stores/device-first/DeviceFirstProvider";
+import { useListLocalOrganizations } from "../../shared/organizations/useListLocalOrganizations";
 import { useOrganizationNames } from "../../shared/organizations/useOrganizationNames";
 import {
   buildSharedWithMeRows,
@@ -68,21 +67,13 @@ export function useSharedWithMe(): SharedWithMeModel {
   const { containerStore: tree, reconciler } =
     useOptionalDeviceFirstContainerContents();
   const snapshot = useTearleadsExternalStoreSnapshot(tree);
-  const listLocalOrganizations = useCallback(
-    () =>
-      engineClient
-        ? listEngineLocalOrganizations(engineClient)
-        : tearleads.organizations.listLocalOrganizations(),
-    [engineClient, tearleads],
-  );
+  const listLocalOrganizations = useListLocalOrganizations();
   const refreshMemberships = useCallback(
-    () =>
-      engineClient
-        ? refreshEngineUserOrganizations(engineClient, {
-            apiBaseUrl,
-            tearleads,
-          })
-        : tearleads.organizations.memberships.refresh(),
+    async () =>
+      refreshEngineUserOrganizations(requireEngineClient(engineClient), {
+        apiBaseUrl,
+        tearleads,
+      }),
     [apiBaseUrl, engineClient, tearleads],
   );
   const {

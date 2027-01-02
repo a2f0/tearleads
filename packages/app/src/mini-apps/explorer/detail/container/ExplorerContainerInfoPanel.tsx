@@ -1,5 +1,5 @@
 import type { ContainerInfo, ContainerNode } from "@tearleads/client-sdk";
-import { type ReactNode, useEffect, useId } from "react";
+import { type ReactNode, useId } from "react";
 import { normalizeStoredIcon } from "../../../../components/icons/storedIcon";
 import { FolderIcon } from "../../../../components/icons/themedIcons";
 import {
@@ -12,10 +12,7 @@ import {
 import { EXPLORER_LABELS } from "../../labels";
 import type { ExplorerInfoTabOf } from "../../model/explorerInfoPlace";
 import type { MiniAppWindowPosition } from "../../types";
-import {
-  type ExplorerAttributionUserLabelResolver,
-  extractExplorerAccessEventUserSubjectId,
-} from "../attributionDisplay";
+import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
 import { ExplorerIconTab } from "../ExplorerIconTab";
 import { useExplorerInfoTab } from "../row-detail/ExplorerInfoNavigation";
 import { ExplorerInfoUnlistedRow } from "../row-detail/ExplorerInfoRowDetail";
@@ -326,28 +323,6 @@ export function ExplorerContainerInfoPanel(
   return <ExplorerContainerInfoPage key={params.containerId} {...params} />;
 }
 
-function collectContainerAttributionUserIds(
-  attribution: NonNullable<ContainerInfo["attribution"]>,
-): string[] {
-  const ids = new Set<string>();
-  for (const ev of attribution.accessEvents) {
-    ids.add(ev.signerUserId);
-    const subjectUserId = extractExplorerAccessEventUserSubjectId(
-      ev.eventType,
-      ev.detailJson,
-    );
-    if (subjectUserId) ids.add(subjectUserId);
-  }
-  for (const contributor of attribution.metadataContributors) {
-    ids.add(contributor.writerUserId);
-  }
-  for (const span of attribution.metadataSpans) {
-    if (span.writerUserId) ids.add(span.writerUserId);
-    if (span.authorUserId) ids.add(span.authorUserId);
-  }
-  return [...ids];
-}
-
 function ExplorerContainerInfoPage(params: ExplorerContainerInfoPanelProps) {
   const state = useExplorerContainerInfoPanelState(params);
   const [activeTab, setActiveTab] = useExplorerInfoTab(
@@ -355,23 +330,7 @@ function ExplorerContainerInfoPage(params: ExplorerContainerInfoPanelProps) {
     "general",
   );
   const tabIdPrefix = useId();
-  const { containerInfo, isSubmitting, shareDraft, submitState } = state;
-
-  useEffect(() => {
-    const hydrate = params.requestAttributionProfileHydration;
-    const attribution = containerInfo?.attribution;
-    if (!hydrate || !attribution) return;
-    const contributorUserIds = collectContainerAttributionUserIds(attribution);
-    if (contributorUserIds.length === 0) return;
-    hydrate({
-      contributorUserIds,
-      documentId: params.containerId,
-    });
-  }, [
-    containerInfo?.attribution,
-    params.containerId,
-    params.requestAttributionProfileHydration,
-  ]);
+  const { isSubmitting, shareDraft, submitState } = state;
 
   return (
     <MiniAppFormPanel

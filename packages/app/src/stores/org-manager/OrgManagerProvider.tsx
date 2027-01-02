@@ -4,12 +4,8 @@ import type {
   EngineSliceParamsMap,
   EngineSliceView,
   OrganizationDirectoryUser,
-  Organizations,
 } from "@tearleads/client-sdk";
-import {
-  createEngineOrgManagerActions,
-  type EngineOrganizationActions,
-} from "@tearleads/client-sdk/engine-workflows";
+import { createEngineOrgManagerActions } from "@tearleads/client-sdk/engine-workflows";
 import {
   createContext,
   type PropsWithChildren,
@@ -22,14 +18,14 @@ import {
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../providers/host/AppHostConfigProvider";
 import {
-  defineFacadeKeys,
-  projectBoundFacade,
-} from "../../providers/sdk/projectFacade";
-import {
   useTearleads,
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
 import { useDeviceFirstContainerContents } from "../device-first/DeviceFirstProvider";
+import {
+  ACTIONS_WITHOUT_ENGINE,
+  type OrgManagerEngineActions,
+} from "./actionsWithoutEngine";
 import { useOrganizationProfileContainers } from "./organizationProfileContainers";
 import {
   captureOrgManagerOperationScope,
@@ -57,76 +53,13 @@ interface OrgManagerBehavior {
   subscribeToContainers: (listener: () => void) => () => void;
 }
 
-interface OrgManagerMembershipActions {
-  addUserToGroup: (
-    groupId: string,
-    targetUserId: string,
-    expectedGroupName: string,
-  ) => ReturnType<Organizations["addUserToGroup"]>;
-  removeUserFromGroup: (
-    groupId: string,
-    removedUserId: string,
-    expectedGroupName: string,
-  ) => ReturnType<Organizations["removeUserFromGroup"]>;
-}
-
-type OrgManagerContextValue = OrgManagerBehavior &
-  OrgManagerMembershipActions &
-  EngineOrganizationActions;
+type OrgManagerContextValue = OrgManagerBehavior & OrgManagerEngineActions;
 
 export const OrgManagerContext = createContext<OrgManagerContextValue | null>(
   null,
 );
 const OrgManagerEngineSliceContext =
   createContext<EngineSliceView<"org-manager"> | null>(null);
-
-const organizationActionKeys = defineFacadeKeys<EngineOrganizationActions>()([
-  "readPendingPolicyMutation",
-  "retryPendingPolicyMutation",
-  "abandonPendingPolicyMutation",
-  "discardUnreadablePolicyMutation",
-  "createGroup",
-  "deleteGroup",
-  "loadDataUsage",
-  "loadDeviceDataUsage",
-  "loadLocalDataUsage",
-  "loadDirectoryAndGroups",
-  "loadDirectoryAndGroupsAfterMutation",
-  "loadLocalDirectoryAndGroups",
-  "loadGroupMembers",
-  "loadGroupPresentationDetails",
-  "loadGroupContainers",
-  "loadGrants",
-  "loadLocalPolicyHistory",
-  "loadPolicyHistory",
-  "loadUserDetail",
-  "setRosterTwoFactorRequired",
-  "updateRosterEntry",
-  "updateProfile",
-  "revokeGrant",
-]);
-
-export function createOrgManagerContextValue(
-  organizations: Organizations,
-  behavior: OrgManagerBehavior,
-): OrgManagerContextValue {
-  return {
-    ...projectBoundFacade(organizations, organizationActionKeys),
-    addUserToGroup: (groupId, targetUserId, expectedGroupName) =>
-      organizations.addUserToGroup({
-        groupId,
-        targetUserId,
-        expectedGroupName,
-      }),
-    ...behavior,
-    removeUserFromGroup: (groupId, removedUserId, expectedGroupName) =>
-      organizations.removeUserFromGroup({
-        groupId,
-        removedUserId,
-        expectedGroupName,
-      }),
-  };
-}
 
 function useOrgManagerOperationScope(): Pick<
   OrgManagerBehavior,
@@ -205,10 +138,9 @@ function OrgManagerEngineSliceProvider({ children }: PropsWithChildren) {
 
 export function OrgManagerProvider({ children }: PropsWithChildren) {
   const tearleads = useTearleads();
-  const { organizations } = tearleads;
   const engineClient = useIdentityEngineClient();
   const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl ?? "";
-  const engineActions = useMemo(
+  const actions = useMemo(
     () =>
       engineClient
         ? createEngineOrgManagerActions({
@@ -216,7 +148,7 @@ export function OrgManagerProvider({ children }: PropsWithChildren) {
             client: engineClient,
             tearleads,
           })
-        : null,
+        : ACTIONS_WITHOUT_ENGINE,
     [apiBaseUrl, engineClient, tearleads],
   );
   const { captureOperationScope, isOperationScopeActive } =
@@ -239,16 +171,17 @@ export function OrgManagerProvider({ children }: PropsWithChildren) {
     useOrgManagerProfileDocuments({
       apiBaseUrl,
       captureOperationScope,
-      engineActions,
       engineClient,
       ensureOrganizationMetadataContainer,
       ensureRosterProfileContainer,
       isOperationScopeActive,
-      organizations,
+      updateProfile: actions.updateProfile,
+      updateRosterEntry: actions.updateRosterEntry,
     });
 
-  const value = useMemo<OrgManagerContextValue>(() => {
-    const behavior: OrgManagerBehavior = {
+  const value = useMemo<OrgManagerContextValue>(
+    () => ({
+      ...actions,
       captureOperationScope,
       ensureOrganizationMetadataContainer,
       ensureOrganizationProfileDocument,
@@ -257,22 +190,19 @@ export function OrgManagerProvider({ children }: PropsWithChildren) {
       findRosterProfileContainer,
       isOperationScopeActive,
       subscribeToContainers,
-    };
-    return engineActions
-      ? { ...engineActions, ...behavior }
-      : createOrgManagerContextValue(organizations, behavior);
-  }, [
-    captureOperationScope,
-    engineActions,
-    ensureOrganizationMetadataContainer,
-    ensureOrganizationProfileDocument,
-    ensureRosterProfileContainer,
-    ensureRosterProfileDocument,
-    findRosterProfileContainer,
-    isOperationScopeActive,
-    organizations,
-    subscribeToContainers,
-  ]);
+    }),
+    [
+      actions,
+      captureOperationScope,
+      ensureOrganizationMetadataContainer,
+      ensureOrganizationProfileDocument,
+      ensureRosterProfileContainer,
+      ensureRosterProfileDocument,
+      findRosterProfileContainer,
+      isOperationScopeActive,
+      subscribeToContainers,
+    ],
+  );
 
   return (
     <OrgManagerContext.Provider value={value}>

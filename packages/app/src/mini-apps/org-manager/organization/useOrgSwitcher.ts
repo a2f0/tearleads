@@ -3,15 +3,14 @@ import type {
   LocalOrganizationSummary,
   SessionContext,
 } from "@tearleads/client-sdk";
-import {
-  createOrganizationViaEngine,
-  listEngineLocalOrganizations,
-} from "@tearleads/client-sdk/engine-workflows";
+import { createOrganizationViaEngine } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback } from "react";
+import { requireEngineClient } from "../../../providers/engine/requireEngineClient";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { useListLocalOrganizations } from "../../shared/organizations/useListLocalOrganizations";
 import type {
   OrganizationWorkspace,
   OrgSwitcherState,
@@ -57,21 +56,20 @@ export function useOrgSwitcher({
     scopeKey,
     tearleads,
   });
+  const listKnownOrganizations = useListLocalOrganizations();
   const listLocalOrganizations = useCallback(
     async () =>
-      (engineClient
-        ? await listEngineLocalOrganizations(engineClient)
-        : await tearleads.organizations.listLocalOrganizations()
-      ).filter(isOrganizationWorkspace),
-    [engineClient, tearleads],
+      (await listKnownOrganizations()).filter(isOrganizationWorkspace),
+    [listKnownOrganizations],
   );
   const provisionOrganization = useCallback(
-    (organizationProfileName: string) =>
-      engineClient
-        ? createOrganizationViaEngine(engineClient, tearleads, apiBaseUrl, {
-            organizationProfileName,
-          })
-        : tearleads.session.createOrganization({ organizationProfileName }),
+    async (organizationProfileName: string) =>
+      createOrganizationViaEngine(
+        requireEngineClient(engineClient),
+        tearleads,
+        apiBaseUrl,
+        { organizationProfileName },
+      ),
     [apiBaseUrl, engineClient, tearleads],
   );
   const setSessionContext = useCallback(

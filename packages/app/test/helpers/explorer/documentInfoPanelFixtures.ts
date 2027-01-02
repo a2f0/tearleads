@@ -15,7 +15,6 @@ import {
   createRemoteInfoWith,
   verifiedAttributionSpan,
 } from "../../../src/mini-apps/explorer/detail/document/ExplorerDocumentInfoSections.testFixtures";
-import type { ExplorerAttributionProfileHydrationRequester } from "../../../src/mini-apps/explorer/hooks/explorerAttributionReadModel";
 import type { SetExplorerDocumentIcon } from "../../../src/stores/explorer/useSetExplorerDocumentIcon";
 import { renderInfoPage } from "./infoPage";
 
@@ -93,9 +92,6 @@ export interface DocumentInfoPanelTestInput {
   loadDocumentSummary?: (localId: string) => Promise<DocumentSummary | null>;
   localId?: string | undefined;
   logError?: ((message: string | Error, cause?: unknown) => void) | undefined;
-  requestAttributionProfileHydration?:
-    | ExplorerAttributionProfileHydrationRequester
-    | undefined;
   setDocumentIcon?: SetExplorerDocumentIcon | undefined;
   setSelectedId?: ((id: string | null) => void) | undefined;
   showDocumentEditRanges?: boolean | undefined;
@@ -136,8 +132,6 @@ export function panelProps(input: DocumentInfoPanelTestInput) {
     logError: input.logError ?? (() => undefined),
     nodes,
     openBlobBrowserRoute: () => undefined,
-    requestAttributionProfileHydration:
-      input.requestAttributionProfileHydration ?? (() => undefined),
     setDocumentIcon: input.setDocumentIcon,
     setSelectedId: input.setSelectedId ?? (() => undefined),
     showDocumentEditRanges: input.showDocumentEditRanges ?? false,

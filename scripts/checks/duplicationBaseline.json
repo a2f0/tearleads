@@ -10,7 +10,7 @@
     "packages/app/src/mini-apps/explorer/shared": 261,
     "packages/app/src/mini-apps/org-manager": 181,
     "packages/app/src/stores/document-history": 122,
-    "packages/client-sdk/src/engine-workflows/org": 132,
+    "packages/client-sdk/src/engine-workflows/org": 126,
     "packages/client-sdk/src/sqlite/engine-worker": 184,
     "packages/client-sdk/src/sqlite/engine-worker/dispatch": 155,
     "packages/client-sdk/src/sqlite/engine-worker/protocol": 107,

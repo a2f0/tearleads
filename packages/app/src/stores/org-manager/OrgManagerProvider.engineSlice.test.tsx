@@ -101,9 +101,12 @@ test("OrgManagerProvider consumes live Rust org-manager slice with push invalida
     </EngineSliceProviders>,
   );
 
-  // Legacy mode: engineSlice is null, org actions remain bound.
+  // Without an engine nothing is stored here, and a change is refused.
   expect(captured.engineSlice).toBeNull();
-  expect(typeof captured.orgManager?.createGroup).toBe("function");
+  expect(await captured.orgManager?.loadLocalDirectoryAndGroups()).toBeNull();
+  await expect(captured.orgManager?.createGroup("admins")).rejects.toThrow(
+    "The local engine is not ready. Try again in a moment.",
+  );
 
   await openMemoryEngineHost(captured.host, "org-manager-slice-test");
 

@@ -1,14 +1,11 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import type {
-  DocumentList,
-  OrganizationDirectoryAndGroups,
-  Tearleads,
-} from "@tearleads/client-sdk";
-import {
-  createDomainScope,
-  getRosterProfileDocumentLocalId,
-} from "@tearleads/client-sdk";
+import { createDomainScope, type Tearleads } from "@tearleads/client-sdk";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import {
+  createMemberNamesEngine,
+  createRosterFixture,
+} from "../../../../test/helpers/org-manager/memberNamesEngine";
+import * as IdentityEngine from "../../../providers/engine/useIdentityEngineClient";
 import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
 import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
 import type { OrganizationRosterNamesState } from "../../../stores/org-manager/organizationRosterNamesState";
@@ -24,53 +21,22 @@ afterEach(() => {
   mock.restore();
 });
 
-function operatorRoster() {
-  const user = (userId: string, profileDocumentId: string | null) => ({
-    leaveRequest: null,
-    profileDocumentId,
-    signingKeyFingerprint: `fp-${userId}`,
-    status: "active",
-    twoFactorRequired: false,
-    updatedAt: "2026-11-01T00:00:00.000Z",
-    userId,
+const operatorRoster = () =>
+  createRosterFixture(OPERATOR_ORGANIZATION_ID, {
+    [ME]: null,
+    [ADA]: "doc-ada",
   });
-  return {
-    directory: {
-      currentUser: { isOrgAdmin: true },
-      organizationId: OPERATOR_ORGANIZATION_ID,
-      profileDocumentId: null,
-      users: [user(ME, null), user(ADA, "doc-ada")],
-    },
-    groups: [],
-    memberGroupId: "members",
-    readModelCursor: "cursor-1",
-  } as unknown as OrganizationDirectoryAndGroups;
-}
 
 /** Signed in, offline, so the hook reads the locally projected roster. */
 function installSignedIn(organizationId: string) {
-  const loadRoster = mock(() => Promise.resolve(operatorRoster()));
-  const contacts = {
-    rows: [
-      {
-        documentId: "doc-ada",
-        id: getRosterProfileDocumentLocalId({
-          organizationId: OPERATOR_ORGANIZATION_ID,
-          userId: ADA,
-        }),
-        title: "Ada Lovelace",
-        updatedAt: "2026-11-02T00:00:00.000Z",
-      },
-    ],
-  } as unknown as DocumentList;
-  const tearleads = {
-    documents: {
-      list: () => Promise.resolve(contacts),
-      subscribe: () => () => undefined,
-    },
-    logError: () => undefined,
-    organizations: { loadLocalDirectoryAndGroups: loadRoster },
-  } as unknown as Tearleads;
+  const engine = createMemberNamesEngine({
+    names: { [ADA]: "Ada Lovelace" },
+    readRoster: async () => operatorRoster(),
+  });
+  spyOn(IdentityEngine, "useIdentityEngineClient").mockReturnValue(
+    engine.client,
+  );
+  const tearleads = { logError: () => undefined } as unknown as Tearleads;
   const domainScope = createDomainScope();
   const runtimeFor = (signedIn: string) =>
     ({
@@ -89,7 +55,7 @@ function installSignedIn(organizationId: string) {
     () => runtime,
   );
   return {
-    loadRoster,
+    readRoster: engine.readRoster,
     signIn: (signedIn: string) => {
       runtime = runtimeFor(signedIn);
     },
@@ -108,14 +74,14 @@ test("leaving the operator organization drops its names, and returning reloads t
   session.signIn(CUSTOMER_ORGANIZATION_ID);
   view.rerender();
   expect(view.result.current).toEqual({ status: "otherOrganization" });
-  expect(session.loadRoster).toHaveBeenCalledTimes(1);
+  expect(session.readRoster).toHaveBeenCalledTimes(1);
 
   session.signIn(OPERATOR_ORGANIZATION_ID);
   view.rerender();
   // The names loaded before leaving are not shown again until they reload.
   expect(view.result.current).toEqual({ status: "loading" });
   await waitFor(() => expect(view.result.current.status).toBe("named"));
-  expect(session.loadRoster).toHaveBeenCalledTimes(2);
+  expect(session.readRoster).toHaveBeenCalledTimes(2);
 });
 
 const names = new Map([["user-1", "Ada Lovelace"]]);

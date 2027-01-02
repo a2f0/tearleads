@@ -5,7 +5,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useOptionalEngineSlice } from "../engine/useEngineSlice";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
-import { useTearleads, useTearleadsRuntime } from "./TearleadsProvider";
+import { useTearleadsRuntime } from "./TearleadsProvider";
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 
@@ -14,7 +14,6 @@ const EMPTY_IDS: ReadonlySet<string> = new Set();
  * storage, so it works offline, and kept current as pauses change.
  */
 export function usePausedOrganizationIds(): ReadonlySet<string> {
-  const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
   const orgSlice = useOptionalEngineSlice("org-manager");
   const orgSliceRevision = orgSlice?.revision ?? 0;
@@ -34,36 +33,13 @@ export function usePausedOrganizationIds(): ReadonlySet<string> {
       lastScopeRef.current = { engineClient, scopeKey };
       setPausedOrganizationIds(EMPTY_IDS);
     }
-    if (engineClient) {
-      const reloadEngine = () => {
-        const seq = ++loadSeq;
-        void listEngineOrgSyncPauses(engineClient).then(
-          (ids) => {
-            if (active && seq === loadSeq) {
-              setPausedOrganizationIds(ids);
-            }
-          },
-          () => undefined,
-        );
-      };
-      const unsubscribe = subscribeEngineOrgSyncPauses(
-        engineClient,
-        reloadEngine,
-      );
-      reloadEngine();
-      return () => {
-        active = false;
-        unsubscribe();
-      };
-    }
-
-    const membershipConduit = tearleads.organizations.memberships;
+    if (!engineClient) return undefined;
     const reload = () => {
       const seq = ++loadSeq;
-      void membershipConduit.loadPausedOrganizationIds().then(
+      void listEngineOrgSyncPauses(engineClient).then(
         (ids) => {
           if (active && seq === loadSeq) {
-            setPausedOrganizationIds(new Set(ids));
+            setPausedOrganizationIds(ids);
           }
         },
         // A read that fails, such as while the database closes, keeps the
@@ -71,13 +47,13 @@ export function usePausedOrganizationIds(): ReadonlySet<string> {
         () => undefined,
       );
     };
-    const unsubscribe = membershipConduit.subscribeToSyncPauses(reload);
+    const unsubscribe = subscribeEngineOrgSyncPauses(engineClient, reload);
     reload();
     return () => {
       active = false;
       unsubscribe();
     };
-  }, [engineClient, orgSliceRevision, scopeKey, tearleads]);
+  }, [engineClient, orgSliceRevision, scopeKey]);
 
   return pausedOrganizationIds;
 }
