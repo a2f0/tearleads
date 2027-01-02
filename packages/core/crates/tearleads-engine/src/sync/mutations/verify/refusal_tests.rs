@@ -123,7 +123,12 @@ fn an_answer_to_something_else_than_the_change_is_refused() {
 fn an_answer_to_something_else_than_the_recitation_is_refused() {
     let mut rng = TestRng(44);
     let (_, root) = alice_root(&mut rng);
-    let good = change_ack(&root.request, None);
+    let mut good = change_ack(&root.request, None);
+    let _ = good
+        .as_object_mut()
+        .unwrap()
+        .remove("containerKek")
+        .unwrap();
     let read = |answer: &Value| {
         let answer = ContainerMutationAckWire::from_wire(answer);
         parse_and_verify_container_recite_ack(&root.head, answer)
