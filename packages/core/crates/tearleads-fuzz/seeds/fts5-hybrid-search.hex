@@ -1,5 +1,5 @@
-# target: client_and_viewmodels::fuzz_fts5_hybrid_search_and_snippets
-# ByteSliceDriver-encoded (String, String, String, String) seeds for FTS5 query/snippet builders
+# target: client_and_viewmodels::fuzz_fts5_hybrid_search
+# ByteSliceDriver-encoded String seeds for the FTS5 query builder. Bytes after the string are not read.
 # empty
 empty
 # multi-term match

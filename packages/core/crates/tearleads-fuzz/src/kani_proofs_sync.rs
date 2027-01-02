@@ -1,14 +1,12 @@
 //! Direct Kani bounded model-checking proof harnesses for Sans-I/O settlement
 //! and reconciliation state machines in `tearleads-client::sync`:
 //! - `settlement::settle_outgoing_pass_and_decide_rearm`
-//! - `reconciliation::transition_shared_refresh`
 //! - `reconciliation::transition_unacknowledged_catch_up`
 //! - `reconciliation::transition_owed_discovery_resume`
 
 use tearleads_client::sync::reconciliation::{
-    OwedDiscoveryResumeEvent, OwedDiscoveryResumeState, SharedRefreshEvent, SharedRefreshState,
-    UnacknowledgedCatchUpEffect, UnacknowledgedCatchUpEvent, UnacknowledgedCatchUpState,
-    transition_owed_discovery_resume, transition_shared_refresh,
+    OwedDiscoveryResumeEvent, OwedDiscoveryResumeState, UnacknowledgedCatchUpEffect,
+    UnacknowledgedCatchUpEvent, UnacknowledgedCatchUpState, transition_owed_discovery_resume,
     transition_unacknowledged_catch_up,
 };
 use tearleads_client::sync::settlement::{
@@ -58,71 +56,6 @@ pub fn prove_settlement_bounded_rearm_and_exhaustion(
             decision.should_rearm,
             settled_update_count > 0 && outgoing_update_count > settled_update_count
         );
-    }
-}
-
-fn decode_shared_refresh_state(tag: u8, waiters: u32) -> SharedRefreshState {
-    match tag % 4 {
-        0 => SharedRefreshState::Queued { waiters },
-        1 => SharedRefreshState::Running { waiters },
-        2 => SharedRefreshState::Stopping,
-        _ => SharedRefreshState::Settled,
-    }
-}
-
-fn decode_shared_refresh_event(tag: u8) -> SharedRefreshEvent {
-    match tag % 4 {
-        0 => SharedRefreshEvent::Joined,
-        1 => SharedRefreshEvent::Withdrew,
-        2 => SharedRefreshEvent::Started,
-        _ => SharedRefreshEvent::Settled,
-    }
-}
-
-/// Proves absorbing `Settled`, non-restarting `Stopping`, and underflow/overflow
-/// safety for `transition_shared_refresh`.
-///
-/// # Panics
-/// Panics if `transition_shared_refresh` violates its transition table.
-pub fn prove_shared_refresh_transitions(state_tag: u8, waiters: u32, event_tag: u8) {
-    let state = decode_shared_refresh_state(state_tag, waiters);
-    let event = decode_shared_refresh_event(event_tag);
-    let next = transition_shared_refresh(state, event);
-
-    if state == SharedRefreshState::Settled {
-        assert_eq!(next, SharedRefreshState::Settled);
-    }
-    if state == SharedRefreshState::Stopping {
-        assert!(matches!(
-            next,
-            SharedRefreshState::Stopping | SharedRefreshState::Settled
-        ));
-    }
-    if event == SharedRefreshEvent::Settled {
-        assert_eq!(next, SharedRefreshState::Settled);
-    }
-    if let (SharedRefreshState::Queued { waiters: w }, SharedRefreshEvent::Started) = (state, event)
-    {
-        assert_eq!(next, SharedRefreshState::Running { waiters: w });
-    }
-    if event == SharedRefreshEvent::Withdrew {
-        match state {
-            SharedRefreshState::Queued { waiters: w } if w <= 1 => {
-                assert_eq!(next, SharedRefreshState::Stopping);
-            }
-            SharedRefreshState::Queued { waiters: w } => {
-                assert_eq!(next, SharedRefreshState::Queued { waiters: w - 1 });
-            }
-            SharedRefreshState::Running { waiters: w } if w <= 1 => {
-                assert_eq!(next, SharedRefreshState::Stopping);
-            }
-            SharedRefreshState::Running { waiters: w } => {
-                assert_eq!(next, SharedRefreshState::Running { waiters: w - 1 });
-            }
-            SharedRefreshState::Stopping | SharedRefreshState::Settled => {
-                assert_eq!(next, state);
-            }
-        }
     }
 }
 
@@ -291,12 +224,6 @@ mod kani_harnesses {
 
     #[kani::proof]
     #[kani::unwind(4)]
-    fn kani_shared_refresh_transitions() {
-        prove_shared_refresh_transitions(kani::any(), kani::any(), kani::any());
-    }
-
-    #[kani::proof]
-    #[kani::unwind(4)]
     fn kani_unacknowledged_catch_up_transitions() {
         prove_unacknowledged_catch_up_transitions(
             kani::any(),
@@ -332,13 +259,6 @@ mod tests {
             .for_each(|(c, ex, out, rk, st)| {
                 prove_settlement_bounded_rearm_and_exhaustion(*c, *ex, *out, *rk, *st);
             });
-    }
-
-    #[test]
-    fn kani_predicate_shared_refresh_transitions() {
-        bolero::check!()
-            .with_type::<(u8, u32, u8)>()
-            .for_each(|(s, w, e)| prove_shared_refresh_transitions(*s, *w, *e));
     }
 
     #[test]

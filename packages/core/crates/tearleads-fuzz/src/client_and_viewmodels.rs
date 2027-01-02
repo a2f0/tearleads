@@ -1,11 +1,8 @@
-//! Property and fuzz harnesses for FTS5 hybrid search/snippets, ISO date math,
+//! Property and fuzz harnesses for FTS5 hybrid search, ISO date math,
 //! fractional base-62 to-do order keys, `CatchUpCoordination` sync state
 //! machine invariants, and `ViewModelSession` slice revision isolation.
 
 use tearleads_client::persistence::search::{fold_search_text, parse_hybrid_search_query};
-use tearleads_client::persistence::snippets::{
-    build_document_search_snippet, build_windowed_search_segments, highlight_search_text,
-};
 use tearleads_client::sync::catchup::{CatchUpEvent, CatchUpState, transition_catch_up};
 use tearleads_viewmodels::documents::iso_date::{
     add_days_iso, add_months_anchored_iso, diff_days_iso, end_of_week_iso, format_ymd_iso,
@@ -75,8 +72,7 @@ fn is_safe_quoted_fts5_expr(expr: &str, allow_prefix_star: bool) -> bool {
     token_count > 0
 }
 
-pub(crate) fn check_fts5_hybrid_search_and_snippets(input: &(String, String, String, String)) {
-    let (query, structured, attachment, body) = input;
+pub(crate) fn check_fts5_hybrid_search(query: &str) {
     let parsed = parse_hybrid_search_query(query);
     assert!(
         parsed.terms.len() <= 16,
@@ -101,22 +97,13 @@ pub(crate) fn check_fts5_hybrid_search_and_snippets(input: &(String, String, Str
         fold_search_text(&folded),
         "fold_search_text must be idempotent"
     );
-
-    // Highlight segments must reconstruct the original text losslessly.
-    let segments = highlight_search_text(body, &parsed.highlight_terms);
-    let reconstructed: String = segments.iter().map(|s| s.text.as_str()).collect();
-    assert_eq!(reconstructed, *body);
-
-    let _ = build_windowed_search_segments(body, &parsed.highlight_terms, false);
-    let _ = build_windowed_search_segments(body, &parsed.highlight_terms, true);
-    let _ = build_document_search_snippet(structured, attachment, body, &parsed.highlight_terms);
 }
 
 #[test]
-fn fuzz_fts5_hybrid_search_and_snippets() {
+fn fuzz_fts5_hybrid_search() {
     bolero::check!()
-        .with_type::<(String, String, String, String)>()
-        .for_each(check_fts5_hybrid_search_and_snippets);
+        .with_type::<String>()
+        .for_each(|query| check_fts5_hybrid_search(query));
 }
 
 #[test]

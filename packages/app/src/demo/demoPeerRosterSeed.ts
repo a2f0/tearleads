@@ -3,10 +3,10 @@ import {
   seedRosterEntry,
 } from "@tearleads/app-domain/stores/org-manager/rosterSeed";
 import {
-  classifyDatabaseFailure,
-  retryWhileDatabaseBusy,
-} from "@tearleads/client-sdk/sqlite";
-import { KeyingVerificationError } from "@tearleads/crypto";
+  attemptDemoSeed,
+  type DemoSeedLogger,
+  type DemoSeedOutcome,
+} from "./demoPeerSeedLoop";
 
 // Demo-only roster seeding. The demo panes each register their own personal
 // organization and add the opposite pane's peer to its roster through the
@@ -35,13 +35,6 @@ export function shouldAttemptRosterSeed(gate: DemoPeerRosterSeedGate): boolean {
   );
 }
 
-/**
- * How one roster seed attempt ended. `busy` is an attempt the SQLite worker
- * kept refusing behind another tab's transaction, which spends none of the
- * demo's attempts (#3360).
- */
-export type PeerRosterSeedOutcome = "settled" | "unsettled" | "busy";
-
 function guardRosterSeedActions(
   actions: RosterSeedActions,
   isCurrent?: () => boolean,
@@ -69,41 +62,17 @@ export async function attemptPeerRosterSeed(
   actions: RosterSeedActions,
   peerUserId: string,
   peerNickname: string,
-  logger: {
-    readonly log: (message: string) => void;
-    readonly logError: (message: string, error: unknown) => void;
-  },
+  logger: DemoSeedLogger,
   isCurrent?: () => boolean,
-): Promise<PeerRosterSeedOutcome> {
+): Promise<DemoSeedOutcome> {
   const guardedActions = guardRosterSeedActions(actions, isCurrent);
-  try {
-    // A pane whose peer or active organization changed stops before writing
-    // into a stale scope.
-    const settled = await retryWhileDatabaseBusy(
-      () =>
-        seedRosterEntry(guardedActions, peerUserId, { nickname: peerNickname }),
-      { isCurrent },
-    );
-    return settled ? "settled" : "unsettled";
-  } catch (error) {
-    if (error instanceof KeyingVerificationError) {
-      throw error;
-    }
-    const message = "Demo peer bootstrap: failed to seed peer roster entry.";
-    // A refusal behind another tab's transaction is retried, not reported.
-    if (classifyDatabaseFailure(error) === "busy") {
-      logger.log(`${message} The database is busy in another tab.`);
-      return "busy";
-    }
-    logger.logError(message, error);
-    return "unsettled";
-  }
-}
-
-/** Attempts a demo retry loop has spent after one more failure. */
-export function demoAttemptsAfterFailure(
-  attempts: number,
-  error: unknown,
-): number {
-  return classifyDatabaseFailure(error) === "busy" ? attempts : attempts + 1;
+  // A pane whose peer or active organization changed stops before writing into
+  // a stale scope.
+  return attemptDemoSeed({
+    failure: "Demo peer bootstrap: failed to seed peer roster entry.",
+    isCurrent,
+    logger,
+    seed: () =>
+      seedRosterEntry(guardedActions, peerUserId, { nickname: peerNickname }),
+  });
 }

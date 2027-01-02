@@ -1,33 +1,10 @@
-//! Principal, organization, session, and local-keyring state machines:
-//! held-head eligibility, organization creation, device pairing initiator, and
-//! user encryption key scope tracking.
+//! Organization creation state machine.
 
 /// Error code emitted when an org-creation request must rebuild against a new
 /// user key epoch.
 pub const USER_KEY_EPOCH_STALE_ERROR_CODE: &str = "user_key_epoch_stale";
 /// Error code emitted when an org-creation attempt was purged server-side.
 pub const ORGANIZATION_CREATION_PURGED_ERROR_CODE: &str = "organization_creation_purged";
-
-/// Public-history held-head eligibility (`heldHeadStateMachine.ts`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HeldHeadStatus {
-    /// Replays and fallback reads distrust local held copies.
-    Disabled,
-    /// Eligible to read a held copy.
-    Eligible,
-    /// Request named a held copy; verification refusal retries once with served state.
-    HeldSent,
-}
-
-/// Pure transition for [`HeldHeadStatus`]. Returns `(next, changed)`.
-#[must_use]
-pub fn transition_held_head(state: HeldHeadStatus, held_loaded: bool) -> (HeldHeadStatus, bool) {
-    if state == HeldHeadStatus::Eligible && held_loaded {
-        (HeldHeadStatus::HeldSent, true)
-    } else {
-        (state, false)
-    }
-}
 
 /// Organization creation lifecycle status (`organizationCreationState.ts`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,81 +74,4 @@ pub fn transition_organization_creation(
         return (OrganizationCreationStatus::Refused, true);
     }
     (state, false)
-}
-
-/// Active device-pairing initiator session state (`devicePairingInitiatorState.ts`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PairingSessionState {
-    /// Waiting for another device to approve pairing.
-    Pending,
-    /// Approved by an existing device; ready to finish.
-    Approved,
-    /// Finishing enrollment on this device.
-    Finishing {
-        /// Whether cancel was requested while finishing.
-        cancel_requested: bool,
-    },
-}
-
-/// Event for [`PairingSessionState`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PairingSessionEvent {
-    /// Approval observed from poll.
-    Approve,
-    /// Caller started finishing enrollment.
-    BeginFinish,
-    /// Finish attempt failed and returns to `Approved`.
-    FinishFailed,
-    /// Cancel requested during finish.
-    RequestCancel,
-}
-
-/// Pure transition for [`PairingSessionState`]. Returns `(next, use_event_approved, changed)`.
-#[must_use]
-pub fn transition_pairing_session(
-    state: PairingSessionState,
-    event: PairingSessionEvent,
-) -> (PairingSessionState, bool, bool) {
-    match event {
-        PairingSessionEvent::Approve => {
-            if state == PairingSessionState::Pending {
-                (PairingSessionState::Approved, true, true)
-            } else {
-                (state, false, false)
-            }
-        }
-        PairingSessionEvent::BeginFinish => {
-            if state == PairingSessionState::Approved {
-                (
-                    PairingSessionState::Finishing {
-                        cancel_requested: false,
-                    },
-                    false,
-                    true,
-                )
-            } else {
-                (state, false, false)
-            }
-        }
-        PairingSessionEvent::FinishFailed => {
-            if matches!(state, PairingSessionState::Finishing { .. }) {
-                (PairingSessionState::Approved, false, true)
-            } else {
-                (state, false, false)
-            }
-        }
-        PairingSessionEvent::RequestCancel => {
-            if matches!(state, PairingSessionState::Finishing { .. }) {
-                (
-                    PairingSessionState::Finishing {
-                        cancel_requested: true,
-                    },
-                    false,
-                    true,
-                )
-            } else {
-                (state, false, false)
-            }
-        }
-    }
 }

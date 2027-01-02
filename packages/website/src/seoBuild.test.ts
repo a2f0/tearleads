@@ -1,7 +1,8 @@
 import { beforeAll, expect, test } from "bun:test";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
+import { buildSite, builtPages, stageSiteAssets } from "./buildSite.testUtils";
 import {
   canonicalUrl,
   robotsTxt,
@@ -12,61 +13,7 @@ import {
 
 const website = resolve(import.meta.dir, "..");
 
-beforeAll(() => {
-  // Direct Astro builds skip prebuild. Stage what it would: the icons and
-  // preview image (gitignored, and linked from every page) and the screenshot
-  // manifest.
-  for (const command of [
-    [process.execPath, "run", "images"],
-    [process.execPath, "run", "screenshots"],
-  ]) {
-    const preparation = Bun.spawnSync(command, {
-      cwd: website,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expect(
-      preparation.exitCode,
-      `${preparation.stdout.toString()}\n${preparation.stderr.toString()}`,
-    ).toBe(0);
-  }
-});
-
-async function build(environment: "production" | "staging", output: string) {
-  const child = Bun.spawn(
-    [resolve(website, "node_modules/.bin/astro"), "build", "--outDir", output],
-    {
-      cwd: website,
-      env: {
-        ...process.env,
-        NODE_ENV: "production",
-        PUBLIC_ENVIRONMENT: environment,
-        PUBLIC_STRIPE_CUSTOMER_PORTAL_URL:
-          "https://billing.stripe.com/p/login/test",
-        ASTRO_TELEMETRY_DISABLED: "1",
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-    },
-  );
-  const [code, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  expect(code, `${stdout}\n${stderr}`).toBe(0);
-}
-
-/** Every built page, keyed by its site path, e.g. "/pricing/". */
-async function builtPages(output: string): Promise<Map<string, string>> {
-  const pages = new Map<string, string>();
-  for (const file of await readdir(output, { recursive: true })) {
-    if (!file.endsWith("index.html")) continue;
-    const path = `/${file.slice(0, -"index.html".length)}`;
-    pages.set(path, await Bun.file(resolve(output, file)).text());
-  }
-  return pages;
-}
+beforeAll(stageSiteAssets, 120_000);
 
 /**
  * Root-relative links that would not reach a built file directly: a page link
@@ -117,7 +64,7 @@ for (const environment of ["production", "staging"] as const) {
   test(`${environment} builds publish their tier's crawler metadata`, async () => {
     const output = await mkdtemp(resolve(tmpdir(), "tearleads-seo-build-"));
     try {
-      await build(environment, output);
+      await buildSite(output, { PUBLIC_ENVIRONMENT: environment });
       const staging = environment === "staging";
       const pages = await builtPages(output);
       expect(pages.has("/")).toBe(true);

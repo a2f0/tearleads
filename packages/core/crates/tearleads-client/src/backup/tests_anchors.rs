@@ -1,10 +1,5 @@
 use tearleads_core::canonical::CanonicalJson;
 use tearleads_core::hash::sha256_bytes;
-use tearleads_proto::client::v1::{
-    BackupSqlFieldMessage, BackupSqlRowMessage, BackupSqlValueMessage,
-    ValidateSecurityIncidentIdentityRequest, backup_sql_value_message,
-};
-use tearleads_proto::v1::ErrorCode;
 
 use super::anchors::{merge_access_manifest_checkpoints, merge_principal_policy_checkpoints};
 use super::anchors_pins::{
@@ -18,7 +13,6 @@ use super::header::{
 use super::schema::{BackupCreateKind, validate_create_statement};
 use super::table::{BackupRow, BackupSqlValue, BackupTable, parse_iso_timestamp_ms};
 use crate::repos::restored_checkpoints::RestoredCheckpoint;
-use crate::test_rpc::call_rpc_err;
 
 pub(super) fn str_val(s: &str) -> BackupSqlValue {
     BackupSqlValue::String(s.to_owned())
@@ -395,7 +389,7 @@ fn founders_and_retirements_enforce_invariants() {
 }
 
 #[test]
-fn security_incidents_reject_future_clock_forged_ids_and_duplicate_columns() {
+fn security_incidents_reject_a_future_clock_and_are_capped() {
     let build_incident = |obj_id: &str, detected: &str, last: &str| -> BackupRow {
         let identity = CanonicalJson::Array(vec![
             CanonicalJson::Null,
@@ -457,30 +451,4 @@ fn security_incidents_reject_future_clock_forged_ids_and_duplicate_columns() {
     let kept =
         retain_security_incident_rows(&many, &tearleads_core::canonical::StringSet::new()).unwrap();
     assert_eq!(kept.len(), 1_000);
-
-    // Duplicate column in proto row is rejected at RPC decode boundary.
-    let dup_req = ValidateSecurityIncidentIdentityRequest {
-        row: Some(BackupSqlRowMessage {
-            fields: vec![
-                BackupSqlFieldMessage {
-                    column: "id".to_owned(),
-                    value: Some(BackupSqlValueMessage {
-                        kind: Some(backup_sql_value_message::Kind::StringValue("a".to_owned())),
-                    }),
-                },
-                BackupSqlFieldMessage {
-                    column: "id".to_owned(),
-                    value: Some(BackupSqlValueMessage {
-                        kind: Some(backup_sql_value_message::Kind::StringValue("b".to_owned())),
-                    }),
-                },
-            ],
-        }),
-    };
-    let err = call_rpc_err(
-        "tearleads.client.v1.ClientBackupService/ValidateSecurityIncidentIdentity",
-        &dup_req,
-    );
-    assert_eq!(err.code, i32::from(ErrorCode::InvalidArgument));
-    assert!(err.message.contains("duplicate column"));
 }

@@ -1,93 +1,70 @@
 import { expect, test } from "bun:test";
-import type { PaneLogEntry } from "../../../shell/pane/log/PaneLog";
-import type { SystemStatusSnapshot } from "../../../shell/pane/status/useSystemStatusSnapshot";
 import {
-  formatSystemMonitorReport,
-  MAX_REPORT_LOG_ENTRIES,
-} from "./systemMonitorReport";
-
-const CAPTURED_AT = "2026-07-17T14:32:11.000Z";
-
-function createStatus(
-  overrides: Partial<SystemStatusSnapshot> = {},
-): SystemStatusSnapshot {
-  return {
-    events: [],
-    id: "db-1",
-    network: "online",
-    peerUserId: null,
-    publicKey: "fp-abc",
-    session: "tok123...",
-    sqliteWorker: "ready",
-    userId: "user-1",
-    ws: "connected",
-    ...overrides,
-  };
-}
-
-function createLogEntry(
-  id: number,
-  overrides: Partial<PaneLogEntry> = {},
-): PaneLogEntry {
-  return {
-    id: String(id),
-    level: "info",
-    // Fixed epoch so the rendered clock time is stable regardless of when the
-    // test runs; the exact wall time is asserted loosely below.
-    timestamp: 0,
-    message: `entry ${id}`,
-    ...overrides,
-  };
-}
+  CAPTURED_AT,
+  createLogReport,
+  createReport,
+  expectCopiedLines,
+  expectRows,
+  linesFrom,
+  REPORT_STATUS,
+  wholeLines,
+} from "../../../../test/helpers/systemMonitorReport";
+import { MAX_REPORT_LOG_ENTRIES } from "./systemMonitorReport";
 
 test("report includes every section a support ticket needs", () => {
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
+  const report = createReport({
     environment: [
       { label: "Browser", value: "Chrome 141.0.0.0" },
       { label: "OS", value: "macOS 15.5" },
     ],
-    logEntries: [createLogEntry(1)],
-    status: createStatus(),
   });
 
-  expect(report).toContain("# System Monitor Report");
-  expect(report).toContain(`_Captured ${CAPTURED_AT}_`);
-  expect(report).toContain("## Environment");
-  expect(report).toContain("| Browser | Chrome 141.0.0.0 |");
-  expect(report).toContain("| OS | macOS 15.5 |");
-  expect(report).toContain("## Status");
-  expect(report).toContain("| SQLite Worker | ready |");
-  expect(report).toContain("| Web Socket | connected |");
-  expect(report).not.toContain("| Transparency |");
-  expect(
-    formatSystemMonitorReport({
-      capturedAt: CAPTURED_AT,
-      environment: [],
-      logEntries: [],
-      status: createStatus({ transparency: "degraded (1 log)" }),
+  for (const heading of [
+    "# System Monitor Report",
+    `_Captured ${CAPTURED_AT}_`,
+    "## Environment",
+    "## Status",
+    "## Logs",
+  ]) {
+    expect(report).toContain(heading);
+  }
+  expectRows(report, {
+    Browser: "Chrome 141.0.0.0",
+    OS: "macOS 15.5",
+    "SQLite Worker": "ready",
+    "Web Socket": "connected",
+  });
+});
+
+test("report shows a row or section only for what the device has", () => {
+  const plain = createReport();
+  for (const absent of ["Transparency", "Peer User ID", "## Feature Flags"]) {
+    expect(plain).not.toContain(absent);
+  }
+  expectRows(
+    createReport({
+      featureFlags: [{ label: "Built-in system containers", value: "Enabled" }],
+      status: {
+        ...REPORT_STATUS,
+        peerUserId: "peer-9",
+        transparency: "degraded (1 log)",
+      },
     }),
-  ).toContain("| Transparency | degraded (1 log) |");
-  expect(report).toContain("## Logs");
-  expect(report).not.toContain("entry 1");
-  expect(report).toContain(
-    "_Omitted 1 free-form log entry to protect decrypted customer data._",
+    {
+      "Built-in system containers": "Enabled",
+      "Peer User ID": "peer-9",
+      Transparency: "degraded (1 log)",
+    },
   );
 });
 
 test("copied telemetry logs retain subsecond precision", () => {
-  const timestamp = new Date(2026, 0, 2, 3, 4, 5, 6).getTime();
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [
-      createLogEntry(1, {
-        message: "WebSocket: connected containers=3 generation=1",
-        timestamp,
-      }),
-    ],
-    status: createStatus(),
-  });
+  const report = createLogReport([
+    {
+      message: "WebSocket: connected containers=3 generation=1",
+      timestamp: new Date(2026, 0, 2, 3, 4, 5, 6).getTime(),
+    },
+  ]);
 
   expect(report).toMatch(
     /\[\d{2}:\d{2}:\d{2}\.006\] WebSocket: connected containers=3 generation=1/u,
@@ -95,380 +72,164 @@ test("copied telemetry logs retain subsecond precision", () => {
 });
 
 test("copied activity logs accept only the fixed diagnostics vocabulary", () => {
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    status: createStatus(),
-    logEntries: [
-      createLogEntry(1, { message: "Activity: explorer.move-to-trash" }),
-      createLogEntry(2, {
-        message: "Activity: explorer.private document name",
-      }),
-      createLogEntry(3, {
-        message: "Activity: explorer.move-to-trash.private document name",
-      }),
-    ],
-  });
-  expect(report).toContain("Activity: explorer.move-to-trash");
-  expect(report).not.toContain("private document name");
-});
-
-test("report omits the feature flags section outside developer mode", () => {
-  const base = {
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [],
-    status: createStatus(),
-  };
-
-  expect(formatSystemMonitorReport(base)).not.toContain("## Feature Flags");
-  expect(
-    formatSystemMonitorReport({
-      ...base,
-      featureFlags: [{ label: "Built-in system containers", value: "Enabled" }],
-    }),
-  ).toContain("| Built-in system containers | Enabled |");
-});
-
-test("report drops the peer user id row when the feature is off", () => {
-  const withoutPeer = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [],
-    status: createStatus({ peerUserId: null }),
-  });
-  expect(withoutPeer).not.toContain("Peer User ID");
-
-  const withPeer = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [],
-    status: createStatus({ peerUserId: "peer-9" }),
-  });
-  expect(withPeer).toContain("| Peer User ID | peer-9 |");
+  expectCopiedLines(wholeLines("Activity: explorer.move-to-trash"), [
+    "Activity: explorer.private document name",
+    "Activity: explorer.move-to-trash.private document name",
+  ]);
 });
 
 test("report copies only the event count, never caller-controlled labels", () => {
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [],
-    status: createStatus({
+  const report = createReport({
+    status: {
+      ...REPORT_STATUS,
       events: [
         { id: "1", label: "PRIVATE cardiology scan.pdf" },
         { id: "2", label: "document_update_created" },
       ],
-    }),
+    },
   });
 
-  expect(report).toContain("| Events | 2 events |");
+  expectRows(report, { Events: "2 events" });
   expect(report).not.toContain("PRIVATE cardiology scan.pdf");
   expect(report).not.toContain("document_update_created");
 });
 
-test("report escapes pipes so a value cannot break out of its table cell", () => {
-  // A user-agent or event payload containing "|" would otherwise split the row
-  // into extra columns and silently corrupt the table.
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [{ label: "User Agent", value: "Weird/1.0 (a|b)" }],
-    logEntries: [],
-    status: createStatus(),
-  });
-
-  expect(report).toContain("| User Agent | Weird/1.0 (a\\|b) |");
-});
-
-test("report collapses newlines that would otherwise end a table row early", () => {
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [{ label: "Note", value: "line one\nline two" }],
-    logEntries: [],
-    status: createStatus(),
-  });
-
-  expect(report).toContain("| Note | line one line two |");
+test("a pipe or a newline in a value cannot break its table row", () => {
+  // A user agent with "|" would otherwise split the row into extra columns,
+  // and a newline would end it early.
+  expectRows(
+    createReport({
+      environment: [
+        { label: "User Agent", value: "Weird/1.0 (a|b)" },
+        { label: "Note", value: "line one\nline two" },
+      ],
+    }),
+    { Note: "line one line two", "User Agent": "Weird/1.0 (a\\|b)" },
+  );
 });
 
 test("report retains only anchored content-free telemetry", () => {
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [
-      createLogEntry(1, { message: "PRIVATE cardiology scan.pdf" }),
-      createLogEntry(2, {
+  const priming = "document priming candidates=4 roots=1 primed=3 unroutable=1";
+  const purchase =
+    "billing purchase stage=failed code=store-problem native=asd:509 userCancelled=false";
+  expectCopiedLines(
+    [
+      {
         level: "error",
-        message:
-          "PRIVATE prefix: document priming candidates=4 roots=1 primed=3 unroutable=1",
-      }),
-      createLogEntry(3, {
-        message:
-          "Container contents: document priming candidates=4 roots=1 primed=3 unroutable=1 title=PRIVATE cardiology scan.pdf",
-      }),
-      createLogEntry(4, {
-        message:
-          "Container contents: stale root recovery status=reassigned candidates=1",
-      }),
-      createLogEntry(5, {
-        message:
-          "Container contents: stale root recovery status=already-adopted candidates=1",
-      }),
-      createLogEntry(6, {
-        message:
-          "Container contents: stale root recovery status=ambiguous candidates=2",
-      }),
-      createLogEntry(7, {
-        message:
-          "Container contents: stale root recovery status=context-changed candidates=1 occurrences=2",
-      }),
-      createLogEntry(8, {
-        message:
-          "Container contents: stale root recovery status=unsupported candidates=1",
-      }),
-      createLogEntry(9, {
-        message: "Documents: remote revalidation scheduled reason=startup",
-      }),
-      createLogEntry(10, {
-        message:
-          "Documents: remote revalidation result=applied incomingUpdates=2 attachmentSlots=1",
-      }),
-      createLogEntry(11, {
-        message: "Documents: remote revalidation result=unavailable",
-      }),
-      createLogEntry(13, {
-        message: "WebSocket: connected containers=3 generation=1",
-      }),
-      createLogEntry(14, {
-        message:
-          "Documents: remote revalidation scheduled reason=reconnect PRIVATE cardiology scan.pdf",
-      }),
-      createLogEntry(15, {
+        message: `PRIVATE prefix: ${priming}`,
+        shown: `ERROR: ${priming}`,
+      },
+      ...linesFrom(
+        "Container contents",
+        "stale root recovery status=reassigned candidates=1",
+        "stale root recovery status=already-adopted candidates=1",
+        "stale root recovery status=ambiguous candidates=2",
+        "stale root recovery status=context-changed candidates=1 occurrences=2",
+        "stale root recovery status=unsupported candidates=1",
+      ),
+      ...linesFrom(
+        "Documents",
+        "remote revalidation scheduled reason=startup",
+        "remote revalidation result=applied incomingUpdates=2 attachmentSlots=1",
+        "remote revalidation result=unavailable",
+      ),
+      ...wholeLines("WebSocket: connected containers=3 generation=1"),
+      {
         level: "error",
-        message:
-          "Billing: billing purchase stage=failed code=store-problem native=asd:509 userCancelled=false",
-      }),
-      createLogEntry(16, {
-        message:
-          "Billing: billing purchase stage=failed code=store-problem native=asd:509 userCancelled=false PRIVATE cardiology scan.pdf",
-      }),
+        message: `Billing: ${purchase}`,
+        shown: `ERROR: ${purchase}`,
+      },
     ],
-    status: createStatus(),
-  });
-
-  expect(report).toContain(
-    "ERROR: document priming candidates=4 roots=1 primed=3 unroutable=1",
-  );
-  expect(report).not.toContain("PRIVATE");
-  expect(report).toContain(
-    "ERROR: billing purchase stage=failed code=store-problem native=asd:509 userCancelled=false",
-  );
-  expect(report).toContain(
-    "stale root recovery status=reassigned candidates=1",
-  );
-  expect(report).toContain(
-    "stale root recovery status=already-adopted candidates=1",
-  );
-  expect(report).toContain("stale root recovery status=ambiguous candidates=2");
-  expect(report).toContain(
-    "stale root recovery status=context-changed candidates=1 occurrences=2",
-  );
-  expect(report).toContain(
-    "stale root recovery status=unsupported candidates=1",
-  );
-  expect(report).toContain("remote revalidation scheduled reason=startup");
-  expect(report).toContain(
-    "remote revalidation result=applied incomingUpdates=2 attachmentSlots=1",
-  );
-  expect(report).toContain("remote revalidation result=unavailable");
-  expect(report).toContain("WebSocket: connected containers=3 generation=1");
-  expect(report).toContain(
-    "_Omitted 4 free-form log entries to protect decrypted customer data._",
+    [
+      "PRIVATE cardiology scan.pdf",
+      `PRIVATE${priming}`,
+      `Container contents: ${priming} title=PRIVATE cardiology scan.pdf`,
+      "Documents: remote revalidation scheduled reason=reconnect PRIVATE cardiology scan.pdf",
+      `Billing: ${purchase} PRIVATE cardiology scan.pdf`,
+    ],
   );
 });
 
 test("report retains document sync trace lines and drops decorated ones", () => {
-  const documentId = "71ed8e12-fd1d-41fe-9c75-6c3a45b653e3";
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [
-      createLogEntry(1, {
-        message: `Documents: document sync stale bundle document=${documentId} epoch=1 pending=3`,
-      }),
-      createLogEntry(2, {
-        message: `Documents: document sync heal planned document=${documentId} fromEpoch=1 toEpoch=2 updates=3 segments=1`,
-      }),
-      createLogEntry(3, {
-        message: `Documents: document sync heal blocked document=${documentId} reason=snapshot-unavailable`,
-      }),
-      createLogEntry(4, {
-        message: `Documents: document sync submit failed document=${documentId} status=409 code=document_sync_state_stale action=retry`,
-      }),
-      createLogEntry(5, {
-        message: `Documents: document sync projection failed document=${documentId} status=none code=document_projection_container_conflict`,
-      }),
-      createLogEntry(6, {
-        message: `Documents: document sync healed document=${documentId} epoch=2 accepted=4`,
-      }),
-      createLogEntry(7, {
-        message: `Container contents: document sync stale read document=${documentId} epoch=1`,
-      }),
+  const document = "document=71ed8e12-fd1d-41fe-9c75-6c3a45b653e3";
+  expectCopiedLines(
+    [
+      ...linesFrom(
+        "Documents",
+        `document sync stale bundle ${document} epoch=1 pending=3`,
+        `document sync heal planned ${document} fromEpoch=1 toEpoch=2 updates=3 segments=1`,
+        `document sync heal blocked ${document} reason=snapshot-unavailable`,
+        `document sync submit failed ${document} status=409 code=document_sync_state_stale action=retry`,
+        `document sync projection failed ${document} status=none code=document_projection_container_conflict`,
+        `document sync healed ${document} epoch=2 accepted=4`,
+      ),
+      ...linesFrom(
+        "Container contents",
+        `document sync stale read ${document} epoch=1`,
+      ),
+    ],
+    [
       // A trace-shaped line with free-form decoration must still fail closed.
-      createLogEntry(8, {
-        message: `Documents: document sync healed document=${documentId} epoch=2 accepted=4 title=PRIVATE cardiology scan.pdf`,
-      }),
+      `Documents: document sync healed ${document} epoch=2 accepted=4 title=PRIVATE cardiology scan.pdf`,
       // Smuggled tokens inside the enumerated slots must fail closed too —
       // the pattern enumerates the emitted vocabulary rather than accepting
       // anything token-shaped.
-      createLogEntry(9, {
-        message: `Documents: document sync submit failed document=${documentId} status=409 code=private_patient_field action=stop`,
-      }),
+      `Documents: document sync submit failed ${document} status=409 code=private_patient_field action=stop`,
     ],
-    status: createStatus(),
-  });
-
-  expect(report).toContain(
-    `document sync stale bundle document=${documentId} epoch=1 pending=3`,
-  );
-  expect(report).toContain(
-    `document sync heal planned document=${documentId} fromEpoch=1 toEpoch=2 updates=3 segments=1`,
-  );
-  expect(report).toContain(
-    `document sync heal blocked document=${documentId} reason=snapshot-unavailable`,
-  );
-  expect(report).toContain(
-    `document sync submit failed document=${documentId} status=409 code=document_sync_state_stale action=retry`,
-  );
-  expect(report).toContain(
-    `document sync projection failed document=${documentId} status=none code=document_projection_container_conflict`,
-  );
-  expect(report).toContain(
-    `document sync healed document=${documentId} epoch=2 accepted=4`,
-  );
-  expect(report).toContain(
-    `document sync stale read document=${documentId} epoch=1`,
-  );
-  expect(report).not.toContain("PRIVATE");
-  expect(report).not.toContain("private_patient_field");
-  expect(report).toContain(
-    "_Omitted 2 free-form log entries to protect decrypted customer data._",
   );
 });
 
 test("report retains content-free identity transition phases", () => {
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [
-      createLogEntry(1, {
-        message:
-          "Identity: identity transition generation=7 kind=switch phase=database-wait-started",
-      }),
-      createLogEntry(2, {
-        message:
-          "Identity: identity transition generation=7 kind=switch result=failed rollback=succeeded",
-      }),
-      createLogEntry(3, {
-        message:
-          "Identity: identity transition generation=7 kind=switch phase=database-ready fingerprint=PRIVATE",
-      }),
-      createLogEntry(4, {
-        message:
-          "Identity: identity transition generation=7 kind=switch phase=private-customer-state",
-      }),
+  const transition = "identity transition generation=7 kind=switch";
+  expectCopiedLines(
+    linesFrom(
+      "Identity",
+      `${transition} phase=database-wait-started`,
+      `${transition} result=failed rollback=succeeded`,
+    ),
+    [
+      `Identity: ${transition} phase=database-ready fingerprint=PRIVATE`,
+      `Identity: ${transition} phase=private-customer-state`,
     ],
-    status: createStatus(),
-  });
-
-  expect(report).toContain(
-    "identity transition generation=7 kind=switch phase=database-wait-started",
-  );
-  expect(report).toContain(
-    "identity transition generation=7 kind=switch result=failed rollback=succeeded",
-  );
-  expect(report).not.toContain("PRIVATE");
-  expect(report).not.toContain("private-customer-state");
-  expect(report).toContain(
-    "_Omitted 2 free-form log entries to protect decrypted customer data._",
   );
 });
 
-test("report caps content-free telemetry after filtering", () => {
-  const logEntries = Array.from(
-    { length: MAX_REPORT_LOG_ENTRIES + 50 },
-    (_, i) =>
-      createLogEntry(i, {
-        message: `Container contents: document priming candidates=${i} roots=1 primed=1 unroutable=0`,
-      }),
-  );
-  logEntries.unshift(
-    createLogEntry(-1, { message: "PRIVATE cardiology scan.pdf" }),
-  );
+const primingLines = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    message: `Container contents: document priming candidates=${index} roots=1 primed=1 unroutable=0`,
+  }));
 
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries,
-    status: createStatus(),
-  });
+test("report caps content-free telemetry after filtering", () => {
+  const count = MAX_REPORT_LOG_ENTRIES + 50;
+  const report = createLogReport([
+    { message: "PRIVATE cardiology scan.pdf" },
+    ...primingLines(count),
+  ]);
 
   expect(report).toContain(
-    `_Showing the last ${MAX_REPORT_LOG_ENTRIES} of ${logEntries.length - 1} content-free telemetry entries._`,
+    `_Showing the last ${MAX_REPORT_LOG_ENTRIES} of ${count} content-free telemetry entries._`,
   );
   // The newest entries survive; the oldest are the ones dropped.
-  expect(report).toContain(
-    `document priming candidates=${logEntries.length - 2} roots=1`,
-  );
+  expect(report).toContain(`document priming candidates=${count - 1} roots=1`);
   expect(report).not.toContain("document priming candidates=0 roots=1");
   expect(report).not.toContain("PRIVATE");
 });
 
 test("report leaves uncapped content-free telemetry unannotated", () => {
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [
-      createLogEntry(1, {
-        message:
-          "Container contents: document priming candidates=1 roots=1 primed=1 unroutable=0",
-      }),
-      createLogEntry(2, {
-        message:
-          "Container contents: document priming candidates=2 roots=1 primed=2 unroutable=0",
-      }),
-    ],
-    status: createStatus(),
-  });
+  const report = createLogReport(primingLines(2));
 
   expect(report).not.toContain("Showing the last");
   expect(report).toContain("```text");
 });
 
 test("report states when no content-free telemetry is available", () => {
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [],
-    status: createStatus(),
-  });
+  const empty = createReport();
+  expect(empty).toContain("_No content-free telemetry entries._");
+  expect(empty).not.toContain("```text");
 
-  expect(report).toContain("_No content-free telemetry entries._");
-  expect(report).not.toContain("```text");
-});
-
-test("report omits arbitrary multiline and fenced log content", () => {
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [
-      createLogEntry(1, {
-        message: "PRIVATE before\n```\ncardiology scan.pdf",
-      }),
-    ],
-    status: createStatus(),
-  });
-
-  expect(report).not.toContain("PRIVATE");
-  expect(report).not.toContain("cardiology scan.pdf");
-  expect(report).not.toContain("```text");
+  const omitted = ["PRIVATE before\n```\ncardiology scan.pdf"];
+  expectCopiedLines([], omitted);
+  expect(
+    createLogReport(omitted.map((message) => ({ message }))),
+  ).not.toContain("```text");
 });

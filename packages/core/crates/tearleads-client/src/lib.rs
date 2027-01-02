@@ -14,7 +14,7 @@ pub mod capabilities;
 pub mod execution;
 mod handlers;
 /// Local SQLite migration classification, database availability classification,
-/// FTS5 hybrid search parsing & snippets, and projection normalization.
+/// FTS5 hybrid search parsing, and projection normalization.
 pub mod persistence;
 /// Core I/O port traits (`StoragePort`, `HttpPort`, `WebSocketPort`,
 /// `ClockPort`, `RngPort`, `BulkCryptoPort`, `HostCapabilityPort`,
@@ -32,11 +32,8 @@ pub mod repos;
 /// Canonical local SQLite schema catalog, append-only v1–v25 migrations, and
 /// transactional table ensure helpers over [`ports::StoragePort`].
 pub mod schema;
-/// Sans-I/O co-located storage session step driver shared by browser
-/// Dedicated Workers and native `StoragePort` hosts.
-pub mod storage;
-/// Stateful client subsystem machines (Loro, attachments, container hydration,
-/// principals, orgs, sessions, and keyring scopes).
+/// State machines that the sync engine drives (Loro isolation, removed
+/// attachment slots, reconnect refresh, and organization creation).
 pub mod subsystems;
 /// Sans-I/O sync coordination, pause/resume, attention, reconciliation, and
 /// purge-replacement ID derivation.

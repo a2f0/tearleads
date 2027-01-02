@@ -1,45 +1,28 @@
-use tearleads_proto::client::v1::{
-    BackupCreateKind as ProtoCreateKind, BackupSqlFieldMessage, BackupSqlRowMessage,
-    BackupSqlValueMessage, BackupTableMessage, BuildBackupChunkAadRequest,
-    BuildBackupChunkAadResponse, DeriveBackupChunkIvRequest, DeriveBackupChunkIvResponse,
-    EncodeBackupChunkHeaderRequest, EncodeBackupChunkHeaderResponse, EncodeBackupFileHeaderRequest,
-    EncodeBackupFileHeaderResponse, MergeSecurityAnchorTableRequest,
-    MergeSecurityAnchorTableResponse, ParseBackupChunkHeaderRequest,
-    ParseBackupChunkHeaderResponse, ParseBackupFileHeaderRequest, ParseBackupFileHeaderResponse,
-    SecurityAnchorKind, ValidateBackupCreateStatementRequest,
-    ValidateBackupCreateStatementResponse, backup_sql_value_message,
-};
-use tearleads_proto::v1::ErrorCode;
+use tearleads_proto::client::v1::{ParseBackupFileHeaderRequest, ParseBackupFileHeaderResponse};
 
 use super::BackupError;
 use super::anchors_terminal::{
     merge_document_purge_checkpoints, merge_security_incidents, retain_security_incident_rows,
     validate_security_incident_identity,
 };
-use super::header::{BACKUP_FORMAT_VERSION, BACKUP_HEADER_SIZE};
+use super::header::{
+    BACKUP_FORMAT_VERSION, build_backup_chunk_aad, derive_backup_chunk_iv,
+    encode_backup_chunk_header, encode_backup_file_header, parse_backup_chunk_header,
+};
+use super::schema::{BackupCreateKind, validate_create_statement};
 use super::table::{BackupRow, BackupSqlValue, BackupTable, is_canonical_iso_timestamp};
-use crate::test_rpc::{call_rpc, call_rpc_err};
+use crate::test_rpc::call_rpc;
 
 #[test]
 fn file_and_chunk_headers_round_trip_with_iv_and_aad() {
     let salt = vec![0x11_u8; 16];
     let base_iv = vec![0x22_u8; 12];
-    let encoded: EncodeBackupFileHeaderResponse = call_rpc(
-        "tearleads.client.v1.ClientBackupService/EncodeBackupFileHeader",
-        &EncodeBackupFileHeaderRequest {
-            encrypted: true,
-            has_kdf_iterations: true,
-            kdf_iterations: 600_000.0,
-            salt: salt.clone(),
-            base_iv: base_iv.clone(),
-        },
-    );
-    assert_eq!(encoded.header_bytes.len(), BACKUP_HEADER_SIZE);
+    let encoded = encode_backup_file_header(true, Some(600_000.0), &salt, &base_iv).unwrap();
 
     let parsed: ParseBackupFileHeaderResponse = call_rpc(
         "tearleads.client.v1.ClientBackupService/ParseBackupFileHeader",
         &ParseBackupFileHeaderRequest {
-            bytes: encoded.header_bytes.clone(),
+            bytes: encoded.to_vec(),
         },
     );
     assert_eq!(parsed.version, u32::from(BACKUP_FORMAT_VERSION));
@@ -48,73 +31,31 @@ fn file_and_chunk_headers_round_trip_with_iv_and_aad() {
     assert_eq!(parsed.salt, salt);
     assert_eq!(parsed.base_iv, base_iv);
 
-    let chunk_encoded: EncodeBackupChunkHeaderResponse = call_rpc(
-        "tearleads.client.v1.ClientBackupService/EncodeBackupChunkHeader",
-        &EncodeBackupChunkHeaderRequest {
-            chunk_index: 3.0,
-            chunk_type: 2,
-            compressed: true,
-            payload_length: 1024.0,
-        },
-    );
-    let chunk_parsed: ParseBackupChunkHeaderResponse = call_rpc(
-        "tearleads.client.v1.ClientBackupService/ParseBackupChunkHeader",
-        &ParseBackupChunkHeaderRequest {
-            bytes: chunk_encoded.header_bytes.clone(),
-            expected_chunk_index: 3.0,
-        },
-    );
+    let chunk = encode_backup_chunk_header(3.0, 2, true, 1024.0).unwrap();
+    let chunk_parsed = parse_backup_chunk_header(&chunk, 3.0).unwrap();
     assert_eq!(chunk_parsed.payload_length, 1024);
     assert_eq!(chunk_parsed.chunk_type, 2);
     assert!(chunk_parsed.compressed);
     assert_eq!(chunk_parsed.chunk_index, 3);
 
-    let iv_resp: DeriveBackupChunkIvResponse = call_rpc(
-        "tearleads.client.v1.ClientBackupService/DeriveBackupChunkIv",
-        &DeriveBackupChunkIvRequest {
-            base_iv,
-            chunk_index: 3.0,
-        },
-    );
-    assert_eq!(iv_resp.iv.len(), 12);
-    assert_eq!(iv_resp.iv[11], 0x22 ^ 3);
+    let iv = derive_backup_chunk_iv(&base_iv, 3.0).unwrap();
+    assert_eq!(iv[..11], base_iv[..11]);
+    assert_eq!(iv[11], 0x22 ^ 3);
 
-    let aad_resp: BuildBackupChunkAadResponse = call_rpc(
-        "tearleads.client.v1.ClientBackupService/BuildBackupChunkAad",
-        &BuildBackupChunkAadRequest {
-            file_header_bytes: encoded.header_bytes,
-            chunk_header_bytes: chunk_encoded.header_bytes,
-        },
-    );
-    assert_eq!(aad_resp.aad.len(), 68);
+    let aad = build_backup_chunk_aad(&encoded, &chunk).unwrap();
+    assert_eq!(aad, *[encoded.as_slice(), &chunk].concat());
 }
 
 #[test]
 fn ddl_validator_extracts_columns_and_rejects_injection() {
-    let ok: ValidateBackupCreateStatementResponse = call_rpc(
-        "tearleads.client.v1.ClientBackupService/ValidateBackupCreateStatement",
-        &ValidateBackupCreateStatementRequest {
-            kind: ProtoCreateKind::Table.into(),
-            name: "notes".to_owned(),
-            sql: "/* head */ CREATE TABLE IF NOT EXISTS [notes] (\"id\" TEXT PRIMARY KEY, `title` TEXT DEFAULT '; -- ok', CONSTRAINT c UNIQUE (id)) STRICT; -- tail".to_owned(),
-            has_table_name: false,
-            table_name: String::new(),
-        },
+    let validate = |sql| validate_create_statement(BackupCreateKind::Table, "notes", sql, None);
+    let columns = validate(
+        "/* head */ CREATE TABLE IF NOT EXISTS [notes] (\"id\" TEXT PRIMARY KEY, `title` TEXT DEFAULT '; -- ok', CONSTRAINT c UNIQUE (id)) STRICT; -- tail",
     );
-    assert_eq!(ok.declared_columns, vec!["id", "title"]);
+    assert_eq!(columns.unwrap(), ["id", "title"]);
 
-    let err = call_rpc_err(
-        "tearleads.client.v1.ClientBackupService/ValidateBackupCreateStatement",
-        &ValidateBackupCreateStatementRequest {
-            kind: ProtoCreateKind::Table.into(),
-            name: "notes".to_owned(),
-            sql: "CREATE TABLE notes (id TEXT); DELETE FROM trusted_user_identity_pins".to_owned(),
-            has_table_name: false,
-            table_name: String::new(),
-        },
-    );
-    assert_eq!(err.code, i32::from(ErrorCode::InvalidArgument));
-    assert!(err.message.contains("Backup schema"));
+    let err = validate("CREATE TABLE notes (id TEXT); DELETE FROM trusted_user_identity_pins");
+    assert!(err.unwrap_err().to_string().contains("Backup schema"));
 }
 
 #[test]
@@ -166,6 +107,33 @@ fn purge_checkpoint_conflict_returns_structured_evidence() {
             assert_eq!(conflict.restored_document_manifest_hash, hash_b);
         }
         other @ BackupError::Invalid(_) => panic!("expected PurgeConflict, got {other:?}"),
+    }
+}
+
+/// The id names each of these columns, so a row that says something else is forged.
+fn assert_forged_incidents_are_refused(row: &BackupRow) {
+    for (column, forgery) in [
+        ("id", "forged"),
+        ("trust_domain", "forged"),
+        ("code", "forged"),
+        ("operation", "forged"),
+        ("object_kind", "forged"),
+        ("object_id", "forged"),
+        ("organization_id", "forged"),
+        ("evidence_hashes", "{}"),
+    ] {
+        let mut forged = row.clone();
+        for (name, value) in &mut forged.fields {
+            if name == column {
+                *value = BackupSqlValue::String(forgery.to_owned());
+            }
+        }
+        assert_ne!(&forged, row, "{column}");
+        let error = validate_security_incident_identity(&forged).unwrap_err();
+        assert!(
+            error.to_string().contains("id does not match its evidence"),
+            "{column}: {error}"
+        );
     }
 }
 
@@ -233,6 +201,7 @@ fn security_incident_identity_and_retention_enforce_invariants() {
         ],
     };
     validate_security_incident_identity(&row).unwrap();
+    assert_forged_incidents_are_refused(&row);
     let retained = retain_security_incident_rows(
         std::slice::from_ref(&row),
         &tearleads_core::canonical::StringSet::from_iter([id]),
@@ -248,54 +217,4 @@ fn security_incident_identity_and_retention_enforce_invariants() {
     };
     let merged = merge_security_incidents(Some(&table), Some(&table), 1_770_000_000_000.0).unwrap();
     assert_eq!(merged.unwrap().rows.len(), 1);
-}
-
-#[test]
-fn rpc_rejects_unspecified_anchor_kind_and_merges_founders() {
-    let err = call_rpc_err(
-        "tearleads.client.v1.ClientBackupService/MergeSecurityAnchorTable",
-        &MergeSecurityAnchorTableRequest {
-            kind: SecurityAnchorKind::Unspecified.into(),
-            ..MergeSecurityAnchorTableRequest::default()
-        },
-    );
-    assert_eq!(err.code, i32::from(ErrorCode::InvalidArgument));
-
-    let str_field = |col: &str, val: &str| BackupSqlFieldMessage {
-        column: col.to_owned(),
-        value: Some(BackupSqlValueMessage {
-            kind: Some(backup_sql_value_message::Kind::StringValue(val.to_owned())),
-        }),
-    };
-    let founder_table = BackupTableMessage {
-        name: "organization_founders".to_owned(),
-        sql: "CREATE TABLE organization_founders (organization_id TEXT)".to_owned(),
-        columns: vec![
-            "organization_id".to_owned(),
-            "user_id".to_owned(),
-            "signing_key_fingerprint".to_owned(),
-            "genesis_state_hash".to_owned(),
-        ],
-        rows: vec![BackupSqlRowMessage {
-            fields: vec![
-                str_field("organization_id", "org-1"),
-                str_field("user_id", "user-1"),
-                str_field("signing_key_fingerprint", "fp-1"),
-                str_field("genesis_state_hash", "gen-1"),
-            ],
-        }],
-    };
-    let resp: MergeSecurityAnchorTableResponse = call_rpc(
-        "tearleads.client.v1.ClientBackupService/MergeSecurityAnchorTable",
-        &MergeSecurityAnchorTableRequest {
-            kind: SecurityAnchorKind::OrganizationFounders.into(),
-            has_current: true,
-            current: Some(founder_table),
-            has_restored: false,
-            restored: None,
-            now_ms: 0.0,
-        },
-    );
-    assert!(resp.has_table);
-    assert_eq!(resp.table.unwrap().rows.len(), 1);
 }

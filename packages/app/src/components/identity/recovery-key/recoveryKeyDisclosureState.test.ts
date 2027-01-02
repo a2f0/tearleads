@@ -17,6 +17,9 @@ function optionsMap(
   return new Map(options.map((option) => [option.action, option]));
 }
 
+const unconfirmedOptions = (...actions: readonly RecoveryKeyDisclosure[]) =>
+  optionsMap(actions.map((action) => ({ action, requireConfirmation: false })));
+
 describe("transitionDisclosureState", () => {
   test("handles reveal, qr, pending, cancel, feedback, and clearFeedback events", () => {
     let state = createInitialDisclosureState("fp-1");
@@ -177,10 +180,7 @@ describe("reconcileDisclosureState", () => {
     };
 
     // Confirmation flips to false for copy while reveal stays configured.
-    const unconfirmedCopy = optionsMap([
-      { action: "reveal", requireConfirmation: false },
-      { action: "copy", requireConfirmation: false },
-    ]);
+    const unconfirmedCopy = unconfirmedOptions("reveal", "copy");
     expect(
       reconcileDisclosureState(state, "fp-1", "seed-phrase", unconfirmedCopy),
     ).toEqual({
@@ -192,9 +192,7 @@ describe("reconcileDisclosureState", () => {
     });
 
     // Pending option removed completely while reveal stays configured.
-    const revealOnly = optionsMap([
-      { action: "reveal", requireConfirmation: false },
-    ]);
+    const revealOnly = unconfirmedOptions("reveal");
     expect(
       reconcileDisclosureState(state, "fp-1", "seed-phrase", revealOnly),
     ).toEqual({
@@ -215,10 +213,7 @@ describe("reconcileDisclosureState", () => {
     };
 
     // Removing copy clears feedback even while reveal and qr stay visible.
-    const withoutCopy = optionsMap([
-      { action: "reveal", requireConfirmation: false },
-      { action: "qr", requireConfirmation: false },
-    ]);
+    const withoutCopy = unconfirmedOptions("reveal", "qr");
     expect(
       reconcileDisclosureState(state, "fp-1", "seed-phrase", withoutCopy),
     ).toEqual({
@@ -230,10 +225,7 @@ describe("reconcileDisclosureState", () => {
     });
 
     // Removing qr hides qr and clears feedback while keeping reveal open.
-    const withoutQr = optionsMap([
-      { action: "reveal", requireConfirmation: false },
-      { action: "copy", requireConfirmation: false },
-    ]);
+    const withoutQr = unconfirmedOptions("reveal", "copy");
     expect(
       reconcileDisclosureState(state, "fp-1", "seed-phrase", withoutQr),
     ).toEqual({

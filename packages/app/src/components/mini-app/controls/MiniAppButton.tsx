@@ -1,7 +1,8 @@
 import { useCurrentWindow } from "@tearleads/windowing";
 import {
   type ButtonHTMLAttributes,
-  forwardRef,
+  type ComponentProps,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -15,7 +16,7 @@ import { useDiagnosticBreadcrumb } from "../../../providers/logging/useDiagnosti
 /** "danger" marks a destructive action, such as destroying a key pair. */
 type MiniAppButtonVariant = "default" | "danger" | "ghost";
 
-type MiniAppButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+type MiniAppButtonProps = ComponentProps<"button"> & {
   block?: boolean | undefined;
   loading?: boolean | undefined;
   variant?: MiniAppButtonVariant | undefined;
@@ -24,49 +25,43 @@ type MiniAppButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   withIcon?: boolean | undefined;
 };
 
-export const MiniAppButton = forwardRef<HTMLButtonElement, MiniAppButtonProps>(
-  function MiniAppButton(
-    {
-      block = false,
-      loading = false,
-      children,
-      className,
-      type = "button",
-      variant = "default",
-      withIcon = false,
-      diagnosticAction,
-      ...props
-    },
-    ref,
-  ) {
-    const breadcrumb = useDiagnosticBreadcrumb();
-    return (
-      <button
-        {...props}
-        aria-busy={loading || props["aria-busy"]}
-        disabled={loading || props.disabled}
-        onClick={(event) => {
-          if (diagnosticAction) breadcrumb(diagnosticAction);
-          props.onClick?.(event);
-        }}
-        className={classNames(
-          "mini-app-button",
-          block && "mini-app-button--block",
-          (withIcon || loading) && "mini-app-button--with-icon",
-          variant !== "default" && `mini-app-button--${variant}`,
-          className,
-        )}
-        ref={ref}
-        type={type}
-      >
-        {loading && (
-          <span className="mini-app-button-spinner" aria-hidden="true" />
-        )}
-        {children}
-      </button>
-    );
-  },
-);
+export function MiniAppButton({
+  block = false,
+  loading = false,
+  children,
+  className,
+  type = "button",
+  variant = "default",
+  withIcon = false,
+  diagnosticAction,
+  ...props
+}: MiniAppButtonProps) {
+  const breadcrumb = useDiagnosticBreadcrumb();
+  return (
+    <button
+      {...props}
+      aria-busy={loading || props["aria-busy"]}
+      disabled={loading || props.disabled}
+      onClick={(event) => {
+        if (diagnosticAction) breadcrumb(diagnosticAction);
+        props.onClick?.(event);
+      }}
+      className={classNames(
+        "mini-app-button",
+        block && "mini-app-button--block",
+        (withIcon || loading) && "mini-app-button--with-icon",
+        variant !== "default" && `mini-app-button--${variant}`,
+        className,
+      )}
+      type={type}
+    >
+      {loading && (
+        <span className="mini-app-button-spinner" aria-hidden="true" />
+      )}
+      {children}
+    </button>
+  );
+}
 
 export const CLIPBOARD_COPIED_TITLE = "Copied to clipboard";
 const CLIPBOARD_COPIED_STATUS_TEXT = "Successfully copied to clipboard";
@@ -78,10 +73,14 @@ const CLIPBOARD_COPIED_STATE_DURATION_MS = 1200;
  * status bar shows "Successfully copied to clipboard" and `copied` stays true
  * briefly so the control can swap its glyph. A denied write, or a missing
  * Clipboard API (insecure contexts), reports "Unable to copy to clipboard"
- * the same way. Call `copy` inside the click handler so the write stays
- * within the user gesture.
+ * the same way, unless `reportsFailure` is off. Call `copy` inside the click
+ * handler so the write stays within the user gesture.
  */
-export function useClipboardCopy(): {
+export function useClipboardCopy({
+  reportsFailure = true,
+}: {
+  reportsFailure?: boolean;
+} = {}): {
   copied: boolean;
   copy: (value: string) => void;
 } {
@@ -100,40 +99,42 @@ export function useClipboardCopy(): {
     };
   }, []);
 
-  const markCopied = () => {
-    if (!mountedRef.current) {
-      return;
-    }
-    if (copiedTimeoutRef.current) {
-      clearTimeout(copiedTimeoutRef.current);
-    }
-    setCopied(true);
-    currentWindow?.showStatusMessage(CLIPBOARD_COPIED_STATUS_TEXT);
-    copiedTimeoutRef.current = setTimeout(() => {
-      if (!mountedRef.current) {
+  const copy = useCallback(
+    (value: string) => {
+      const markCopied = () => {
+        if (!mountedRef.current) {
+          return;
+        }
+        if (copiedTimeoutRef.current) {
+          clearTimeout(copiedTimeoutRef.current);
+        }
+        setCopied(true);
+        currentWindow?.showStatusMessage(CLIPBOARD_COPIED_STATUS_TEXT);
+        copiedTimeoutRef.current = setTimeout(() => {
+          if (!mountedRef.current) {
+            return;
+          }
+          setCopied(false);
+          copiedTimeoutRef.current = null;
+        }, CLIPBOARD_COPIED_STATE_DURATION_MS);
+      };
+      const reportFailure = () => {
+        if (reportsFailure && mountedRef.current) {
+          currentWindow?.showStatusMessage(CLIPBOARD_COPY_FAILED_STATUS_TEXT);
+        }
+      };
+
+      if (!navigator.clipboard) {
+        reportFailure();
         return;
       }
-      setCopied(false);
-      copiedTimeoutRef.current = null;
-    }, CLIPBOARD_COPIED_STATE_DURATION_MS);
-  };
-
-  const reportFailure = () => {
-    if (mountedRef.current) {
-      currentWindow?.showStatusMessage(CLIPBOARD_COPY_FAILED_STATUS_TEXT);
-    }
-  };
-
-  const copy = (value: string) => {
-    if (!navigator.clipboard) {
-      reportFailure();
-      return;
-    }
-    void navigator.clipboard
-      .writeText(value)
-      .then(markCopied)
-      .catch(reportFailure);
-  };
+      void navigator.clipboard
+        .writeText(value)
+        .then(markCopied)
+        .catch(reportFailure);
+    },
+    [currentWindow, reportsFailure],
+  );
 
   return { copied, copy };
 }

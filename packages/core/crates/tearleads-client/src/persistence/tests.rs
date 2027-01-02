@@ -1,11 +1,6 @@
 use tearleads_proto::client::v1::{
-    BuildDocumentSearchSnippetRequest, BuildDocumentSearchSnippetResponse,
     ClassifyDatabaseErrorChainRequest, ClassifyDatabaseErrorChainResponse,
-    ClassifyLocalSchemaRequest, ClassifyLocalSchemaResponse,
-    DatabaseFailureKind as ProtoFailureKind, LocalSchemaStatus, LocalSchemaStepMessage,
-    NormalizeCalendarExdatesRequest, NormalizeCalendarExdatesResponse,
-    NormalizeDocumentSearchTextRequest, NormalizeDocumentSearchTextResponse,
-    ParseHybridSearchQueryRequest, ParseHybridSearchQueryResponse,
+    DatabaseFailureKind as ProtoFailureKind,
 };
 
 use super::availability::{
@@ -23,10 +18,6 @@ use super::projections::{
     extract_default_document_search_projection, normalize_document_search_text,
 };
 use super::search::{fold_search_text, parse_hybrid_search_query};
-use super::snippets::{
-    SearchMatchField, build_document_search_snippet, build_windowed_search_segments,
-    highlight_search_text,
-};
 use crate::test_rpc::call_rpc;
 
 #[test]
@@ -111,7 +102,7 @@ fn availability_classifier_enforces_depth_limit_and_precedence() {
 }
 
 #[test]
-fn hybrid_search_parser_and_snippet_highlighting_handle_unicode_and_diacritics() {
+fn hybrid_search_parser_handles_unicode_and_diacritics() {
     let parsed = parse_hybrid_search_query("AND OR \"road trip\" Q4 e\u{0301}x foo*bar");
     assert!(!parsed.is_empty);
     assert_eq!(
@@ -130,20 +121,6 @@ fn hybrid_search_parser_and_snippet_highlighting_handle_unicode_and_diacritics()
     assert_eq!(punct.trigram_match_expr.as_deref(), Some("\"foo\" \"---\""));
 
     assert_eq!(fold_search_text("Résumé Café ^`·"), "resume cafe ^`·");
-    let segs = highlight_search_text("cafe\u{0301}", &["e".to_owned()]);
-    assert_eq!(segs.len(), 2);
-    assert_eq!(segs[1].text, "e\u{0301}");
-    assert!(segs[1].highlighted);
-
-    let snippet = build_document_search_snippet(
-        "Vendor: Acme",
-        "receipt_2026.pdf",
-        "receipt in body",
-        &["receipt".to_owned()],
-    )
-    .unwrap();
-    assert_eq!(snippet.field, SearchMatchField::Attachment);
-    assert!(build_windowed_search_segments("hello world", &["missing".to_owned()], true).is_none());
 }
 
 #[test]
@@ -218,20 +195,6 @@ fn search_and_calendar_projections_filter_secrets_and_cap_utf16() {
 
 #[test]
 fn persistence_rpc_dispatch_round_trips() {
-    let schema: ClassifyLocalSchemaResponse = call_rpc(
-        "tearleads.client.v1.ClientPersistenceService/ClassifyLocalSchema",
-        &ClassifyLocalSchemaRequest {
-            ledger_malformed: false,
-            ledger: vec![LocalSchemaStepMessage {
-                version: 1.0,
-                name: "baseline".to_owned(),
-            }],
-            has_user_tables: true,
-            migrations: Vec::new(),
-        },
-    );
-    assert_eq!(schema.status, i32::from(LocalSchemaStatus::Current));
-
     let failure: ClassifyDatabaseErrorChainResponse = call_rpc(
         "tearleads.client.v1.ClientPersistenceService/ClassifyDatabaseErrorChain",
         &ClassifyDatabaseErrorChainRequest {
@@ -241,43 +204,4 @@ fn persistence_rpc_dispatch_round_trips() {
         },
     );
     assert_eq!(failure.kind, i32::from(ProtoFailureKind::Busy));
-
-    let query: ParseHybridSearchQueryResponse = call_rpc(
-        "tearleads.client.v1.ClientPersistenceService/ParseHybridSearchQuery",
-        &ParseHybridSearchQueryRequest {
-            raw_query: "hello world".to_owned(),
-        },
-    );
-    assert_eq!(
-        query.word_match_expr.as_deref(),
-        Some("\"hello\"* \"world\"*")
-    );
-
-    let snippet: BuildDocumentSearchSnippetResponse = call_rpc(
-        "tearleads.client.v1.ClientPersistenceService/BuildDocumentSearchSnippet",
-        &BuildDocumentSearchSnippetRequest {
-            structured_text: String::new(),
-            attachment_text: String::new(),
-            body_text: "hello world".to_owned(),
-            terms: vec!["hello".to_owned()],
-        },
-    );
-    assert!(snippet.has_snippet);
-
-    let norm: NormalizeDocumentSearchTextResponse = call_rpc(
-        "tearleads.client.v1.ClientPersistenceService/NormalizeDocumentSearchText",
-        &NormalizeDocumentSearchTextRequest {
-            value: "  hi   there ".to_owned(),
-            max_chars: 10,
-        },
-    );
-    assert_eq!(norm.text, "hi there");
-
-    let exdates: NormalizeCalendarExdatesResponse = call_rpc(
-        "tearleads.client.v1.ClientPersistenceService/NormalizeCalendarExdates",
-        &NormalizeCalendarExdatesRequest {
-            exdates: vec!["2026-01-02".to_owned(), "2026-01-01".to_owned()],
-        },
-    );
-    assert_eq!(exdates.exdates, vec!["2026-01-01", "2026-01-02"]);
 }

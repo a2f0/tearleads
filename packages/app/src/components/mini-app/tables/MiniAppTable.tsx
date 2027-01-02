@@ -1,13 +1,10 @@
 import { useLongPress } from "@tearleads/windowing";
 import {
-  type ButtonHTMLAttributes,
-  forwardRef,
+  type ComponentProps,
   type HTMLAttributes,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
-  type TableHTMLAttributes,
-  type TdHTMLAttributes,
   type ThHTMLAttributes,
   useId,
 } from "react";
@@ -42,7 +39,7 @@ export interface MiniAppTableColumn {
   width?: string | undefined;
 }
 
-type MiniAppTableProps = TableHTMLAttributes<HTMLTableElement> & {
+type MiniAppTableProps = ComponentProps<"table"> & {
   columns: ReadonlyArray<MiniAppTableColumn>;
   /**
    * The widths the reader chose (`useMiniAppColumnWidths`), which also lets
@@ -52,7 +49,7 @@ type MiniAppTableProps = TableHTMLAttributes<HTMLTableElement> & {
   columnWidths?: MiniAppColumnWidthsControl | undefined;
 };
 
-export type MiniAppTableEmptyRowProps = HTMLAttributes<HTMLTableRowElement> & {
+export type MiniAppTableEmptyRowProps = ComponentProps<"tr"> & {
   children: ReactNode;
   colSpan: number;
 };
@@ -62,12 +59,12 @@ type MiniAppTableHeaderContentProps = HTMLAttributes<HTMLSpanElement> & {
   children: ReactNode;
 };
 
-type MiniAppTableTextProps = HTMLAttributes<HTMLSpanElement> & {
+type MiniAppTableTextProps = ComponentProps<"span"> & {
   muted?: boolean | undefined;
   truncate?: boolean | undefined;
 };
 
-type MiniAppTableRowProps = HTMLAttributes<HTMLTableRowElement> & {
+type MiniAppTableRowProps = ComponentProps<"tr"> & {
   interactive?: boolean | undefined;
   onActivate?: ((event: MouseEvent<HTMLTableRowElement>) => void) | undefined;
   selected?: boolean | undefined;
@@ -97,94 +94,88 @@ function isMiniAppRowControlTarget(target: EventTarget | null): boolean {
   );
 }
 
-export const MiniAppTableFrame = forwardRef<
-  HTMLDivElement,
-  HTMLAttributes<HTMLDivElement>
->(function MiniAppTableFrame({ className, ...props }, ref) {
+export function MiniAppTableFrame({
+  className,
+  ...props
+}: ComponentProps<"div">) {
   return (
-    <div
-      {...props}
-      className={classNames("mini-app-table-frame", className)}
-      ref={ref}
-    />
+    <div {...props} className={classNames("mini-app-table-frame", className)} />
   );
-});
+}
 
-export const MiniAppTable = forwardRef<HTMLTableElement, MiniAppTableProps>(
-  function MiniAppTable(
-    { children, className, columns, columnWidths, style, ...props },
-    ref,
-  ) {
-    const { layout, renderHandle } = useMiniAppColumnResize(
-      columns,
-      columnWidths,
-    );
-    const headingId = useId();
+export function MiniAppTable({
+  children,
+  className,
+  columns,
+  columnWidths,
+  style,
+  ...props
+}: MiniAppTableProps) {
+  const { layout, renderHandle } = useMiniAppColumnResize(
+    columns,
+    columnWidths,
+  );
+  const headingId = useId();
 
-    return (
-      <table
-        {...props}
-        className={classNames(
-          "mini-app-table",
-          layout.minWidth !== undefined && "mini-app-table--resizable",
-          className,
-        )}
-        ref={ref}
-        style={
-          layout.minWidth === undefined
-            ? style
-            : { ...style, minWidth: layout.minWidth }
-        }
-      >
-        <colgroup>
+  return (
+    <table
+      {...props}
+      className={classNames(
+        "mini-app-table",
+        layout.minWidth !== undefined && "mini-app-table--resizable",
+        className,
+      )}
+      style={
+        layout.minWidth === undefined
+          ? style
+          : { ...style, minWidth: layout.minWidth }
+      }
+    >
+      <colgroup>
+        {columns.map((column, index) => {
+          const width = layout.colWidths[index];
+          return (
+            <col
+              className={column.className}
+              key={column.id}
+              style={width ? { width } : undefined}
+            />
+          );
+        })}
+      </colgroup>
+      <thead>
+        <tr>
           {columns.map((column, index) => {
-            const width = layout.colWidths[index];
+            const handle = renderHandle(index);
+            // A heading is named from its content and a handle is a labelled
+            // control, so a heading holding one names itself by its own
+            // content alone: "Type", not "Resize Name and Type columns Type".
+            const labelId = handle ? `${headingId}-${index}` : undefined;
             return (
-              <col
+              <th
+                aria-labelledby={labelId}
+                aria-sort={column.ariaSort}
                 className={column.className}
                 key={column.id}
-                style={width ? { width } : undefined}
-              />
+                scope="col"
+              >
+                {handle}
+                {labelId ? (
+                  <span className="mini-app-column-heading-label" id={labelId}>
+                    {column.header}
+                  </span>
+                ) : (
+                  column.header
+                )}
+              </th>
             );
           })}
-        </colgroup>
-        <thead>
-          <tr>
-            {columns.map((column, index) => {
-              const handle = renderHandle(index);
-              // A heading is named from its content and a handle is a labelled
-              // control, so a heading holding one names itself by its own
-              // content alone: "Type", not "Resize Name and Type columns Type".
-              const labelId = handle ? `${headingId}-${index}` : undefined;
-              return (
-                <th
-                  aria-labelledby={labelId}
-                  aria-sort={column.ariaSort}
-                  className={column.className}
-                  key={column.id}
-                  scope="col"
-                >
-                  {handle}
-                  {labelId ? (
-                    <span
-                      className="mini-app-column-heading-label"
-                      id={labelId}
-                    >
-                      {column.header}
-                    </span>
-                  ) : (
-                    column.header
-                  )}
-                </th>
-              );
-            })}
-          </tr>
-        </thead>
-        <tbody>{children}</tbody>
-      </table>
-    );
-  },
-);
+        </tr>
+      </thead>
+      <tbody>{children}</tbody>
+    </table>
+  );
+}
 
 function MiniAppTableHeaderContent({
   action,
@@ -226,20 +217,17 @@ export function addMiniAppTableHeaderAction(
   );
 }
 
-export const MiniAppInfoTable = forwardRef<
-  HTMLTableElement,
-  TableHTMLAttributes<HTMLTableElement>
->(function MiniAppInfoTable({ children, className, ...props }, ref) {
+export function MiniAppInfoTable({
+  children,
+  className,
+  ...props
+}: ComponentProps<"table">) {
   return (
-    <table
-      {...props}
-      className={classNames("mini-app-info-table", className)}
-      ref={ref}
-    >
+    <table {...props} className={classNames("mini-app-info-table", className)}>
       {children}
     </table>
   );
-});
+}
 
 export function MiniAppInfoRow({
   children,
@@ -272,21 +260,15 @@ export function MiniAppInfoRow({
  * then covers the entire list and the last one wins hit-testing, so on iOS
  * (including the Capacitor WKWebView) every tap activated the bottom row.
  */
-export const MiniAppTableRow = forwardRef<
-  HTMLTableRowElement,
-  MiniAppTableRowProps
->(function MiniAppTableRow(
-  {
-    className,
-    interactive = false,
-    onActivate,
-    onClick,
-    onContextMenu,
-    selected = false,
-    ...props
-  },
-  ref,
-) {
+export function MiniAppTableRow({
+  className,
+  interactive = false,
+  onActivate,
+  onClick,
+  onContextMenu,
+  selected = false,
+  ...props
+}: MiniAppTableRowProps) {
   // Touch devices have no right-click; long-press an interactive row to reach
   // the same `onContextMenu` actions a mouse user gets (the press dispatches a
   // native `contextmenu` event). Non-interactive rows keep their handler for
@@ -313,44 +295,39 @@ export const MiniAppTableRow = forwardRef<
         selected && "mini-app-table-row--selected",
         className,
       )}
-      ref={ref}
     />
   );
-});
+}
 
-export const MiniAppTableCell = forwardRef<
-  HTMLTableCellElement,
-  TdHTMLAttributes<HTMLTableCellElement>
->(function MiniAppTableCell({ className, ...props }, ref) {
+export function MiniAppTableCell({
+  className,
+  ...props
+}: ComponentProps<"td">) {
   return (
-    <td
-      {...props}
-      className={classNames("mini-app-table-cell", className)}
-      ref={ref}
-    />
+    <td {...props} className={classNames("mini-app-table-cell", className)} />
   );
-});
+}
 
-export const MiniAppTableEmptyRow = forwardRef<
-  HTMLTableRowElement,
-  MiniAppTableEmptyRowProps
->(function MiniAppTableEmptyRow({ children, colSpan, ...props }, ref) {
+export function MiniAppTableEmptyRow({
+  children,
+  colSpan,
+  ...props
+}: MiniAppTableEmptyRowProps) {
   return (
-    <MiniAppTableRow {...props} ref={ref}>
+    <MiniAppTableRow {...props}>
       <MiniAppTableCell className="mini-app-table-empty" colSpan={colSpan}>
         {children}
       </MiniAppTableCell>
     </MiniAppTableRow>
   );
-});
+}
 
-export const MiniAppTableText = forwardRef<
-  HTMLSpanElement,
-  MiniAppTableTextProps
->(function MiniAppTableText(
-  { className, muted = false, truncate = true, ...props },
-  ref,
-) {
+export function MiniAppTableText({
+  className,
+  muted = false,
+  truncate = true,
+  ...props
+}: MiniAppTableTextProps) {
   return (
     <span
       {...props}
@@ -360,27 +337,23 @@ export const MiniAppTableText = forwardRef<
         muted && "mini-app-table-text--muted",
         className,
       )}
-      ref={ref}
     />
   );
-});
+}
 
-export const MiniAppTableActionButton = forwardRef<
-  HTMLButtonElement,
-  ButtonHTMLAttributes<HTMLButtonElement>
->(function MiniAppTableActionButton(
-  { className, type = "button", ...props },
-  ref,
-) {
+export function MiniAppTableActionButton({
+  className,
+  type = "button",
+  ...props
+}: ComponentProps<"button">) {
   return (
     <button
       {...props}
       className={classNames("mini-app-table-action", className)}
-      ref={ref}
       type={type}
     />
   );
-});
+}
 
 /**
  * The shared trailing "actions" (kebab) column definition — a narrow,

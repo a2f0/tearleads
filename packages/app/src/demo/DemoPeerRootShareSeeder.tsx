@@ -1,6 +1,6 @@
 import type { EngineClient } from "@tearleads/client-sdk";
 import { runEngineReadFolderAccess } from "@tearleads/client-sdk/engine-workflows";
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo } from "react";
 import { useIdentityEngineClient } from "../providers/engine/useIdentityEngineClient";
 import { useLog } from "../providers/logging/LogProvider";
 import { useTearleadsRuntime } from "../providers/sdk/TearleadsProvider";
@@ -14,33 +14,24 @@ import {
   type RootContainerGrant,
   shouldAttemptRootShareSeed,
 } from "./demoPeerRootShareSeed";
+import { type DemoSeed, useDemoSeedLoop } from "./demoPeerSeedLoop";
+import { demoPersonalOrganization } from "./demoPersonalOrganization";
 
 export interface DemoPeerSettledScope {
   readonly organizationId: string;
   readonly peerUserId: string;
 }
 
-const ROOT_SHARE_SEED_MAX_ATTEMPTS = 10;
-const ROOT_SHARE_SEED_RETRY_MS = 2000;
+const ROOT_SHARE_SEED_MESSAGES = {
+  gaveUp: "Demo peer bootstrap: gave up sharing Peer 1 root with Peer 2",
+  stopped:
+    "Demo peer bootstrap: stopped root share seeding after an identity integrity failure.",
+};
 
 interface PersonalRootShareTarget {
   readonly peerUserId: string;
   readonly rootContainerId: string;
   readonly scopeKey: string;
-}
-
-function canWritePersonalRootShare(
-  runtime: ReturnType<typeof useTearleadsRuntime>,
-): boolean {
-  return Boolean(
-    runtime.infra.dbStatus === "ready" &&
-      runtime.state.online &&
-      runtime.auth.organizationId &&
-      runtime.auth.userId &&
-      runtime.crypto.signingFingerprint &&
-      runtime.crypto.signingKeyPair &&
-      runtime.crypto.encapsulationKeyPair,
-  );
 }
 
 function resolvePersonalRootShareTarget(input: {
@@ -53,9 +44,7 @@ function resolvePersonalRootShareTarget(input: {
   const { peerUserId, rootReady, rosterSettledScope, runtime, side } = input;
   const organizationId = runtime.auth.organizationId;
   const rootContainerId = runtime.auth.rootContainerId ?? null;
-  const isPersonalOrganization = Boolean(
-    organizationId && organizationId === runtime.auth.defaultOrganizationId,
-  );
+  const personal = demoPersonalOrganization(runtime);
   const rosterSettled = Boolean(
     organizationId &&
       peerUserId &&
@@ -63,9 +52,12 @@ function resolvePersonalRootShareTarget(input: {
       rosterSettledScope.peerUserId === peerUserId,
   );
   const allowed = shouldAttemptRootShareSeed({
-    canWrite: canWritePersonalRootShare(runtime),
+    canWrite:
+      runtime.infra.dbStatus === "ready" &&
+      runtime.state.online &&
+      personal.canWrite,
     isAuthenticated: runtime.auth.isAuthenticated,
-    isPersonalOrganization,
+    isPersonalOrganization: personal.isPersonalOrganization,
     peerUserId,
     rootContainerId,
     rootReady,
@@ -80,87 +72,6 @@ function resolvePersonalRootShareTarget(input: {
     rootContainerId,
     scopeKey: `${organizationId}:${rootContainerId}:${peerUserId}`,
   };
-}
-
-function usePersonalRootShareSeedLoop(input: {
-  readonly actions: PeerRootShareSeedActions;
-  readonly enabled: boolean;
-  readonly log: (message: string) => void;
-  readonly logError: (message: string, error?: unknown) => void;
-  readonly target: PersonalRootShareTarget | null;
-}): void {
-  const { actions, enabled, log, logError, target } = input;
-  const settledScopeRef = useRef<string | null>(null);
-  const peerUserId = target?.peerUserId ?? null;
-  const rootContainerId = target?.rootContainerId ?? null;
-  const scopeKey = target?.scopeKey ?? null;
-
-  useEffect(() => {
-    if (!enabled || !peerUserId || !rootContainerId || !scopeKey) {
-      return;
-    }
-    const targetPeerUserId = peerUserId;
-    const targetRootContainerId = rootContainerId;
-    const targetScopeKey = scopeKey;
-    if (settledScopeRef.current === targetScopeKey) {
-      return;
-    }
-
-    let active = true;
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    let attempts = 0;
-
-    const stopAfterIdentityIntegrityFailure = (error: unknown): void => {
-      active = false;
-      logError(
-        "Demo peer bootstrap: stopped root share seeding after an identity integrity failure.",
-        error,
-      );
-    };
-    const startAttempt = (): void => {
-      void attempt().catch(stopAfterIdentityIntegrityFailure);
-    };
-    const retryOrGiveUp = (spendsAttempt: boolean): void => {
-      if (spendsAttempt) attempts += 1;
-      if (attempts < ROOT_SHARE_SEED_MAX_ATTEMPTS) {
-        retryTimer = setTimeout(startAttempt, ROOT_SHARE_SEED_RETRY_MS);
-      } else {
-        logError(
-          `Demo peer bootstrap: gave up sharing Peer 1 root with Peer 2 after ${ROOT_SHARE_SEED_MAX_ATTEMPTS} attempts.`,
-        );
-      }
-    };
-    async function attempt(): Promise<void> {
-      if (!active || settledScopeRef.current === targetScopeKey) {
-        return;
-      }
-
-      const outcome = await attemptPeerRootShareSeed(
-        actions,
-        targetRootContainerId,
-        targetPeerUserId,
-        { log, logError },
-        () => active,
-      );
-      if (!active) {
-        return;
-      }
-      if (outcome === "settled") {
-        settledScopeRef.current = targetScopeKey;
-        return;
-      }
-      // Another tab's transaction is not this seed's failure (#3360).
-      retryOrGiveUp(outcome !== "busy");
-    }
-
-    startAttempt();
-    return () => {
-      active = false;
-      if (retryTimer) {
-        clearTimeout(retryTimer);
-      }
-    };
-  }, [actions, enabled, log, logError, peerUserId, rootContainerId, scopeKey]);
 }
 
 async function readDirectGrants(
@@ -217,14 +128,27 @@ export function DemoPeerRootShareSeeder({
     }),
     [containerStore, engineClient],
   );
-
-  usePersonalRootShareSeedLoop({
-    actions,
-    enabled,
-    log,
-    logError,
-    target,
-  });
+  const targetUserId = target?.peerUserId;
+  const rootContainerId = target?.rootContainerId;
+  const scope = target?.scopeKey;
+  const seed = useMemo<DemoSeed | null>(
+    () =>
+      enabled && targetUserId && rootContainerId && scope
+        ? {
+            attempt: (isCurrent) =>
+              attemptPeerRootShareSeed(
+                actions,
+                rootContainerId,
+                targetUserId,
+                { log, logError },
+                isCurrent,
+              ),
+            scope,
+          }
+        : null,
+    [actions, enabled, log, logError, rootContainerId, scope, targetUserId],
+  );
+  useDemoSeedLoop(seed, ROOT_SHARE_SEED_MESSAGES);
 
   return null;
 }

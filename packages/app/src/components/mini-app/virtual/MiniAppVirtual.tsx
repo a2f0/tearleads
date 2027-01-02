@@ -1,6 +1,6 @@
 import {
+  type ComponentProps,
   type CSSProperties,
-  forwardRef,
   type HTMLAttributes,
   type ReactNode,
   useCallback,
@@ -335,15 +335,12 @@ export function useMiniAppVirtualRows<TItem>(params: {
   };
 }
 
-export const MiniAppVirtualListFrame = forwardRef<
-  HTMLDivElement,
-  HTMLAttributes<HTMLDivElement> & {
-    rowHeight: number;
-  }
->(function MiniAppVirtualListFrame(
-  { className, rowHeight, style, ...props },
-  ref,
-) {
+export function MiniAppVirtualListFrame({
+  className,
+  rowHeight,
+  style,
+  ...props
+}: ComponentProps<"div"> & { rowHeight: number }) {
   // Match the touch pitch the window hook uses so the CSS row height (driven by
   // this frame's --mini-app-virtual-row-height var) stays consistent.
   const touchRowHeight = useTouchRowHeight(rowHeight);
@@ -351,34 +348,26 @@ export const MiniAppVirtualListFrame = forwardRef<
     <div
       {...props}
       className={classNames("mini-app-virtual-list-frame", className)}
-      ref={ref}
       style={getMiniAppVirtualFrameStyle(touchRowHeight, style)}
     />
   );
-});
+}
 
-export const MiniAppVirtualList = forwardRef<
-  HTMLDivElement,
-  HTMLAttributes<HTMLDivElement> & {
-    bottomPadding: number;
-    topPadding: number;
-  }
->(function MiniAppVirtualList(
-  { bottomPadding, children, className, topPadding, ...props },
-  ref,
-) {
+export function MiniAppVirtualList({
+  bottomPadding,
+  children,
+  className,
+  topPadding,
+  ...props
+}: ComponentProps<"div"> & { bottomPadding: number; topPadding: number }) {
   return (
-    <div
-      {...props}
-      className={classNames("mini-app-virtual-list", className)}
-      ref={ref}
-    >
+    <div {...props} className={classNames("mini-app-virtual-list", className)}>
       <MiniAppVirtualBlockSpacer height={topPadding} />
       {children}
       <MiniAppVirtualBlockSpacer height={bottomPadding} />
     </div>
   );
-});
+}
 
 export function MiniAppVirtualListRow({
   className,
