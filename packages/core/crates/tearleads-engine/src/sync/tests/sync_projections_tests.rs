@@ -316,7 +316,7 @@ fn container_kek_log_recovers_via_bridge_and_wrap_backstop() {
                 "containerKeyEpochId": TS_KEK_EPOCH_ID_2,
                 "parentContainerKeyEpochId": parent_eid,
                 "wraps": [{
-                    "recipientType": "parent_container",
+                    "recipientKind": "container",
                     "kemCipherText": wrap_kem,
                     "wrappedKey": wrap_ct,
                 }],

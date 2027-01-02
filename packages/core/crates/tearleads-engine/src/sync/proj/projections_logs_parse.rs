@@ -162,9 +162,7 @@ pub(crate) fn parse_container_kek_log_epochs(
                 wraps
                     .iter()
                     .filter_map(|wrap| {
-                        if wrap.get("recipientType").and_then(Value::as_str)
-                            != Some("parent_container")
-                        {
+                        if wrap.get("recipientKind").and_then(Value::as_str) != Some("container") {
                             return None;
                         }
                         Some(ParentContainerKekWrapWire {

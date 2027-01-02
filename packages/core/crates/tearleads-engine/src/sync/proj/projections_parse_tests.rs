@@ -63,8 +63,8 @@ fn parse_kek_and_dek_log_epochs_reject_missing_or_overflowing_epoch() {
         "containerKeyEpochId": "eid-2",
         "parentContainerKeyEpochId": "peid-1",
         "wraps": [
-            { "recipientType": "user", "kemCipherText": "skip", "wrappedKey": "skip" },
-            { "recipientType": "parent_container", "kemCipherText": "ct", "wrappedKey": "wk" }
+            { "recipientKind": "user", "kemCipherText": "skip", "wrappedKey": "skip" },
+            { "recipientKind": "container", "kemCipherText": "ct", "wrappedKey": "wk" }
         ],
         "bridge": {
             "predecessorContainerKeyEpochId": "eid-1",
