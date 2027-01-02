@@ -62,6 +62,18 @@ fn every_number_of_days_gives_a_real_date() {
 }
 
 #[test]
+fn years_too_far_away_give_the_first_or_the_last_day() {
+    for (month, day) in [(1, 1), (2, 29), (3, 1), (12, 31)] {
+        for year in [i64::MAX, i64::MAX - 1, 100_000_000_000_000_000] {
+            assert!(ymd_to_unix_days(year, month, day) > i64::MAX - 1_000_000);
+        }
+        for year in [i64::MIN, i64::MIN + 1, -100_000_000_000_000_000] {
+            assert_eq!(ymd_to_unix_days(year, month, day), i64::MIN);
+        }
+    }
+}
+
+#[test]
 fn only_strict_dates_parse() {
     assert_eq!(parse_iso_ymd("2024-02-29"), Some((2024, 2, 29)));
     assert_eq!(parse_iso_ymd("0001-01-01"), Some((1, 1, 1)));

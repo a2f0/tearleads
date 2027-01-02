@@ -401,3 +401,24 @@ fn kdbx31_reader_decrypts_salsa20_in_document_order_and_skips_recycle_bin() -> R
     );
     Ok(())
 }
+
+#[test]
+fn times_in_years_too_far_away_are_refused() {
+    use crate::keepass::kdbx_time::{parse_iso_to_unix_secs, parse_kdbx_timestamp};
+    use crate::keepass::passcode_map::expiration_date_from_iso;
+
+    for year in [
+        "30000000000000000",
+        "-30000000000000000",
+        "9223372036854775807",
+    ] {
+        let time = format!("{year}-01-01T00:00:00Z");
+        assert_eq!(parse_iso_to_unix_secs(&time), None, "{time}");
+        assert_eq!(parse_kdbx_timestamp(&time, 3), None, "{time}");
+        assert_eq!(expiration_date_from_iso(Some(&time)), "", "{time}");
+    }
+    assert_eq!(
+        parse_kdbx_timestamp("12026-01-01T00:00:00Z", 3).as_deref(),
+        Some("+012026-01-01T00:00:00.000Z")
+    );
+}

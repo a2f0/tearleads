@@ -407,7 +407,7 @@ and
   [`runKani.sh`](../../packages/core/scripts/runKani.sh) (`bun run --cwd
   packages/core check:kani`) verifies all bounded harnesses directly under
   CBMC (with full assertion-reachability checks enabled; for CBMC tractability,
-  `unix_days_to_ymd` checks the first `i64` days, the last ones that are too
+  `unix_days_to_ymd` checks the first `i64` day, the last ones that are too
   late to shift, and a 10,900+ year civil span, while Bolero samples arbitrary
   `i64`) in CI via
   [`.github/workflows/kani-and-fuzz.yml`](../../.github/workflows/kani-and-fuzz.yml),

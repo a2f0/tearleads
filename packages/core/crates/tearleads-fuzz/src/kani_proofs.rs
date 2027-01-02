@@ -175,7 +175,7 @@ pub fn prove_backup_chunk_header_and_iv_injectivity(
 /// Proves `unix_days_to_ymd` does not overflow on the supplied input and emits
 /// a valid Gregorian month/day. Under Kani, `kani_unix_days_to_ymd_saturation_and_span`
 /// checks the days that are too late to shift (`i64::MAX - 719_468..=i64::MAX`), the
-/// first ones, and the civil span `-1_000_000..=3_000_000`, while Bolero samples
+/// first one, and the civil span `-1_000_000..=3_000_000`, while Bolero samples
 /// arbitrary `i64` values across the full 64-bit domain.
 ///
 /// # Panics

@@ -47,20 +47,26 @@ pub fn is_valid_iso_calendar_date(iso: &str) -> bool {
 
 /// Converts Gregorian `(year, month, day)` into days since Unix epoch
 /// `1970-01-01` using Howard Hinnant's civil calendar formula.
+///
+/// Years too far away for an `i64` of days give about the last or the first one.
 #[must_use]
 pub const fn ymd_to_unix_days(year: i64, month: u32, day: u32) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let y = if month <= 2 {
+        year.saturating_sub(1)
+    } else {
+        year
+    };
+    let era = if y >= 0 { y } else { y.saturating_sub(399) } / 400;
     let yoe = y - era * 400;
     let m = month as i64;
     let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + day as i64 - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
+    era.saturating_mul(146_097).saturating_add(doe - 719_468)
 }
 
 /// Converts days since Unix epoch `1970-01-01` into Gregorian `(year, month, day)`.
 ///
-/// Every `i64` gives a real month and day. The last 719,468 of them share one date.
+/// Every `i64` gives a real month and day. The last 719,469 of them share one date.
 #[must_use]
 pub const fn unix_days_to_ymd(days: i64) -> (i64, u32, u32) {
     let z = days.saturating_add(719_468);
