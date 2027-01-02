@@ -25,11 +25,14 @@ use tearleads_engine::auth::device_enrollment::self_pin_root_identity;
 use tearleads_engine::auth::device_management::{ListUserDevicesInput, list_user_devices};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_host::http_port::{NativeHttpConfig, NativeHttpPort};
+use tearleads_host::keychain::MemoryKeychain;
 use tearleads_host::targets::TargetName;
 
 use crate::cmd_register::cli_device_descriptor;
 use crate::error::CliError;
-use crate::io_ctx::{HttpPortFactory, derive_identity_from_phrase, with_authenticated_session};
+use crate::io_ctx::{
+    CliEnv, HttpPortFactory, derive_identity_from_phrase, with_authenticated_session,
+};
 use crate::keepass::{
     KeepassCredentials, KeepassOutputGroup, KeepassWriteOptions, read_keepass_database,
     write_keepass_database,
@@ -117,31 +120,38 @@ fn sample_live_keepass_tree() -> KeepassOutputGroup {
     }
 }
 
+/// The address of the live API, and a CLI that keeps its data in `tmp`.
+pub(crate) fn live_env(tmp: &TempDir) -> (String, CliEnv<MemoryKeychain, LiveOriginHttpFactory>) {
+    let origin = std::env::var("TEARLEADS_LIVE_API_ORIGIN")
+        .expect("TEARLEADS_LIVE_API_ORIGIN must be set; run via `bun run test:rust-live-api`");
+    let data_dir = tmp.0.join("data");
+    fs::create_dir_all(&data_dir).expect("mkdir data");
+    let env = empty_env(LiveOriginHttpFactory(origin.clone()), Some(data_dir));
+    (origin, env)
+}
+
+/// Registers the identity of `phrase`, and saves it as `label`.
+pub(crate) fn register(
+    env: &mut CliEnv<MemoryKeychain, LiveOriginHttpFactory>,
+    phrase: &str,
+    label: &str,
+) -> MockIo {
+    let args = ["register", "--label", label, "--accept-terms"];
+    run_with_secret(env, phrase, &args).expect("register")
+}
+
 #[test]
 #[ignore = "requires live @tearleads/api server; run via `bun run test:rust-live-api`"]
 fn live_api_cli_keepass_roundtrip_identities_switch_storage_clear_and_logout() {
-    let origin = std::env::var("TEARLEADS_LIVE_API_ORIGIN")
-        .expect("TEARLEADS_LIVE_API_ORIGIN must be set; run via `bun run test:rust-live-api`");
     let tmp = TempDir::new("e2e");
-    let data_dir = tmp.0.join("data");
-    fs::create_dir_all(&data_dir).expect("mkdir data");
+    let (origin, mut env) = live_env(&tmp);
 
     let alice_phrase = unique_phrase(0xA1);
     let bob_phrase = unique_phrase(0xB2);
 
-    let mut env = empty_env(
-        LiveOriginHttpFactory(origin.clone()),
-        Some(data_dir.clone()),
-    );
-
     // 1. Register Alice & Bob (saving both via keychain), inspect identities, and switch.
     for (name, phrase) in [("alice", &alice_phrase), ("bob", &bob_phrase)] {
-        let reg_io = run_with_secret(
-            &mut env,
-            phrase,
-            &["register", "--label", name, "--accept-terms"],
-        )
-        .expect("register");
+        let reg_io = register(&mut env, phrase, name);
         assert!(reg_io.stdout_str().contains("Registered"));
 
         // Verify `login --label` authenticates against the live API and updates saved entry.

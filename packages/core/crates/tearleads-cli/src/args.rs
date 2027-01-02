@@ -75,9 +75,7 @@ pub(crate) fn parse_cli_args(args: &[String]) -> Result<ParsedCli, CliError> {
     let parsed = collect_flags_and_positionals(args)?;
     if parsed.has(FLAG_HELP) {
         if parsed.has(FLAG_VERSION) {
-            return Err(CliError::Usage(
-                "--help cannot be combined with --version".to_owned(),
-            ));
+            return Err(CliError::usage("--help cannot be combined with --version"));
         }
         return Ok(ParsedCli {
             global: parsed.global,
@@ -86,8 +84,8 @@ pub(crate) fn parse_cli_args(args: &[String]) -> Result<ParsedCli, CliError> {
     }
     if parsed.has(FLAG_VERSION) {
         if !parsed.positionals.is_empty() || parsed.has_any_non_meta_flag() {
-            return Err(CliError::Usage(
-                "--version cannot be combined with a subcommand or extra flags".to_owned(),
+            return Err(CliError::usage(
+                "--version cannot be combined with a subcommand or extra flags",
             ));
         }
         return Ok(ParsedCli {
@@ -96,8 +94,8 @@ pub(crate) fn parse_cli_args(args: &[String]) -> Result<ParsedCli, CliError> {
         });
     }
     if parsed.positionals.is_empty() {
-        return Err(CliError::Usage(
-            "missing command (run `tearleads --help` for usage)".to_owned(),
+        return Err(CliError::usage(
+            "missing command (run `tearleads --help` for usage)",
         ));
     }
     let command = build_command(&parsed)?;
@@ -156,7 +154,7 @@ fn collect_flags_and_positionals(args: &[String]) -> Result<FlagValues, CliError
                 apply_value_flag(&mut out, arg, &raw)?;
             }
             other if other.starts_with('-') && other != "-" => {
-                return Err(CliError::Usage(format!("unknown flag '{other}'")));
+                return Err(CliError::usage(format!("unknown flag '{other}'")));
             }
             _ => out.positionals.push(arg.clone()),
         }
@@ -171,54 +169,44 @@ fn apply_value_flag(out: &mut FlagValues, flag: &str, raw: &str) -> Result<(), C
                 TargetName::parse(raw).map_err(|e| CliError::Usage(e.to_string()))?;
             out.bits |= FLAG_ENV_SET;
         }
-        "--identity" => {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                return Err(CliError::Usage("--identity cannot be empty".to_owned()));
-            }
-            out.global.identity = Some(trimmed.to_owned());
-        }
+        "--identity" => out.global.identity = Some(non_blank_flag(flag, raw)?),
         "--api-url" => {
             let valid = validate_api_origin(raw).map_err(|e| CliError::Usage(e.to_string()))?;
             out.global.api_url = Some(valid);
         }
-        "--org" => {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                return Err(CliError::Usage("--org cannot be empty".to_owned()));
-            }
-            out.global.org = Some(trimmed.to_owned());
-        }
+        "--org" => out.global.org = Some(non_blank_flag(flag, raw)?),
         "--label" => out.label = Some(raw.to_owned()),
-        "--name" => {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                return Err(CliError::Usage("--name cannot be empty".to_owned()));
-            }
-            out.name = Some(trimmed.to_owned());
-        }
+        "--name" => out.name = Some(non_blank_flag(flag, raw)?),
         "--key-file" => out.key_file = Some(non_empty_path_flag(flag, raw)?),
         "--dataset-dir" => out.dataset_dir = Some(non_empty_path_flag(flag, raw)?),
         "-o" | "--output" => out.output = Some(non_empty_path_flag(flag, raw)?),
         "--trust-manifest" => out.trust_manifest = Some(non_empty_path_flag(flag, raw)?),
-        other => return Err(CliError::Usage(format!("unknown flag '{other}'"))),
+        other => return Err(CliError::usage(format!("unknown flag '{other}'"))),
     }
     Ok(())
 }
 
+fn non_blank_flag(flag: &str, raw: &str) -> Result<String, CliError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(CliError::usage(format!("{flag} cannot be empty")));
+    }
+    Ok(trimmed.to_owned())
+}
+
 fn non_empty_path_flag(flag: &str, raw: &str) -> Result<PathBuf, CliError> {
     if raw.is_empty() {
-        return Err(CliError::Usage(format!("{flag} cannot be empty")));
+        return Err(CliError::usage(format!("{flag} cannot be empty")));
     }
     Ok(PathBuf::from(raw))
 }
 
 fn take_value(args: &[String], idx: &mut usize, flag: &str) -> Result<String, CliError> {
     let Some(val) = args.get(*idx) else {
-        return Err(CliError::Usage(format!("{flag} requires a value")));
+        return Err(CliError::usage(format!("{flag} requires a value")));
     };
     if val.starts_with('-') {
-        return Err(CliError::Usage(format!(
+        return Err(CliError::usage(format!(
             "{flag} requires a value (got flag '{val}')"
         )));
     }
@@ -265,8 +253,8 @@ fn build_command(p: &FlagValues) -> Result<Command, CliError> {
         }
         "logout" => {
             if p.has(FLAG_ALL) && !rest.is_empty() {
-                return Err(CliError::Usage(
-                    "logout --all does not accept an identity argument".to_owned(),
+                return Err(CliError::usage(
+                    "logout --all does not accept an identity argument",
                 ));
             }
             expect_max_args("logout", rest, 1)?;
@@ -318,7 +306,7 @@ fn build_command(p: &FlagValues) -> Result<Command, CliError> {
             crate::provenance::build_provenance_command(cmd, rest, p)
         }
         "transparency" => crate::transparency::build_transparency_command(rest, p),
-        other => Err(CliError::Usage(format!(
+        other => Err(CliError::usage(format!(
             "unknown command '{other}' (run `tearleads --help` for usage)"
         ))),
     }
@@ -350,44 +338,34 @@ fn build_seed_command(cmd: &str, rest: &[String], p: &FlagValues) -> Result<Comm
                 accept_terms: p.has(FLAG_ACCEPT_TERMS),
             })
         }
-        _ => Err(CliError::Usage(format!("unknown command '{cmd}'"))),
+        _ => Err(CliError::usage(format!("unknown command '{cmd}'"))),
     }
 }
 
 fn build_transfer_command(cmd: &str, rest: &[String], p: &FlagValues) -> Result<Command, CliError> {
-    match cmd {
-        "restore-matrix-secrets" => {
-            let dir = expect_non_empty_path("restore-matrix-secrets", rest, "<dir>")?;
-            Ok(Command::RestoreMatrixSecrets {
-                directory: PathBuf::from(dir),
-                name: p.name.clone(),
-            })
-        }
-        "export-matrix-secrets" => {
-            let dir = expect_non_empty_path("export-matrix-secrets", rest, "<dir>")?;
-            Ok(Command::ExportMatrixSecrets {
-                directory: PathBuf::from(dir),
-                name: p.name.clone(),
-            })
-        }
-        "restore-keepass" => {
-            let file = expect_non_empty_path("restore-keepass", rest, "<file.kdbx>")?;
-            Ok(Command::RestoreKeepass {
-                file: PathBuf::from(file),
-                name: p.name.clone(),
-                key_file: p.key_file.clone(),
-            })
-        }
-        "export-keepass" => {
-            let file = expect_non_empty_path("export-keepass", rest, "<file.kdbx>")?;
-            Ok(Command::ExportKeepass {
-                file: PathBuf::from(file),
-                name: p.name.clone(),
-                key_file: p.key_file.clone(),
-            })
-        }
-        _ => Err(CliError::Usage(format!("unknown command '{cmd}'"))),
-    }
+    let path = |placeholder| expect_non_empty_path(cmd, rest, placeholder).map(PathBuf::from);
+    let (name, key_file) = (p.name.clone(), p.key_file.clone());
+    Ok(match cmd {
+        "restore-matrix-secrets" => Command::RestoreMatrixSecrets {
+            directory: path("<dir>")?,
+            name,
+        },
+        "export-matrix-secrets" => Command::ExportMatrixSecrets {
+            directory: path("<dir>")?,
+            name,
+        },
+        "restore-keepass" => Command::RestoreKeepass {
+            file: path("<file.kdbx>")?,
+            name,
+            key_file,
+        },
+        "export-keepass" => Command::ExportKeepass {
+            file: path("<file.kdbx>")?,
+            name,
+            key_file,
+        },
+        _ => return Err(CliError::usage(format!("unknown command '{cmd}'"))),
+    })
 }
 
 fn build_storage_command(rest: &[String]) -> Result<Command, CliError> {
@@ -397,7 +375,7 @@ fn build_storage_command(rest: &[String]) -> Result<Command, CliError> {
         "status" => StorageAction::Status,
         "clear" => StorageAction::Clear,
         other => {
-            return Err(CliError::Usage(format!(
+            return Err(CliError::usage(format!(
                 "unknown storage action '{other}' (expected path, status, or clear)"
             )));
         }
@@ -407,8 +385,8 @@ fn build_storage_command(rest: &[String]) -> Result<Command, CliError> {
 
 fn build_fs_command(rest: &[String]) -> Result<Command, CliError> {
     let Some(sub) = rest.first().map(String::as_str) else {
-        return Err(CliError::Usage(
-            "fs requires a subcommand: ls, stat, cat, tree, export, or update-note".to_owned(),
+        return Err(CliError::usage(
+            "fs requires a subcommand: ls, stat, cat, tree, export, or update-note",
         ));
     };
     let tail = rest.get(1..).unwrap_or(&[]);
@@ -433,9 +411,7 @@ fn build_fs_command(rest: &[String]) -> Result<Command, CliError> {
         }
         "export" => {
             if tail.len() != 2 {
-                return Err(CliError::Usage(
-                    "fs export requires <vfs-path> <dest-dir>".to_owned(),
-                ));
+                return Err(CliError::usage("fs export requires <vfs-path> <dest-dir>"));
             }
             let vfs_path = tail.first().cloned().unwrap_or_default();
             let dest_dir = PathBuf::from(tail.get(1).cloned().unwrap_or_default());
@@ -443,8 +419,8 @@ fn build_fs_command(rest: &[String]) -> Result<Command, CliError> {
         }
         "update-note" => {
             if tail.len() != 2 {
-                return Err(CliError::Usage(
-                    "fs update-note requires <folder-path> <file-name>".to_owned(),
+                return Err(CliError::usage(
+                    "fs update-note requires <folder-path> <file-name>",
                 ));
             }
             let folder_path = tail.first().cloned().unwrap_or_default();
@@ -454,7 +430,7 @@ fn build_fs_command(rest: &[String]) -> Result<Command, CliError> {
                 file_name,
             }))
         }
-        other => Err(CliError::Usage(format!(
+        other => Err(CliError::usage(format!(
             "unknown fs subcommand '{other}' (expected ls, stat, cat, tree, export, or update-note)"
         ))),
     }
@@ -462,7 +438,7 @@ fn build_fs_command(rest: &[String]) -> Result<Command, CliError> {
 
 pub(crate) fn expect_max_args(name: &str, args: &[String], max: usize) -> Result<(), CliError> {
     if args.len() > max {
-        return Err(CliError::Usage(format!(
+        return Err(CliError::usage(format!(
             "{name} accepts at most {max} positional argument(s)"
         )));
     }
@@ -476,8 +452,8 @@ pub(crate) fn expect_one_arg(
 ) -> Result<String, CliError> {
     match args {
         [only] => Ok(only.clone()),
-        [] => Err(CliError::Usage(format!("{name} requires {placeholder}"))),
-        _ => Err(CliError::Usage(format!(
+        [] => Err(CliError::usage(format!("{name} requires {placeholder}"))),
+        _ => Err(CliError::usage(format!(
             "{name} accepts only one argument ({placeholder})"
         ))),
     }
@@ -490,7 +466,7 @@ fn expect_non_empty_path(
 ) -> Result<String, CliError> {
     let path = expect_one_arg(name, args, placeholder)?;
     if path.is_empty() {
-        return Err(CliError::Usage(format!(
+        return Err(CliError::usage(format!(
             "{name} requires {placeholder}; got an empty path"
         )));
     }

@@ -3,11 +3,11 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 
 use tearleads_core::canonical::{
     CanonicalJson, StringSet, compare_canonical_strings, parse_canonical_json,
 };
+use tearleads_core::encode_lower_hex;
 use tearleads_core::hash::sha256_bytes;
 
 use super::anchor_table::AnchorTable;
@@ -68,14 +68,6 @@ const INCIDENTS: AnchorTable = AnchorTable {
 
 const FUTURE_CLOCK_TOLERANCE_MS: f64 = 5.0 * 60.0 * 1000.0;
 const MAX_RETAINED_INCIDENTS_PER_DOMAIN: usize = 1_000;
-
-fn hex_lower(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
-}
 
 fn read_incident_text<'a>(row: &'a BackupRow, column: &str) -> Result<&'a str, BackupError> {
     match row.get(column) {
@@ -150,7 +142,7 @@ pub fn derive_security_incident_id(
         CanonicalJson::from(canonical_evidence_hashes_json),
     ]);
     let digest = sha256_bytes(tuple.to_canonical_string().as_bytes());
-    format!("incident_v1_{}", hex_lower(&digest))
+    format!("incident_v1_{}", encode_lower_hex(&digest))
 }
 
 /// Validates canonical `evidence_hashes` JSON and `incident_v1_<sha256>`

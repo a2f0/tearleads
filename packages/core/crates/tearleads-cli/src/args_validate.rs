@@ -223,14 +223,13 @@ fn validate_command_specific_flags(p: &FlagValues, command: &Command) -> Result<
             | Command::Provenance(ProvenanceCommand::Export { .. })
             | Command::SeedSyncRefusals { .. } => {}
             Command::Restore { inspect: true, .. } => {
-                return Err(CliError::Usage(
-                    "--force cannot be combined with `restore --inspect`".to_owned(),
+                return Err(CliError::usage(
+                    "--force cannot be combined with `restore --inspect`",
                 ));
             }
             _ => {
-                return Err(CliError::Usage(
-                    "--force is only supported on `backup`, `restore`, `provenance export`, and `seed-sync-refusals`"
-                        .to_owned(),
+                return Err(CliError::usage(
+                    "--force is only supported on `backup`, `restore`, `provenance export`, and `seed-sync-refusals`",
                 ));
             }
         }
@@ -260,8 +259,8 @@ fn validate_seed_and_terms_flags(p: &FlagValues, command: &Command) -> Result<()
                 ..
             }
         ) {
-            return Err(CliError::Usage(
-                "--accept-terms cannot be combined with --skip-remote".to_owned(),
+            return Err(CliError::usage(
+                "--accept-terms cannot be combined with --skip-remote",
             ));
         }
         let allowed = matches!(
