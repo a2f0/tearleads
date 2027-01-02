@@ -112,19 +112,20 @@ fn purge_checkpoint_conflict_returns_structured_evidence() {
 
 /// The id names each of these columns, so a row that says something else is forged.
 fn assert_forged_incidents_are_refused(row: &BackupRow) {
-    for column in [
-        "id",
-        "trust_domain",
-        "code",
-        "operation",
-        "object_kind",
-        "object_id",
-        "organization_id",
+    for (column, forgery) in [
+        ("id", "forged"),
+        ("trust_domain", "forged"),
+        ("code", "forged"),
+        ("operation", "forged"),
+        ("object_kind", "forged"),
+        ("object_id", "forged"),
+        ("organization_id", "forged"),
+        ("evidence_hashes", "{}"),
     ] {
         let mut forged = row.clone();
         for (name, value) in &mut forged.fields {
             if name == column {
-                *value = BackupSqlValue::String("forged".to_owned());
+                *value = BackupSqlValue::String(forgery.to_owned());
             }
         }
         assert_ne!(&forged, row, "{column}");
