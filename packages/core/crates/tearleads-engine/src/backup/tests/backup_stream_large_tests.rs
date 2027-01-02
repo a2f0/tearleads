@@ -3,8 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-use tearleads_client::repos::attachments::{PendingAttachmentRecord, upsert_pending_attachment};
-
+use super::backup_file_fixture::{EXPORT, attach};
 use crate::backup::codec::{
     BackupBlobStreamEntry, BackupEncodeInput, VecBackupSink, encode_backup_to_sink,
 };
@@ -14,7 +13,6 @@ use crate::backup::decoder::{
 use crate::backup::pipeline::export_local_backup_to_sink;
 use crate::backup::{
     BACKUP_BLOB_CHUNK_SIZE_BYTES, BackupByteSink, BackupSourceMetadata, EngineBackupError,
-    ExportLocalBackupOptions,
 };
 use crate::blobs::{BlobByteSource, BlobError, BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
@@ -52,14 +50,15 @@ fn fill_pattern_slice(dst: &mut [u8], base_offset: u64, page: &[u8; PAGE_BYTES])
     }
 }
 
-struct PatternBlobSource {
+/// Bytes that depend on their position and on the seed, made when they are read.
+pub(super) struct PatternBlobSource {
     byte_length: u64,
     page: [u8; PAGE_BYTES],
-    max_read_len: AtomicUsize,
+    pub(super) max_read_len: AtomicUsize,
 }
 
 impl PatternBlobSource {
-    fn new(byte_length: u64, seed: u8) -> Self {
+    pub(super) fn new(byte_length: u64, seed: u8) -> Self {
         Self {
             byte_length,
             page: build_seed_page(seed),
@@ -371,22 +370,8 @@ fn export_local_backup_to_sink_opens_at_most_one_blob_source_at_a_time() {
     for idx in 0..12_u32 {
         let key = format!("att/item-{idx:02}");
         blobs.write_blob(&key, &vec![0xA5_u8; 4096]).unwrap();
-        upsert_pending_attachment(
-            &mut conn,
-            &PendingAttachmentRecord {
-                local_id: "doc-many".to_owned(),
-                slot_id: format!("slot-{idx:02}"),
-                content_sha256: "b".repeat(64),
-                storage_key: key,
-                name: format!("file-{idx}.bin"),
-                byte_length: 4096,
-                mime_type: None,
-                created_at: "2026-06-01T00:00:00.000Z".to_owned(),
-                requeued: false,
-                upload: None,
-            },
-        )
-        .unwrap();
+        let slot = format!("slot-{idx:02}");
+        attach(&mut conn, ("doc-many", &slot), &key, 4096);
     }
 
     let mut sink = VecBackupSink::new();
@@ -395,17 +380,7 @@ fn export_local_backup_to_sink_opens_at_most_one_blob_source_at_a_time() {
         &mut blobs,
         &PureRustBulkCrypto,
         &mut TestRng(21),
-        &ExportLocalBackupOptions {
-            password: None,
-            kdf_iterations: None,
-            include_blobs: true,
-            created_at: "2026-06-15T10:20:30.000Z",
-            source: BackupSourceMetadata {
-                database_id: None,
-                signing_fingerprint: None,
-                user_agent: None,
-            },
-        },
+        &EXPORT,
         &mut sink,
     )
     .unwrap();

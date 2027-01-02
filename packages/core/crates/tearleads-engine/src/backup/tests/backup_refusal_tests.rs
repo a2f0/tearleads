@@ -1,20 +1,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use tearleads_client::ports::{PortError, SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::attachments::{PendingAttachmentRecord, upsert_pending_attachment};
-use tearleads_client::repos::checkpoints::{
-    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
-};
-use tearleads_sqlite::NativeSqliteConnection;
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 
-use crate::backup::codec::{BackupEncodeInput, encode_backup_archive};
-use crate::backup::pipeline::{export_local_backup, restore_local_backup};
-use crate::backup::{
-    BackupSourceMetadata, EngineBackupError, ExportLocalBackupOptions, IncidentRecordingOutcome,
-    RestoreLocalBackupOptions,
+use super::backup_file_fixture::{
+    RESTORE, WithoutTable, attach, back_up, backup_file, empty_table, note_folder_epoch,
+    note_purge, restore,
 };
-use crate::blobs::{BlobError, BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::backup::{EngineBackupError, IncidentRecordingOutcome, RestoreLocalBackupOptions};
+use crate::blobs::{BlobError, BlobStorePort, MemoryBlobStore};
+use crate::test_support::{TempTestDir, open_chacha_db};
 
 struct CountingBlobStore {
     inner: MemoryBlobStore,
@@ -49,86 +43,19 @@ impl BlobStorePort for CountingBlobStore {
 fn same_epoch_access_manifest_equivocation_refuses_before_touching_blobs_or_sqlite() {
     let dir = TempTestDir::new("backup-equivocation");
     let mut src = open_chacha_db(&dir, "src.db", 0x51);
-    let _ = advance_access_manifest_checkpoint(
-        &mut src,
-        &AccessManifestCheckpoint {
-            object_kind: "container".to_owned(),
-            organization_id: "org-1".to_owned(),
-            object_id: "ctr-eq".to_owned(),
-            epoch: 5,
-            manifest_hash: "1".repeat(64),
-            updated_at: "2026-06-01T00:00:00.000Z".to_owned(),
-        },
-    )
-    .unwrap();
+    note_folder_epoch(&mut src, "ctr-eq", (5, "1"), "2026-06-01T00:00:00.000Z");
     let mut src_blobs = MemoryBlobStore::new();
     src_blobs
         .write_blob("att/eq-blob", b"must-never-land")
         .unwrap();
-    upsert_pending_attachment(
-        &mut src,
-        &PendingAttachmentRecord {
-            local_id: "doc-eq".to_owned(),
-            slot_id: "slot-eq".to_owned(),
-            content_sha256: "e".repeat(64),
-            storage_key: "att/eq-blob".to_owned(),
-            name: "eq.bin".to_owned(),
-            byte_length: 15,
-            mime_type: None,
-            created_at: "2026-06-01T00:00:00.000Z".to_owned(),
-            requeued: false,
-            upload: None,
-        },
-    )
-    .unwrap();
-    let exported = export_local_backup(
-        &mut src,
-        &mut src_blobs,
-        &PureRustBulkCrypto,
-        &mut TestRng(5),
-        &ExportLocalBackupOptions {
-            password: None,
-            kdf_iterations: None,
-            include_blobs: true,
-            created_at: "2026-06-15T10:00:00.000Z",
-            source: BackupSourceMetadata {
-                database_id: None,
-                signing_fingerprint: None,
-                user_agent: None,
-            },
-        },
-    )
-    .unwrap();
+    attach(&mut src, ("doc-eq", "slot-eq"), "att/eq-blob", 15);
+    let file = back_up(&mut src, &mut src_blobs);
 
     // Target DB has SAME epoch 5 but a DIFFERENT manifest hash.
     let mut dst = open_chacha_db(&dir, "dst.db", 0x52);
-    let _ = advance_access_manifest_checkpoint(
-        &mut dst,
-        &AccessManifestCheckpoint {
-            object_kind: "container".to_owned(),
-            organization_id: "org-1".to_owned(),
-            object_id: "ctr-eq".to_owned(),
-            epoch: 5,
-            manifest_hash: "9".repeat(64),
-            updated_at: "2026-06-02T00:00:00.000Z".to_owned(),
-        },
-    )
-    .unwrap();
+    note_folder_epoch(&mut dst, "ctr-eq", (5, "9"), "2026-06-02T00:00:00.000Z");
     let mut dst_blobs = CountingBlobStore::new();
-    let err = restore_local_backup(
-        &mut dst,
-        &mut dst_blobs,
-        &PureRustBulkCrypto,
-        &mut TestRng(31),
-        &FixedClock(1_781_518_830_000),
-        &exported.bytes,
-        &RestoreLocalBackupOptions {
-            password: None,
-            trust_domain: None,
-            now_iso: "2026-06-15T10:00:00.000Z",
-        },
-    )
-    .unwrap_err();
+    let err = restore(&mut dst, &mut dst_blobs, &file, &RESTORE).unwrap_err();
     assert!(matches!(err, EngineBackupError::Validation(_)));
     assert_eq!(dst_blobs.writes, 0);
     assert_eq!(dst_blobs.read_blob("att/eq-blob").unwrap(), None);
@@ -138,66 +65,28 @@ fn same_epoch_access_manifest_equivocation_refuses_before_touching_blobs_or_sqli
 fn purge_checkpoint_conflict_refuses_restore_and_records_security_incident() {
     let dir = TempTestDir::new("backup-purge-conflict");
     let mut src = open_chacha_db(&dir, "src.db", 0x31);
-    src.exec(&SqlQuery {
-        sql: r#"INSERT INTO "document_purge_checkpoints" (
-                  document_id, organization_id, document_manifest_hash,
-                  purge_event_hash, updated_at
-                ) VALUES ('srv-conflict', 'org-1', ?1, ?2, '2026-06-01T00:00:00.000Z')"#
-            .to_owned(),
-        bindings: vec![
-            SqlValue::Text("1".repeat(64)),
-            SqlValue::Text("2".repeat(64)),
-        ],
-    })
-    .unwrap();
-    let mut src_blobs = MemoryBlobStore::new();
-    let exported = export_local_backup(
+    note_purge(
         &mut src,
-        &mut src_blobs,
-        &PureRustBulkCrypto,
-        &mut TestRng(3),
-        &ExportLocalBackupOptions {
-            password: None,
-            kdf_iterations: None,
-            include_blobs: true,
-            created_at: "2026-06-15T10:00:00.000Z",
-            source: BackupSourceMetadata {
-                database_id: None,
-                signing_fingerprint: None,
-                user_agent: None,
-            },
-        },
-    )
-    .unwrap();
+        "srv-conflict",
+        ["1", "2"],
+        "2026-06-01T00:00:00.000Z",
+    );
+    let mut src_blobs = MemoryBlobStore::new();
+    let file = back_up(&mut src, &mut src_blobs);
 
     let mut dst = open_chacha_db(&dir, "dst.db", 0x32);
-    dst.exec(&SqlQuery {
-        sql: r#"INSERT INTO "document_purge_checkpoints" (
-                  document_id, organization_id, document_manifest_hash,
-                  purge_event_hash, updated_at
-                ) VALUES ('srv-conflict', 'org-1', ?1, ?2, '2026-06-02T00:00:00.000Z')"#
-            .to_owned(),
-        bindings: vec![
-            SqlValue::Text("3".repeat(64)),
-            SqlValue::Text("4".repeat(64)),
-        ],
-    })
-    .unwrap();
-    let mut dst_blobs = MemoryBlobStore::new();
-    let err = restore_local_backup(
+    note_purge(
         &mut dst,
-        &mut dst_blobs,
-        &PureRustBulkCrypto,
-        &mut TestRng(31),
-        &FixedClock(1_781_518_830_000),
-        &exported.bytes,
-        &RestoreLocalBackupOptions {
-            password: None,
-            trust_domain: Some("https://api.test"),
-            now_iso: "2026-06-15T10:00:00.000Z",
-        },
-    )
-    .unwrap_err();
+        "srv-conflict",
+        ["3", "4"],
+        "2026-06-02T00:00:00.000Z",
+    );
+    let mut dst_blobs = MemoryBlobStore::new();
+    let options = RestoreLocalBackupOptions {
+        trust_domain: Some("https://api.test"),
+        ..RESTORE
+    };
+    let err = restore(&mut dst, &mut dst_blobs, &file, &options).unwrap_err();
     match err {
         EngineBackupError::PurgeConflict(report) => {
             assert_eq!(report.conflict.document_id, "srv-conflict");
@@ -221,127 +110,43 @@ fn purge_checkpoint_conflict_refuses_restore_and_records_security_incident() {
     );
 }
 
-struct FailOnCreateTable<'a> {
-    inner: &'a mut NativeSqliteConnection,
-}
-
-impl StoragePort for FailOnCreateTable<'_> {
-    fn exec(
-        &mut self,
-        query: &SqlQuery,
-    ) -> Result<tearleads_client::ports::SqlQueryResult, PortError> {
-        if query.sql.starts_with(r#"CREATE TABLE "demo_restore""#) {
-            return Err(PortError::Io(
-                "injected SQLite failure mid-restore".to_owned(),
-            ));
-        }
-        self.inner.exec(query)
-    }
-
-    fn exec_many(&mut self, sql: &str, bindings_batch: &[Vec<SqlValue>]) -> Result<u64, PortError> {
-        self.inner.exec_many(sql, bindings_batch)
-    }
-}
-
 #[test]
 fn restore_rolls_back_overwritten_and_new_blobs_when_sqlite_restore_fails() {
     let dir = TempTestDir::new("backup-blob-undo");
     let mut conn = open_chacha_db(&dir, "db.db", 0x44);
 
-    let encode_case = |seed,
-                       tables: &[tearleads_client::backup::table::BackupTable],
-                       blobs: &[crate::backup::BackupArchiveBlob]| {
-        encode_backup_archive(
-            &PureRustBulkCrypto,
-            &mut TestRng(seed),
-            BackupEncodeInput {
-                tables,
-                indexes: &[],
-                missing_blob_storage_keys: &[],
-                source: &BackupSourceMetadata {
-                    database_id: None,
-                    signing_fingerprint: None,
-                    user_agent: None,
-                },
-                created_at: "2026-06-15T10:00:00.000Z",
-                password: None,
-                kdf_iterations: None,
-            },
-            blobs,
-        )
-        .unwrap()
-        .1
-    };
-    let bad_table = tearleads_client::backup::table::BackupTable {
-        name: "bad_tbl".to_owned(),
-        sql: "CREATE TABLE bad_tbl (id TEXT); DROP TABLE documents;".to_owned(),
-        columns: vec!["id".to_owned()],
-        rows: Vec::new(),
-    };
-    let bad_archive = encode_case(
-        7,
+    let bad_table = empty_table(
+        "bad_tbl",
+        &["id"],
+        "CREATE TABLE bad_tbl (id TEXT); DROP TABLE documents;",
+    );
+    let bad_file = backup_file(
         &[bad_table],
-        &[crate::backup::BackupArchiveBlob {
-            storage_key: "att/never-written".to_owned(),
-            bytes: b"should-not-write".to_vec(),
-        }],
+        &[("att/never-written", b"should-not-write".as_slice())],
     );
     let mut blobs = MemoryBlobStore::new();
     blobs.write_blob("att/existing", b"original-bytes").unwrap();
     assert!(matches!(
-        restore_local_backup(
-            &mut conn,
-            &mut blobs,
-            &PureRustBulkCrypto,
-            &mut TestRng(31),
-            &FixedClock(1_781_518_830_000),
-            &bad_archive,
-            &RestoreLocalBackupOptions {
-                password: None,
-                trust_domain: None,
-                now_iso: "2026-06-15T10:00:00.000Z",
-            },
-        ),
+        restore(&mut conn, &mut blobs, &bad_file, &RESTORE),
         Err(EngineBackupError::Validation(_))
     ));
     assert_eq!(blobs.read_blob("att/never-written").unwrap(), None);
 
-    let ok_table = tearleads_client::backup::table::BackupTable {
-        name: "demo_restore".to_owned(),
-        sql: r#"CREATE TABLE "demo_restore" ("id" TEXT PRIMARY KEY NOT NULL)"#.to_owned(),
-        columns: vec!["id".to_owned()],
-        rows: Vec::new(),
-    };
-    let ok_archive = encode_case(
-        8,
+    let ok_table = empty_table(
+        "demo_restore",
+        &["id"],
+        r#"CREATE TABLE "demo_restore" ("id" TEXT PRIMARY KEY NOT NULL)"#,
+    );
+    let ok_file = backup_file(
         &[ok_table, super::baseline_ledger_table()],
         &[
-            crate::backup::BackupArchiveBlob {
-                storage_key: "att/existing".to_owned(),
-                bytes: b"overwritten-bytes".to_vec(),
-            },
-            crate::backup::BackupArchiveBlob {
-                storage_key: "att/brand-new".to_owned(),
-                bytes: b"new-bytes".to_vec(),
-            },
+            ("att/existing", b"overwritten-bytes".as_slice()),
+            ("att/brand-new", b"new-bytes".as_slice()),
         ],
     );
 
-    let mut failing = FailOnCreateTable { inner: &mut conn };
-    let err = restore_local_backup(
-        &mut failing,
-        &mut blobs,
-        &PureRustBulkCrypto,
-        &mut TestRng(31),
-        &FixedClock(1_781_518_830_000),
-        &ok_archive,
-        &RestoreLocalBackupOptions {
-            password: None,
-            trust_domain: None,
-            now_iso: "2026-06-15T10:00:00.000Z",
-        },
-    )
-    .unwrap_err();
+    let mut failing = WithoutTable(&mut conn, "demo_restore");
+    let err = restore(&mut failing, &mut blobs, &ok_file, &RESTORE).unwrap_err();
     assert!(matches!(err, EngineBackupError::Port(_)));
     assert_eq!(
         blobs.read_blob("att/existing").unwrap().as_deref(),
@@ -358,10 +163,8 @@ fn security_incident_occurrence_count_clamps_at_max_safe_integer() {
     let mut conn = open_chacha_db(&dir, "db.db", 0x71);
     let mut evidence = tearleads_core::canonical::StringMap::new();
     evidence.insert("hash".to_owned(), "a".repeat(64));
-    let near_max = 9_007_199_254_740_990_i64;
-    let first = append_security_incident(
-        &mut conn,
-        &SecurityIncidentWrite {
+    let mut count_after = |detected_at: &str, occurrence_count: i64| {
+        let incident = SecurityIncidentWrite {
             trust_domain: Some("https://api.test".to_owned()),
             code: "object_mismatch".to_owned(),
             operation: "backup.restore".to_owned(),
@@ -369,31 +172,17 @@ fn security_incident_occurrence_count_clamps_at_max_safe_integer() {
             object_id: Some("doc-clamp".to_owned()),
             organization_id: Some("org-1".to_owned()),
             evidence_hashes: evidence.clone(),
-            detected_at: "2026-06-01T00:00:00.000Z".to_owned(),
-            last_detected_at: "2026-06-01T00:00:00.000Z".to_owned(),
-            occurrence_count: near_max,
-        },
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(first.occurrence_count, near_max);
-
-    let clamped = append_security_incident(
-        &mut conn,
-        &SecurityIncidentWrite {
-            trust_domain: Some("https://api.test".to_owned()),
-            code: "object_mismatch".to_owned(),
-            operation: "backup.restore".to_owned(),
-            object_kind: "document".to_owned(),
-            object_id: Some("doc-clamp".to_owned()),
-            organization_id: Some("org-1".to_owned()),
-            evidence_hashes: evidence,
-            detected_at: "2026-06-02T00:00:00.000Z".to_owned(),
-            last_detected_at: "2026-06-02T00:00:00.000Z".to_owned(),
-            occurrence_count: 50,
-        },
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(clamped.occurrence_count, 9_007_199_254_740_991_i64);
+            detected_at: detected_at.to_owned(),
+            last_detected_at: detected_at.to_owned(),
+            occurrence_count,
+        };
+        let appended = append_security_incident(&mut conn, &incident).unwrap();
+        appended.unwrap().occurrence_count
+    };
+    let near_max = 9_007_199_254_740_990_i64;
+    assert_eq!(count_after("2026-06-01T00:00:00.000Z", near_max), near_max);
+    assert_eq!(
+        count_after("2026-06-02T00:00:00.000Z", 50),
+        9_007_199_254_740_991_i64
+    );
 }
