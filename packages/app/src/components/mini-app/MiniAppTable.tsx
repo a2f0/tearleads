@@ -50,5 +50,6 @@ export {
   MiniAppCompactSortMenu,
   MiniAppTableSortButton,
   type MiniAppTableSortState,
+  miniAppCompactSortHeader,
   orderSortKeys,
 } from "./tables/MiniAppTableSort";

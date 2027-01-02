@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { TwoFactorLoginError } from "@tearleads/client-sdk";
 import { AccountDeletionRequestError } from "@tearleads/client-sdk/engine-workflows";
 import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
@@ -6,17 +6,14 @@ import { ACCOUNT_DELETE_ERROR_CODES } from "@tearleads/validators/response";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import {
   BASE_ACCOUNT_DELETION_STATUS,
+  NATIVE_SUBSCRIPTION_BILLING,
   openAndSubmitAccountDeletion,
   renderDeleteAccountHarness,
   renderToggleableDeleteAccountRuntime,
   stubNativeManagementUrl,
 } from "../../../../test/helpers/identity/deleteAccountTestHarness";
-import {
-  cleanupIdentityManagerTestEnvironment,
-  seedAuthenticatedIdentity,
-} from "../../../../test/helpers/identity/identityManagerTestRuntime";
-import "../../../../test/helpers/msw/server";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
+import { seedAuthenticatedIdentity } from "../../../../test/helpers/identity/identityManagerTestRuntime";
+import { isolateIdentityRuntime } from "../../../../test/helpers/identity/renderInIdentityRuntime";
 import type { OpenSubscriptionManagementFn } from "../../../host/AppHostConfig";
 import { SignInDatabaseUnavailableError } from "../../../providers/crypto/CryptoSessionProvider";
 import * as MiniAppBus from "../../shared/bus/bus";
@@ -25,36 +22,29 @@ import {
   describeAccountDeletionLoadError,
 } from "./deleteAccountErrors";
 
-afterEach(async () => {
-  await cleanupIdentityManagerTestEnvironment();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+const restores = isolateIdentityRuntime();
 
 test("Delete Account shows sign-in gate when signed out", async () => {
-  const { restore, view } = await renderDeleteAccountHarness({
+  const { view } = await renderDeleteAccountHarness(restores, {
     authenticated: false,
   });
-  try {
-    expect(view.getByRole("heading", { name: "Delete Account" })).toBeTruthy();
-    expect(
-      view.getByText(/Log in with your identity or recovery key/u),
-    ).toBeTruthy();
-  } finally {
-    restore();
-  }
+  expect(view.getByRole("heading", { name: "Delete Account" })).toBeTruthy();
+  expect(
+    view.getByText(/Log in with your identity or recovery key/u),
+  ).toBeTruthy();
 });
 
 test("Delete Account shows root operator and blocking organization alerts with Org Manager navigation", async () => {
   const opened: unknown[] = [];
-  const busSpy = spyOn(
-    MiniAppBus,
-    "useOptionalMiniAppBusActions",
-  ).mockReturnValue({
-    openMiniApp: (request) => {
-      opened.push(request);
-    },
-    sendMiniAppMessage: () => {},
-  });
-  const { restore, view } = await renderDeleteAccountHarness({
+  restores.push(
+    spyOn(MiniAppBus, "useOptionalMiniAppBusActions").mockReturnValue({
+      openMiniApp: (request) => {
+        opened.push(request);
+      },
+      sendMiniAppMessage: () => {},
+    }),
+  );
+  const { view } = await renderDeleteAccountHarness(restores, {
     workflows: {
       getAccountDeletionStatus: async () => ({
         ...BASE_ACCOUNT_DELETION_STATUS,
@@ -75,27 +65,18 @@ test("Delete Account shows root operator and blocking organization alerts with O
       }),
     },
   });
-  try {
-    await waitFor(() => {
-      expect(
-        view.getByText("Operator account cannot self-delete"),
-      ).toBeTruthy();
-    });
-    expect(view.getByText("Action required before deleting")).toBeTruthy();
-    expect(view.getByText(/Shared organization/u)).toBeTruthy();
-    expect(view.getByText(/Personal organization/u)).toBeTruthy();
+  await view.findByText("Operator account cannot self-delete");
+  expect(view.getByText("Action required before deleting")).toBeTruthy();
+  expect(view.getByText(/Shared organization/u)).toBeTruthy();
+  expect(view.getByText(/Personal organization/u)).toBeTruthy();
 
-    const deleteButton = view.getByRole("button", {
-      name: "Delete Account",
-    }) as HTMLButtonElement;
-    expect(deleteButton.disabled).toBe(true);
+  const deleteButton = view.getByRole("button", {
+    name: "Delete Account",
+  }) as HTMLButtonElement;
+  expect(deleteButton.disabled).toBe(true);
 
-    fireEvent.click(view.getByRole("button", { name: "Open Org Manager" }));
-    expect(opened).toEqual([{ appId: "org-manager" }]);
-  } finally {
-    busSpy.mockRestore();
-    restore();
-  }
+  fireEvent.click(view.getByRole("button", { name: "Open Org Manager" }));
+  expect(opened).toEqual([{ appId: "org-manager" }]);
 });
 
 test("Delete Account gates native subscriptions behind acknowledgement and opens store management", async () => {
@@ -108,78 +89,61 @@ test("Delete Account gates native subscriptions behind acknowledgement and opens
     return "native-closed";
   };
 
-  const { restore, tearleads, view } = await renderDeleteAccountHarness({
-    openSubscriptionManagement,
+  const { tearleads, view } = await renderDeleteAccountHarness(restores, {
+    host: { openSubscriptionManagement },
     workflows: {
       getAccountDeletionStatus: async () => {
         statusCalls += 1;
         return {
           ...BASE_ACCOUNT_DELETION_STATUS,
           leavingSharedOrganizationIds: ["org-shared-1"],
-          personalBilling: {
-            canCancelDirectly: true,
-            currentPeriodEndsAt: "2027-02-01T00:00:00.000Z",
-            hasActiveNativeSubscription: true,
-            status: "active",
-            subscriptionSource: "native",
-          },
+          personalBilling: NATIVE_SUBSCRIPTION_BILLING,
         };
       },
     },
   });
-  const restoreManagementUrl = stubNativeManagementUrl(tearleads);
+  stubNativeManagementUrl(restores, tearleads);
 
-  try {
-    await waitFor(() => {
-      expect(
-        view.getByText("Active App Store or Google Play subscription"),
-      ).toBeTruthy();
-    });
-    expect(view.getByText("Subscription will be cancelled")).toBeTruthy();
-    expect(view.getByText("Shared organizations you will leave")).toBeTruthy();
+  await view.findByText("Active App Store or Google Play subscription");
+  expect(view.getByText("Subscription will be cancelled")).toBeTruthy();
+  expect(view.getByText("Shared organizations you will leave")).toBeTruthy();
 
-    const deleteButton = view.getByRole("button", {
-      name: "Delete Account",
-    }) as HTMLButtonElement;
-    expect(deleteButton.disabled).toBe(true);
+  const deleteButton = view.getByRole("button", {
+    name: "Delete Account",
+  }) as HTMLButtonElement;
+  expect(deleteButton.disabled).toBe(true);
 
-    const manageButton = await view.findByRole("button", {
-      name: "Manage subscription",
-    });
-    fireEvent.click(manageButton);
-    await waitFor(() => {
-      expect(openedUrls).toEqual([
-        "https://apps.apple.com/account/subscriptions",
-      ]);
-      expect(statusCalls).toBeGreaterThanOrEqual(2);
-    });
+  const manageButton = await view.findByRole("button", {
+    name: "Manage subscription",
+  });
+  fireEvent.click(manageButton);
+  await waitFor(() => {
+    expect(openedUrls).toEqual([
+      "https://apps.apple.com/account/subscriptions",
+    ]);
+    expect(statusCalls).toBeGreaterThanOrEqual(2);
+  });
 
-    const checkbox = await view.findByRole("checkbox", {
-      name: /I understand I must cancel my App Store or Google Play subscription separately/u,
-    });
-    fireEvent.click(checkbox);
-    const liveDeleteButton = view.getByRole("button", {
-      name: "Delete Account",
-    }) as HTMLButtonElement;
-    expect(liveDeleteButton.disabled).toBe(false);
-  } finally {
-    restoreManagementUrl();
-    restore();
-  }
+  const checkbox = await view.findByRole("checkbox", {
+    name: /I understand I must cancel my App Store or Google Play subscription separately/u,
+  });
+  fireEvent.click(checkbox);
+  const liveDeleteButton = view.getByRole("button", {
+    name: "Delete Account",
+  }) as HTMLButtonElement;
+  expect(liveDeleteButton.disabled).toBe(false);
 });
 
 async function reachOutcomeUnknown(
   view: Awaited<ReturnType<typeof renderDeleteAccountHarness>>["view"],
 ) {
   await openAndSubmitAccountDeletion(view);
-  await waitFor(() => {
-    expect(view.getByText("Account deletion status unknown")).toBeTruthy();
-  });
+  await view.findByText("Account deletion status unknown");
 }
 
 test("Outcome check handles AccountSuspendedError and SignInDatabaseUnavailableError without wiping", async () => {
   let checkCount = 0;
-  const { identityState, restore, view } = await renderDeleteAccountHarness({
+  const { identityState, view } = await renderDeleteAccountHarness(restores, {
     workflows: {
       deleteAccount: async () => {
         throw new AccountDeletionRequestError("Dropped", null, null);
@@ -196,29 +160,19 @@ test("Outcome check handles AccountSuspendedError and SignInDatabaseUnavailableE
       },
     },
   });
-  try {
-    await reachOutcomeUnknown(view);
+  await reachOutcomeUnknown(view);
 
-    fireEvent.click(view.getByRole("button", { name: "Check account status" }));
-    await waitFor(() => {
-      expect(view.getByText(/local database could not start/u)).toBeTruthy();
-    });
-    expect(identityState.identityDestroyed).toBe(false);
+  fireEvent.click(view.getByRole("button", { name: "Check account status" }));
+  await view.findByText(/local database could not start/u);
+  expect(identityState.identityDestroyed).toBe(false);
 
-    fireEvent.click(view.getByRole("button", { name: "Check account status" }));
-    await waitFor(() => {
-      expect(
-        view.getByText(/Your account was not deleted, but it is suspended/u),
-      ).toBeTruthy();
-    });
-    expect(identityState.identityDestroyed).toBe(false);
-  } finally {
-    restore();
-  }
+  fireEvent.click(view.getByRole("button", { name: "Check account status" }));
+  await view.findByText(/Your account was not deleted, but it is suspended/u);
+  expect(identityState.identityDestroyed).toBe(false);
 });
 
 test("Signed-out outcome check with TwoFactorLoginError shows scoped sign-in notice and clears on identity switch", async () => {
-  const { restore, tearleads, view } = await renderDeleteAccountHarness({
+  const { tearleads, view } = await renderDeleteAccountHarness(restores, {
     workflows: {
       deleteAccount: async (sdk) => {
         sdk.session.setContext({ authToken: null, isAuthenticated: false });
@@ -230,41 +184,33 @@ test("Signed-out outcome check with TwoFactorLoginError shows scoped sign-in not
       },
     },
   });
-  try {
-    await reachOutcomeUnknown(view);
+  await reachOutcomeUnknown(view);
 
-    fireEvent.click(view.getByRole("button", { name: "Check account status" }));
-    await waitFor(() => {
-      expect(
-        view.getByText("Your account was not deleted. Log in to try again."),
-      ).toBeTruthy();
-    });
-    expect(view.queryByText(/Loading account deletion details/u)).toBeNull();
+  fireEvent.click(view.getByRole("button", { name: "Check account status" }));
+  await view.findByText("Your account was not deleted. Log in to try again.");
+  expect(view.queryByText(/Loading account deletion details/u)).toBeNull();
 
-    // Switching to another signed-out identity must not leak the prior notice.
-    await act(async () => {
-      await tearleads.identity.setKeyPairs({
-        encapsulationKeyPair: null,
-        signingFingerprint: "d".repeat(64),
-        signingKeyPair: generateSigningSeedAndKeyPair(),
-      });
+  // Switching to another signed-out identity must not leak the prior notice.
+  await act(async () => {
+    await tearleads.identity.setKeyPairs({
+      encapsulationKeyPair: null,
+      signingFingerprint: "d".repeat(64),
+      signingKeyPair: generateSigningSeedAndKeyPair(),
     });
-    await waitFor(() => {
-      expect(
-        view.queryByText("Your account was not deleted. Log in to try again."),
-      ).toBeNull();
-    });
+  });
+  await waitFor(() => {
     expect(
-      view.getByText(/Log in with your identity or recovery key/u),
-    ).toBeTruthy();
-  } finally {
-    restore();
-  }
+      view.queryByText("Your account was not deleted. Log in to try again."),
+    ).toBeNull();
+  });
+  expect(
+    view.getByText(/Log in with your identity or recovery key/u),
+  ).toBeTruthy();
 });
 
 test("Leaving Delete Account and returning refetches fresh preflight status", async () => {
   let statusCalls = 0;
-  const { restore, view } = await renderDeleteAccountHarness({
+  const { view } = await renderDeleteAccountHarness(restores, {
     renderChrome: true,
     workflows: {
       getAccountDeletionStatus: async () => {
@@ -275,77 +221,65 @@ test("Leaving Delete Account and returning refetches fresh preflight status", as
       },
     },
   });
-  try {
-    await waitFor(() => {
-      expect(statusCalls).toBe(1);
-    });
-    const nav = view.getByRole("navigation", { name: "Identity sections" });
-    fireEvent.click(within(nav).getByRole("button", { name: "General" }));
-    expect(view.getByRole("heading", { name: "Identity" })).toBeTruthy();
+  await waitFor(() => {
+    expect(statusCalls).toBe(1);
+  });
+  const nav = view.getByRole("navigation", { name: "Identity sections" });
+  fireEvent.click(within(nav).getByRole("button", { name: "General" }));
+  expect(view.getByRole("heading", { name: "Identity" })).toBeTruthy();
 
-    fireEvent.click(
-      within(nav).getByRole("button", { name: "Delete Account" }),
-    );
-    await waitFor(() => {
-      expect(statusCalls).toBeGreaterThanOrEqual(2);
-    });
-  } finally {
-    restore();
-  }
+  fireEvent.click(within(nav).getByRole("button", { name: "Delete Account" }));
+  await waitFor(() => {
+    expect(statusCalls).toBeGreaterThanOrEqual(2);
+  });
 });
 
 test("Closing and reopening Identity Manager clears ready state, checkbox, and dialog while refetching status", async () => {
   let statusCalls = 0;
-  const { restore, tearleads, view } =
-    await renderToggleableDeleteAccountRuntime({
+  const { tearleads, view } = await renderToggleableDeleteAccountRuntime(
+    restores,
+    {
       workflows: {
         getAccountDeletionStatus: async () => {
           statusCalls += 1;
           return {
             ...BASE_ACCOUNT_DELETION_STATUS,
             personalBilling: {
+              ...NATIVE_SUBSCRIPTION_BILLING,
               canCancelDirectly: false,
-              currentPeriodEndsAt: "2027-02-01T00:00:00.000Z",
-              hasActiveNativeSubscription: true,
-              status: "active",
-              subscriptionSource: "native",
             },
           };
         },
       },
-    });
-  const restoreManagementUrl = stubNativeManagementUrl(tearleads);
+    },
+  );
+  stubNativeManagementUrl(restores, tearleads);
 
-  try {
-    await seedAuthenticatedIdentity(tearleads);
-    fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
-    const checkbox = (await view.findByRole("checkbox", {
-      name: /I understand I must cancel my App Store or Google Play subscription separately/u,
-    })) as HTMLInputElement;
-    fireEvent.click(checkbox);
-    fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
-    expect(view.getByRole("dialog")).toBeTruthy();
+  await seedAuthenticatedIdentity(tearleads);
+  fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
+  const checkbox = (await view.findByRole("checkbox", {
+    name: /I understand I must cancel my App Store or Google Play subscription separately/u,
+  })) as HTMLInputElement;
+  fireEvent.click(checkbox);
+  fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
+  expect(view.getByRole("dialog")).toBeTruthy();
 
-    fireEvent.click(view.getByRole("button", { name: "Toggle Manager" }));
-    expect(view.queryByRole("dialog")).toBeNull();
+  fireEvent.click(view.getByRole("button", { name: "Toggle Manager" }));
+  expect(view.queryByRole("dialog")).toBeNull();
 
-    fireEvent.click(view.getByRole("button", { name: "Toggle Manager" }));
-    fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
-    await waitFor(() => expect(statusCalls).toBeGreaterThanOrEqual(2));
-    const reopenedCheckbox = (await view.findByRole("checkbox", {
-      name: /I understand I must cancel my App Store or Google Play subscription separately/u,
-    })) as HTMLInputElement;
-    expect(reopenedCheckbox.checked).toBe(false);
-    expect(view.queryByRole("dialog")).toBeNull();
-  } finally {
-    restoreManagementUrl();
-    restore();
-  }
+  fireEvent.click(view.getByRole("button", { name: "Toggle Manager" }));
+  fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
+  await waitFor(() => expect(statusCalls).toBeGreaterThanOrEqual(2));
+  const reopenedCheckbox = (await view.findByRole("checkbox", {
+    name: /I understand I must cancel my App Store or Google Play subscription separately/u,
+  })) as HTMLInputElement;
+  expect(reopenedCheckbox.checked).toBe(false);
+  expect(view.queryByRole("dialog")).toBeNull();
 });
 
 test("Refresh-triggering refusal preserves its error message after reloading preflight status", async () => {
   let statusCalls = 0;
-  const { restore, view } = await renderDeleteAccountHarness({
+  const { view } = await renderDeleteAccountHarness(restores, {
     workflows: {
       deleteAccount: async () => {
         throw new AccountDeletionRequestError(
@@ -372,20 +306,16 @@ test("Refresh-triggering refusal preserves its error message after reloading pre
       },
     },
   });
-  try {
-    await openAndSubmitAccountDeletion(view);
-    await waitFor(() => {
-      expect(statusCalls).toBeGreaterThanOrEqual(2);
-      expect(view.getByText("Action required before deleting")).toBeTruthy();
-      expect(
-        view.getByText(
-          /Transfer administration or remove other members from blocking organizations/u,
-        ),
-      ).toBeTruthy();
-    });
-  } finally {
-    restore();
-  }
+  await openAndSubmitAccountDeletion(view);
+  await waitFor(() => {
+    expect(statusCalls).toBeGreaterThanOrEqual(2);
+    expect(view.getByText("Action required before deleting")).toBeTruthy();
+    expect(
+      view.getByText(
+        /Transfer administration or remove other members from blocking organizations/u,
+      ),
+    ).toBeTruthy();
+  });
 });
 
 test("transport, truncated 2xx, and uncoded 4xx AccountDeletionRequestErrors map safely without leaking raw transport text", () => {
@@ -430,8 +360,9 @@ test("transport, truncated 2xx, and uncoded 4xx AccountDeletionRequestErrors map
 
 test("Two Identity Manager windows on one runtime fetch deletion status once and closing the non-delete window keeps the confirmation dialog open", async () => {
   let statusCalls = 0;
-  const { restore, tearleads, view } =
-    await renderToggleableDeleteAccountRuntime({
+  const { tearleads, view } = await renderToggleableDeleteAccountRuntime(
+    restores,
+    {
       extraWindow: true,
       workflows: {
         getAccountDeletionStatus: async () => {
@@ -439,35 +370,26 @@ test("Two Identity Manager windows on one runtime fetch deletion status once and
           return BASE_ACCOUNT_DELETION_STATUS;
         },
       },
-    });
-  try {
-    await seedAuthenticatedIdentity(tearleads);
-    const winA = view.getByTestId("window-a");
-    const winB = view.getByTestId("window-b");
-    fireEvent.click(within(winB).getByRole("button", { name: "General" }));
-    fireEvent.click(
-      within(winA).getByRole("button", { name: "Delete Account" }),
-    );
-    await waitFor(() =>
-      expect(
-        within(winA).getByText("Permanently delete this account"),
-      ).toBeTruthy(),
-    );
-    // Let effects settle — window B must not trigger a refetch loop.
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    expect(statusCalls).toBe(1);
+    },
+  );
+  await seedAuthenticatedIdentity(tearleads);
+  const winA = view.getByTestId("window-a");
+  const winB = view.getByTestId("window-b");
+  fireEvent.click(within(winB).getByRole("button", { name: "General" }));
+  fireEvent.click(within(winA).getByRole("button", { name: "Delete Account" }));
+  await waitFor(() =>
+    expect(
+      within(winA).getByText("Permanently delete this account"),
+    ).toBeTruthy(),
+  );
+  // Let effects settle — window B must not trigger a refetch loop.
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  expect(statusCalls).toBe(1);
 
-    fireEvent.click(
-      within(winA).getByRole("button", { name: "Delete Account" }),
-    );
-    expect(view.getByRole("dialog")).toBeTruthy();
+  fireEvent.click(within(winA).getByRole("button", { name: "Delete Account" }));
+  expect(view.getByRole("dialog")).toBeTruthy();
 
-    fireEvent.click(
-      view.getByRole("button", { name: "Toggle Second Manager" }),
-    );
-    expect(view.getByRole("dialog")).toBeTruthy();
-    expect(statusCalls).toBe(1);
-  } finally {
-    restore();
-  }
+  fireEvent.click(view.getByRole("button", { name: "Toggle Second Manager" }));
+  expect(view.getByRole("dialog")).toBeTruthy();
+  expect(statusCalls).toBe(1);
 });

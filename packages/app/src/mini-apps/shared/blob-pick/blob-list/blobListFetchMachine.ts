@@ -77,7 +77,24 @@ function isSameBlobAttributionEvent(
   );
 }
 
+/** What a blob and a reference to it both say of the file and who sent it. */
+const SAME_FILE = {
+  blobId: "identical",
+  byteLength: "identical",
+  createdAt: "identical",
+  mimeType: "identical",
+  name: "identical",
+  storageKey: "identical",
+  updatedAt: "identical",
+  uploaderDeviceId: "identical",
+  uploaderDeviceLabel: "identical",
+  uploaderKeyFingerprint: "identical",
+  uploaderSignedAt: "identical",
+  uploaderUserId: "identical",
+} as const;
+
 const isSameBlobInfoReference = sameFields<BlobInfoDocumentReference>({
+  ...SAME_FILE,
   attachmentKind: "identical",
   binderDeviceId: "identical",
   binderDeviceLabel: "identical",
@@ -85,48 +102,25 @@ const isSameBlobInfoReference = sameFields<BlobInfoDocumentReference>({
   binderSignedAt: "identical",
   binderUserId: "identical",
   bindingId: "identical",
-  blobId: "identical",
-  byteLength: "identical",
   containerId: "identical",
-  createdAt: "identical",
   documentIcon: "identical",
   documentId: "identical",
   documentKind: "identical",
   documentTitle: "identical",
   localId: "identical",
-  mimeType: "identical",
-  name: "identical",
   previousBindingId: "identical",
   slotId: "identical",
-  storageKey: "identical",
-  updatedAt: "identical",
-  uploaderDeviceId: "identical",
-  uploaderDeviceLabel: "identical",
-  uploaderKeyFingerprint: "identical",
-  uploaderSignedAt: "identical",
-  uploaderUserId: "identical",
 });
 
 const areBlobInfoEqual = sameFields<BlobInfo>({
+  ...SAME_FILE,
   attributionEvents: (left, right) =>
     sameItems(left, right, isSameBlobAttributionEvent),
-  blobId: "identical",
-  byteLength: "identical",
-  createdAt: "identical",
   documentCount: "identical",
   key: "identical",
-  mimeType: "identical",
-  name: "identical",
   organizationId: "identical",
   referenceCount: "identical",
   references: (left, right) => sameItems(left, right, isSameBlobInfoReference),
-  storageKey: "identical",
-  updatedAt: "identical",
-  uploaderDeviceId: "identical",
-  uploaderDeviceLabel: "identical",
-  uploaderKeyFingerprint: "identical",
-  uploaderSignedAt: "identical",
-  uploaderUserId: "identical",
 });
 
 // Keep previous row references (and skip state updates when the whole page is

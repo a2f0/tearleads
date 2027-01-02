@@ -7,6 +7,7 @@ import {
   openNativeMemoryDatabase,
 } from "@tearleads/core/native";
 import { decryptWithDek, encryptWithDek } from "@tearleads/crypto";
+import { formatMs, formatSpeedup, tableRow } from "./reportFormat";
 import type { RustCoreOperationBenchmark } from "./schema";
 import { computeGeoMean, measureMedianOpMs, speedupOver } from "./stats";
 import {
@@ -416,17 +417,13 @@ export async function runNativeComparison(options: {
   };
 }
 
-function formatMs(value: number): string {
-  return value >= 0.01 ? value.toFixed(4) : value.toFixed(6);
-}
-
 export function formatNativeComparisonReport(
   report: NativeComparisonReport,
 ): string {
   const geo =
     report.rpcComparisons.length === 0
       ? "n/a"
-      : `${report.rpcGeoMeanSpeedup.toFixed(2)}x`;
+      : formatSpeedup(report.rpcGeoMeanSpeedup);
   const lines = [
     `Native @tearleads/core/native Comparison (samples=${report.samples})`,
     `Geo-mean speedup (Native FFI RPC vs WASM RPC, ${report.rpcComparisons.length} compared operations): ${geo}`,
@@ -434,24 +431,35 @@ export function formatNativeComparisonReport(
     "Protobuf RPC Transport (Native bun:ffi vs WASM)",
     "| Operation | Suite | WASM (ms) | Native FFI (ms) | Native vs WASM |",
     "| --- | --- | ---: | ---: | ---: |",
-    ...report.rpcComparisons.map(
-      (entry) =>
-        `| ${entry.label} | ${entry.suite} | ${formatMs(entry.wasmMs)} | ${formatMs(entry.nativeMs)} | ${entry.nativeVsWasmSpeedup.toFixed(2)}x |`,
+    ...report.rpcComparisons.map((entry) =>
+      tableRow(
+        entry.label,
+        entry.suite,
+        formatMs(entry.wasmMs),
+        formatMs(entry.nativeMs),
+        formatSpeedup(entry.nativeVsWasmSpeedup),
+      ),
     ),
     "",
     "Direct Native Bulk AES-256-GCM (bun:ffi vs WebCrypto vs WASM RPC)",
     "| Operation | WebCrypto (ms) | WASM RPC (ms) | Native FFI (ms) | vs WebCrypto | vs WASM |",
     "| --- | ---: | ---: | ---: | ---: | ---: |",
-    ...report.directAead.map(
-      (entry) =>
-        `| ${entry.label} | ${formatMs(entry.webCryptoMs)} | ${formatMs(entry.wasmRpcMs)} | ${formatMs(entry.nativeDirectMs)} | ${entry.nativeVsWebCryptoSpeedup.toFixed(2)}x | ${entry.nativeVsWasmSpeedup.toFixed(2)}x |`,
+    ...report.directAead.map((entry) =>
+      tableRow(
+        entry.label,
+        formatMs(entry.webCryptoMs),
+        formatMs(entry.wasmRpcMs),
+        formatMs(entry.nativeDirectMs),
+        formatSpeedup(entry.nativeVsWebCryptoSpeedup),
+        formatSpeedup(entry.nativeVsWasmSpeedup),
+      ),
     ),
     "",
     "Direct Native SQLite3MultipleCiphers (openNativeMemoryDatabase)",
     "| Operation | Native FFI (ms) |",
     "| --- | ---: |",
-    ...report.directSqlite.map(
-      (entry) => `| ${entry.label} | ${formatMs(entry.nativeMs)} |`,
+    ...report.directSqlite.map((entry) =>
+      tableRow(entry.label, formatMs(entry.nativeMs)),
     ),
   ];
   return lines.join("\n");

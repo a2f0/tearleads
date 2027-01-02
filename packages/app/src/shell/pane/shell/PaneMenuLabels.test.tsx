@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Tearleads } from "@tearleads/client-sdk";
+import { createFakeIndexedDb } from "@tearleads/test-utils";
 import {
   LauncherNavigationProvider,
   MiniAppWindow,
@@ -8,7 +9,6 @@ import {
 } from "@tearleads/windowing";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { useEffect } from "react";
-import { createFakeIndexedDb } from "../../../../test/helpers/fakeIndexedDb";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,

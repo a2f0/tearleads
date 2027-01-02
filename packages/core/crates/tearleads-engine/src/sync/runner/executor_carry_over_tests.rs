@@ -2,6 +2,8 @@
 
 #![allow(clippy::unwrap_used)]
 
+use serde_json::json;
+use tearleads_core::canonical::StringSet;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::device::progress::UserDeviceChain;
 use tearleads_core::pqc::ml_dsa87_keygen;
@@ -52,4 +54,23 @@ fn the_key_of_known_devices_is_taken_over_unless_a_newer_one_is_there() {
         let held = next.user_targets().get(PEER).unwrap();
         assert_eq!(held.user_key_epoch, expected, "{own:?}");
     }
+}
+
+/// The user switches organizations while the server answers a queued change, just after
+/// a message made the device forget the folder that the change began with.
+#[test]
+fn a_change_in_flight_keeps_its_folder_when_the_credentials_are_replaced() {
+    const FOLDER: &str = "folder-1";
+    let mut prev = note_executor(1, 42);
+    prev.prime_verified_container_projection(FOLDER.to_owned(), json!({ "path": [] }));
+    let began_with = prev.pin_projections();
+    prev.evict_container_projections(&StringSet::from_iter([FOLDER.to_owned()]));
+
+    let mut next = note_executor(1, 42);
+    next.carry_over_caches_from(&prev);
+    assert!(next.cached_verified_container_projection(FOLDER).is_none());
+    next.restore_pinned_projections(&began_with);
+    assert!(next.cached_verified_container_projection(FOLDER).is_some());
+    next.release_pinned_projections(&began_with);
+    assert!(next.cached_verified_container_projection(FOLDER).is_none());
 }

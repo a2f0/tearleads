@@ -4,11 +4,8 @@ import {
   createBrowserLocalKeyringManifestStore,
   createLocalStorageLocalKeyringManifestStore,
 } from "@tearleads/client-sdk";
+import { createFakeIndexedDb } from "@tearleads/test-utils";
 import { act, cleanup, waitFor } from "@testing-library/react";
-import {
-  createFakeIndexedDb,
-  createTrackedFakeIndexedDb,
-} from "../../../test/helpers/fakeIndexedDb";
 import {
   BLOB_STORE_SCOPE,
   IDENTITY_SCOPE,
@@ -148,7 +145,15 @@ test("setPinCode refuses a PIN that fails the strength policy", async () => {
 // indexedDB.open() once connections have leaked, so the count must not grow
 // with attempts.
 test("repeated PIN verification does not leak IndexedDB connections", async () => {
-  const { indexedDB, openConnectionCount } = createTrackedFakeIndexedDb();
+  let openConnections = 0;
+  const indexedDB = createFakeIndexedDb({
+    onClose: (_name, repeated) => {
+      if (!repeated) openConnections -= 1;
+    },
+    onOpen: () => {
+      openConnections += 1;
+    },
+  });
 
   await withTestIndexedDb(indexedDB, async () => {
     (
@@ -170,12 +175,12 @@ test("repeated PIN verification does not leak IndexedDB connections", async () =
       });
 
     await expect(verifyCorrectPin()).resolves.toBe(true);
-    const afterFirstAttempt = openConnectionCount();
+    const afterFirstAttempt = openConnections;
     for (let attempt = 0; attempt < 5; attempt += 1) {
       await expect(verifyCorrectPin()).resolves.toBe(true);
     }
 
-    expect(openConnectionCount()).toBe(afterFirstAttempt);
+    expect(openConnections).toBe(afterFirstAttempt);
   });
 });
 

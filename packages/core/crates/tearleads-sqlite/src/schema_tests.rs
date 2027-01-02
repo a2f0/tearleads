@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::fs;
-
 use tearleads_client::persistence::migrations::LocalSchemaState;
 use tearleads_client::ports::{SqlValue, StoragePort};
 use tearleads_client::schema::{
@@ -12,20 +10,18 @@ use tearleads_client::schema::{
 
 use crate::NativeSqliteConnection;
 use crate::test_support::{
-    assert_schema_current, assert_upgrades_from, migrate_through, query, query_with, table_columns,
-    temp_dir,
+    TempDb, assert_schema_current, assert_upgrades_from, migrate_through, query, query_with,
+    table_columns,
 };
 
 #[test]
 fn full_canonical_schema_boots_on_persistent_chacha20_sqlite_with_fts5_and_vacuum() {
-    let dir = temp_dir("full-schema");
-    let db_path = dir.join("client.db");
-    let path_str = db_path.to_str().unwrap();
+    let db = TempDb::new("full-schema");
     let key = [0x5A_u8; 32];
     let now_ms = 1_765_000_000_000_i64;
 
     {
-        let mut conn = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
+        let mut conn = db.open(&key);
         ensure_full_database_schema(&mut conn, now_ms).unwrap();
 
         let objects = query(
@@ -101,12 +97,10 @@ fn full_canonical_schema_boots_on_persistent_chacha20_sqlite_with_fts5_and_vacuu
 
     // Reopen encrypted database from disk: ledger must already be Current(29).
     {
-        let mut reopened = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
+        let mut reopened = db.open(&key);
         assert_schema_current(&mut reopened, now_ms + 1000);
         ensure_all_client_tables(&mut reopened, now_ms + 2000).unwrap();
     }
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
