@@ -46,6 +46,9 @@ export async function createFoldersBatch(
     created.push({ id: folder.id, name });
   }
   await device.idle(batchIdleTimeoutMs(names.length));
+  for (const { id } of created) {
+    await requireWriteReachedApi(device, id, "create");
+  }
   for (const folder of created) {
     world.model.addContainer({ containerId: folder.id, parentId: parent.id });
   }
@@ -85,6 +88,7 @@ export async function linkDocumentToFoldersBatch(
     );
   }
   await device.idle(batchIdleTimeoutMs(folders.length));
+  await requireWriteReachedApi(device, document.documentId, "link");
   for (const folder of folders) {
     world.model.linkDocument(document.documentId, folder.id);
   }
@@ -127,17 +131,22 @@ export async function settleOrganizationMutation(
  * A write the actor may make settles with nothing of it left queued. One
  * that is still queued once the device is idle never reached the API: it
  * was refused, it waits to be tried again, or it is too large for one request
- * and is never sent.
+ * and is never sent. A new folder has no remote id while its name is queued, but
+ * `objectId` is its local id too.
  */
 export async function requireWriteReachedApi(
   device: Device,
-  remoteId: string,
+  objectId: string,
   write: "create" | "edit" | "link" | "move" | "unlink",
 ): Promise<void> {
   const pending = await device.sdk.containerContents
     .documentQueries()
     .listPendingWrites();
-  if (pending.some((item) => item.remoteId === remoteId)) {
+  if (
+    pending.some(
+      ({ localId, remoteId }) => localId === objectId || remoteId === objectId,
+    )
+  ) {
     throw device.failure(`${write} did not reach the API`);
   }
 }

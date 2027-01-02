@@ -409,7 +409,10 @@ impl DefaultSyncLaneExecutor {
             self.transparency_manifest
                 .clone_from(&prev.transparency_manifest);
         }
-        self.projection_cache_state.trust_commit_epoch = prev.trust_commit_epoch() + 1;
+        // A queued change in flight still asks what was forgotten since it began.
+        self.projection_cache_state
+            .clone_from(&prev.projection_cache_state);
+        self.note_trust_commit();
         self.carry_over_loro_lifetime_from(prev);
         self.asked_people.clone_from(&prev.asked_people);
         for (user_id, &epoch) in &prev.hinted_user_key_epochs {
