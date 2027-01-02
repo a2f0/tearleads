@@ -135,10 +135,14 @@ test("container context menu offers Empty Trash only where it is allowed", () =>
   expectHiddenButtons(view, [EXPLORER_LABELS.containerEmptyTrashAction]);
   view.unmount();
 
-  const trash = render(
-    <ExplorerContextMenuLayerHarness canEmptyTrashContextMenuNode />,
+  runContainerMenuClick(EXPLORER_LABELS.containerEmptyTrashAction, (record) =>
+    render(
+      <ExplorerContextMenuLayerHarness
+        canEmptyTrashContextMenuNode
+        openEmptyTrashModal={record}
+      />,
+    ),
   );
-  clickAndExpectClosed(trash, EXPLORER_LABELS.containerEmptyTrashAction);
 });
 
 test("container context menu purges a folder under trash via Delete Forever", () => {

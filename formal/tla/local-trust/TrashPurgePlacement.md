@@ -11,7 +11,7 @@ guards (`BindMenuFolder` and `BindMenuTrash`).
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `ClickDeleteForever`, `BindMenuFolder`, `BindMenuTrash` | [`useExplorerDocumentTrashActions`](../../../packages/app/src/mini-apps/explorer/hooks/useExplorerContainerTrashActions.ts) rechecks Trash ancestry and forwards both the menu folder and resolved Trash ID to [`usePurgeDocumentAction`](../../../packages/app/src/mini-apps/explorer/hooks/useSelectedDocumentActions.ts), which verifies the folder via `resolveExplorerActionDocument` and pins `expectedContainerId` and `expectedTrashId` on `PurgeDocumentInput` for [`purgeEngineDocument`](../../../packages/client-sdk/src/engine-workflows/containers/engineDocumentLinks.ts); [`purge_document_core`](../../../packages/core/crates/tearleads-runtime/src/containers/commands_document_purge.rs) passes them to [`ExpectedPurgePlacement.document_in`](../../../packages/core/crates/tearleads-engine/src/sync/deletions/purge_placement.rs) (and [`ExpectedPurgePlacement.local_document_matches`](../../../packages/core/crates/tearleads-engine/src/sync/deletions/purge_placement.rs) for local-only notes) instead of re-reading hydrated SQLite links |
+| `ClickDeleteForever`, `BindMenuFolder`, `BindMenuTrash` | [`useExplorerDocumentTrashActions`](../../../packages/app/src/mini-apps/explorer/hooks/useExplorerContainerTrashActions.ts) rechecks Trash ancestry and forwards both the menu folder and resolved Trash ID to [`usePurgeDocumentAction`](../../../packages/app/src/mini-apps/explorer/hooks/useSelectedDocumentActions.ts), which verifies the folder via `findWritableDocument` and pins `expectedContainerId` and `expectedTrashId` on `PurgeDocumentInput` for [`purgeEngineDocument`](../../../packages/client-sdk/src/engine-workflows/containers/engineDocumentLinks.ts); [`purge_document_core`](../../../packages/core/crates/tearleads-runtime/src/containers/commands_document_purge.rs) passes them to [`ExpectedPurgePlacement.document_in`](../../../packages/core/crates/tearleads-engine/src/sync/deletions/purge_placement.rs) (and [`ExpectedPurgePlacement.local_document_matches`](../../../packages/core/crates/tearleads-engine/src/sync/deletions/purge_placement.rs) for local-only notes) instead of re-reading hydrated SQLite links |
 | `SyncHydrate` | [`store_links_of_head`](../../../packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_purge.rs) updates SQLite's local link rows from verified remote heads and [`upsert_hydrated_container_in_tx`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_apply.rs) updates container parent edges from hydrated container listings before `ExpectedPurgePlacement.document_in` reads SQLite |
 | `ListingHideOrLocalMove` | [`hold_listed_tombstones`](../../../packages/core/crates/tearleads-engine/src/sync/placements/held_placements_listing.rs) hides a document in a folder or a local user move relinks it out of Trash before submission |
 | `FetchHead` | [`DefaultSyncLaneExecutor.purge_document`](../../../packages/core/crates/tearleads-engine/src/sync/runner/executor_workflows.rs) fetches and verifies the document's current signed writer projection before signing |
@@ -28,7 +28,7 @@ checks that the menu folder is under Trash in React state and passes both
 `currentContainerId` and `trashContainerId` to
 [`usePurgeDocumentAction`](../../../packages/app/src/mini-apps/explorer/hooks/useSelectedDocumentActions.ts),
 which re-queries the document in that folder via
-`resolveExplorerActionDocument` and sets `expectedContainerId` and
+`findWritableDocument` and sets `expectedContainerId` and
 `expectedTrashId` on
 [`PurgeDocumentInput`](../../../packages/client-sdk/src/client/containerContents/types.ts).
 [`purgeEngineDocument`](../../../packages/client-sdk/src/engine-workflows/containers/engineDocumentLinks.ts)
@@ -53,7 +53,7 @@ other Trash folder, multi-linking it into `work`, or moving `sub` out of
 `trash`), one background hydration before `ExpectedPurgePlacement.document_in`
 captures placement, and one pre-submit local hide or move. The pre-dispatch
 React/app rechecks (`useExplorerDocumentTrashActions` and
-`resolveExplorerActionDocument`) are abstracted out so `SyncHydrate` before
+`findWritableDocument`) are abstracted out so `SyncHydrate` before
 `ClickDeleteForever` directly models the post-app-check hydration window before
 WASM builds `ExpectedPurgePlacement`. Cryptographic signature verification is
 abstracted as an exact version check on the verified document head and
