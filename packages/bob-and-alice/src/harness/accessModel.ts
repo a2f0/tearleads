@@ -38,6 +38,7 @@ export class AccessModel {
   private readonly documents = new Map<string, ModelDocument>();
   private readonly groups = new Map<string, Set<string>>();
   private readonly users = new Set<string>();
+  private readonly moved = new Set<string>();
 
   addUser(userId: string): void {
     this.users.add(userId);
@@ -60,6 +61,7 @@ export class AccessModel {
 
   moveContainer(containerId: string, parentId: string): void {
     this.requireContainer(containerId).parentId = parentId;
+    this.moved.add(containerId);
     this.observeCurrentAccess();
   }
 
@@ -99,6 +101,7 @@ export class AccessModel {
   linkDocument(documentId: string, containerId: string): void {
     this.requireContainer(containerId);
     this.requireDocument(documentId).containerIds.add(containerId);
+    this.moved.add(documentId);
     this.observeCurrentAccess();
   }
 
@@ -108,6 +111,12 @@ export class AccessModel {
       throw new Error("A document keeps at least one link");
     }
     containerIds.delete(containerId);
+    this.moved.add(documentId);
+  }
+
+  /** Whether the container ever moved, or the document changed containers. */
+  hasMoved(id: string): boolean {
+    return this.moved.has(id);
   }
 
   documentContainers(documentId: string): readonly string[] {

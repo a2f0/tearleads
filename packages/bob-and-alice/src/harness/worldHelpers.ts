@@ -1,15 +1,24 @@
 import type { AccessLevel, AccessModel } from "./accessModel";
 import type { Device } from "./device";
+import { unsentChanges } from "./documentReads";
 import {
   setEngineSyncOnline,
   waitForEngineIdle,
 } from "./engineDeviceSyncControl";
+import { agreeToMoves } from "./heldPlaces";
 import { PREPARING_ERROR, PREPARING_WAIT_MS } from "./preparingServer";
 import { trace } from "./trace";
-import type { Folder, Group, SharedDocument, User } from "./worldTypes";
+import type {
+  Folder,
+  Group,
+  SharedDocument,
+  User,
+  WorldOptions,
+} from "./worldTypes";
 
 interface ModelOwner {
   readonly model: AccessModel;
+  readonly options: WorldOptions;
 }
 
 export function primary(user: User): Device {
@@ -51,7 +60,7 @@ export async function createFoldersBatch(
   }
   await device.idle(batchIdleTimeoutMs(names.length));
   for (const { id } of created) {
-    await requireWriteReachedApi(device, id, "create");
+    await requireWriteReachedApi(world, device, id, "create");
   }
   for (const folder of created) {
     world.model.addContainer({ containerId: folder.id, parentId: parent.id });
@@ -92,7 +101,7 @@ export async function linkDocumentToFoldersBatch(
     );
   }
   await device.idle(batchIdleTimeoutMs(folders.length));
-  await requireWriteReachedApi(device, document.documentId, "link");
+  await requireWriteReachedApi(world, device, document.documentId, "link");
   for (const folder of folders) {
     world.model.linkDocument(document.documentId, folder.id);
   }
@@ -139,10 +148,12 @@ export async function settleOrganizationMutation(
  * `objectId` is its local id too.
  *
  * A change that waits only because the server is still preparing is on its way,
- * so it gets until the device counts it as refused or goes offline, or else
- * `timeoutMs`.
+ * also once the device shows that as its failure. So it gets `timeoutMs`, unless
+ * the device goes offline. The same holds for one that asks its user about a move,
+ * if the users of `world` agree to those.
  */
 export async function requireWriteReachedApi(
+  world: ModelOwner,
   device: Device,
   objectId: string,
   write: "create" | "edit" | "link" | "move" | "unlink",
@@ -150,25 +161,25 @@ export async function requireWriteReachedApi(
 ): Promise<void> {
   const deadline = performance.now() + timeoutMs;
   for (;;) {
-    const pending = await device.sdk.containerContents
-      .documentQueries()
-      .listPendingWrites();
-    const queued = pending.filter(
-      ({ localId, remoteId }) => localId === objectId || remoteId === objectId,
-    );
+    const queued = await unsentChanges(device, objectId);
     if (queued.length === 0) return;
+    const isAgreed =
+      world.options.agreesToMoves === true &&
+      (await agreeToMoves(world.model, device, queued));
     const changes = queued.flatMap(({ operations }) => operations);
-    const tries = changes.flatMap(({ lastTryError }) => lastTryError ?? []);
+    const errors = changes.flatMap(({ lastError, lastTryError }) =>
+      [lastError, lastTryError].flatMap((error) => error ?? []),
+    );
     const isPreparing =
       device.sdk.network.online &&
       device.sdk.session.syncEnabled &&
       changes.every(
         ({ lastError, refusalCode, status }) =>
-          lastError === null && !refusalCode && status !== "blocked",
+          lastError !== null || (!refusalCode && status !== "blocked"),
       ) &&
-      tries.length > 0 &&
-      tries.every((error) => error.includes(PREPARING_ERROR));
-    if (!isPreparing || performance.now() > deadline) {
+      errors.length > 0 &&
+      errors.every((error) => error.includes(PREPARING_ERROR));
+    if (!(isAgreed || isPreparing) || performance.now() > deadline) {
       throw device.failure(`${write} did not reach the API`);
     }
     await Bun.sleep(PREPARING_WAIT_MS);

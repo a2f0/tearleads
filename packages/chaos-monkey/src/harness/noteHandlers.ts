@@ -35,19 +35,20 @@ function destinationOf(
     : null;
 }
 
-/** Whether `actor` may write to `document` through a place besides `except`. */
-function mayWriteElsewhere(
+/** The places of `document` besides `except` where `actor` may write. */
+function writableElsewhere(
   state: ChaosState,
   actor: string,
   document: string,
   except: string,
-): boolean {
+): readonly Folder[] {
   const places = placesOf(state, document);
-  return [...state.folders].some(
-    ([name, { id }]) =>
-      name !== except &&
-      places.includes(id) &&
-      mayUse(state, actor, name, "write"),
+  return [...state.folders].flatMap(([name, folder]) =>
+    name !== except &&
+    places.includes(folder.id) &&
+    mayUse(state, actor, name, "write")
+      ? [folder]
+      : [],
   );
 }
 
@@ -102,7 +103,7 @@ export const noteHandlers: OperationHandlers<
     canApply: (state, { actor, document, folder }) =>
       mayUse(state, actor, folder, "write") &&
       !placesOf(state, document).includes(named(state.folders, folder).id) &&
-      mayWriteElsewhere(state, actor, document, folder),
+      writableElsewhere(state, actor, document, folder).length > 0,
     async run(state, operation) {
       const actor = namedUser(state, operation.actor);
       const folder = named(state.folders, operation.folder);
@@ -155,12 +156,21 @@ export const noteHandlers: OperationHandlers<
       mayUse(state, actor, folder, "write") &&
       placesOf(state, document).includes(named(state.folders, folder).id) &&
       // A note keeps at least one place, where the same person may write to it.
-      mayWriteElsewhere(state, actor, document, folder),
+      writableElsewhere(state, actor, document, folder).length > 0,
     async run(state, operation) {
       const actor = namedUser(state, operation.actor);
       const folder = named(state.folders, operation.folder);
       const note = named(state.documents, operation.document);
-      await seeFolder(state.world, actor, folder);
+      const others = writableElsewhere(
+        state,
+        actor.name,
+        operation.document,
+        operation.folder,
+      );
+      // A device keeps a note in a folder until it knows another that has it.
+      for (const seen of [folder, ...others]) {
+        await seeFolder(state.world, actor, seen);
+      }
       await seeNote(state.world, actor, note);
       await state.world.unlinkDocument(actor, note, folder);
     },
