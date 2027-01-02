@@ -112,11 +112,12 @@ export async function expectAccess(
   for (const user of world.allUsers) {
     const canRead = world.model.canRead(user.userId, documentId);
     for (const device of user.devices) {
-      if (canRead && !isAway(device)) {
+      const away = isAway(device);
+      if (canRead && !away) {
         checks.push(expectLatestText(world, document, device));
         continue;
       }
-      const read = isAway(device)
+      const read = away
         ? localDocumentText(device, documentId)
         : readText(device, world.documentRef(document));
       checks.push(
