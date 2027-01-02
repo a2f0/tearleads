@@ -204,8 +204,7 @@ fn ls_renders_cyclic_and_self_parented_containers_without_dropping() -> Result<(
     }
     store.close_now();
 
-    let ls_out = run_stdout(&mut env, &["ls", "--offline"])?;
-    let out = ls_out;
+    let out = run_stdout(&mut env, &["ls", "--offline"])?;
     assert!(out.contains("Alpha  (c-a)"));
     assert!(out.contains("Beta  (c-b)"));
     assert!(out.contains("SelfLoop  (c-self)"));

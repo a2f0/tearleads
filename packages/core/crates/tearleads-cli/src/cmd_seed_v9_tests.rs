@@ -260,8 +260,7 @@ fn run_on_dataset(
     let mut args = vec![command, "--env", "development"];
     args.extend(flags);
     args.extend(["--dataset-dir", &dataset_arg]);
-    let out = run_stdout(env, &args)?;
-    Ok(out)
+    run_stdout(env, &args)
 }
 
 fn preseed_bootstrap_docs(

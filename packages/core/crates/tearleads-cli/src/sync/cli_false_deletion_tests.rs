@@ -79,8 +79,7 @@ impl Account {
         let archive = self.tmp.path().join(file).to_string_lossy().into_owned();
         let mut args = vec!["backup", &archive, "--env", "development", "--no-password"];
         args.extend(options);
-        let out = run_stdout(&mut self.env, &args)?;
-        Ok(out)
+        run_stdout(&mut self.env, &args)
     }
 
     fn open_store(&self) -> Result<NativeAccountStore, CliError> {

@@ -13,8 +13,9 @@ use crate::cli_transfer_tests::TransferBench;
 use crate::error::CliError;
 use crate::runner::run_cli;
 use crate::seed_assets::FsSeedAssetSource;
-use crate::test_support::assert_usage_err;
-use crate::test_support::{MockIo, TempDirGuard, argv, run_on, run_stdout, write_seed_dataset};
+use crate::test_support::{
+    MockIo, TempDirGuard, argv, assert_usage_err, run_on, run_stdout, write_seed_dataset,
+};
 
 #[test]
 fn parses_and_validates_seed_commands_and_inline_flag_values() -> Result<(), CliError> {
@@ -352,7 +353,7 @@ fn mock_http_seed_is_idempotent_and_passes_verify_seed() -> Result<(), CliError>
     assert_eq!(docs_after_2, docs_after_1);
 
     // `verify-seed` reads everything back from a fresh ephemeral database and succeeds.
-    let io3 = run_stdout(
+    let verified = run_stdout(
         &mut env,
         &[
             "verify-seed",
@@ -362,10 +363,9 @@ fn mock_http_seed_is_idempotent_and_passes_verify_seed() -> Result<(), CliError>
             &dataset_arg,
         ],
     )?;
-    let out3 = io3;
     assert!(
-        out3.contains("Verified 3 documents, 0 attachments and 0 plaintext bytes."),
-        "unexpected verify-seed output: {out3}"
+        verified.contains("Verified 3 documents, 0 attachments and 0 plaintext bytes."),
+        "unexpected verify-seed output: {verified}"
     );
     Ok(())
 }
@@ -415,10 +415,9 @@ fn mock_http_seed_sync_refusals_skip_remote_writes_valid_v19_backup_and_enforces
             "development",
         ],
     )?;
-    let stdout = out;
     assert!(
-        stdout.contains("Seeded 16 local refusal/recovery fixtures"),
-        "unexpected output: {stdout}"
+        out.contains("Seeded 16 local refusal/recovery fixtures"),
+        "unexpected output: {out}"
     );
     assert!(out_path.exists(), "expected backup file to exist");
 

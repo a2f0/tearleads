@@ -124,7 +124,7 @@ pub(crate) fn run_on<K: KeychainBackend, F: HttpPortFactory>(
     Ok(io)
 }
 
-/// [`run_on`] a fresh terminal that answers the first prompt with `secret`.
+/// [`run_on`] input that is no terminal and answers the first prompt with `secret`.
 pub(crate) fn run_with_secret<K: KeychainBackend, F: HttpPortFactory>(
     env: &mut CliEnv<K, F>,
     secret: &str,
