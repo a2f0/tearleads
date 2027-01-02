@@ -1,13 +1,16 @@
 import { expect } from "bun:test";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
-import { RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE } from "../../../src/components/identity/recovery-key/recoveryKeyDisclosure";
+import { clickControl, clickWhenEnabled, getButton } from "./dualPaneControls";
 import {
   DUAL_PANE_TEST_TIMEOUT_MS,
   interact,
   openIdentityManagerForPane,
 } from "./dualPaneCore";
-import { restorePaneRecoveryKey as restorePaneRecoveryKeyAction } from "./dualPaneRecoveryKeyActions";
+import {
+  acknowledgeRecoveryKeyDisclosure,
+  restorePaneRecoveryKey as restorePaneRecoveryKeyAction,
+} from "./dualPaneRecoveryKeyActions";
 import { waitForExplorerDocumentRow } from "./explorerDocumentRow";
 
 export async function createPaneCustomContact(
@@ -42,12 +45,7 @@ export async function createPaneCustomContact(
     newContactButton instanceof HTMLButtonElement,
     "Expected New Contact button.",
   );
-  await waitFor(() => {
-    expect(newContactButton.disabled).toBe(false);
-  });
-  await interact(() => {
-    fireEvent.click(newContactButton);
-  });
+  await clickWhenEnabled(newContactButton);
 
   await interact(() => {
     fireEvent.change(within(contactsWindow).getByLabelText("Nickname"), {
@@ -61,19 +59,7 @@ export async function createPaneCustomContact(
     });
   });
 
-  const createButton = within(contactsWindow).getByRole("button", {
-    name: "Create",
-  });
-  invariant(
-    createButton instanceof HTMLButtonElement,
-    "Expected Create button.",
-  );
-  await waitFor(() => {
-    expect(createButton.disabled).toBe(false);
-  });
-  await interact(() => {
-    fireEvent.click(createButton);
-  });
+  await clickWhenEnabled(getButton(contactsWindow, "Create"));
   await waitFor(() => {
     expect(
       within(contactsWindow).getAllByText(input.nickname).length,
@@ -98,34 +84,11 @@ export async function downloadPaneRecoveryKey(
     HTMLAnchorElement.prototype.click = () => undefined;
 
     const identityManager = await openIdentityManagerForPane(pane);
-    fireEvent.click(
-      within(identityManager).getByRole("button", { name: "Recovery Key" }),
+    await acknowledgeRecoveryKeyDisclosure(
+      identityManager,
+      "Download Recovery Key",
     );
-    await interact(() => {
-      fireEvent.click(
-        within(identityManager).getByRole("button", {
-          name: "Download Recovery Key",
-        }),
-      );
-    });
-
-    // Exporting the recovery key is gated behind a typed acknowledgement.
-    const acknowledgement = await within(identityManager).findByLabelText(
-      new RegExp(
-        `Type ${RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE} to continue`,
-        "u",
-      ),
-    );
-    await interact(() => {
-      fireEvent.change(acknowledgement, {
-        target: { value: RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE },
-      });
-    });
-    await interact(() => {
-      fireEvent.click(
-        within(identityManager).getByRole("button", { name: "Download File" }),
-      );
-    });
+    await clickControl(getButton(identityManager, "Download File"));
 
     const blob = downloaded.blob;
     if (!blob) {

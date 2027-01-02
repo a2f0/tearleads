@@ -9,7 +9,6 @@ import {
 } from "@testing-library/react";
 import invariant from "invariant";
 import type { ReactNode } from "react";
-import { RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE } from "../../../src/components/identity/recovery-key/recoveryKeyDisclosure";
 import { APP_HOST_PROFILES } from "../../../src/host/AppHostConfig";
 import {
   saveSystemMonitorMode,
@@ -31,7 +30,10 @@ import {
 } from "../pane/paneTestUtils";
 import { renderEmptyDesktop } from "../renderEmptyDesktop";
 import { waitForCondition } from "../waitForCondition";
-import { restorePaneRecoveryKey } from "./dualPaneRecoveryKeyActions";
+import {
+  acknowledgeRecoveryKeyDisclosure,
+  restorePaneRecoveryKey,
+} from "./dualPaneRecoveryKeyActions";
 import { PaneAutoProvisioner } from "./PaneAutoProvisioner";
 
 export const DUAL_PANE_TEST_TIMEOUT_MS = 20_000;
@@ -413,29 +415,7 @@ export async function provisionPaneFromMenu(pane: HTMLElement) {
 
 export async function readPaneRecoveryKey(pane: HTMLElement): Promise<string> {
   const identityManager = await openIdentityManagerForPane(pane);
-  fireEvent.click(
-    within(identityManager).getByRole("button", { name: "Recovery Key" }),
-  );
-
-  // The passphrase is hidden until the disclosure acknowledgement is typed.
-  await interact(() => {
-    fireEvent.click(
-      within(identityManager).getByRole("button", {
-        name: "View Recovery Key",
-      }),
-    );
-  });
-  await interact(() => {
-    fireEvent.change(
-      within(identityManager).getByLabelText(
-        new RegExp(
-          `Type ${RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE} to continue`,
-          "u",
-        ),
-      ),
-      { target: { value: RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE } },
-    );
-  });
+  await acknowledgeRecoveryKeyDisclosure(identityManager, "View Recovery Key");
   await interact(() => {
     fireEvent.click(
       within(identityManager).getByRole("button", { name: "Show Passphrase" }),

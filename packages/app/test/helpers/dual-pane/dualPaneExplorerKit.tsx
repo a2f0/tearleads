@@ -16,6 +16,8 @@ import {
   truncateText,
 } from "../pane/dualPaneRequestSummary";
 import { waitForCondition } from "../waitForCondition";
+import { clickContextAction } from "./dualPaneContextMenu";
+import { clickControl, getButton } from "./dualPaneControls";
 import {
   DUAL_PANE_TEST_TIMEOUT_MS,
   getExplorerSidebarItem,
@@ -99,22 +101,10 @@ async function createExplorerNote(pane: HTMLElement) {
 }
 
 export async function createChildContainer(pane: HTMLElement, name: string) {
-  await interact(() => {
-    fireEvent.contextMenu(getExplorerSidebarItem(pane, "/"), {
-      clientX: 180,
-      clientY: 180,
-    });
-  });
-  // Scope to the context menu: the Explorer toolbar now carries a same-named
-  // "Create Child Folder" button whenever a container is active.
-  const createChildMenu = document.querySelector<HTMLElement>(".menu");
-  invariant(createChildMenu, "explorer context menu not found");
-  const createChildButton = within(createChildMenu).getByRole("button", {
-    name: "Create Child Folder",
-  });
-  await interact(() => {
-    fireEvent.click(createChildButton);
-  });
+  await clickContextAction(
+    getExplorerSidebarItem(pane, "/"),
+    "Create Child Folder",
+  );
   const containerNameInput = screen.getByLabelText("Container name");
   invariant(
     containerNameInput instanceof HTMLInputElement,
@@ -243,21 +233,7 @@ export async function openExplorerContainerInfo(
   pane: HTMLElement,
   name: string,
 ) {
-  await interact(() => {
-    fireEvent.contextMenu(getExplorerSidebarItem(pane, name), {
-      clientX: 200,
-      clientY: 200,
-    });
-  });
-  const getInfoMenu = document.querySelector<HTMLElement>(".menu");
-  invariant(getInfoMenu, "explorer context menu not found");
-  const getInfoButton = within(getInfoMenu).getByRole("button", {
-    name: "Get Info",
-  });
-  await interact(() => {
-    fireEvent.click(getInfoButton);
-  });
-
+  await clickContextAction(getExplorerSidebarItem(pane, name), "Get Info");
   await within(getExplorerWindowRoot(pane)).findByText("Container Info");
 }
 
@@ -410,49 +386,28 @@ export async function moveContainer(
   name: string,
   destinationName: string,
 ) {
-  await interact(() => {
-    fireEvent.contextMenu(getExplorerSidebarItem(pane, name), {
-      clientX: 210,
-      clientY: 210,
-    });
-  });
-  const moveMenu = document.querySelector<HTMLElement>(".menu");
-  invariant(moveMenu, "explorer context menu not found");
-  const moveButton = within(moveMenu).getByRole("button", {
-    name: "Move",
-  });
-  await interact(() => {
-    fireEvent.click(moveButton);
-  });
+  await clickContextAction(getExplorerSidebarItem(pane, name), "Move");
 
   // findByRole, not getByRole: the dialog mounts on a state update that can
   // land a tick after the menu click under suite load.
   const dialog = await screen.findByRole("dialog");
-  const destinationSelect = within(dialog).getByRole("combobox", {
-    name: "Destination container",
-  });
-  invariant(
-    destinationSelect instanceof HTMLButtonElement,
-    "Expected destination container dropdown.",
+  const destinationSelect = getButton(
+    dialog,
+    "Destination container",
+    "combobox",
   );
   await waitFor(() => {
     expect(document.activeElement).toBe(destinationSelect);
   });
-  await interact(() => {
-    fireEvent.click(destinationSelect);
-  });
+  await clickControl(destinationSelect);
   const destinationOption = await within(dialog).findByRole("option", {
     name: destinationName,
   });
-  await interact(() => {
-    fireEvent.click(destinationOption);
-  });
+  await clickControl(destinationOption);
   await waitFor(() => {
     expect(destinationSelect.textContent).toContain(destinationName);
   });
-  await interact(() => {
-    fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
-  });
+  await clickControl(getButton(dialog, "Move"));
 
   await waitForCondition(
     () => screen.queryByRole("dialog") === null,
