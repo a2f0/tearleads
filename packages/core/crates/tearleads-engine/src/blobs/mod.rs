@@ -8,7 +8,7 @@ mod crypto;
 pub mod envelope;
 /// Concrete byte sources and streaming AES-256-GCM encrypting/decrypting sources.
 pub mod sources;
-/// Chunked AES-256-GCM encryption and random-access range decryption.
+/// AES-256-GCM sealing and opening of one chunk.
 mod stream;
 
 use std::sync::Arc;

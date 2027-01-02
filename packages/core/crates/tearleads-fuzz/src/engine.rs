@@ -6,6 +6,7 @@ use tearleads_engine::backup::decoder::{decode_backup_archive, inspect_backup_ma
 use tearleads_engine::blobs::envelope::read_encrypted_blob_envelope;
 use tearleads_engine::blobs::{
     BlobByteSource as _, DecryptedBlobByteSource, OwnedBlobSource, PureRustBulkCrypto,
+    SliceBlobSource,
 };
 use tearleads_engine::crdt::document_shape::RawFieldValue;
 use tearleads_engine::crdt::{decode_base64, derive_peer_id, encode_base64};
@@ -136,10 +137,9 @@ fn fuzz_all_26_document_projectors_never_panic_and_redact_secrets() {
 
 pub(crate) fn check_encrypted_blob_envelope_and_tbu_decoder(bytes: &[u8]) {
     let crypto = PureRustBulkCrypto;
-    let src = OwnedBlobSource(bytes.to_vec());
-    if let Ok(parsed) = read_encrypted_blob_envelope(&src) {
+    if let Ok(parsed) = read_encrypted_blob_envelope(&SliceBlobSource(bytes)) {
         let opened = DecryptedBlobByteSource::new(
-            Box::new(src),
+            Box::new(OwnedBlobSource(bytes.to_vec())),
             parsed,
             crypto,
             [0x42_u8; 32].into(),

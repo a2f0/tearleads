@@ -10,7 +10,7 @@ pub mod documents;
 mod handlers;
 /// Headless runtime lifecycle state machines and host profile policy (`SliceId::Runtime`).
 pub mod runtime;
-/// Subscribable slice identifiers, revision counters, snapshots, and observers.
+/// Slice identifiers and revision counters.
 pub mod slice;
 /// Headless store state machines partitioned across ViewModel slices.
 pub mod slices;
