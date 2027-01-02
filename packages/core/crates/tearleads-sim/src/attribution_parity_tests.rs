@@ -31,6 +31,7 @@ use crate::app_device::{APP_KIND, AppDevice};
 use crate::app_mutation_tests::{BOB_LAPTOP, note_text};
 use crate::app_rpc::rpc;
 use crate::app_scenario_fixture::{LAPTOP, PHONE};
+use crate::attribution::ledger_test_support::{assert_history_matches, ledger_of};
 use crate::attribution_lost_ack_parity_tests::{SharedNoteWorld, setup_shared_note_world};
 use crate::error::SimError;
 use crate::server_types::SimCommittedDocUpdate;
@@ -95,7 +96,18 @@ pub(crate) fn run_verify_history(
     local_id: &str,
     document_id: &str,
 ) -> Result<Value, SimError> {
-    let dev = world.device(device_name)?;
+    request_verify_history(world.device(device_name)?, local_id, document_id)?;
+    world.settle()?;
+    take_verify_report(world.device(device_name)?)?
+        .ok_or_else(|| SimError::Internal("missing verifyDocumentHistory result".to_owned()))
+}
+
+/// Starts `verifyHistory` of a note, and drops the results of earlier requests.
+pub(crate) fn request_verify_history(
+    dev: &mut AppDevice,
+    local_id: &str,
+    document_id: &str,
+) -> Result<(), SimError> {
     let _ = dev.take_remote_workflow_results();
     let mut req = pb::RemoteContainerMutationRequest::default();
     req.operation = pb::RemoteContainerMutationOperation::VerifyDocumentHistory.into();
@@ -103,20 +115,26 @@ pub(crate) fn run_verify_history(
     req.document_id = Some(document_id.to_owned());
     req.app_kind = Some(APP_KIND.to_owned());
     let _ = dev.sync_call(rpc!(RemoteWorkflow, RemoteContainerMutation), &req)?;
-    world.settle()?;
-    let results = world.device(device_name)?.take_remote_workflow_results();
-    let found = results
+    Ok(())
+}
+
+/// The report of `verifyHistory`, if it is finished.
+pub(crate) fn take_verify_report(dev: &mut AppDevice) -> Result<Option<Value>, SimError> {
+    let Some(found) = dev
+        .take_remote_workflow_results()
         .into_iter()
         .find(|r| r.operation == "verifyDocumentHistory")
-        .ok_or_else(|| SimError::Internal("missing verifyDocumentHistory result".to_owned()))?;
+    else {
+        return Ok(None);
+    };
     assert!(
         found.ok,
         "verifyDocumentHistory failed: {:?}",
         found.data_json
     );
-    let parsed: Value = serde_json::from_str(found.data_json.as_deref().unwrap_or(""))
-        .map_err(|e| SimError::Internal(format!("invalid verifyHistory json: {e}")))?;
-    Ok(parsed)
+    serde_json::from_str(found.data_json.as_deref().unwrap_or(""))
+        .map(Some)
+        .map_err(|e| SimError::Internal(format!("invalid verifyHistory json: {e}")))
 }
 
 pub(crate) fn device_signer_id(dev: &mut AppDevice) -> Result<String, SimError> {
@@ -329,11 +347,7 @@ fn incremental_ledger_matches_verify_history_offline_reads_and_local_uncommitted
             .iter()
             .any(|r| r.route == "POST /documents/:documentId/sync")
     );
-    let bob_persisted = list_document_verified_attribution(
-        world.device(BOB_LAPTOP)?.database()?,
-        APP_KIND,
-        &doc_id,
-    )?;
+    let bob_persisted = ledger_of(&mut world, BOB_LAPTOP, &doc_id)?;
     assert!(
         bob_persisted
             .iter()
@@ -362,11 +376,7 @@ pub(crate) fn assert_all_devices_match_verify_history(
     assert_eq!(expected.len(), expected_len);
     assert_eq!(verify_report_to_parity(&verify_bob), expected);
     for (dev_name, local_id) in [(LAPTOP, note_local), (PHONE, doc_id), (BOB_LAPTOP, doc_id)] {
-        let persisted = list_document_verified_attribution(
-            world.device(dev_name)?.database()?,
-            APP_KIND,
-            local_id,
-        )?;
+        let persisted = ledger_of(world, dev_name, local_id)?;
         assert_eq!(
             ledger_to_parity(&persisted),
             expected,
@@ -441,13 +451,9 @@ fn dishonest_api_post_void_valid_carrier_credited_and_forged_header_leaves_ledge
     assert_eq!(bob_span.author_device_id, bob_device_id);
 
     // `verifyHistory` on PHONE must match PHONE's incremental ledger identically and report 1 void.
-    let verify_phone = run_verify_history(&mut world, PHONE, &doc_id, &doc_id)?;
-    assert_eq!(verify_phone["status"], "verified");
+    let verify_phone =
+        assert_history_matches(&mut world, PHONE, (&doc_id, &doc_id), &phone_ledger)?;
     assert_eq!(verify_phone["voidUpdateCount"], 1);
-    assert_eq!(
-        verify_report_to_parity(&verify_phone),
-        ledger_to_parity(&phone_ledger)
-    );
 
     // Dishonest server forging a WriteHeader signature on a subsequent pull leaves ledger untainted.
     world.device(PHONE)?.go_offline()?;
@@ -461,8 +467,7 @@ fn dishonest_api_post_void_valid_carrier_credited_and_forged_header_leaves_ledge
         .device(PHONE)?
         .request_document_sync(&doc_id, &doc_id)?;
     let _ = world.device(PHONE)?.deliver_pending_http()?;
-    let ledger_after_forgery =
-        list_document_verified_attribution(world.device(PHONE)?.database()?, APP_KIND, &doc_id)?;
+    let ledger_after_forgery = ledger_of(&mut world, PHONE, &doc_id)?;
     assert_eq!(ledger_after_forgery, phone_ledger);
     Ok(())
 }

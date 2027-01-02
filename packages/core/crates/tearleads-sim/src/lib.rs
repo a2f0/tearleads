@@ -16,6 +16,8 @@ mod app_damaged_name_tests;
 #[cfg(test)]
 mod app_device_tests;
 #[cfg(test)]
+mod app_metadata_root_fixture;
+#[cfg(test)]
 mod app_multiuser_tests;
 #[cfg(test)]
 mod app_mutation_tests;

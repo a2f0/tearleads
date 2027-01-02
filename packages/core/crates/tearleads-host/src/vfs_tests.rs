@@ -1,14 +1,13 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
 
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
 };
-use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
+use tearleads_client::repos::containers::upsert_container;
 use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
 use tearleads_client::repos::history::{
-    DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
+    DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
 };
 use tearleads_engine::blobs::BlobStorePort;
 use tearleads_engine::crdt::document_shape::{
@@ -24,6 +23,7 @@ use tearleads_engine::materializer::{
 
 use crate::account_store::NativeAccountStore;
 use crate::targets::TargetName;
+use crate::test_support::{TestDir, container_record};
 use crate::vfs::{
     VFS_ROOT_INODE, VfsEntryKind, parse_vfs_path, sanitize_vfs_name, vfs_read_file, vfs_readdir,
     vfs_stat,
@@ -32,30 +32,6 @@ use crate::vfs_write::vfs_export_tree;
 
 pub(super) const FP: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 pub(super) const NOW: &str = "2026-04-01T12:00:00.000Z";
-
-struct TempExportDir(PathBuf);
-
-impl TempExportDir {
-    fn new() -> Self {
-        let mut r = [0_u8; 8];
-        let _ = getrandom::fill(&mut r);
-        let p = std::env::temp_dir().join(format!(
-            "tearleads-vfs-export-{}",
-            tearleads_engine::sync::hex_lower(&r)
-        ));
-        Self(p)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempExportDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 pub(super) fn document_record(
     local_id: &str,
@@ -93,21 +69,7 @@ pub(super) fn seed_container(
 ) -> Result<(), Box<dyn std::error::Error>> {
     upsert_container(
         acct.db_mut(),
-        &ContainerRecord {
-            id: id.to_owned(),
-            organization_id: "org-1".to_owned(),
-            parent_id: parent_id.map(str::to_owned),
-            metadata_document_id: None,
-            system_slot: None,
-            display_name: Some(name.to_owned()),
-            icon: None,
-            effective_access_level: access.to_owned(),
-            root_lane_member: parent_id.is_none(),
-            local_created_at: NOW.to_owned(),
-            local_updated_at: NOW.to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
-        },
+        &container_record(id, parent_id, name, access),
     )?;
     Ok(())
 }
@@ -135,11 +97,25 @@ pub(super) fn seed_structured_doc(
     if !attachments.is_empty() {
         add_document_attachments(&doc, attachments)?;
     }
-    let updates = export_all_updates(&doc)?;
-    let vv = encode_version_vector(&doc);
+    seed_document(acct, &doc, (local_id, container_id), "admin")
+}
+
+/// Saves `doc` as the synced document `srv-<local_id>` of `container_id`.
+fn seed_document(
+    acct: &mut NativeAccountStore,
+    doc: &loro::LoroDoc,
+    (local_id, container_id): (&str, &str),
+    access: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let document_id = format!("srv-{local_id}");
     let _ = upsert_document(
         acct.db_mut(),
-        &document_record(local_id, Some(&format!("srv-{local_id}")), "admin", vv),
+        &document_record(
+            local_id,
+            Some(&document_id),
+            access,
+            encode_version_vector(doc),
+        ),
     )?;
     append_history_updates(
         acct.db_mut(),
@@ -147,20 +123,20 @@ pub(super) fn seed_structured_doc(
             id: format!("seed:{local_id}"),
             app_kind: "documents".to_owned(),
             local_id: local_id.to_owned(),
-            update_data: encode_base64(&updates),
+            update_data: encode_base64(&export_all_updates(doc)?),
             created_at: NOW.to_owned(),
             state: HistoryUpdateState::SettledTail {
-                origin: tearleads_client::repos::history::SettledTailOrigin::Remote,
+                origin: SettledTailOrigin::Remote,
                 rekey_count: 0,
             },
         }],
     )?;
     let _ = materialize_document_projections(
         acct.db_mut(),
-        &doc,
+        doc,
         &DocumentMaterializationInput {
             local_id,
-            document_id: Some(&format!("srv-{local_id}")),
+            document_id: Some(&document_id),
             container_id: Some(container_id),
             organization_id: Some("org-1"),
             icon: None,
@@ -293,8 +269,7 @@ fn vfs_reads_nested_containers_documents_attachments_and_exports_safely()
     );
 
     // Export into a pre-existing directory preserves its existing mode and never overwrites.
-    let export_dir = TempExportDir::new();
-    fs::create_dir_all(export_dir.path())?;
+    let export_dir = TestDir::new("vfs-export")?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -342,42 +317,7 @@ fn vfs_renders_env_file_rows_safely_and_filters_invalid_keys()
         cells.insert("value".to_owned(), val.to_owned());
         upsert_document_row(&doc, row_id, &cells, &attr)?;
     }
-    let updates = export_all_updates(&doc)?;
-    let _ = upsert_document(
-        acct.db_mut(),
-        &document_record(
-            "doc-env-file",
-            Some("srv-doc-env-file"),
-            "write",
-            encode_version_vector(&doc),
-        ),
-    )?;
-    append_history_updates(
-        acct.db_mut(),
-        &[DocumentHistoryUpdate {
-            id: "seed:doc-env-file".to_owned(),
-            app_kind: "documents".to_owned(),
-            local_id: "doc-env-file".to_owned(),
-            update_data: encode_base64(&updates),
-            created_at: NOW.to_owned(),
-            state: HistoryUpdateState::SettledTail {
-                origin: tearleads_client::repos::history::SettledTailOrigin::Remote,
-                rekey_count: 0,
-            },
-        }],
-    )?;
-    let _ = materialize_document_projections(
-        acct.db_mut(),
-        &doc,
-        &DocumentMaterializationInput {
-            local_id: "doc-env-file",
-            document_id: Some("srv-doc-env-file"),
-            container_id: Some("ctr-ops"),
-            organization_id: Some("org-1"),
-            icon: None,
-            updated_at: NOW,
-        },
-    )?;
+    seed_document(&mut acct, &doc, ("doc-env-file", "ctr-ops"), "write")?;
 
     let (db, blobs) = acct.split_mut();
     let rendered = String::from_utf8(vfs_read_file(db, blobs, "/Ops/prod.env")?)?;
