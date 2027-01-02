@@ -21,8 +21,6 @@ mod test_fixture_updates;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod transparency_test_fixture;
-#[cfg(test)]
 mod witness_bound_tests;
 
 use serde_json::Value;

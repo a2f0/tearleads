@@ -6,6 +6,7 @@ use tearleads_client::backup::table::is_security_anchor_table_name;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
 use tearleads_client::schema::{TableKind, all_tables};
+use tearleads_core::transparency::test_log::TestLog;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::super::database::{exec_plain, read_backup_database};
@@ -297,39 +298,8 @@ fn tbu_v19_backup_and_restore_roundtrips_document_verified_attribution() {
     assert_eq!(restored[1].transparency, TransparencyProofCoords::default());
 }
 
-fn make_backup_transparency_cp(
-    log_id: &str,
-    size: u64,
-    root: u8,
-    map: Option<u8>,
-    wit_ts: Option<u64>,
-) -> tearleads_core::transparency::SignedTransparencyCheckpoint {
-    use tearleads_core::encode_lower_hex;
-    use tearleads_core::hash::sha256_bytes;
-    use tearleads_core::pqc::ml_dsa87_keygen;
-    use tearleads_core::transparency::{
-        UnsignedTransparencyCheckpoint, sign_transparency_checkpoint,
-        sign_witness_cosignature_ed25519,
-    };
-
-    let (pk, sk) = ml_dsa87_keygen(&[0x81u8; 32]).unwrap();
-    let unsigned = UnsignedTransparencyCheckpoint {
-        log_id: log_id.to_owned(),
-        tree_size: size,
-        log_root: encode_lower_hex(&[root; 32]),
-        map_root: map.map(|b| encode_lower_hex(&[b; 32])),
-        issued_at: "2026-12-29T12:00:00.000Z".to_owned(),
-        log_key_fingerprint: encode_lower_hex(&sha256_bytes(&pk)),
-    };
-    let note = unsigned.to_c2sp_note_body().unwrap();
-    let mut signed = sign_transparency_checkpoint(unsigned, &sk, &[], true, None).unwrap();
-    if let Some(ts) = wit_ts {
-        signed.witness_cosignatures.push(
-            sign_witness_cosignature_ed25519("w1.tearleads.com/v1", &[0x82u8; 32], &note, ts)
-                .unwrap(),
-        );
-    }
-    signed
+fn pinned_log(log_id: &str) -> TestLog {
+    TestLog::new(log_id, 0x81, &[("w1.tearleads.com/v1", 0x82)])
 }
 
 fn seed_transparency_pin(
@@ -342,30 +312,10 @@ fn seed_transparency_pin(
         ExpectedTransparencyPin, TransparencyLogPinAdvance, VerifiedCandidateWitnessed,
         advance_transparency_log_pin_cas,
     };
-    use tearleads_core::transparency::{
-        PinnedWitnessKey, WitnessCosignatureAlgorithm, ed25519_public_key_from_seed,
-        verify_witness_quorum,
-    };
-    let pinned = [PinnedWitnessKey {
-        witness_id: "w1.tearleads.com/v1".to_owned(),
-        algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
-        public_key: ed25519_public_key_from_seed(&[0x82u8; 32]).to_vec(),
-    }];
-    let quorum = witnessed.map(|cp| {
-        let note = cp.unsigned.to_c2sp_note_body().unwrap();
-        verify_witness_quorum(
-            &note,
-            &cp.witness_cosignatures,
-            &pinned,
-            1,
-            now_unix_seconds,
-        )
-        .unwrap()
-    });
-    let candidate_witnessed = match (witnessed, quorum.as_ref()) {
-        (Some(checkpoint), Some(quorum)) => Some(VerifiedCandidateWitnessed { checkpoint, quorum }),
-        _ => None,
-    };
+    let quorum = witnessed.map(|cp| pinned_log(&cp.unsigned.log_id).quorum(cp, now_unix_seconds));
+    let candidate_witnessed = witnessed
+        .zip(quorum.as_ref())
+        .map(|(checkpoint, quorum)| VerifiedCandidateWitnessed { checkpoint, quorum });
     advance_transparency_log_pin_cas(
         db,
         &TransparencyLogPinAdvance {
@@ -394,12 +344,13 @@ fn tbu_v19_backup_and_restore_preserves_local_transparency_pins_and_refuses_equi
     let mut ahead_src = open_chacha_db(&dir, "ahead.db", 0x77);
     let mut fork_src = open_chacha_db(&dir, "fork.db", 0x78);
 
-    let dev_seen12 = make_backup_transparency_cp(LOG_ID, 12, 0x12, Some(0xa2), None);
-    let dev_wit10 = make_backup_transparency_cp(LOG_ID, 10, 0x10, Some(0xa0), Some(1_000));
+    let log = pinned_log(LOG_ID);
+    let dev_seen12 = log.filled(12, 0x12, Some(0xa2), None);
+    let dev_wit10 = log.filled(10, 0x10, Some(0xa0), Some(1_000));
     let dev_pin = seed_transparency_pin(&mut device, &dev_seen12, Some(&dev_wit10), 1_050);
 
     // 1. Older backup (seen=8) must not regress local pin (seen=12).
-    let old_seen8 = make_backup_transparency_cp(LOG_ID, 8, 0x08, Some(0xa8), Some(800));
+    let old_seen8 = log.filled(8, 0x08, Some(0xa8), Some(800));
     let _ = seed_transparency_pin(&mut older_src, &old_seen8, Some(&old_seen8), 800);
     PreparedFile::of(&mut older_src)
         .restore_onto(&mut device)
@@ -410,8 +361,8 @@ fn tbu_v19_backup_and_restore_preserves_local_transparency_pins_and_refuses_equi
     );
 
     // 2. Backup-ahead (seen=25) + backup-only shard must not overwrite or inject unverified pins.
-    let ahead_seen25 = make_backup_transparency_cp(LOG_ID, 25, 0x25, Some(0xb5), Some(2_000));
-    let shard_seen5 = make_backup_transparency_cp(SHARD_ID, 5, 0x05, None, Some(2_000));
+    let ahead_seen25 = log.filled(25, 0x25, Some(0xb5), Some(2_000));
+    let shard_seen5 = pinned_log(SHARD_ID).filled(5, 0x05, None, Some(2_000));
     let _ = seed_transparency_pin(&mut ahead_src, &ahead_seen25, Some(&ahead_seen25), 2_000);
     let _ = seed_transparency_pin(&mut ahead_src, &shard_seen5, Some(&shard_seen5), 2_000);
     PreparedFile::of(&mut ahead_src)
@@ -423,7 +374,7 @@ fn tbu_v19_backup_and_restore_preserves_local_transparency_pins_and_refuses_equi
     );
 
     // 3. Equal-size mapRoot fork in backup refuses restore before altering local pins.
-    let fork_seen12 = make_backup_transparency_cp(LOG_ID, 12, 0x12, Some(0xff), None);
+    let fork_seen12 = log.filled(12, 0x12, Some(0xff), None);
     let _ = seed_transparency_pin(&mut fork_src, &fork_seen12, Some(&dev_wit10), 1_050);
     assert!(
         PreparedFile::of(&mut fork_src)

@@ -170,6 +170,19 @@ impl TestLog {
         signed
     }
 
+    /// A checkpoint for tests of what is stored: each root is one byte, repeated.
+    #[must_use]
+    pub fn filled(
+        &self,
+        tree_size: u64,
+        log_root: u8,
+        map_root: Option<u8>,
+        witnessed_at: Option<u64>,
+    ) -> SignedTransparencyCheckpoint {
+        let hex = |byte: u8| encode_lower_hex(&[byte; 32]);
+        self.sign(tree_size, hex(log_root), map_root.map(hex), witnessed_at)
+    }
+
     /// Verifies that enough witnesses of this log have cosigned `checkpoint`.
     #[must_use]
     pub fn quorum(

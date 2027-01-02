@@ -20,16 +20,13 @@ use tearleads_core::provenance::{
     ProvenanceBundle, ProvenanceContentHead, ProvenanceUpdateEntry, ProvenanceUserIdentity,
     serialize_provenance_bundle,
 };
+use tearleads_core::transparency::test_log::TestLog;
 use tearleads_core::transparency::{
     AccessManifestHeadLeaf, DocumentContentHeadLeaf, DocumentContentKeyBundleLeaf,
-    GenesisSnapshotAnchor, LogProofBundle, PinnedWitnessKey, TRANSPARENCY_TRUST_MANIFEST_VERSION,
-    TransparencyDeploymentTier, TransparencyInclusionProofEntry, TransparencyLeaf,
-    TransparencyManifestObjectKind, TransparencyProofEnvelope, TransparencyTrustManifest,
-    TrustedTransparencyLog, UnsignedRootIdentityPop, UnsignedTransparencyCheckpoint,
-    UserDeviceStateHeadLeaf, WitnessCosignatureAlgorithm, compute_committed_version_vector_hash,
-    ed25519_public_key_from_seed, rfc6962_create_inclusion_proof, rfc6962_merkle_root,
-    serialize_transparency_trust_manifest, sign_root_identity_pop, sign_transparency_checkpoint,
-    sign_witness_cosignature_ed25519,
+    TransparencyDeploymentTier, TransparencyLeaf, TransparencyManifestObjectKind,
+    TransparencyProofEnvelope, UnsignedRootIdentityPop, UserDeviceStateHeadLeaf,
+    compute_committed_version_vector_hash, serialize_transparency_trust_manifest,
+    sign_root_identity_pop,
 };
 use tearleads_engine::crdt::document_shape::DOCUMENT_METADATA_MAP_KEY;
 use tearleads_engine::crdt::get_import_blob_metadata;
@@ -109,10 +106,6 @@ fn keyed_pt_hash(dek: &[u8; 32], update_id: &str, plaintext: &[u8]) -> String {
 }
 
 struct CliFixtureKeys {
-    log_pub: Vec<u8>,
-    log_sec: Vec<u8>,
-    witness_seed: [u8; 32],
-    witness_pub: [u8; 32],
     root_pub: Vec<u8>,
     root_sec: Vec<u8>,
     rec_pub: Vec<u8>,
@@ -124,19 +117,12 @@ struct CliFixtureKeys {
 
 impl CliFixtureKeys {
     fn generate() -> Self {
-        let (log_pub, log_sec) = ml_dsa87_keygen(&[0x11; 32]).expect("log kg");
-        let witness_seed = [0x12_u8; 32];
-        let witness_pub = ed25519_public_key_from_seed(&witness_seed);
         let (root_pub, root_sec) = ml_dsa87_keygen(&[0x13; 32]).expect("root kg");
         let (rec_pub, _) = ml_kem1024_keygen(&[0x14; 64]).expect("rec kg");
         let (dev_sig_pub, dev_sig_sec) = ml_dsa87_keygen(&[0x15; 32]).expect("dev kg");
         let (dev_kem_pub, _) = ml_kem1024_keygen(&[0x16; 64]).expect("dev epk");
         let (enc_pub, _) = ml_kem1024_keygen(&[0x17; 64]).expect("enc pk");
         Self {
-            log_pub,
-            log_sec,
-            witness_seed,
-            witness_pub,
             root_pub,
             root_sec,
             rec_pub,
@@ -494,81 +480,6 @@ fn build_cli_ckb_and_update(
     (ckb_json, ckb_leaf, entry, ch_leaf)
 }
 
-fn build_cli_trust_manifest(keys: &CliFixtureKeys) -> (TransparencyTrustManifest, String) {
-    let manifest = TransparencyTrustManifest {
-        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
-        tier: TransparencyDeploymentTier::Local,
-        global_log: TrustedTransparencyLog {
-            log_id: LOG_ID.to_owned(),
-            log_ml_dsa87_public_key: keys.log_pub.clone(),
-            c2sp_ed25519_public_key: None,
-            genesis_anchor: GenesisSnapshotAnchor::greenfield(),
-            witnesses: vec![PinnedWitnessKey {
-                witness_id: WITNESS_ID.to_owned(),
-                algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
-                public_key: keys.witness_pub.to_vec(),
-            }],
-            required_witnesses: 1,
-            max_colluding_faults: 0,
-        },
-        org_shards: BTreeMap::new(),
-    };
-    let manifest_json = serialize_transparency_trust_manifest(&manifest).expect("manifest");
-    (manifest, manifest_json)
-}
-
-fn build_cli_transparency_proof(
-    keys: &CliFixtureKeys,
-    leaves: &[TransparencyLeaf],
-) -> TransparencyProofEnvelope {
-    let hashes: Vec<[u8; 32]> = leaves.iter().map(|l| l.leaf_hash().expect("lh")).collect();
-    let mut cp = sign_transparency_checkpoint(
-        UnsignedTransparencyCheckpoint {
-            log_id: LOG_ID.to_owned(),
-            tree_size: hashes.len() as u64,
-            log_root: encode_lower_hex(&rfc6962_merkle_root(&hashes)),
-            map_root: None,
-            issued_at: "2026-06-01T00:02:00.000Z".to_owned(),
-            log_key_fingerprint: encode_lower_hex(&sha256_bytes(&keys.log_pub)),
-        },
-        &keys.log_sec,
-        &[],
-        true,
-        None,
-    )
-    .expect("cp");
-    let note_body = cp.unsigned.to_c2sp_note_body().expect("note");
-    cp.witness_cosignatures.push(
-        sign_witness_cosignature_ed25519(WITNESS_ID, &keys.witness_seed, &note_body, 1_780_272_120)
-            .expect("cosig"),
-    );
-    let inclusions = hashes
-        .iter()
-        .enumerate()
-        .map(|(i, h)| TransparencyInclusionProofEntry {
-            leaf_hash: encode_lower_hex(h),
-            leaf_index: i as u64,
-            audit_path: rfc6962_create_inclusion_proof(&hashes, i as u64)
-                .expect("inc")
-                .iter()
-                .map(|x| encode_lower_hex(x))
-                .collect(),
-            canonical_leaf_json: None,
-        })
-        .collect();
-    TransparencyProofEnvelope {
-        logs: vec![LogProofBundle {
-            log_id: LOG_ID.to_owned(),
-            current_checkpoint: cp.clone(),
-            witnessed_checkpoint: cp,
-            witness_consistency_proof: Vec::new(),
-            client_consistency_proof: Vec::new(),
-            client_witness_consistency_proof: Vec::new(),
-            inclusions,
-        }],
-    }
-}
-
 fn build_cli_tlproof_fixture() -> (String, String) {
     let keys = CliFixtureKeys::generate();
     let identity = build_cli_identity_part(&keys);
@@ -597,8 +508,15 @@ fn build_cli_tlproof_fixture() -> (String, String) {
         ckb_leaf,
         ch_leaf,
     ];
-    let transparency_proof = build_cli_transparency_proof(&keys, &leaves);
-    let (manifest, manifest_json) = build_cli_trust_manifest(&keys);
+    let mut log = TestLog::new(LOG_ID, 0x11, &[(WITNESS_ID, 0x12)]).at("2026-06-01T00:02:00.000Z");
+    for leaf in &leaves {
+        log.append(leaf);
+    }
+    let transparency_proof = TransparencyProofEnvelope {
+        logs: vec![log.whole_bundle(1_780_272_120)],
+    };
+    let manifest = log.manifest(TransparencyDeploymentTier::Local, &[]);
+    let manifest_json = serialize_transparency_trust_manifest(&manifest).expect("manifest");
     let mut content_keys = BTreeMap::new();
     let _ = content_keys.insert(
         1_u64,

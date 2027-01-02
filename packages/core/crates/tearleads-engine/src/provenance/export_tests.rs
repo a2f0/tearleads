@@ -18,11 +18,9 @@ use tearleads_client::ports::{HttpHeader, HttpResponse};
 use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
-use tearleads_core::encode_lower_hex;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::enums::ManagedPrincipalKind;
 use tearleads_core::provenance::parse_provenance_bundle;
-use tearleads_core::transparency::rfc6962_create_inclusion_proof;
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
@@ -39,8 +37,7 @@ use super::export_test_fixture::{
     BOB_ID, ExportTestWorld, NOW_ISO, NOW_MS, UserWorld, WIT_TS, build_export_test_world,
     make_empty_export_work,
 };
-use super::test_fixture::{ALICE_ID, API_ORIGIN, DOC_ID, ORG_ID};
-use super::transparency_test_fixture::LOG_ID;
+use super::test_fixture::{ALICE_ID, API_ORIGIN, DOC_ID, LOG_ID, ORG_ID};
 use super::verify::verify_provenance_bundle_offline;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
@@ -126,7 +123,9 @@ fn serve_scripted_request(world: &ExportTestWorld, path: &str, req_body: &[u8]) 
     } else if path == format!("/auth/device-states/{BOB_ID}") {
         device_states_wire(1, &world.bob.links[0])
     } else if path == format!("/transparency/logs/{encoded_log}/checkpoint") {
-        json!({ "signedCheckpoint": world.cp_wire, "witnessedCheckpoint": world.cp_wire })
+        let checkpoint = world.log.checkpoint(world.log.size(), None, Some(WIT_TS));
+        let wire: Value = serde_json::from_str(&checkpoint.to_canonical_json().unwrap()).unwrap();
+        json!({ "signedCheckpoint": wire, "witnessedCheckpoint": wire })
     } else if let Some(q) = path.strip_prefix(&format!(
         "/transparency/logs/{encoded_log}/proofs/inclusion?"
     )) {
@@ -134,17 +133,12 @@ fn serve_scripted_request(world: &ExportTestWorld, path: &str, req_body: &[u8]) 
             .split('&')
             .find_map(|p| p.strip_prefix("leafHash="))
             .unwrap();
-        let idx = *world
-            .hash_to_idx
-            .get(lh)
+        let size = world.log.size();
+        let proof = (0..size)
+            .map(|index| world.log.inclusion(index, size))
+            .find(|proof| proof.leaf_hash == lh)
             .unwrap_or_else(|| panic!("unknown leafHash requested: {lh}"));
-        let audit_path: Vec<String> =
-            rfc6962_create_inclusion_proof(&world.leaf_hashes, idx as u64)
-                .unwrap()
-                .iter()
-                .map(|h| encode_lower_hex(h))
-                .collect();
-        json!({ "leafHash": lh, "leafIndex": idx as u64, "auditPath": audit_path })
+        json!({ "leafHash": lh, "leafIndex": proof.leaf_index, "auditPath": proof.audit_path })
     } else {
         panic!("unexpected HTTP path: {path}");
     }
