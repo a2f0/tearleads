@@ -6,16 +6,16 @@ import { useScopedOrganizationLoad } from "./useScopedOrganizationLoad";
 
 /**
  * Reads billing details nobody asked for by hand, once the identity has an
- * engine, and again when it gets another. A failed read shows `failed`. It is logged only while
- * online: offline, the failure is expected, not a defect worth a diagnostics
- * event.
+ * engine, and again when it gets another. Until then the result is null, as it
+ * is for any read still to come. A failed read shows `failed`. It is logged
+ * only while online: offline, the failure is expected, not a defect worth a
+ * diagnostics event.
  */
 export function useBackgroundBillingRead<Value>({
   enabled,
   failed,
   failureMessage,
   read,
-  whenDisabled,
   ...scope
 }: Omit<
   Parameters<typeof useScopedOrganizationLoad<Value>>[0],
@@ -28,7 +28,7 @@ export function useBackgroundBillingRead<Value>({
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
   const { logError } = useLog();
-  return useScopedOrganizationLoad<Value>({
+  const snapshot = useScopedOrganizationLoad<Value>({
     ...scope,
     enabled: enabled && engineClient !== null,
     load: async () => {
@@ -43,7 +43,6 @@ export function useBackgroundBillingRead<Value>({
       }
     },
     source: engineClient,
-    // A read that waits for an engine is still to come, not turned off.
-    whenDisabled: enabled ? undefined : whenDisabled,
   });
+  return enabled && !engineClient ? null : snapshot;
 }

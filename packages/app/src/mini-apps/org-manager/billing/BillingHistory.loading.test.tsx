@@ -80,9 +80,12 @@ test("the history loads once the identity has an engine", async () => {
     "useIdentityEngineClient",
   ).mockReturnValue(null);
   restores.push(engine);
-  const { rerender, result } = renderHook(() =>
-    useBillingHistory("org-1", true),
+  const { rerender, result } = renderHook(
+    (props: { enabled: boolean }) => useBillingHistory("org-1", props.enabled),
+    { initialProps: { enabled: false } },
   );
+  expect(result.current).toEqual(NOTHING);
+  rerender({ enabled: true });
   await act(async () => undefined);
   expect(result.current).toEqual(LOADING);
 
@@ -94,7 +97,7 @@ test("the history loads once the identity has an engine", async () => {
       }),
     }),
   );
-  rerender();
+  rerender({ enabled: true });
   await waitFor(() => expect(result.current).toEqual(LOADED));
 });
 
