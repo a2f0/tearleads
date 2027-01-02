@@ -79,6 +79,60 @@ fn run_in_savepoint_handles_release_failure_and_nested_rollback() {
     ));
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum CallerError {
+    Repo(String),
+    Refused,
+}
+
+impl From<RepoError> for CallerError {
+    fn from(err: RepoError) -> Self {
+        Self::Repo(err.to_string())
+    }
+}
+
+#[test]
+fn try_in_savepoint_undoes_the_writes_and_keeps_the_error_of_the_caller() {
+    for fail_rollback in [false, true] {
+        let mut storage = ScriptedSavepointStorage {
+            sqls: Vec::new(),
+            fail_release_count: 0,
+            fail_rollback,
+        };
+        let refused: Result<(), _> =
+            try_in_savepoint(&mut storage, "own_sp", |_| Err(CallerError::Refused));
+        assert_eq!(refused, Err(CallerError::Refused));
+        assert_eq!(
+            storage.sqls,
+            [
+                "SAVEPOINT own_sp",
+                "ROLLBACK TO SAVEPOINT own_sp",
+                "RELEASE SAVEPOINT own_sp",
+            ]
+        );
+    }
+}
+
+#[test]
+fn try_in_savepoint_undoes_the_writes_if_they_cannot_be_released() {
+    let mut storage = ScriptedSavepointStorage {
+        sqls: Vec::new(),
+        fail_release_count: 1,
+        fail_rollback: false,
+    };
+    let done: Result<(), CallerError> = try_in_savepoint(&mut storage, "own_sp", |_| Ok(()));
+    assert!(matches!(done, Err(CallerError::Repo(msg)) if msg.contains("busy on release")));
+    assert_eq!(
+        storage.sqls,
+        [
+            "SAVEPOINT own_sp",
+            "RELEASE SAVEPOINT own_sp",
+            "ROLLBACK TO SAVEPOINT own_sp",
+            "RELEASE SAVEPOINT own_sp",
+        ]
+    );
+}
+
 struct AutoAbortedSavepointStorage {
     fail_release_with: Option<PortError>,
     rollback_error: PortError,

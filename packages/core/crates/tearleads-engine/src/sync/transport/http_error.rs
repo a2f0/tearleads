@@ -67,6 +67,30 @@ pub(crate) fn parse_json_response_body(resp: &HttpResponse) -> Result<Value, Syn
     }
 }
 
+/// What the body and the headers of an error response say.
+pub(crate) struct HttpErrorParts {
+    pub(crate) code: Option<String>,
+    pub(crate) message: String,
+    pub(crate) retry_after_ms: Option<u64>,
+    pub(crate) body: Option<Value>,
+}
+
+impl HttpErrorParts {
+    pub(crate) fn read(resp: &HttpResponse) -> Self {
+        let body = crate::json_build::parse_json_slice(&resp.body).ok();
+        let text = |field: &str| body.as_ref().and_then(|v| v.get(field));
+        Self {
+            code: text("code").and_then(Value::as_str).map(str::to_owned),
+            message: text("error")
+                .or_else(|| text("message"))
+                .and_then(Value::as_str)
+                .map_or_else(|| format!("HTTP {}", resp.status), str::to_owned),
+            retry_after_ms: parse_retry_after_ms(&resp.headers),
+            body,
+        }
+    }
+}
+
 pub(crate) fn classify_http_error(resp: &HttpResponse) -> SyncError {
     if (300..400).contains(&resp.status) {
         return SyncError::Port(PortError::Network(format!(
@@ -74,22 +98,16 @@ pub(crate) fn classify_http_error(resp: &HttpResponse) -> SyncError {
             resp.status
         )));
     }
-    let parsed_body = crate::json_build::parse_json_slice(&resp.body).ok();
-    let code = parsed_body
-        .as_ref()
-        .and_then(|v| v.get("code"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let message = parsed_body
-        .as_ref()
-        .and_then(|v| v.get("error").or_else(|| v.get("message")))
-        .and_then(Value::as_str)
-        .map_or_else(|| format!("HTTP {}", resp.status), str::to_owned);
-    let retry_after_ms = parse_retry_after_ms(&resp.headers);
+    let HttpErrorParts {
+        code,
+        message,
+        retry_after_ms,
+        body,
+    } = HttpErrorParts::read(resp);
 
     #[cfg(feature = "billing")]
     if resp.status == 402 {
-        let organization_id = parsed_body
+        let organization_id = body
             .as_ref()
             .and_then(|v| v.get("organizationId"))
             .and_then(Value::as_str)
@@ -110,5 +128,5 @@ pub(crate) fn classify_http_error(resp: &HttpResponse) -> SyncError {
         return SyncError::two_factor_required(code.unwrap_or_default(), message, retry_after_ms);
     }
 
-    SyncError::http_status(resp.status, code, message, retry_after_ms, parsed_body)
+    SyncError::http_status(resp.status, code, message, retry_after_ms, body)
 }

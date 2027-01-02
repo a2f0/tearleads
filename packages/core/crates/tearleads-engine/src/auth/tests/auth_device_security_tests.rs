@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use super::auth_device_enrollment_tests::{make_session, new_install};
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::RepoError;
@@ -9,42 +10,27 @@ use tearleads_client::repos::device_enrollments::{
 };
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::encode_canonical_base64;
+use zeroize::Zeroizing;
 
-use super::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
+use super::auth_device_enrollment_tests::StatefulDeviceChainHttp;
 use crate::auth::device_enrollment::{
     DeviceEnrollmentOutcome, EnrollUserDeviceInput, RootKeyMaterial, enroll_user_device,
     fetch_optional_verified_device_chain, self_pin_root_identity,
 };
 use crate::auth::device_keys::{
-    AuthorDeviceStateInput, AuthoredDeviceSpec, DeviceStateSigner, author_user_device_state,
-    generate_user_device_keys,
+    AuthorDeviceStateInput, author_user_device_state, generate_user_device_keys,
 };
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
-use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::http::SyncHttpClient;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
-
-fn make_session(user_id: &str) -> SessionContext {
-    SessionContext {
-        user_id: user_id.to_owned(),
-        token: "tok-sec".to_owned(),
-        issued_at_ms: 1_765_000_000_000,
-        login_ws_ticket: None,
-    }
-}
+use crate::test_support::{FixedClock, TestRng};
 
 #[test]
 fn device_chain_read_refuses_rollback_equivocation_and_server_head_mismatch() {
-    let dir = TempTestDir::new("auth-chain-guards");
-    let (mut db, mut rng, clock) = (
-        open_chacha_db(&dir, "guards.db", 0x71),
-        TestRng(71),
-        FixedClock(1_765_000_000_000),
-    );
+    let (_dir, mut db, mut rng, clock, root) = new_install("auth-chain-guards", 71);
     let origin = "https://api.tearleads.test";
     let uid = "77777777-7777-4777-8777-777777777777";
-    let root = gen_root_keys(&mut rng);
     self_pin_root_identity(
         &mut db,
         origin,
@@ -164,7 +150,6 @@ fn build_forkable_two_step_chain(
     uid: &str,
     root: &RootKeyMaterial,
 ) -> (Value, Value, Value, Value, String) {
-    let empty_labels = StringMap::new();
     let secret1 = [0x44_u8; 32];
     let (dev1, dev2, dev2_fork, dev3_fork) = (
         generate_user_device_keys(rng).unwrap(),
@@ -172,30 +157,13 @@ fn build_forkable_two_step_chain(
         generate_user_device_keys(rng).unwrap(),
         generate_user_device_keys(rng).unwrap(),
     );
-    let spec1 = AuthoredDeviceSpec {
-        device_id: &dev1.device_id,
-        signing_public_key: &dev1.signing_public_key,
-        encapsulation_public_key: &dev1.encapsulation_public_key,
-        label: Some("Dev1"),
-        descriptor: None,
-    };
     let b1 = author_user_device_state(
         &PureRustBulkCrypto,
         rng,
         &AuthorDeviceStateInput {
-            user_id: uid,
-            root_signing_public_key: &root.signing_public_key,
-            root_recovery_public_key: &root.recovery_public_key,
-            previous: None,
-            add_devices: &[spec1],
-            remove_device_ids: &[],
-            update_device_labels: &empty_labels,
-            update_device_descriptors: &StringMap::new(),
-            key_epoch_secrets: &[secret1],
-            signer: DeviceStateSigner::Root {
-                signing_secret_key: &root.signing_secret_key,
-            },
-            signed_at: "2026-06-01T00:00:00.000Z",
+            add_devices: &[dev1.as_new_device(Some("Dev1"), None)],
+            key_epoch_secrets: &[Zeroizing::new(secret1)],
+            ..AuthorDeviceStateInput::signed_by_root(uid, root, "2026-06-01T00:00:00.000Z")
         },
     )
     .unwrap();
@@ -262,35 +230,18 @@ fn author_v2_link(
     secret1: &[u8; 32],
     dev: &crate::auth::device_keys::GeneratedDeviceKeys,
 ) -> crate::auth::device_keys::AuthoredDeviceStateBundle {
-    let empty_labels = StringMap::new();
-    let spec = AuthoredDeviceSpec {
-        device_id: &dev.device_id,
-        signing_public_key: &dev.signing_public_key,
-        encapsulation_public_key: &dev.encapsulation_public_key,
-        label: None,
-        descriptor: None,
-    };
     author_user_device_state(
         &PureRustBulkCrypto,
         rng,
         &AuthorDeviceStateInput {
-            user_id: uid,
-            root_signing_public_key: &root.signing_public_key,
-            root_recovery_public_key: &root.recovery_public_key,
             previous: Some(crate::auth::device_keys::PreviousChainContext {
                 chain: prev_ctx.chain,
                 head_state: prev_ctx.head_state,
                 device_public_keys: prev_ctx.device_public_keys,
             }),
-            add_devices: &[spec],
-            remove_device_ids: &[],
-            update_device_labels: &empty_labels,
-            update_device_descriptors: &StringMap::new(),
-            key_epoch_secrets: &[*secret1],
-            signer: DeviceStateSigner::Root {
-                signing_secret_key: &root.signing_secret_key,
-            },
-            signed_at: "2026-06-01T00:00:05.000Z",
+            add_devices: &[dev.as_new_device(None, None)],
+            key_epoch_secrets: &[Zeroizing::new(*secret1)],
+            ..AuthorDeviceStateInput::signed_by_root(uid, root, "2026-06-01T00:00:05.000Z")
         },
     )
     .unwrap()
@@ -320,13 +271,9 @@ impl HttpPort for CrashAfterPutHttp {
 
 #[test]
 fn device_enrollment_crash_recovery_from_pending_and_removed() {
-    let dir = TempTestDir::new("auth-enroll-crash");
-    let mut db = open_chacha_db(&dir, "crash.db", 0x72);
-    let mut rng = TestRng(72);
-    let clock = FixedClock(1_765_000_000_000);
+    let (_dir, mut db, mut rng, clock, root) = new_install("auth-enroll-crash", 72);
     let origin = "https://api.tearleads.test";
     let uid = "88888888-8888-4888-8888-888888888888";
-    let root = gen_root_keys(&mut rng);
     let mut inner = StatefulDeviceChainHttp::new();
     let _ = inner.seed_genesis(
         uid,
@@ -466,13 +413,9 @@ fn assert_removed_pending_resume_succeeds(
 
 #[test]
 fn device_enrollment_non_conflict_409_is_not_retried() {
-    let dir = TempTestDir::new("auth-enroll-409-noretry");
-    let mut db = open_chacha_db(&dir, "non-conflict-409.db", 0x73);
-    let mut rng = TestRng(73);
-    let clock = FixedClock(1_765_000_000_000);
+    let (_dir, mut db, mut rng, clock, root) = new_install("auth-enroll-409-noretry", 73);
     let origin = "https://api.tearleads.test";
     let uid = "88888888-8888-4888-8888-888888888888";
-    let root = gen_root_keys(&mut rng);
     let mut seeded = StatefulDeviceChainHttp::new();
     let _ = seeded.seed_genesis(uid, &root, &mut rng, None, None, "2026-06-01T00:00:00.000Z");
     let mut raw_409_http = ScriptedHttp::new(vec![

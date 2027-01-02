@@ -8,8 +8,7 @@ use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, UserDeviceChainCheckpoint, device_chain_scope,
     get_trusted_user_identity_pin, upsert_trusted_user_identity_pin,
 };
-use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{
     ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES, ml_kem1024_is_valid_public_key,
 };
@@ -55,19 +54,14 @@ pub fn self_pin_root_identity<S: StoragePort + ?Sized>(
             "root recovery public key is not a valid ML-KEM-1024 public key",
         ));
     }
-    let pin = TrustedUserIdentityPin {
-        identity_trust_domain: api_origin.to_owned(),
-        user_id: user_id.to_owned(),
-        format_version: 1,
-        signing_suite: "ML-DSA-87".to_owned(),
-        signing_public_key: encode_canonical_base64(root_signing_public_key),
-        signing_key_fingerprint: hex_lower(&sha256_bytes(root_signing_public_key)),
-        encapsulation_suite: "ML-KEM-1024".to_owned(),
-        encapsulation_public_key: encode_canonical_base64(root_recovery_public_key),
-        encapsulation_key_fingerprint: hex_lower(&sha256_bytes(root_recovery_public_key)),
-        first_seen_at: now_iso.to_owned(),
-        provenance: IdentityPinProvenance::SelfPin,
-    };
+    let pin = TrustedUserIdentityPin::of_root_keys(
+        api_origin,
+        user_id,
+        root_signing_public_key,
+        root_recovery_public_key,
+        IdentityPinProvenance::SelfPin,
+        now_iso,
+    );
     Ok(upsert_trusted_user_identity_pin(storage, &pin)?)
 }
 

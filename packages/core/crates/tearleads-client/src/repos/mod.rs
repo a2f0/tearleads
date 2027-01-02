@@ -316,6 +316,32 @@ where
     }
 }
 
+/// Like [`run_in_savepoint`], for an `operation` with an error type of its own. The caller
+/// gets the error of `operation`, also if undoing its writes fails.
+///
+/// # Errors
+/// Returns the error of `operation`, or [`RepoError`] if the savepoint cannot be opened or
+/// released.
+pub fn try_in_savepoint<S, T, E, F>(
+    storage: &mut S,
+    savepoint_name: &str,
+    operation: F,
+) -> Result<T, E>
+where
+    S: StoragePort + ?Sized,
+    E: From<RepoError>,
+    F: FnOnce(&mut S) -> Result<T, E>,
+{
+    begin_repo_savepoint(&mut StorageRef(storage), savepoint_name)?;
+    let done = operation(storage);
+    if done.is_ok() {
+        release_repo_savepoint(&mut StorageRef(storage), savepoint_name)?;
+    } else {
+        let _ = rollback_and_release_repo_savepoint(&mut StorageRef(storage), savepoint_name);
+    }
+    done
+}
+
 /// Safe chunk size for SQLite `IN (?1, ...)` parameter lists, well below
 /// `SQLITE_MAX_VARIABLE_NUMBER` (`999`).
 pub(crate) const SQLITE_IN_BATCH_SIZE: usize = 400;

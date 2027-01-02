@@ -23,6 +23,7 @@ use tearleads_engine::crdt::{
 };
 use tearleads_engine::seed::deterministic::{derive_stable_document_id, seed_local_id};
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
+use zeroize::Zeroizing;
 
 use crate::host_bridge::HostStoragePort;
 use crate::remote::seed::tests_seed_local::{
@@ -59,7 +60,7 @@ pub(super) fn enroll_seed_test_device(host: &NativeCallbackHost) {
         USER_ID,
         DeviceEnrollmentStatus::Enrolled,
         DEV_ID,
-        encode_key_epoch_secrets(&[[0x41_u8; 32]]).unwrap(),
+        encode_key_epoch_secrets(&[Zeroizing::new([0x41_u8; 32])]).unwrap(),
         1,
     );
 }

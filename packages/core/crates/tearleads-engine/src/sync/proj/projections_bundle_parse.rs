@@ -1,5 +1,5 @@
-//! Wire JSON parsers for access-manifest bundles, signed document content-key
-//! bundles, writer-projection batch failure records, and held-citation eviction.
+//! Wire JSON parsers for signed document content-key bundles, writer-projection batch failure
+//! records, and held-citation eviction.
 
 use serde_json::Value;
 use tearleads_core::canonical::StringSet;

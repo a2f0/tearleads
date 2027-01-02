@@ -12,13 +12,11 @@ use tearleads_core::pqc::ml_dsa87_verify;
 use super::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::auth::device_enrollment::{DeviceEnrollmentOutcome, EnrollUserDeviceInput};
 use crate::auth::device_keys::{UserDeviceDescriptor, UserDevicePlatform};
-use crate::auth::device_management::{
-    DeviceMutationActor, RotateUserDeviceKeyEpochInput, rotate_user_device_key_epoch,
-};
+use crate::auth::device_management::{DeviceMutationActor, rotate_user_device_key_epoch};
 use crate::auth::device_pairing::{
-    ApproveDevicePairingInput, DevicePairingPollOutcome, InitiatorPairingState,
-    PAIRING_STATUS_TOKEN_HEADER, approve_device_pairing, cancel_device_pairing,
-    finish_device_pairing, inspect_device_pairing, poll_device_pairing, start_device_pairing,
+    DevicePairingPollOutcome, InitiatorPairingState, PAIRING_STATUS_TOKEN_HEADER,
+    approve_device_pairing, cancel_device_pairing, finish_device_pairing, inspect_device_pairing,
+    poll_device_pairing, start_device_pairing,
 };
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
@@ -27,6 +25,7 @@ use crate::sync::crypto::auth_challenge_signing_bytes;
 use crate::sync::error::find_header;
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::tests::sync_transport_tests::json_resp;
+use crate::test_support::device_list_change;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -273,13 +272,7 @@ fn setup_epoch2_approver(
         &mut client,
         &crypto,
         rng,
-        &RotateUserDeviceKeyEpochInput {
-            user_id,
-            root_signing_public_key: &root.signing_public_key,
-            root_recovery_public_key: &root.recovery_public_key,
-            actor: actor_a,
-            now_iso: "2026-06-01T00:01:00.000Z",
-        },
+        &device_list_change(user_id, root, actor_a, "2026-06-01T00:01:00.000Z"),
     )
     .unwrap();
     assert_eq!(rotated.key_epoch, 2);
@@ -287,7 +280,7 @@ fn setup_epoch2_approver(
         device_id: enrollment.device_id,
         sign_sk: sk,
         kem_sk: kem,
-        secrets: rotated.key_epoch_secrets,
+        secrets: rotated.secrets,
     }
 }
 
@@ -380,15 +373,9 @@ fn approve_with_transient_complete_retry(
         &mut client_a,
         &crypto,
         env.rng,
-        &ApproveDevicePairingInput {
-            user_id: env.user_id,
-            root_signing_public_key: &root.signing_public_key,
-            root_recovery_public_key: &root.recovery_public_key,
-            actor: actor_a,
-            candidate: &candidate,
-            label: Some("New iPhone"),
-            now_iso: "2026-06-01T00:02:00.000Z",
-        },
+        &device_list_change(env.user_id, root, actor_a, "2026-06-01T00:02:00.000Z"),
+        &candidate,
+        Some("New iPhone"),
     )
     .unwrap_err();
     assert!(matches!(err, SyncError::HttpStatus(http) if http.status == 503));
@@ -398,15 +385,9 @@ fn approve_with_transient_complete_retry(
         &mut client_a,
         &crypto,
         env.rng,
-        &ApproveDevicePairingInput {
-            user_id: env.user_id,
-            root_signing_public_key: &root.signing_public_key,
-            root_recovery_public_key: &root.recovery_public_key,
-            actor: actor_a,
-            candidate: &candidate,
-            label: Some("New iPhone"),
-            now_iso: "2026-06-01T00:02:01.000Z",
-        },
+        &device_list_change(env.user_id, root, actor_a, "2026-06-01T00:02:01.000Z"),
+        &candidate,
+        Some("New iPhone"),
     )
     .unwrap();
     // Idempotent retry MUST NOT issue another PUT /auth/device-state!

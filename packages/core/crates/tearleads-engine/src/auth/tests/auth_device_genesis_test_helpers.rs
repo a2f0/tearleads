@@ -4,6 +4,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use super::auth_device_enrollment_tests::new_install;
 use serde_json::json;
 use tearleads_client::ports::{
     HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError, RngPort, StoragePort,
@@ -17,7 +18,7 @@ use tearleads_core::identity::{derive_identity_key_pairs, read_seed_phrase};
 use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::keying::{KeyingRefusal, read_artifact};
 
-use super::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
+use super::auth_device_enrollment_tests::StatefulDeviceChainHttp;
 use crate::auth::device_enrollment::{
     AuthoredGenesisDevice, DeviceEnrollmentOutcome, EnrollUserDeviceInput, RootKeyMaterial,
     author_genesis_device_state, enroll_user_device, persist_genesis_device_enrollment,
@@ -143,13 +144,10 @@ impl StatefulDeviceChainHttp {
 
 #[test]
 fn enroll_user_device_refuses_empty_chain_without_creating_pending_or_genesis() {
-    let dir = TempTestDir::new("auth-empty-chain-enroll");
-    let mut db = open_chacha_db(&dir, "empty.db", 0x91);
-    let mut rng = TestRng(91);
+    let (_dir, mut db, mut rng, _, root) = new_install("auth-empty-chain-enroll", 91);
     let clock = FixedClock(1_775_000_000_000);
     let origin = "https://api.tearleads.test";
     let uid = "12121212-1212-4121-8121-121212121212";
-    let root = gen_root_keys(&mut rng);
     let mut http = StatefulDeviceChainHttp::new();
 
     let mut client = SyncHttpClient::new(origin, &mut http, &clock).unwrap();

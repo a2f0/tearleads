@@ -10,6 +10,7 @@ use tearleads_client::repos::own_device_labels::{
     OwnDeviceLabelRecord, list_own_device_labels, replace_own_device_labels,
 };
 use tearleads_core::keying::device::entry::UserDeviceEntry;
+use zeroize::Zeroizing;
 
 use crate::auth::device_keys::{
     UserDeviceDescriptor, open_user_device_descriptor, open_user_device_label,
@@ -50,7 +51,7 @@ pub fn cache_own_device_labels_from_entries<S: StoragePort + ?Sized, C: BulkCryp
     identity_trust_domain: &str,
     user_id: &str,
     entries: &[UserDeviceEntry],
-    ordered_epoch_secrets: &[&[u8; 32]],
+    ordered_epoch_secrets: &[Zeroizing<[u8; 32]>],
     now_iso: &str,
 ) -> Result<(), SyncError> {
     if identity_trust_domain.is_empty() || user_id.is_empty() || ordered_epoch_secrets.is_empty() {

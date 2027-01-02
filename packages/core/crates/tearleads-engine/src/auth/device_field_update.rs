@@ -4,14 +4,8 @@
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::keying::limits::MAX_USER_DEVICE_LABEL_BYTES;
 
-use super::copy_zeroized_secrets;
-use super::device_enrollment::{
-    MAX_DEVICE_STATE_CONFLICT_ATTEMPTS, commit_device_state_bundle, is_device_state_conflict,
-};
-use super::device_keys::{AuthorDeviceStateInput, UserDeviceDescriptor, author_user_device_state};
-use super::device_management::{
-    DeviceMutationActor, persist_authored_chain_head, recover_secrets_for_mutation, require_chain,
-};
+use super::device_change::{DeviceListChange, DeviceListEdit};
+use super::device_keys::UserDeviceDescriptor;
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
 
@@ -82,33 +76,9 @@ pub struct UpdateUserDeviceFieldOutcome {
     pub state_hash: String,
 }
 
-/// Inputs for [`update_user_device_field`].
-#[derive(Clone, Copy)]
-pub struct UpdateUserDeviceFieldInput<'a> {
-    /// Target user identifier.
-    pub user_id: &'a str,
-    /// Root ML-DSA-87 signing public key bytes.
-    pub root_signing_public_key: &'a [u8],
-    /// Root ML-KEM-1024 recovery public key bytes.
-    pub root_recovery_public_key: &'a [u8],
-    /// Signing and unwrapping actor authorizing the device-state update.
-    pub actor: DeviceMutationActor<'a>,
-    /// Active target device identifier whose field is updated.
-    pub target_device_id: &'a str,
-    /// Label or descriptor mutation to seal and commit.
-    pub update: &'a DeviceFieldUpdate,
-    /// ISO-8601 timestamp for signing and local persistence.
-    pub now_iso: &'a str,
-}
-
-tearleads_core::debug_fields! { UpdateUserDeviceFieldInput<'_> {
-    user_id, target_device_id, now_iso, ..
-} }
-
-/// Seals `input.update` into an active device's entry under the current key epoch
-/// and commits the successor state via `PUT /auth/device-state`, reading the
-/// chain again on up to 3 `409` conflicts. Any active device, or the root, may
-/// write any active device's label or descriptor.
+/// Seals `update` into the entry of an active device under the current key epoch and
+/// commits it. Any active device, or the root, may write any active device's label or
+/// descriptor.
 ///
 /// # Errors
 /// Returns [`SyncError`] on a value that cannot be sealed, an inactive target,
@@ -118,7 +88,9 @@ pub fn update_user_device_field<S, H, K, C>(
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut dyn RngPort,
-    input: UpdateUserDeviceFieldInput<'_>,
+    change: &DeviceListChange<'_>,
+    target_device_id: &str,
+    update: &DeviceFieldUpdate,
 ) -> Result<UpdateUserDeviceFieldOutcome, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -126,86 +98,16 @@ where
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    let UpdateUserDeviceFieldInput {
-        user_id,
-        root_signing_public_key,
-        root_recovery_public_key,
-        actor,
-        target_device_id,
-        update,
-        now_iso,
-    } = input;
     let update = update.normalized()?;
-    let mut labels = tearleads_core::canonical::StringMap::new();
-    let mut descriptors = tearleads_core::canonical::StringMap::new();
-    match &update {
-        DeviceFieldUpdate::Label(label) => {
-            let _ = labels.insert(target_device_id.to_owned(), label.clone());
-        }
-        DeviceFieldUpdate::Descriptor(descriptor) => {
-            let _ = descriptors.insert(target_device_id.to_owned(), descriptor.clone());
-        }
-    }
-
-    for attempt in 0..MAX_DEVICE_STATE_CONFLICT_ATTEMPTS {
-        let snap = require_chain(
-            storage,
-            client,
-            user_id,
-            root_signing_public_key,
-            root_recovery_public_key,
-            actor,
-            now_iso,
-        )?;
-        let signer = actor.state_signer(&snap.chain, false, false)?;
-        let Some(secrets) =
-            recover_secrets_for_mutation(storage, client, crypto, &snap, actor, attempt)?
-        else {
-            continue;
-        };
-        let raw = copy_zeroized_secrets(&secrets);
-        let authored = author_user_device_state(
-            crypto,
-            rng,
-            &AuthorDeviceStateInput {
-                user_id,
-                root_signing_public_key,
-                root_recovery_public_key,
-                previous: Some(snap.as_previous_context()),
-                add_devices: &[],
-                remove_device_ids: &[],
-                update_device_labels: &labels,
-                update_device_descriptors: &descriptors,
-                key_epoch_secrets: &raw,
-                signer,
-                signed_at: now_iso,
-            },
-        )?;
-        match commit_device_state_bundle(storage, client, &authored) {
-            Ok(()) => {
-                persist_authored_chain_head(
-                    storage,
-                    client.api_origin(),
-                    user_id,
-                    &authored,
-                    &raw,
-                    None,
-                    now_iso,
-                )?;
-                return Ok(UpdateUserDeviceFieldOutcome {
-                    device_id: target_device_id.to_owned(),
-                    update,
-                    version: authored.version,
-                    state_hash: authored.state_hash,
-                });
-            }
-            Err(err)
-                if is_device_state_conflict(&err)
-                    && attempt + 1 < MAX_DEVICE_STATE_CONFLICT_ATTEMPTS => {}
-            Err(err) => return Err(err),
-        }
-    }
-    Err(SyncError::protocol(
-        "device field update exceeded maximum conflict retry attempts",
-    ))
+    let edit = DeviceListEdit {
+        updates: Some((target_device_id, &update)),
+        ..DeviceListEdit::default()
+    };
+    let list = change.commit(storage, client, crypto, rng, &edit)?;
+    Ok(UpdateUserDeviceFieldOutcome {
+        device_id: target_device_id.to_owned(),
+        update,
+        version: list.version,
+        state_hash: list.state_hash,
+    })
 }

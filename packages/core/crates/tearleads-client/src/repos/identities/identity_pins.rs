@@ -3,6 +3,9 @@
 
 use crate::ports::{SqlRow, SqlValue, StoragePort, StorageRef};
 use tearleads_core::canonical::StringSet;
+use tearleads_core::encode_lower_hex;
+use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::base64::encode_canonical_base64;
 
 use super::org_identity_pins::{clear_org_observed_pins_superseded_by, pin_keys_match};
 use super::{
@@ -59,6 +62,34 @@ pub struct TrustedUserIdentityPin {
     pub first_seen_at: String,
     /// Monotonically rising provenance (`observed < link < self`).
     pub provenance: IdentityPinProvenance,
+}
+
+impl TrustedUserIdentityPin {
+    /// The pin of a user's root keys: an ML-DSA-87 signing key and an ML-KEM-1024 recovery
+    /// key.
+    #[must_use]
+    pub fn of_root_keys(
+        identity_trust_domain: &str,
+        user_id: &str,
+        signing_public_key: &[u8],
+        recovery_public_key: &[u8],
+        provenance: IdentityPinProvenance,
+        first_seen_at: &str,
+    ) -> Self {
+        Self {
+            identity_trust_domain: identity_trust_domain.to_owned(),
+            user_id: user_id.to_owned(),
+            format_version: 1,
+            signing_suite: "ML-DSA-87".to_owned(),
+            signing_public_key: encode_canonical_base64(signing_public_key),
+            signing_key_fingerprint: encode_lower_hex(&sha256_bytes(signing_public_key)),
+            encapsulation_suite: "ML-KEM-1024".to_owned(),
+            encapsulation_public_key: encode_canonical_base64(recovery_public_key),
+            encapsulation_key_fingerprint: encode_lower_hex(&sha256_bytes(recovery_public_key)),
+            first_seen_at: first_seen_at.to_owned(),
+            provenance,
+        }
+    }
 }
 
 /// Reads a `trusted_user_identity_pins` row by `(identity_trust_domain, user_id)`.

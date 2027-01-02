@@ -2,7 +2,10 @@
 //! `GET /auth/device-states/{userId}`, `GET /auth/device-state/keys`, and
 //! `PUT /auth/device-state`.
 
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::device_enrollments::{
+    DeviceEnrollmentStatus, get_user_device_enrollment,
+};
 use tearleads_core::keying::device::progress::UserDeviceChain;
 use tearleads_core::keying::limits::{
     MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION, MAX_DEVICE_SIGNED_USER_KEY_EPOCH,
@@ -10,27 +13,14 @@ use tearleads_core::keying::limits::{
 };
 use zeroize::Zeroizing;
 
-use super::current_enrollment::require_own_device;
-use super::device_enrollment::{
-    MAX_DEVICE_STATE_CONFLICT_ATTEMPTS, RootKeyMaterial, VerifiedDeviceChainSnapshot,
-    fetch_optional_verified_device_chain,
-};
+pub use super::device_change::DeviceListChange;
+use super::device_change::DeviceListEdit;
+use super::device_enrollment::RootKeyMaterial;
 pub use super::device_field_update::{
-    DeviceFieldUpdate, UpdateUserDeviceFieldInput, UpdateUserDeviceFieldOutcome,
-    update_user_device_field,
+    DeviceFieldUpdate, UpdateUserDeviceFieldOutcome, update_user_device_field,
 };
 use super::device_keys::{DeviceStateSigner, GeneratedDeviceKeys, UserDeviceDescriptor};
 use super::device_list_read::{DeviceListRead, DeviceListReadStep};
-pub(crate) use super::device_management_ops::{
-    ChainHeadPersistInput, persist_authored_chain_head, persist_chain_head_and_enrollment,
-};
-pub use super::device_management_ops::{RemoveUserDeviceInput, remove_user_device};
-#[cfg(test)]
-pub(crate) use super::device_management_ops::{
-    RotateUserDeviceKeyEpochInput, rotate_user_device_key_epoch,
-};
-use super::is_stale_device_chain_head_key_error;
-use crate::sync::device_chain::fetch_and_open_user_device_keys;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::verified_read::run_verified_read;
 use crate::sync::{SyncError, f64_to_u64};
@@ -79,8 +69,8 @@ impl<'a> DeviceMutationActor<'a> {
         }
     }
 
-    /// The key that signs the next state of `chain`. For a device, [`require_chain`]
-    /// has found it active there.
+    /// The key that signs the next state of `chain`. For a device, the
+    /// read of that chain has found it active there.
     pub(crate) fn state_signer(
         self,
         chain: &UserDeviceChain,
@@ -177,26 +167,6 @@ tearleads_core::debug_fields! { |it| RemoveUserDeviceOutcome {
     key_epoch_secrets = format!("[{} redacted]", it.key_epoch_secrets.len())
 } }
 
-/// Result of [`rotate_user_device_key_epoch`].
-#[cfg(test)]
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct RotateUserDeviceKeyEpochOutcome {
-    /// Committed chain version.
-    pub(crate) version: u32,
-    /// Newly opened user key epoch (`previous_epoch + 1`).
-    pub(crate) key_epoch: u32,
-    /// Committed chain state hash (64-hex).
-    pub(crate) state_hash: String,
-    /// Updated key epoch secrets `1..=key_epoch`.
-    pub(crate) key_epoch_secrets: Vec<Zeroizing<[u8; 32]>>,
-}
-
-#[cfg(test)]
-tearleads_core::debug_fields! { |it| RotateUserDeviceKeyEpochOutcome {
-    version, key_epoch, state_hash,
-    key_epoch_secrets = format!("[{} redacted]", it.key_epoch_secrets.len())
-} }
-
 /// Returns `true` when the next device-chain transition exceeds the headroom
 /// reserved for device-signed mutations and therefore requires the root key.
 ///
@@ -270,70 +240,75 @@ where
     run_verified_read(&mut step, storage, client, input.now_iso)
 }
 
-/// Reads the chain that `actor` is about to extend. Fails if this install's own device
-/// was removed from it.
-pub(crate) fn require_chain<S, H, K>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    user_id: &str,
-    root_signing_public_key: &[u8],
-    root_recovery_public_key: &[u8],
-    actor: DeviceMutationActor<'_>,
-    now_iso: &str,
-) -> Result<VerifiedDeviceChainSnapshot, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let snap = fetch_optional_verified_device_chain(
-        storage,
-        client,
-        user_id,
-        root_signing_public_key,
-        root_recovery_public_key,
-        now_iso,
-    )?
-    .ok_or_else(|| SyncError::protocol("user has no committed device chain yet"))?;
-    require_own_device(
-        storage,
-        client.api_origin(),
-        user_id,
-        actor.acting_device_id(),
-        &snap.chain,
-    )?;
-    Ok(snap)
-}
-
-pub(crate) fn recover_secrets_for_mutation<S, H, K, C>(
+/// Removes an active device, with a new key epoch that it does not get. Records that the
+/// user's own organization has to follow, and wipes the local keys if this install's own
+/// device is the one that left.
+///
+/// # Errors
+/// Returns [`SyncError`] on invalid target/actor, conflict exhaustion, or HTTP/storage error.
+pub fn remove_user_device<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    snap: &VerifiedDeviceChainSnapshot,
-    actor: DeviceMutationActor<'_>,
-    attempt: usize,
-) -> Result<Option<Vec<Zeroizing<[u8; 32]>>>, SyncError>
+    rng: &mut dyn RngPort,
+    change: &DeviceListChange<'_>,
+    target_device_id: &str,
+) -> Result<RemoveUserDeviceOutcome, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    match fetch_and_open_user_device_keys(
-        storage,
-        client,
-        crypto,
-        &snap.chain,
-        &snap.head_state,
-        actor.unwrap_secret_key(),
-    ) {
-        Ok(recovered) => Ok(Some(recovered.secrets_by_epoch.into_values().collect())),
-        Err(err)
-            if attempt + 1 < MAX_DEVICE_STATE_CONFLICT_ATTEMPTS
-                && is_stale_device_chain_head_key_error(&err) =>
-        {
-            Ok(None)
-        }
-        Err(err) => Err(err),
-    }
+    let stored_is_target =
+        get_user_device_enrollment(storage, client.api_origin(), change.user_id)?.is_some_and(
+            |row| {
+                row.status != DeviceEnrollmentStatus::Removed && row.device_id == target_device_id
+            },
+        );
+    let removes_itself =
+        change.actor.acting_device_id() == Some(target_device_id) || stored_is_target;
+    let edit = DeviceListEdit {
+        removes: Some(target_device_id),
+        opens_key_epoch: true,
+        owes_org_rotation: !removes_itself,
+        ..DeviceListEdit::default()
+    };
+    let list = change.commit(storage, client, crypto, rng, &edit)?;
+    Ok(RemoveUserDeviceOutcome {
+        removed_device_id: target_device_id.to_owned(),
+        version: list.version,
+        key_epoch: list.key_epoch,
+        state_hash: list.state_hash,
+        removed_current_device: list.removed_own_device,
+        // A removed device must not retain the new epoch secret that shuts it out.
+        key_epoch_secrets: if removes_itself || list.removed_own_device {
+            Vec::new()
+        } else {
+            list.secrets
+        },
+    })
+}
+
+/// Starts a new key epoch for the devices that the user has.
+#[cfg(test)]
+pub(crate) fn rotate_user_device_key_epoch<S, H, K, C>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut dyn RngPort,
+    change: &DeviceListChange<'_>,
+) -> Result<super::device_change::ChangedDeviceList, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+{
+    let edit = DeviceListEdit {
+        opens_key_epoch: true,
+        owes_org_rotation: true,
+        ..DeviceListEdit::default()
+    };
+    change.commit(storage, client, crypto, rng, &edit)
 }

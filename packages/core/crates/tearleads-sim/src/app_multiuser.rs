@@ -9,7 +9,6 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::admin::policy_mutations::MemberEncryptionTarget;
 use tearleads_engine::auth::device_enrollment::{RootKeyMaterial, decode_key_epoch_secrets};
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
@@ -256,19 +255,14 @@ fn build_vouching_checkpoints(
         let enc_fp = hex_lower(&sha256_bytes(&entry.recovery_pk));
         let _ = upsert_trusted_user_identity_pin(
             &mut db,
-            &TrustedUserIdentityPin {
-                identity_trust_domain: SIM_API_ORIGIN.to_owned(),
-                user_id: entry.user_id.clone(),
-                format_version: 1,
-                signing_suite: "ML-DSA-87".to_owned(),
-                signing_public_key: encode_canonical_base64(&entry.signing_pk),
-                signing_key_fingerprint: sig_fp.clone(),
-                encapsulation_suite: "ML-KEM-1024".to_owned(),
-                encapsulation_public_key: encode_canonical_base64(&entry.recovery_pk),
-                encapsulation_key_fingerprint: enc_fp.clone(),
-                first_seen_at: now_iso.to_owned(),
-                provenance: entry.provenance,
-            },
+            &TrustedUserIdentityPin::of_root_keys(
+                SIM_API_ORIGIN,
+                &entry.user_id,
+                &entry.signing_pk,
+                &entry.recovery_pk,
+                entry.provenance,
+                now_iso,
+            ),
         )?;
         let _ = advance_user_device_chain_checkpoint(
             &mut db,

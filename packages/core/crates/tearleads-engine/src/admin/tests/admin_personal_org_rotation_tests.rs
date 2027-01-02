@@ -26,9 +26,7 @@ use crate::auth::device_enrollment::{
     DeviceEnrollmentOutcome, EnrollUserDeviceInput, RootKeyMaterial, decode_enrollment_keys,
     decode_key_epoch_secrets, enroll_user_device,
 };
-use crate::auth::device_management::{
-    DeviceMutationActor, RemoveUserDeviceInput, remove_user_device,
-};
+use crate::auth::device_management::{DeviceMutationActor, remove_user_device};
 use crate::auth::tests::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::crypto::derive_user_encryption_key_pair;
@@ -38,6 +36,7 @@ use crate::sync::ids::OrganizationId;
 use crate::sync::mutations::SyncLanePorts;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
+use crate::test_support::device_list_change;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 type TwoDevices = (
@@ -213,14 +212,13 @@ pub(crate) fn remove_device(
         &mut client,
         &PureRustBulkCrypto,
         rng,
-        &RemoveUserDeviceInput {
-            user_id: ALICE,
-            root_signing_public_key: &root.signing_public_key,
-            root_recovery_public_key: &root.recovery_public_key,
-            actor: DeviceMutationActor::device(&keys, None),
-            target_device_id: device_id,
-            now_iso: NOW_ISO,
-        },
+        &device_list_change(
+            ALICE,
+            root,
+            DeviceMutationActor::device(&keys, None),
+            NOW_ISO,
+        ),
+        device_id,
     )
     .unwrap()
     .key_epoch

@@ -12,7 +12,6 @@ use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
 };
 use tearleads_client::repos::incidents::{SecurityIncidentRecord, list_security_incidents};
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::sync::session_root::accept_served_root;
 use tearleads_proto::engine::v1::{GetOrganizationRootRequest, GetOrganizationRootResponse};
 
@@ -45,19 +44,14 @@ pub(crate) fn pin_identity(
 ) {
     let _ = upsert_trusted_user_identity_pin(
         &mut HostStoragePort::new(host),
-        &TrustedUserIdentityPin {
-            identity_trust_domain: ORIGIN.to_owned(),
-            user_id: actor.author.signer_user_id.clone(),
-            format_version: 1,
-            signing_suite: "ML-DSA-87".to_owned(),
-            signing_public_key: encode_canonical_base64(&actor.author.signer_public_key),
-            signing_key_fingerprint: actor.signer_fp.clone(),
-            encapsulation_suite: "ML-KEM-1024".to_owned(),
-            encapsulation_public_key: encode_canonical_base64(&actor.target.public_key),
-            encapsulation_key_fingerprint: actor.target.key_fingerprint.clone(),
-            first_seen_at: NOW.to_owned(),
+        &TrustedUserIdentityPin::of_root_keys(
+            ORIGIN,
+            &actor.author.signer_user_id,
+            &actor.author.signer_public_key,
+            &actor.target.public_key,
             provenance,
-        },
+            NOW,
+        ),
     )
     .unwrap();
 }
