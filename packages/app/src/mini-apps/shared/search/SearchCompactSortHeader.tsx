@@ -3,7 +3,7 @@ import type {
   DocumentSearchSortKey,
 } from "@tearleads/client-sdk";
 import {
-  MiniAppCompactSortMenu,
+  miniAppCompactSortHeader,
   orderSortKeys,
 } from "../../../components/mini-app/MiniAppTable";
 import {
@@ -12,19 +12,27 @@ import {
 } from "./searchResultLabels";
 import "./SearchResults.css";
 
-const COMPACT_SORT_LABELS: Readonly<Record<DocumentSearchSortKey, string>> = {
-  modified: SEARCH_RESULT_LABELS.modifiedColumnCompact,
-  name: SEARCH_RESULT_LABELS.nameColumn,
-  relevance: SEARCH_RESULT_LABELS.relevanceSortLabel,
-  type: SEARCH_RESULT_LABELS.typeColumn,
-};
-
-const COMPACT_SORT_KEYS = orderSortKeys<DocumentSearchSortKey>()(
-  "relevance",
-  "modified",
-  "name",
-  "type",
-);
+const SearchSortMenu = miniAppCompactSortHeader<DocumentSearchSortKey>({
+  keys: orderSortKeys<DocumentSearchSortKey>()(
+    "relevance",
+    "modified",
+    "name",
+    "type",
+  ),
+  labels: {
+    modified: SEARCH_RESULT_LABELS.modifiedColumnCompact,
+    name: SEARCH_RESULT_LABELS.nameColumn,
+    relevance: SEARCH_RESULT_LABELS.relevanceSortLabel,
+    type: SEARCH_RESULT_LABELS.typeColumn,
+  },
+  leadingLabel: SEARCH_RESULT_LABELS.nameColumn,
+  sortLabels: {
+    ascending: SEARCH_RESULT_LABELS.columnSortedAscending,
+    descending: SEARCH_RESULT_LABELS.columnSortedDescending,
+    menu: SEARCH_RESULT_LABELS.sortMenuLabel,
+    reverse: SEARCH_RESULT_LABELS.sortReverseAction,
+  },
+});
 
 /**
  * The one header line a folded table or the grid sorts from. A host with no
@@ -38,19 +46,7 @@ export function SearchCompactSortHeader(params: {
 }) {
   return (
     <div className="search-compact-sort-header">
-      <MiniAppCompactSortMenu
-        keys={COMPACT_SORT_KEYS}
-        labels={COMPACT_SORT_LABELS}
-        leadingLabel={SEARCH_RESULT_LABELS.nameColumn}
-        onSort={params.onSort}
-        sort={params.sort}
-        sortLabels={{
-          ascending: SEARCH_RESULT_LABELS.columnSortedAscending,
-          descending: SEARCH_RESULT_LABELS.columnSortedDescending,
-          menu: SEARCH_RESULT_LABELS.sortMenuLabel,
-          reverse: SEARCH_RESULT_LABELS.sortReverseAction,
-        }}
-      />
+      <SearchSortMenu onSort={params.onSort} sort={params.sort} />
       {params.matchCount === undefined ? null : (
         <span className="search-result-count">
           {getSearchResultCountLabel(params.matchCount)}
