@@ -27,8 +27,11 @@ fn roster_profiles_independent_root_enforces_reserved_grants_and_member_read_acc
     let roster_slot = derive_organization_roster_profile_container_system_slot(&f.org_id).unwrap();
 
     // 1. Missing Members:read / empty directGrants on Roster Profiles root -> 403.
-    let (st_empty, resp_empty) = f.create_root_without_grants((cid, meta_doc_id), &roster_slot);
-    assert_eq!(st_empty, 403, "expected 403, got {resp_empty}");
+    f.assert_other_grants_refused(
+        (cid, meta_doc_id),
+        &roster_slot,
+        "Organization roster profiles requires only reserved Admins and Members grants on an independent root",
+    );
 
     // 2. Exact [Admins: admin, Members: read] on independent root -> 200.
     let (st_ok, resp_ok) = f.create_root((cid, meta_doc_id), &roster_slot);

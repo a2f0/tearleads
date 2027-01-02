@@ -207,11 +207,10 @@ fn org_metadata_root_enforces_reserved_grants_discovery_slot_and_system_move_gua
 
     // 2. Derived slot with empty directGrants or non-reserved grants -> 403 (`organizationMetadataRoot.ts`).
     let derived_slot = derive_organization_metadata_container_system_slot(&f.org_id).unwrap();
-    let (st_e, resp_e) = f.create_root_without_grants((cid, meta_doc_id), &derived_slot);
-    assert_eq!(st_e, 403);
-    assert_eq!(
-        resp_e["error"],
-        "Organization metadata requires only reserved Admins and Members grants on an independent root"
+    f.assert_other_grants_refused(
+        (cid, meta_doc_id),
+        &derived_slot,
+        "Organization metadata requires only reserved Admins and Members grants on an independent root",
     );
 
     // 3. Derived slot with exact [Admins: admin, Members: read] -> 200.

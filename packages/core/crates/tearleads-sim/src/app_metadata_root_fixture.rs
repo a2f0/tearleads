@@ -87,16 +87,35 @@ impl MetadataRootFixture {
         self.send_create(&self.alice_tok.clone(), &request)
     }
 
-    /// Alice creates the root without any grant.
-    pub(crate) fn create_root_without_grants(
+    /// The root with any other grants is refused with `error`: without a grant,
+    /// with members who write, and with administrators who only read.
+    pub(crate) fn assert_other_grants_refused(
         &mut self,
         ids: (&str, &str),
         slot: &str,
-    ) -> (u16, Value) {
-        let none = json!([]);
-        let request =
-            signed_root_create_body(&mut self.world, &self.author, ids, slot, (&none, &none));
-        self.send_create(&self.alice_tok.clone(), &request)
+        error: &str,
+    ) {
+        let mut members_write = self.reserved_grants.clone();
+        members_write[1]["accessLevel"] = json!("write");
+        let mut admins_read = self.reserved_grants.clone();
+        admins_read[0]["accessLevel"] = json!("read");
+        let heads = self.principal_heads.clone();
+        for (grants, heads) in [
+            (json!([]), json!([])),
+            (members_write, heads.clone()),
+            (admins_read, heads),
+        ] {
+            let request = signed_root_create_body(
+                &mut self.world,
+                &self.author,
+                ids,
+                slot,
+                (&grants, &heads),
+            );
+            let (status, answer) = self.send_create(&self.alice_tok.clone(), &request);
+            assert_eq!(status, 403, "{grants}: {answer}");
+            assert_eq!(answer["error"], error, "{grants}");
+        }
     }
 
     /// Bob creates the root with the grants it must have.

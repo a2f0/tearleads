@@ -1,6 +1,7 @@
 //! Every safety invariant is reported once it is broken. The scenarios only see
 //! the checks pass, so these tests break them one at a time.
 
+use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
 };
@@ -81,6 +82,19 @@ fn a_purged_document_or_removed_folder_that_is_back_is_reported() -> Result<(), 
     cluster
         .device(0)?
         .fetch_and_commit_purge(SIM_DOC_ID, &admin.signing_public_key)?;
+    assert_eq!(broken(cluster.check_invariants())?, "none");
+    // The document counts as an ordinary one again.
+    let marks = ["NULL", "'remotely_purged'"].map(|code| SqlQuery {
+        sql: format!(r#"UPDATE "documents" SET sync_failure_code = {code}"#),
+        bindings: Vec::new(),
+    });
+    let [unmark, mark] = &marks;
+    cluster.device(0)?.db.exec(unmark)?;
+    assert_eq!(
+        broken(cluster.check_invariants())?,
+        "terminal_purge_irreversibility"
+    );
+    cluster.device(0)?.db.exec(mark)?;
     assert_eq!(broken(cluster.check_invariants())?, "none");
     // The document is in a folder again.
     cluster.device(0)?.seed_local_document_link(SIM_DOC_ID)?;
