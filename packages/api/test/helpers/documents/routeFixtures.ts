@@ -1,5 +1,4 @@
 import { expect, spyOn } from "bun:test";
-import { ApiClient } from "@tearleads/api-client";
 import {
   db,
   withDatabaseStatementCounter,
@@ -274,24 +273,6 @@ export async function expectDocumentRowAbsent(
     .from(documents)
     .where(eq(documents.id, documentId));
   expect(rows).toEqual([]);
-}
-
-export async function withRouteApiClient<T>(
-  token: string,
-  work: (client: ApiClient, origin: string) => Promise<T>,
-): Promise<T> {
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: (request) => routeApp.fetch(request),
-  });
-  const client = new ApiClient(server.url.origin);
-  client.setAuthToken(token);
-  try {
-    return await work(client, server.url.origin);
-  } finally {
-    await server.stop(true);
-  }
 }
 
 export async function readStoredAccessManifestHeadHash(

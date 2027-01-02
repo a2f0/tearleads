@@ -68,31 +68,7 @@ function createContainerContentsFacade(
       return listEngineAllDocuments(engine, { containerId });
     },
     documentLinks() {
-      const links = createEngineDocumentLinks(engine, shell, readyOverlay());
-      const evictDoc = (documentId: string | null | undefined) => {
-        if (!documentId) return;
-        shell.containerContents
-          .workflowRuntime()
-          .apiClient.evictDocumentWriterProjection?.(documentId);
-      };
-      return {
-        ...links,
-        async linkDocumentToContainer(input) {
-          const result = await links.linkDocumentToContainer(input);
-          evictDoc(input.note.documentId);
-          return result;
-        },
-        async moveDocumentToContainer(input) {
-          const result = await links.moveDocumentToContainer(input);
-          evictDoc(input.note.documentId);
-          return result;
-        },
-        async unlinkDocumentFromContainer(input) {
-          const result = await links.unlinkDocumentFromContainer(input);
-          evictDoc(input.note.documentId);
-          return result;
-        },
-      };
+      return createEngineDocumentLinks(engine, shell, readyOverlay());
     },
     documentQueries() {
       return createEngineDocumentQueries(engine, shell.logError);

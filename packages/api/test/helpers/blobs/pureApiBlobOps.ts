@@ -1,67 +1,143 @@
-import type { ApiClient } from "@tearleads/api-client";
+import { expect } from "bun:test";
 import type {
   VerifiedAttachmentBinding,
   VerifiedContainerKekState,
   VerifiedDocumentLinkSetManifest,
 } from "@tearleads/crypto";
 import type { TestUser } from "@tearleads/test-utils";
+import {
+  bindBlobAttachmentOperation,
+  initiateMultipartBlobStageOperation,
+  listDocumentAttachmentsOperation,
+} from "@tearleads/validators/operation";
 import type {
   AccessManifestBundleWire,
   BlobAttachmentBindRequest,
   BlobAttachmentDetachRequest,
 } from "@tearleads/validators/request";
 import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
+import { routeApp } from "../../../src/routeApp";
+import { getDefaultApiServiceRuntime } from "../../../src/services/runtime";
 import { sha256Hex } from "../../../src/utils/sha256";
 import {
   asVerifiedContainerManifest,
   loadPrincipalPoliciesForContainerPaths,
 } from "../containers/containerMutationRotations";
+import { postJson } from "../containers/postJson";
+import { fetchDocumentProjection } from "../documents/pureApiDocumentOps";
 import { signBindRequest, signDetachRequest } from "./attachmentRequests";
 import { createBlobEnvelopeFixture } from "./blobEnvelope";
+import { uploadSignedPart } from "./blobObjectStore";
 import { firstPartOf } from "./blobStageParts";
 
-export interface StagedRouteBlob {
+interface StagedRouteBlob {
   readonly blobId: string;
-  readonly bytes: Uint8Array<ArrayBuffer>;
   readonly sha256: string;
   readonly stageId: string;
 }
 
+async function requireOk(response: Response): Promise<Response> {
+  if (!response.ok) expect(response.status, await response.text()).toBe(200);
+  return response;
+}
+
+async function requireGet(user: TestUser, path: string): Promise<Response> {
+  const headers = { Authorization: `Bearer ${user.token}` };
+  return requireOk(await routeApp.request(path, { headers }));
+}
+
+/** Uploads an encrypted blob as a client does: a stage, then its only part. */
 export async function stageRouteBlob(input: {
-  readonly apiClient: ApiClient;
-  readonly blobId?: string;
-  readonly contentKeyEpoch?: number;
   readonly organizationId: string;
+  readonly owner: TestUser;
 }): Promise<StagedRouteBlob> {
-  const blobId = input.blobId ?? crypto.randomUUID();
+  const blobId = crypto.randomUUID();
   const { bytes } = await createBlobEnvelopeFixture({
     blobId,
-    contentKeyEpoch: input.contentKeyEpoch ?? 1,
+    contentKeyEpoch: 1,
     organizationId: input.organizationId,
   });
   const sha256 = sha256Hex(bytes);
-  const initiated = await input.apiClient.initiateMultipartBlobStage({
-    byteLength: bytes.byteLength,
-    firstParts: firstPartOf(bytes),
-    organizationId: input.organizationId,
-    sha256,
-  });
-  if (!initiated) throw new Error("Expected multipart blob stage initiation");
-  const [firstPart] = initiated.partUploads;
-  if (!firstPart) throw new Error("Expected first multipart upload part");
-  const uploaded = await input.apiClient.uploadMultipartBlobPartBytes(
-    initiated.stageId,
-    firstPart.partNumber,
-    {
-      byteLength: bytes.byteLength,
-      encryptedBytes: bytes,
-      sha256,
-      source: firstPart.source,
-      uploadId: initiated.uploadId,
-    },
+  const initiated = await requireOk(
+    await postJson({
+      path: "/blobs/stages/multipart",
+      request: {
+        byteLength: bytes.byteLength,
+        firstParts: firstPartOf(bytes),
+        organizationId: input.organizationId,
+        sha256,
+      },
+      token: input.owner.token,
+    }),
   );
-  if (!uploaded) throw new Error("Expected multipart blob part upload");
-  return { blobId, bytes, sha256, stageId: initiated.stageId };
+  const { partUploads, stageId } =
+    initiateMultipartBlobStageOperation.responses[200].parse(
+      await initiated.json(),
+    );
+  const [firstPart] = partUploads;
+  if (!firstPart) throw new Error("Expected first multipart upload part");
+  const { blobObjectStore } = getDefaultApiServiceRuntime();
+  await uploadSignedPart(blobObjectStore, firstPart.source.url, bytes);
+  return { blobId, sha256, stageId };
+}
+
+/** Binds a staged blob to a slot of the document that `projection` serves. */
+export async function bindRouteBlob(input: {
+  readonly owner: TestUser;
+  readonly projection: DocumentWriterProjectionResponse;
+  readonly slotId: string;
+  readonly staged: StagedRouteBlob;
+}) {
+  const { blobId } = input.staged;
+  const signed = await buildBindFromProjection({
+    ...input,
+    blobId,
+    stagedBlob: input.staged,
+  });
+  const response = await requireOk(
+    await postJson({
+      path: `/blobs/${blobId}/attachment-bindings`,
+      request: signed.request,
+      token: input.owner.token,
+    }),
+  );
+  const bound = bindBlobAttachmentOperation.responses[200].parse(
+    await response.json(),
+  );
+  return { ...signed, bound };
+}
+
+/** Requires that `user` can download the blob, and gets the bytes of `sha256`. */
+export async function expectDownloadedBlobSha256(
+  user: TestUser,
+  { blobId, sha256 }: StagedRouteBlob,
+): Promise<void> {
+  const response = await requireGet(user, `/blobs/${blobId}/bytes`);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  expect(sha256Hex(bytes)).toBe(sha256);
+}
+
+/** The attachment of a document that has one, as the API lists it for `user`. */
+export async function fetchOnlyAttachment(user: TestUser, documentId: string) {
+  const response = await requireGet(
+    user,
+    `/documents/${documentId}/attachments`,
+  );
+  const { attachments } = listDocumentAttachmentsOperation.responses[200].parse(
+    await response.json(),
+  );
+  const [attachment] = attachments;
+  if (!attachment || attachments.length > 1)
+    throw new Error(`Expected one attachment, got ${attachments.length}`);
+  return attachment;
+}
+
+export async function loadProjectionAndAttachment(
+  user: TestUser,
+  documentId: string,
+) {
+  const projection = await fetchDocumentProjection(user, documentId);
+  return { binding: await fetchOnlyAttachment(user, documentId), projection };
 }
 
 export async function buildBindFromProjection(input: {

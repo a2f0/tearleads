@@ -9,6 +9,7 @@ import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
+import { servedDocument } from "../harness/servedState";
 import {
   type Folder,
   type SharedDocument,
@@ -62,9 +63,7 @@ async function servedWithKeys(
   { documentId }: SharedDocument,
   folder: Folder,
 ): Promise<boolean | undefined> {
-  const served = await device.sdk.documents
-    .workflowRuntime()
-    .apiClient.getDocumentWriterProjection(documentId);
+  const served = await servedDocument(device, documentId);
   const names = (paths?: readonly { containerId: string }[]) =>
     paths?.some(({ containerId }) => containerId === folder.id);
   if (names(served?.authorizingContainerPaths)) return true;

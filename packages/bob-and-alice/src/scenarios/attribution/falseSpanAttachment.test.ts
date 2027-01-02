@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { readDocument } from "../../harness/documentReads";
 import { keepPersistentDeviceBacking } from "../../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../../harness/expectations";
+import { servedAttachments } from "../../harness/servedState";
 import { until } from "../../harness/until";
 import {
   openSharedDocumentForBob,
@@ -57,12 +58,8 @@ test("a reader binds and detaches an attachment past a false-span update it void
   if (!slot) throw reader.failure("no attachment slot");
   const documentId = world.documentRef(document).documentId;
   const bound = async () => {
-    const listed = await reader.sdk.documents
-      .workflowRuntime()
-      .apiClient.listDocumentAttachments(documentId, { refresh: true });
-    return (listed?.attachments ?? []).some(
-      ({ slotId }) => slotId === slot.slotId,
-    );
+    const attachments = await servedAttachments(reader, documentId);
+    return (attachments ?? []).some(({ slotId }) => slotId === slot.slotId);
   };
   await until(bound, "the attachment binding");
   await reader.idle();
