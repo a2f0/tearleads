@@ -49,18 +49,19 @@ afterEach(() => {
   cleanup();
 });
 
+function grantTo(
+  subjectType: ExplorerContainerInfoGrant["subjectType"],
+  subjectId: string,
+  accessLevel: ExplorerContainerInfoGrant["accessLevel"],
+): ExplorerContainerInfoGrant {
+  return { accessLevel, subjectId, subjectType };
+}
+
 test("upsertContainerInfoGrant appends and updates remote grants", () => {
   const info = createContainerInfo();
-  const updatedGrant: ExplorerContainerInfoGrant = {
-    accessLevel: "admin",
-    subjectId: "group-1",
-    subjectType: "group",
-  };
-  const appendedGrant: ExplorerContainerInfoGrant = {
-    accessLevel: "write",
-    subjectId: "user-1",
-    subjectType: "user",
-  };
+  const updatedGrant = grantTo("group", "group-1", "admin");
+  const appendedGrant = grantTo("user", "user-1", "write");
+  const direct = { inherited: false, sourceContainerId: "container-1" };
 
   const updatedInfo = upsertContainerInfoGrant(
     info,
@@ -69,11 +70,7 @@ test("upsertContainerInfoGrant appends and updates remote grants", () => {
   );
   expect(updatedInfo.remoteInfo?.grants).toEqual([updatedGrant]);
   expect(updatedInfo.remoteInfo?.grantRows).toEqual([
-    {
-      ...updatedGrant,
-      inherited: false,
-      sourceContainerId: "container-1",
-    },
+    { ...updatedGrant, ...direct },
   ]);
 
   const appendedInfo = upsertContainerInfoGrant(
@@ -86,16 +83,8 @@ test("upsertContainerInfoGrant appends and updates remote grants", () => {
     appendedGrant,
   ]);
   expect(appendedInfo.remoteInfo?.grantRows).toEqual([
-    {
-      ...updatedGrant,
-      inherited: false,
-      sourceContainerId: "container-1",
-    },
-    {
-      ...appendedGrant,
-      inherited: false,
-      sourceContainerId: "container-1",
-    },
+    { ...updatedGrant, ...direct },
+    { ...appendedGrant, ...direct },
   ]);
 
   const localOnlyInfo = createContainerInfo({ remoteInfo: null });

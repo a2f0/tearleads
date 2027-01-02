@@ -39,8 +39,8 @@ import {
   getExplorerBlobBrowserReferenceCountLabel,
 } from "../../labels";
 import {
+  describeExplorerAttachmentEvent,
   type ExplorerAttributionUserLabelResolver,
-  formatExplorerAttachmentEventAction,
   formatExplorerVerifiedActor,
 } from "../attributionDisplay";
 import { compactId } from "../compactId";
@@ -149,38 +149,24 @@ function BlobProvenanceSection(params: {
       <MiniAppStatus>{EXPLORER_LABELS.blobBrowserProvenanceHint}</MiniAppStatus>
       <MiniAppKeyValueList>
         {events.map((ev) => {
-          const action = formatExplorerAttachmentEventAction(ev, {
-            bound: EXPLORER_LABELS.blobBrowserProvenanceActionBound,
-            detached: EXPLORER_LABELS.blobBrowserProvenanceActionDetached,
-            replaced: EXPLORER_LABELS.blobBrowserProvenanceActionReplaced,
-          });
-          const binder = formatExplorerVerifiedActor(
-            {
-              deviceId: ev.binderDeviceId,
-              deviceLabel: ev.binderDeviceLabel,
-              keyFingerprint: ev.binderKeyFingerprint,
-              userId: ev.binderUserId,
-            },
-            params.attributionUserLabelResolver,
-          );
-          const parts = [
-            compactId(ev.slotId),
-            binder.label
-              ? `${EXPLORER_LABELS.blobBrowserProvenanceBoundByPrefix} ${binder.label}`
-              : null,
-            formatMiniAppDateTime(ev.binderSignedAt, { emptyFallback: "" }),
-          ].filter((part): part is string => Boolean(part));
+          const { action, binderTitle, boundBy, signedAt } =
+            describeExplorerAttachmentEvent(
+              ev,
+              params.attributionUserLabelResolver,
+            );
           return (
             <MiniAppKeyValueRow
               key={ev.eventHash}
               label={`${action} · ${compactId(ev.documentId)}`}
               title={
-                [binder.title, ev.binderSignedAt, ev.eventHash]
+                [binderTitle, ev.binderSignedAt, ev.eventHash]
                   .filter(Boolean)
                   .join(" · ") || undefined
               }
             >
-              {parts.join(" · ")}
+              {[compactId(ev.slotId), boundBy, signedAt]
+                .filter(Boolean)
+                .join(" · ")}
             </MiniAppKeyValueRow>
           );
         })}

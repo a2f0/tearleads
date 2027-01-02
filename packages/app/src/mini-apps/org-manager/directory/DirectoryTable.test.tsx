@@ -6,6 +6,7 @@ import {
   createRosterUserFixture,
   createTableLayoutController,
 } from "../../../../test/helpers/org-manager/directoryFixtures";
+import { expectColumnsMenuAtTableEdge } from "../../../../test/helpers/tableLayout";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import { compactFingerprint } from "../display";
 import { ORG_MANAGER_LABELS } from "../labels";
@@ -187,19 +188,8 @@ for (const mode of ["windowed", "routed"] as const) {
 test("org manager directory columns menu rides the touch actions header", () => {
   document.documentElement.setAttribute("data-navigation-mode", "routed");
   const view = renderTableWithMenu();
-  const lastHeaderCell = Array.from(
-    view.container.querySelectorAll("thead th"),
-  ).at(-1);
-  const columnsButton = view.getByRole("button", {
-    name: ORG_MANAGER_LABELS.columns,
-  });
 
-  // The kebab column is the table's trailing edge here, so the trigger rides
-  // in its header instead of sitting one narrow column in from the edge.
-  expect(
-    lastHeaderCell?.classList.contains("mini-app-row-actions-column"),
-  ).toBe(true);
-  expect(lastHeaderCell?.contains(columnsButton)).toBe(true);
+  expectColumnsMenuAtTableEdge(view, ORG_MANAGER_LABELS.columns);
 });
 
 test("org manager directory kebab keeps keyboard activation off the row", () => {

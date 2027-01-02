@@ -90,22 +90,9 @@ function ExplorerSectionsActivePanel(params: ExplorerSectionsPanelProps) {
   if (route.view === "blob-browser") {
     return (
       <ExplorerBlobBrowserPanel
-        attributionUserLabelResolver={params.attributionUserLabelResolver}
-        blobStore={params.blobStore}
-        loadBlobInfo={params.loadBlobInfo}
-        nodes={params.nodes}
-        online={params.online}
-        onCancelBlobPick={params.onCancelBlobPick}
-        onPickBlob={params.onPickBlob}
-        openBlobBrowserRoute={params.openBlobBrowserRoute}
-        openDocumentInfoRoute={params.openDocumentInfoRoute}
-        organizationNamesById={params.organizationNamesById}
+        {...params}
         pickTarget={params.blobPickTarget}
-        requestAttributionProfileHydration={
-          params.requestAttributionProfileHydration
-        }
         route={route}
-        selectDocumentProjection={params.selectDocumentProjection}
       />
     );
   }
@@ -117,38 +104,17 @@ function ExplorerSectionsActivePanel(params: ExplorerSectionsPanelProps) {
       openDocumentInfoRoute: params.openDocumentInfoRoute,
     };
     return (
-      <ExplorerDownloadsPanel
-        dbReady={params.dbReady}
-        destinations={downloadDestinations}
-        documentQueries={params.documentQueries}
-        domainScope={params.domainScope}
-        online={params.online}
-        isAuthenticated={params.isAuthenticated}
-      />
+      <ExplorerDownloadsPanel {...params} destinations={downloadDestinations} />
     );
   }
   if (route.view === "outgoing" || route.view === "write-queue-entry") {
     return (
       <ExplorerOutgoingPanel
-        billingBlockedOrganizationId={params.billingBlockedOrganizationId}
-        billingBlockedOrganizationIds={params.billingBlockedOrganizationIds}
-        dbReady={params.dbReady}
-        documentQueries={params.documentQueries}
-        domainScope={params.domainScope}
-        isAuthenticated={params.isAuthenticated}
-        nodes={params.nodes}
-        online={params.online}
-        openContainerInfoRoute={params.openContainerInfoRoute}
-        openCopyDocumentModal={params.openCopyDocumentModal}
+        {...params}
         openDocument={params.selectDocumentProjection}
-        openWriteQueueEntryRoute={params.openWriteQueueEntryRoute}
-        organizationNamesById={params.organizationNamesById}
-        recoveryActions={params.recoveryActions}
-        recoveryCount={params.recoveryCount}
         selectedEntryKey={
           route.view === "write-queue-entry" ? route.entryKey : null
         }
-        uploadManager={params.uploadManager}
       />
     );
   }

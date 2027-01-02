@@ -229,21 +229,7 @@ export function ExplorerBlobBrowserPanel(
           slotLabel={params.pickTarget.slotLabel}
         />
       ) : (
-        <BlobBrowserBrowseScreen
-          attributionUserLabelResolver={params.attributionUserLabelResolver}
-          blobStore={params.blobStore}
-          loadBlobInfo={params.loadBlobInfo}
-          nodes={params.nodes}
-          online={params.online}
-          openBlobBrowserRoute={params.openBlobBrowserRoute}
-          openDocumentInfoRoute={params.openDocumentInfoRoute}
-          organizationNamesById={params.organizationNamesById}
-          requestAttributionProfileHydration={
-            params.requestAttributionProfileHydration
-          }
-          route={params.route}
-          selectDocumentProjection={params.selectDocumentProjection}
-        />
+        <BlobBrowserBrowseScreen {...params} />
       )}
     </MiniAppPanel>
   );

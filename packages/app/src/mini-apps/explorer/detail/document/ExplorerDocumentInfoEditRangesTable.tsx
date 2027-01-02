@@ -20,6 +20,8 @@ import {
   type ExplorerInfoRowDetail,
   ExplorerInfoRowDetailButton,
   type ExplorerInfoRowDetailOpeners,
+  rowDetailId,
+  rowDetailText,
 } from "../row-detail/ExplorerInfoRowDetail";
 import { ExplorerInfoTable } from "../row-detail/ExplorerInfoTable";
 
@@ -128,98 +130,78 @@ export function getEditRangeDetail(
   const [peer, range, ops, upload, authority] = EDIT_RANGE_SECONDARY_COLUMNS;
   const authorFields = item.authorUserId
     ? [
-        {
-          id: "author",
-          label: EXPLORER_LABELS.infoRowDetailAuthorRow,
-          value: getExplorerAttributionWriterLabel(
+        rowDetailText(
+          EXPLORER_LABELS.infoRowDetailAuthorRow,
+          getExplorerAttributionWriterLabel(
             getClaimedAuthorIdentity(item),
             attributionUserLabelResolver,
           ),
-        },
-        {
-          copyable: true,
-          id: "authorUserId",
-          label: EXPLORER_LABELS.infoRowDetailAuthorUserIdRow,
-          value: item.authorUserId,
-        },
+        ),
+        rowDetailId(
+          EXPLORER_LABELS.infoRowDetailAuthorUserIdRow,
+          item.authorUserId,
+        ),
         ...(item.authorDeviceLabel
           ? [
-              {
-                id: "authorDevice",
-                label: EXPLORER_LABELS.infoRowDetailAuthorDeviceRow,
-                value: item.authorDeviceLabel,
-              },
+              rowDetailText(
+                EXPLORER_LABELS.infoRowDetailAuthorDeviceRow,
+                item.authorDeviceLabel,
+              ),
             ]
           : []),
         ...(item.authorKeyFingerprint
           ? [
-              {
-                copyable: true,
-                id: "authorKey",
-                label: EXPLORER_LABELS.infoRowDetailAuthorKeyRow,
-                value: item.authorKeyFingerprint,
-              },
+              rowDetailId(
+                EXPLORER_LABELS.infoRowDetailAuthorKeyRow,
+                item.authorKeyFingerprint,
+              ),
             ]
           : []),
       ]
     : [];
   const writerDeviceFields = item.writerDeviceLabel
     ? [
-        {
-          id: "writerDevice",
-          label: EXPLORER_LABELS.infoRowDetailWriterDeviceRow,
-          value: item.writerDeviceLabel,
-        },
+        rowDetailText(
+          EXPLORER_LABELS.infoRowDetailWriterDeviceRow,
+          item.writerDeviceLabel,
+        ),
       ]
     : [];
   return {
     fields: [
       ...authorFields,
-      {
-        id: "writer",
-        label: EXPLORER_LABELS.documentInfoEditRangeWriterColumn,
-        value: getExplorerAttributionWriterLabel(
-          item,
-          attributionUserLabelResolver,
-        ),
-      },
-      {
-        copyable: true,
-        id: "writerUserId",
-        label: EXPLORER_LABELS.infoRowDetailWriterUserIdRow,
-        value: item.writerUserId,
-      },
+      rowDetailText(
+        EXPLORER_LABELS.documentInfoEditRangeWriterColumn,
+        getExplorerAttributionWriterLabel(item, attributionUserLabelResolver),
+      ),
+      rowDetailId(
+        EXPLORER_LABELS.infoRowDetailWriterUserIdRow,
+        item.writerUserId,
+      ),
       ...writerDeviceFields,
-      {
-        copyable: true,
-        id: "writerKey",
-        label: EXPLORER_LABELS.infoRowDetailWriterKeyRow,
-        value: item.writerKeyFingerprint,
-      },
-      { ...peer, copyable: true, value: item.peerId },
-      { ...range, value: getEditRangeSpan(item) },
-      { ...ops, value: getEditRangeOpCount(item) },
-      { ...upload, copyable: true, value: item.updateId },
+      rowDetailId(
+        EXPLORER_LABELS.infoRowDetailWriterKeyRow,
+        item.writerKeyFingerprint,
+      ),
+      rowDetailId(peer.label, item.peerId),
+      rowDetailText(range.label, getEditRangeSpan(item)),
+      rowDetailText(ops.label, getEditRangeOpCount(item)),
+      rowDetailId(upload.label, item.updateId),
       // When the server stored the upload, by its own clock, and the time
       // its writer signed, by theirs.
-      {
-        id: "uploadStoredAt",
-        label: EXPLORER_LABELS.infoRowDetailUploadStoredRow,
-        value: formatMiniAppDateTimeSeconds(item.serverCreatedAt || null, {
+      rowDetailText(
+        EXPLORER_LABELS.infoRowDetailUploadStoredRow,
+        formatMiniAppDateTimeSeconds(item.serverCreatedAt || null, {
           emptyFallback: "-",
         }),
-      },
-      {
-        id: "uploadSignedAt",
-        label: EXPLORER_LABELS.infoRowDetailUploadSignedRow,
-        value: formatMiniAppDateTimeSeconds(item.signedAt || null, {
+      ),
+      rowDetailText(
+        EXPLORER_LABELS.infoRowDetailUploadSignedRow,
+        formatMiniAppDateTimeSeconds(item.signedAt || null, {
           emptyFallback: "-",
         }),
-      },
-      {
-        ...authority,
-        value: getEditRangeAuthorityLabel(item),
-      },
+      ),
+      rowDetailText(authority.label, getEditRangeAuthorityLabel(item)),
     ],
     title: EXPLORER_LABELS.infoRowDetailEditRangeTitle,
   };

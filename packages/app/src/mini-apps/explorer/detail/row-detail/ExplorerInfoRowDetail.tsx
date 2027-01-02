@@ -19,12 +19,28 @@ import { useExplorerInfoNavigation } from "./ExplorerInfoNavigation";
 
 const EMPTY_VALUE = "-";
 
-export interface ExplorerInfoRowDetailField {
-  /** An id or hash: shown whole, and tapped or clicked to copy. */
-  copyable?: boolean | undefined;
-  id: string;
+type RowDetailValue = string | null | undefined;
+
+interface ExplorerInfoRowDetailField {
+  copyable: boolean;
+  /** Names the field, so no two of a row share one. */
   label: string;
-  value: string | null | undefined;
+  value: RowDetailValue;
+}
+
+export function rowDetailText(
+  label: string,
+  value: RowDetailValue,
+): ExplorerInfoRowDetailField {
+  return { copyable: false, label, value };
+}
+
+/** An id or hash: shown whole, and tapped or clicked to copy. */
+export function rowDetailId(
+  label: string,
+  value: RowDetailValue,
+): ExplorerInfoRowDetailField {
+  return { copyable: true, label, value };
 }
 
 /** Everything one Get Info table row holds, as its detail shows it. */
@@ -72,7 +88,7 @@ function ExplorerInfoRowDetailSection(params: {
     >
       <MiniAppKeyValueList>
         {fields.map((field) => (
-          <MiniAppKeyValueRow key={field.id} label={field.label}>
+          <MiniAppKeyValueRow key={field.label} label={field.label}>
             {field.copyable ? (
               <MiniAppCopyValue
                 display={field.value || EMPTY_VALUE}

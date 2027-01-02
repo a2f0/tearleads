@@ -1,7 +1,4 @@
-import type {
-  ContainerInfo,
-  ContainerShareAccessLevel,
-} from "@tearleads/client-sdk";
+import type { ContainerShareAccessLevel } from "@tearleads/client-sdk";
 import { MiniAppSelectMenu } from "../../../../components/mini-app/controls/MiniAppSelectMenu";
 import {
   MiniAppButton,
@@ -9,15 +6,10 @@ import {
   MiniAppInfoSection,
 } from "../../../../components/mini-app/MiniAppLayout";
 import { EXPLORER_LABELS } from "../../labels";
-import type { MiniAppWindowPosition } from "../../types";
-import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
-import {
-  type ExplorerContainerInfoGrantRowItem,
-  getContainerInfoPermissionLabel,
-} from "../sharing/containerInfoShareTargets";
+import { getContainerInfoPermissionLabel } from "../sharing/containerInfoShareTargets";
 import {
   ExplorerContainerInfoGrantList,
-  type ExplorerContainerInfoGrantRouteTarget,
+  type ExplorerContainerInfoGrantListProps,
 } from "./ExplorerContainerInfoGrantTable";
 import type {
   ExplorerContainerInfoShareDraft,
@@ -44,33 +36,15 @@ function isContainerShareAccessLevel(
 function isShareSubjectType(value: string): value is ExplorerShareSubjectType {
   return value === "group" || value === "user";
 }
-export function ExplorerContainerInfoPrincipalGrantsSection(params: {
-  canChangeGrantPermission?:
-    | ((grant: ExplorerContainerInfoGrantRowItem) => boolean)
-    | undefined;
-  containerNamesById: ReadonlyMap<string, string>;
-  remoteInfo: NonNullable<ContainerInfo["remoteInfo"]>;
-  onChangeGrantPermission?:
-    | ((grant: ExplorerContainerInfoGrantRowItem) => void)
-    | undefined;
-  onOpenGrant: (
-    grant: ExplorerContainerInfoGrantRouteTarget,
-    position?: MiniAppWindowPosition,
-  ) => void;
-  resolveUserLabel: ExplorerAttributionUserLabelResolver | undefined;
-}) {
+
+export function ExplorerContainerInfoPrincipalGrantsSection(
+  params: ExplorerContainerInfoGrantListProps,
+) {
   return (
     <MiniAppInfoSection
       heading={EXPLORER_LABELS.containerInfoPrincipalGrantsHeading}
     >
-      <ExplorerContainerInfoGrantList
-        canChangeGrantPermission={params.canChangeGrantPermission}
-        containerNamesById={params.containerNamesById}
-        containerInfo={params.remoteInfo}
-        onChangeGrantPermission={params.onChangeGrantPermission}
-        onOpenGrant={params.onOpenGrant}
-        resolveUserLabel={params.resolveUserLabel}
-      />
+      <ExplorerContainerInfoGrantList {...params} />
     </MiniAppInfoSection>
   );
 }
