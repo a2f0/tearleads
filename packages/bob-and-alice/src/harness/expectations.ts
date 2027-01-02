@@ -54,7 +54,11 @@ export async function expectNoLeak(
   );
 }
 
-/** Reads `document` on a device that may read it, and expects the latest text. */
+/**
+ * Reads `document` on a device that may read it, and expects the latest text. A
+ * device whose user may not write may add the lines of its own refused edits, but
+ * they never excuse a newer text that it does not show.
+ */
 async function expectLatestText(
   world: World,
   document: SharedDocument,
@@ -69,7 +73,7 @@ async function expectLatestText(
   const mayShowOwn =
     text !== null &&
     !world.model.canWrite(device.userId, document.documentId) &&
-    (kept.texts.has(text) || addsOnly(kept.lines, text, expected));
+    addsOnly(kept.lines, text, expected);
   if (text === expected || mayShowOwn) return;
   throw new Error(
     await reportOldText({
@@ -88,8 +92,8 @@ async function expectLatestText(
  * Reads `document` on every device of every user and compares each result
  * with the model: a current reader sees the latest text, and anyone else
  * sees nothing written after they lost access. A non-writer may also show
- * its own refused edits of this document, alone or between the lines of a text
- * it may see. Restored writers must converge.
+ * the lines of its own refused edits of this document: a reader between those of
+ * the latest text, and anyone else also alone. Restored writers must converge.
  */
 export async function expectAccess(
   world: World,
