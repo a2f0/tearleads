@@ -16,7 +16,7 @@ It is sealed like a label, under its own key from the epoch secret, with
 additional data binding the user and device, because any signed-in user can
 read a chain. Its plaintext is canonical JSON with a version, at most 128
 bytes. It is set when the device is added and, like a label, any active device
-may correct or clear it later (`tearleads.devices.updateDescriptor`); otherwise
+may correct or clear it later (`updateEngineDeviceDescriptor`); otherwise
 it is carried, re-sealed, and dropped to null like a label. It is the word of
 whoever last wrote it, not an attestation: nothing proves the device is what it
 claims, and a device that can rewrite it can already rename or remove devices.

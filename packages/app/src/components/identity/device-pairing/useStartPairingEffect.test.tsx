@@ -61,7 +61,7 @@ async function startOnFreshInstall() {
 
   const openClients = { current: new Set<EngineClient>() };
   const clientByPairing = {
-    current: new Map<string, EngineClient | null>(),
+    current: new Map<string, EngineClient>(),
   };
   const events: PairThisDeviceEvent[] = [];
   const dispatch = (event: PairThisDeviceEvent) => events.push(event);

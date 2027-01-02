@@ -10,13 +10,10 @@ import {
 const candidate: DevicePairingCandidate = {
   commitmentHex: "a".repeat(64),
   deviceId: "11111111-1111-4111-8111-111111111111",
-  encapsulationPublicKey: "encap",
   expiresAt: "2026-12-04T04:00:00.000Z",
   pairingId: "0123456789abcdef0123456789abcdef",
-  pairingNonceHex: "fedcba9876543210fedcba9876543210",
   reportedDescriptor: { os: "iOS 19", platform: "ios" },
   sasCode: "ABCD-EF23",
-  signingPublicKey: "sign",
 };
 
 const inspect = { request: Symbol("inspect"), type: "inspect" } as const;

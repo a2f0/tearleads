@@ -395,20 +395,14 @@ The enrolled device also signs
 
 ![Removing a device, in three lanes. The remaining install signs the next state dropping the device and opening a new key epoch, then rotates personal Admins/Members keys immediately; separately, admins' installs look at the members' keys of shared organizations once a day and rotate stale shared groups. The API stores the state, ends the removed device's sessions, and refuses its key. The removed install fails sign-in closed without root fallback, keeps local SQLite intact, and requires explicit recovery or re-pairing.](../diagrams/device-removal.svg)
 
-`tearleads.devices`
-([`installDevice.ts`](../../packages/client-sdk/src/client/session/installDevice.ts),
-[`device_management.rs`](../../packages/core/crates/tearleads-engine/src/auth/device_management.rs))
+The engine
+([`device_management.rs`](../../packages/core/crates/tearleads-engine/src/auth/device_management.rs))
 reads the signed-in user's chain, verified from the root identity and checked
-against the checkpoint the install holds:
-
-- `list()`, `rename(deviceId, label)`, and `remove(deviceId)` inspect active
-  devices, update sealed labels, and revoke a device (advancing the key epoch
-  and retrying on commit races). See
-  [who signs](user-device-pairing.md#changing-the-users-devices).
-- `startPairing()`, `inspectPairing()`, `approvePairing()`, `pollPairing()`,
-  `finishPairing()`, `cancelPairing()`, and `recoverWithSeedPhrase()` handle
-  seedless public-key [pairing](user-device-pairing.md) and explicit cold
-  recovery (see also [descriptors](user-device-descriptors.md)).
+against the checkpoint the install holds. The
+[device functions](user-device-pairing.md#functions) list the active devices,
+update sealed labels and [descriptors](user-device-descriptors.md), and revoke a
+device, which advances the key epoch and retries on commit races. See
+[who signs](user-device-pairing.md#changing-the-users-devices).
 
 After the commit the remover stores the new epoch's secret and head, or forgets
 its keys if it removed itself; seedless [log out](user-device-pairing.md#logging-out)

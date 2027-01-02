@@ -119,7 +119,6 @@ interface IdentityProviderActionsInput extends IdentitySwitchDependencies {
   readonly isKeyringLocked: () => boolean;
   readonly localIdentityNamespace: string | null;
   readonly purgeIdentityDatabase: (signingFingerprint: string) => Promise<void>;
-  readonly rustEngineBacked: boolean;
 }
 
 function useLocalIdentitySwitcherActions(
@@ -365,7 +364,6 @@ export function IdentityProvider({ children }: PropsWithChildren) {
     onIdentitiesChanged: setIdentities,
     persistSessionBeforeIdentityTransition,
     purgeIdentityDatabase,
-    rustEngineBacked: Boolean(rustEngineBacked),
     setTransitionInFlight: setIdentityTransitionInFlight,
     skipLegacyDatabaseBootstrap:
       databaseStatus === "disabled" || Boolean(rustEngineBacked),

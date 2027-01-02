@@ -113,18 +113,8 @@ test("IdentityProvider.recoverWithSeedPhrase opens target Rust engine on fresh i
       throw new Error("expected IdentityProvider + Tearleads");
     }
     const identity = captured.identity;
-    let legacyRecoverCalls = 0;
-    let legacyFinishCalls = 0;
-    captured.sdk.devices.recoverWithSeedPhrase = async () => {
-      legacyRecoverCalls += 1;
-      return { reason: "legacy must not run", status: "unavailable" };
-    };
-    captured.sdk.devices.finishPairing = async () => {
-      legacyFinishCalls += 1;
-      return { reason: "legacy must not run", status: "unavailable" };
-    };
 
-    // 1. Fresh-install completeDevicePairing fails closed (never calls legacy).
+    // 1. Fresh-install completeDevicePairing fails closed.
     const freshPairHolder: {
       outcome: Awaited<
         ReturnType<IdentityContextValue["completeDevicePairing"]>
@@ -137,7 +127,6 @@ test("IdentityProvider.recoverWithSeedPhrase opens target Rust engine on fresh i
       );
     });
     expect(freshPairHolder.outcome?.status).toBe("unavailable");
-    expect(legacyFinishCalls).toBe(0);
 
     // 2. Fresh-install recovery failure rolls back device-backed identity to null.
     await expect(
@@ -145,11 +134,10 @@ test("IdentityProvider.recoverWithSeedPhrase opens target Rust engine on fresh i
     ).rejects.toThrow("bad seed");
     await act(async () => undefined);
     expect(captured.sdk.identity.signingFingerprint).toBeNull();
-    expect(legacyRecoverCalls).toBe(0);
     expect(openedDbNames).toContain(expectedDbName);
 
     // 3. Fresh-install recovery success opens target engine, installs device-backed
-    // identity, and authenticates session without calling legacy SDK.
+    // identity, and authenticates the session.
     shouldFailRecovery = false;
     const recoveredOutcome = await identity.recoverWithSeedPhrase(seedPhrase, {
       descriptor: null,
@@ -166,7 +154,6 @@ test("IdentityProvider.recoverWithSeedPhrase opens target Rust engine on fresh i
     expect(captured.sdk.identity.signingKeyPair).toBeNull();
     expect(captured.sdk.session.isAuthenticated).toBe(true);
     expect(captured.sdk.session.authToken).toBe("tok-rec-1");
-    expect(legacyRecoverCalls).toBe(0);
     expect(recoveryCalls).toBe(2);
 
     // Unmount AppRuntimeProvider before testing standalone helper calls.

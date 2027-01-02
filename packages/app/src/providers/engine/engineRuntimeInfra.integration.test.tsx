@@ -328,7 +328,6 @@ async function openTwoFactorNotice(harness: WorkflowTransportHarness | null) {
     organizationId: "org-1",
     userId: "user-1",
   });
-  const legacyStatusSpy = spyOn(tearleads.twoFactor, "status");
   const sdkSpy = spyOn(Runtime, "useTearleads").mockReturnValue(
     tearleads as unknown as Tearleads,
   );
@@ -337,7 +336,6 @@ async function openTwoFactorNotice(harness: WorkflowTransportHarness | null) {
     sendMiniAppMessage: () => undefined,
   });
   restorers.push(
-    () => legacyStatusSpy.mockRestore(),
     () => busSpy.mockRestore(),
     () => sdkSpy.mockRestore(),
     () => tearleads.dispose(),
@@ -379,7 +377,7 @@ async function openTwoFactorNotice(harness: WorkflowTransportHarness | null) {
     });
   }
   view.rerender(surface(true));
-  return { legacyStatusSpy, logs: () => logs, tearleads, view };
+  return { logs: () => logs, tearleads, view };
 }
 
 test("OrganizationTwoFactorNotice resets on authToken switch and clears stale state on fetch failure", async () => {
@@ -434,14 +432,13 @@ test("OrganizationTwoFactorNotice keeps a newer answer when the overtaken read f
   view.unmount();
 });
 
-test("OrganizationTwoFactorNotice stays hidden and never calls legacy tearleads.twoFactor when engine is closed", async () => {
-  const { legacyStatusSpy, logs, view } = await openTwoFactorNotice(null);
+test("OrganizationTwoFactorNotice stays hidden when engine is closed", async () => {
+  const { logs, view } = await openTwoFactorNotice(null);
 
   await act(async () => {
     await Promise.resolve();
   });
   expect(view.queryByRole("alert")).toBeNull();
-  expect(legacyStatusSpy).not.toHaveBeenCalled();
   expect(logs()).toEqual([]);
   view.unmount();
 });
