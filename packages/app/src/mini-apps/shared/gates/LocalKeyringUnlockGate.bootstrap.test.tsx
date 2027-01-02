@@ -9,6 +9,7 @@ import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
+import { openPageAt } from "../../../../test/helpers/pageAddress";
 import {
   cleanupPaneTestEnvironment,
   createDelayedLoadLocalKeyringFactory,
@@ -25,21 +26,9 @@ import {
 import { PaneProvider } from "../../../shell/pane/runtime/PaneProvider";
 import { Pane } from "../../../shell/pane/shell/Pane";
 
-const browser = window as typeof window & {
-  happyDOM: { setURL: (url: string) => void };
-};
-let previousUrl = window.location.href;
+beforeEach(() => useTestApiAppHandlers());
 
-beforeEach(() => {
-  previousUrl = window.location.href;
-  useTestApiAppHandlers();
-});
-
-afterEach(async () => {
-  await cleanupPaneTestEnvironment();
-  browser.happyDOM.setURL(previousUrl);
-  window.history.replaceState(null, "", previousUrl);
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+afterEach(() => cleanupPaneTestEnvironment(), MOCK_SERVER_RESET_TIMEOUT_MS);
 
 function SessionProbe() {
   const { isAuthenticated } = useCryptoSession();
@@ -55,8 +44,7 @@ for (const [appId, contentSelector] of [
   ["root", ".root-console"],
 ] as const) {
   test(`${appId} boots directly into provisioning progress and the name prompt without a local-key prompt`, async () => {
-    browser.happyDOM.setURL(`http://localhost/app/${appId}`);
-    window.history.replaceState(null, "", `/app/${appId}`);
+    openPageAt(`/app/${appId}`);
     const keyring = createDelayedLoadLocalKeyringFactory(
       createSharedMemoryLocalKeyringFactory(),
     );

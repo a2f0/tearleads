@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import { openSystemMonitor } from "../../../test/helpers/openSystemMonitor";
+import { recordHistory } from "../../../test/helpers/pageAddress";
 import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
@@ -10,6 +11,7 @@ import {
   renderPane,
 } from "../../../test/helpers/pane/paneTestUtils";
 import { PaneWindowingTestProvider } from "../../../test/helpers/pane/paneWindowingTestProvider";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import {
   DeveloperModeProvider,
   developerModeStorageKey,
@@ -19,29 +21,12 @@ import { PaneProvider } from "../../shell/pane/runtime/PaneProvider";
 import { Pane } from "../../shell/pane/shell/Pane";
 import { systemMonitorModeStorageKey } from "./systemMonitorMode";
 
-afterEach(async () => {
-  await cleanupPaneTestEnvironment();
-  window.history.replaceState(null, "", "/");
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+const restores = undoAfterEach();
+afterEach(() => cleanupPaneTestEnvironment(), MOCK_SERVER_RESET_TIMEOUT_MS);
 
 // renderPane() mounts the left pane, so the persisted mode lands under this key.
 const MODE_KEY = systemMonitorModeStorageKey("left");
 const DEVELOPER_MODE_KEY = developerModeStorageKey();
-
-function spyPushState(onPush: (url: string | URL | null | undefined) => void) {
-  const originalPushState = window.history.pushState;
-  window.history.pushState = function pushStateSpy(
-    data: unknown,
-    unused: string,
-    url?: string | URL | null,
-  ) {
-    onPush(url);
-    return originalPushState.call(window.history, data, unused, url);
-  };
-  return () => {
-    window.history.pushState = originalPushState;
-  };
-}
 
 function renderRoutedPane({
   autoProvisionIdentity = false,
@@ -234,39 +219,33 @@ test("tabs follow the roving-tabindex pattern and arrow keys switch tabs", async
 });
 
 test("routed system monitor launches from nav and tabs update the path", async () => {
-  const pushedUrls: Array<string | URL | null | undefined> = [];
-  const restorePushState = spyPushState((url) => pushedUrls.push(url));
+  const { pushedUrls } = recordHistory(restores);
   const view = renderRoutedPane();
 
-  try {
-    openRoutedMiniAppLink(view, "System Monitor");
+  openRoutedMiniAppLink(view, "System Monitor");
 
-    const logsTab = await view.findByRole("tab", { name: "Logs" });
-    expect(logsTab.getAttribute("aria-selected")).toBe("true");
+  const logsTab = await view.findByRole("tab", { name: "Logs" });
+  expect(logsTab.getAttribute("aria-selected")).toBe("true");
+  expect(pushedUrls.at(-1)).toBe("/app/system-monitor");
+
+  fireEvent.click(view.getByRole("tab", { name: "Status" }));
+
+  await waitFor(() => {
+    expect(pushedUrls.at(-1)).toBe("/app/system-monitor/status");
+    expect(
+      view.getByRole("tab", { name: "Status" }).getAttribute("aria-selected"),
+    ).toBe("true");
+  });
+  expect(view.getByText(/SQLite Worker/i)).toBeTruthy();
+
+  fireEvent.click(view.getByRole("tab", { name: "Logs" }));
+
+  await waitFor(() => {
     expect(pushedUrls.at(-1)).toBe("/app/system-monitor");
-
-    fireEvent.click(view.getByRole("tab", { name: "Status" }));
-
-    await waitFor(() => {
-      expect(pushedUrls.at(-1)).toBe("/app/system-monitor/status");
-      expect(
-        view.getByRole("tab", { name: "Status" }).getAttribute("aria-selected"),
-      ).toBe("true");
-    });
-    expect(view.getByText(/SQLite Worker/i)).toBeTruthy();
-
-    fireEvent.click(view.getByRole("tab", { name: "Logs" }));
-
-    await waitFor(() => {
-      expect(pushedUrls.at(-1)).toBe("/app/system-monitor");
-      expect(
-        view.getByRole("tab", { name: "Logs" }).getAttribute("aria-selected"),
-      ).toBe("true");
-    });
-  } finally {
-    restorePushState();
-    view.unmount();
-  }
+    expect(
+      view.getByRole("tab", { name: "Logs" }).getAttribute("aria-selected"),
+    ).toBe("true");
+  });
 });
 
 test("pin to desktop closes the window, renders inline, and persists the choice", async () => {

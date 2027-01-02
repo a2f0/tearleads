@@ -1,11 +1,16 @@
-import { afterEach, expect, test } from "bun:test";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { expect, test } from "bun:test";
+import { fireEvent, render, waitFor } from "@testing-library/react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { useState } from "react";
+import {
+  installClipboard,
+  recordClipboardWrites,
+} from "../../../../test/helpers/clipboard";
 import {
   flushIdentityLinkResolution,
   TestIdentityLinkResolver,
 } from "../../../../test/helpers/identity/identityLinkResolverTestKit";
+import { undoAfterEach } from "../../../../test/helpers/undoAfterEach";
 import { COPY_IDENTITY_LINK_LABEL } from "../../../components/identity/CopyIdentityLinkMenuItem";
 import type { ContactEntry } from "../../../document-types/contact/contactDocumentModel";
 import { CONTACTS_LABELS } from "../labels";
@@ -15,33 +20,7 @@ import {
   useContactsContextMenu,
 } from "./ContactsContextMenu";
 
-const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(
-  navigator,
-  "clipboard",
-);
-
-afterEach(() => {
-  cleanup();
-  if (originalClipboardDescriptor) {
-    Object.defineProperty(navigator, "clipboard", originalClipboardDescriptor);
-  } else {
-    delete (navigator as { clipboard?: Clipboard }).clipboard;
-  }
-});
-
-function installClipboardWriteMock(): string[] {
-  const writes: string[] = [];
-  Object.defineProperty(navigator, "clipboard", {
-    configurable: true,
-    value: {
-      writeText: (value: string) => {
-        writes.push(value);
-        return Promise.resolve();
-      },
-    },
-  });
-  return writes;
-}
+const restores = undoAfterEach();
 
 const VERIFIED_LINK = "https://app.example.test/app/contacts/import/ada";
 const VERIFIED_LINKS = { "ada-user": VERIFIED_LINK };
@@ -189,7 +168,7 @@ test("contacts row context menu removes contacts", () => {
 });
 
 test("contacts row context menu copies a verified contact's identity link", async () => {
-  const clipboardWrites = installClipboardWriteMock();
+  const clipboardWrites = recordClipboardWrites(restores);
   const view = render(
     <ContactsContextMenuLayerHarness
       contextMenu={{
@@ -216,7 +195,7 @@ for (const [name, userId] of [
   ["for a contact no link verified", "grace-user"],
 ] as const) {
   test(`contacts row context menu omits the identity link ${name}`, async () => {
-    installClipboardWriteMock();
+    recordClipboardWrites(restores);
     const view = render(
       <ContactsContextMenuLayerHarness
         contextMenu={{
@@ -238,11 +217,7 @@ for (const [name, userId] of [
 }
 
 test("contacts row context menu hides the identity link without clipboard access", async () => {
-  Object.defineProperty(navigator, "clipboard", {
-    configurable: true,
-    value: undefined,
-  });
-
+  installClipboard(restores, undefined);
   const view = render(
     <ContactsContextMenuLayerHarness
       contextMenu={{

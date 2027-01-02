@@ -1,12 +1,6 @@
-import { afterEach, expect, test } from "bun:test";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  within,
-} from "@testing-library/react";
-import { mockClipboardWrites } from "../../../../test/helpers/identity/identityLinkResolverTestKit";
+import { expect, test } from "bun:test";
+import { act, fireEvent, render, within } from "@testing-library/react";
+import { recordClipboardWrites } from "../../../../test/helpers/clipboard";
 import {
   leavePolicyVersion,
   RoutedPolicyHistorySection,
@@ -18,6 +12,7 @@ import {
   listPolicyVersions,
   openPolicyVersion,
 } from "../../../../test/helpers/org-manager/policyHistoryTable";
+import { undoAfterEach } from "../../../../test/helpers/undoAfterEach";
 import { ORG_MANAGER_LABELS } from "../labels";
 import {
   groupChange,
@@ -29,7 +24,7 @@ import { POLICY_HISTORY_LABELS } from "./policyHistoryLabels";
 
 type SectionProps = Parameters<typeof RoutedPolicyHistorySection>[0];
 
-afterEach(cleanup);
+const restores = undoAfterEach();
 
 function section(overrides: Partial<SectionProps> = {}) {
   return (
@@ -61,50 +56,46 @@ test("a version opens in the list's place, not in a dialog over the window", () 
 // The shared icon button carries the touch size; a bare glyph beside the value
 // is too small to press on a tablet.
 test("a version's ids copy from full-size buttons", async () => {
-  const clipboard = mockClipboardWrites();
-  try {
-    const containerId = "5b0c1e2a-7d4f-4c8e-9a31-6f2d8e4b7c90";
-    const view = render(
-      section({
-        history: organizationHistory(
-          organizationEntry(2, {
-            groupChanges: [
-              groupChange({
-                changes: [],
-                grantChanges: [
-                  { containerId, nextAccess: "write", previousAccess: null },
-                ],
-              }),
-            ],
-          }),
-        ),
-      }),
-    );
-    const buttons = within(openPolicyVersion(view.container, 2)).getAllByRole(
-      "button",
-    );
-    for (const button of buttons) {
-      expect(button.classList.contains("icon-button")).toBe(true);
-      await act(async () => {
-        fireEvent.click(button);
-      });
-    }
-
-    expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
-      "Copy folder ID",
-      "Copy User ID",
-      "Copy Signing key",
-      "Copy State hash",
-    ]);
-    expect(clipboard.writes).toEqual([
-      containerId,
-      "admin-user",
-      "admin-signing-key",
-      "state-2",
-    ]);
-  } finally {
-    clipboard.restore();
+  const copied = recordClipboardWrites(restores);
+  const containerId = "5b0c1e2a-7d4f-4c8e-9a31-6f2d8e4b7c90";
+  const view = render(
+    section({
+      history: organizationHistory(
+        organizationEntry(2, {
+          groupChanges: [
+            groupChange({
+              changes: [],
+              grantChanges: [
+                { containerId, nextAccess: "write", previousAccess: null },
+              ],
+            }),
+          ],
+        }),
+      ),
+    }),
+  );
+  const buttons = within(openPolicyVersion(view.container, 2)).getAllByRole(
+    "button",
+  );
+  for (const button of buttons) {
+    expect(button.classList.contains("icon-button")).toBe(true);
+    await act(async () => {
+      fireEvent.click(button);
+    });
   }
+
+  expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+    "Copy folder ID",
+    "Copy User ID",
+    "Copy Signing key",
+    "Copy State hash",
+  ]);
+  expect(copied).toEqual([
+    containerId,
+    "admin-user",
+    "admin-signing-key",
+    "state-2",
+  ]);
 });
 
 test("focus follows a version opened from the keyboard, and returns to its row", () => {

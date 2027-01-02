@@ -1,17 +1,15 @@
-import { afterEach, expect, test } from "bun:test";
-import { act, cleanup } from "@testing-library/react";
+import { expect, test } from "bun:test";
+import { act } from "@testing-library/react";
 import {
   clickAndExpectRouteState,
   clickRouteHarnessButton,
   expectRouteHarnessState,
   renderExplorerRouteSelectionHarness,
-  spyWindowHistory,
 } from "../../../../test/helpers/explorer-hooks/routeTestHarness";
+import { recordHistory } from "../../../../test/helpers/pageAddress";
+import { undoAfterEach } from "../../../../test/helpers/undoAfterEach";
 
-afterEach(() => {
-  cleanup();
-  window.history.replaceState(null, "", "/");
-});
+const restores = undoAfterEach();
 
 for (const [name, routeView, pathname] of [
   ["Open Outgoing", "outgoing", "/app/explorer/outgoing"],
@@ -110,44 +108,34 @@ test("routed direct blob link falls back without creating a history loop", async
 
 test("creating a document replaces the blank document-type picker", async () => {
   const view = renderExplorerRouteSelectionHarness("routed");
-  const history = spyWindowHistory();
+  const history = recordHistory(restores);
 
-  try {
-    await clickAndExpectRouteState(view, "New Document", {
-      pathname: "/app/explorer/containers/contacts-container/new",
-      routeView: "new-structured-document",
-    });
-    await clickAndExpectRouteState(view, "Create Document", {
-      routeView: "selection",
-      selectedId: "new-document",
-    });
+  await clickAndExpectRouteState(view, "New Document", {
+    pathname: "/app/explorer/containers/contacts-container/new",
+    routeView: "new-structured-document",
+  });
+  await clickAndExpectRouteState(view, "Create Document", {
+    routeView: "selection",
+    selectedId: "new-document",
+  });
 
-    // Only opening the picker pushed; the document took the picker's place.
-    expect(history.pushedUrls).toEqual([
-      "/app/explorer/containers/contacts-container/new",
-    ]);
-    expect(history.replacedUrls.at(-1)).toBe(
-      "/app/explorer/items/new-document",
-    );
-  } finally {
-    history.restore();
-  }
+  // Only opening the picker pushed; the document took the picker's place.
+  expect(history.pushedUrls).toEqual([
+    "/app/explorer/containers/contacts-container/new",
+  ]);
+  expect(history.replacedUrls.at(-1)).toBe("/app/explorer/items/new-document");
 });
 
 test("creating a document outside the picker pushes", async () => {
   const view = renderExplorerRouteSelectionHarness("routed");
-  const history = spyWindowHistory();
+  const history = recordHistory(restores);
 
-  try {
-    // The Explorer's "New Contact" shortcut skips the picker, so there is no
-    // transient entry to prune and the new document pushes as usual.
-    await clickAndExpectRouteState(view, "Create Document", {
-      selectedId: "new-document",
-    });
-    expect(history.pushedUrls).toEqual(["/app/explorer/items/new-document"]);
-  } finally {
-    history.restore();
-  }
+  // The Explorer's "New Contact" shortcut skips the picker, so there is no
+  // transient entry to prune and the new document pushes as usual.
+  await clickAndExpectRouteState(view, "Create Document", {
+    selectedId: "new-document",
+  });
+  expect(history.pushedUrls).toEqual(["/app/explorer/items/new-document"]);
 });
 
 test("an abandoned blob visit cannot leak its origin into a later deep link", async () => {
@@ -177,16 +165,12 @@ test("selecting the folder that shows its contents leaves them open", async () =
   const pathname = "/app/explorer/containers/contacts-container/contents";
   const view = renderExplorerRouteSelectionHarness("routed", pathname);
   await expectRouteHarnessState(view, { selectedId: "contacts-container" });
-  const history = spyWindowHistory();
-  try {
-    await clickAndExpectRouteState(view, "Contacts", {
-      pathname,
-      selectedId: "contacts-container",
-    });
-    expect(history.pushedUrls).toEqual([]);
-  } finally {
-    history.restore();
-  }
+  const history = recordHistory(restores);
+  await clickAndExpectRouteState(view, "Contacts", {
+    pathname,
+    selectedId: "contacts-container",
+  });
+  expect(history.pushedUrls).toEqual([]);
 });
 
 test.each(["root-container/contents", "contacts-container/rows/row-1"])(

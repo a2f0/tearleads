@@ -6,7 +6,7 @@ export function EmptyMiniApp() {
 }
 
 export function createMiniApps(
-  orgManagerComponent: ComponentType,
+  orgManagerComponent: ComponentType = EmptyMiniApp,
   contactsComponent: ComponentType = EmptyMiniApp,
 ): Readonly<Record<MiniAppId, MiniAppDefinition>> {
   return {
