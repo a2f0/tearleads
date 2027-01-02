@@ -45,51 +45,74 @@ function documentSummary(
   return createDocumentSummary({ containerId: "user-container", ...overrides });
 }
 
-const NO_LINKS: ReadonlyMap<string, ReadonlyArray<string>> = new Map();
+interface TargetSetup {
+  readonly context?: ExplorerContainerRulesContext;
+  readonly links?: ReadonlyMap<string, ReadonlyArray<string>>;
+  readonly testNodes?: ReadonlyArray<ContainerNode>;
+}
 
 function moveTargets(
-  testNodes: ReadonlyArray<ContainerNode>,
-  documents: ReadonlyArray<DocumentSummary>,
-  documentLocalId: string,
-  context: ExplorerContainerRulesContext = rulesContext,
-  linkedContainerIdsByDocumentId: ReadonlyMap<
-    string,
-    ReadonlyArray<string>
-  > = NO_LINKS,
+  document: DocumentSummary,
+  {
+    context = rulesContext,
+    links = new Map(),
+    testNodes = nodes,
+  }: TargetSetup = {},
 ) {
   return getDocumentMoveTargetOptions(
     testNodes,
-    documentLocalId,
-    createExplorerTargetLookups(testNodes, documents),
+    document.id,
+    createExplorerTargetLookups(testNodes, [document]),
     context,
-    linkedContainerIdsByDocumentId,
+    links,
   );
 }
 
+/** Where a document that is only in its own container may also be put. */
 function linkTargets(
-  testNodes: ReadonlyArray<ContainerNode>,
-  documents: ReadonlyArray<DocumentSummary>,
-  documentLocalId: string,
-  linkedContainerIds: ReadonlyArray<string>,
-  context: ExplorerContainerRulesContext = rulesContext,
+  document: DocumentSummary,
+  { context = rulesContext, testNodes = nodes }: TargetSetup = {},
 ) {
   return getDocumentLinkTargetOptions(
     testNodes,
-    documentLocalId,
-    linkedContainerIds,
-    createExplorerTargetLookups(testNodes, documents),
+    document.id,
+    document.containerId === null ? [] : [document.containerId],
+    createExplorerTargetLookups(testNodes, [document]),
     context,
   );
 }
 
+function folderMoveTargets({
+  context = rulesContext,
+  testNodes = nodes,
+}: TargetSetup) {
+  return getMoveTargetOptions(
+    testNodes,
+    "user-container",
+    createExplorerTargetLookups(testNodes, [
+      documentSummary({ id: "user-doc" }),
+    ]),
+    context,
+  );
+}
+
+const ids = (options: ReadonlyArray<{ id: string }>) =>
+  options.map(({ id }) => id);
+
+const userDocument = documentSummary({ documentKind: "note", id: "user-doc" });
+const trashedDocument = documentSummary({
+  containerId: TRASH_CONTAINER_ID,
+  documentKind: "note",
+  id: "trashed-doc",
+});
+const contactDocument = documentSummary({
+  containerId: CONTACTS_CONTAINER_ID,
+  documentKind: "contact",
+  id: "local-contact-2",
+});
+
 test("a document in trash can be moved out to another container", () => {
-  const trashedDocument = documentSummary({
-    id: "trashed-doc",
-    containerId: TRASH_CONTAINER_ID,
-    documentKind: "note",
-  });
-  const options = moveTargets(nodes, [trashedDocument], trashedDocument.id);
-  const optionIds = options.map((option) => option.id);
+  const optionIds = ids(moveTargets(trashedDocument));
 
   // The trash container itself is excluded (can't move to current container),
   // and the Contacts system container rejects non-contact documents.
@@ -104,15 +127,9 @@ test("a linked null-container document cannot be moved from recovery", () => {
     id: "linked-document",
     containerId: null,
   });
-  const options = moveTargets(
-    nodes,
-    [linkedDocument],
-    linkedDocument.id,
-    rulesContext,
-    new Map([["document-1", ["foreign-container"]]]),
-  );
+  const links = new Map([["document-1", ["foreign-container"]]]);
 
-  expect(options).toEqual([]);
+  expect(moveTargets(linkedDocument, { links })).toEqual([]);
 });
 
 test("an unlinked null-container document can be moved from recovery", () => {
@@ -120,28 +137,15 @@ test("an unlinked null-container document can be moved from recovery", () => {
     id: "orphaned-document",
     containerId: null,
   });
-  const options = moveTargets(
-    nodes,
-    [orphanedDocument],
-    orphanedDocument.id,
-    rulesContext,
-    new Map([["document-1", []]]),
-  );
+  const links = new Map([["document-1", []]]);
 
-  expect(options.map(({ id }) => id)).toContain("user-container");
+  expect(ids(moveTargets(orphanedDocument, { links }))).toContain(
+    "user-container",
+  );
 });
 
 test("a document in trash cannot be linked to another container", () => {
-  const trashedDocument = documentSummary({
-    id: "trashed-doc",
-    containerId: TRASH_CONTAINER_ID,
-    documentKind: "note",
-  });
-  const options = linkTargets(nodes, [trashedDocument], trashedDocument.id, [
-    TRASH_CONTAINER_ID,
-  ]);
-
-  expect(options).toEqual([]);
+  expect(linkTargets(trashedDocument)).toEqual([]);
 });
 
 test("the trash container is not offered as a link target", () => {
@@ -149,15 +153,7 @@ test("the trash container is not offered as a link target", () => {
   // never by linking. Linking a document that lives in a plain container must
   // therefore exclude the trash from the destination list, even though that same
   // document CAN be moved to the trash (see the move-target test below).
-  const userDocument = documentSummary({
-    id: "user-doc",
-    containerId: "user-container",
-    documentKind: "note",
-  });
-  const options = linkTargets(nodes, [userDocument], userDocument.id, [
-    "user-container",
-  ]);
-  const optionIds = options.map((option) => option.id);
+  const optionIds = ids(linkTargets(userDocument));
 
   expect(optionIds).not.toContain(TRASH_CONTAINER_ID);
   // A plain sibling container is still a valid link target.
@@ -167,27 +163,14 @@ test("the trash container is not offered as a link target", () => {
 test("a contact can be linked out of contacts but not into the trash", () => {
   // Mirrors the reported repro: right-clicking a contact and choosing "Link"
   // must not list the trash, while ordinary folders remain available.
-  const contactDocument = documentSummary({
-    id: "contact-doc",
-    containerId: CONTACTS_CONTAINER_ID,
-    documentKind: "contact",
-  });
-  const options = linkTargets(nodes, [contactDocument], contactDocument.id, [
-    CONTACTS_CONTAINER_ID,
-  ]);
-  const optionIds = options.map((option) => option.id);
+  const optionIds = ids(linkTargets(contactDocument));
 
   expect(optionIds).not.toContain(TRASH_CONTAINER_ID);
   expect(optionIds).toContain("user-container");
 });
 
 test("document move target options carry folder names and icons", () => {
-  const trashedDocument = documentSummary({
-    id: "trashed-doc",
-    containerId: TRASH_CONTAINER_ID,
-    documentKind: "note",
-  });
-  const options = moveTargets(nodes, [trashedDocument], trashedDocument.id);
+  const options = moveTargets(trashedDocument);
 
   expect(options.find((option) => option.id === "user-container")).toEqual({
     id: "user-container",
@@ -202,20 +185,11 @@ test("a contact in trash can be moved back into the contacts container", () => {
     containerId: TRASH_CONTAINER_ID,
     documentKind: "contact",
   });
-  const options = moveTargets(nodes, [trashedContact], trashedContact.id);
-
-  expect(options.map((option) => option.id)).toContain(CONTACTS_CONTAINER_ID);
+  expect(ids(moveTargets(trashedContact))).toContain(CONTACTS_CONTAINER_ID);
 });
 
 test("a custom contact in contacts can only be moved to trash", () => {
-  const contactDocument = documentSummary({
-    id: "local-contact-2",
-    containerId: CONTACTS_CONTAINER_ID,
-    documentKind: "contact",
-  });
-  const options = moveTargets(nodes, [contactDocument], contactDocument.id);
-
-  expect(options).toEqual([
+  expect(moveTargets(contactDocument)).toEqual([
     {
       id: TRASH_CONTAINER_ID,
       icon: undefined,
@@ -225,20 +199,15 @@ test("a custom contact in contacts can only be moved to trash", () => {
 });
 
 test("the self contact in contacts cannot be moved to trash", () => {
-  const contactDocument = documentSummary({
+  const selfContact = documentSummary({
     id: "self_contact_v1_abc",
     documentId: selfContactIdentity.identity.documentId,
     containerId: CONTACTS_CONTAINER_ID,
     documentKind: "contact",
   });
-  const options = moveTargets(
-    nodes,
-    [contactDocument],
-    contactDocument.id,
-    noOrganizationRulesContext,
-  );
-
-  expect(options).toEqual([]);
+  expect(
+    moveTargets(selfContact, { context: noOrganizationRulesContext }),
+  ).toEqual([]);
 });
 
 test("the self contact cannot be moved out of a linked user container", () => {
@@ -251,23 +220,18 @@ test("the self contact cannot be moved out of a linked user container", () => {
     documentId: selfContactIdentity.identity.documentId,
     containerId: "user-container",
   });
-  const options = moveTargets(
-    nodes,
-    [linkedSelfContact],
-    linkedSelfContact.id,
-    noOrganizationRulesContext,
-  );
-
-  expect(options).toEqual([]);
+  expect(
+    moveTargets(linkedSelfContact, { context: noOrganizationRulesContext }),
+  ).toEqual([]);
 });
 
 const ROSTER_PROFILES_CONTAINER_ID = "roster-profiles-container";
 const ORGANIZATION_METADATA_CONTAINER_ID = "organization-metadata-container";
 
-async function createBuiltInSystemContainerFixture(): Promise<{
-  builtInNodes: ReadonlyArray<ContainerNode>;
-  builtInRulesContext: ExplorerContainerRulesContext;
-}> {
+/** The built-in system containers shown in the tree, and their rules. */
+async function createBuiltInSystemContainerSetup(): Promise<
+  Required<Pick<TargetSetup, "context" | "testNodes">>
+> {
   const builtInSystemContainers = await deriveBuiltInSystemContainers({
     organizationId: "org-1",
   });
@@ -277,7 +241,7 @@ async function createBuiltInSystemContainerFixture(): Promise<{
   } as const;
 
   return {
-    builtInNodes: [
+    testNodes: [
       ...nodes,
       ...builtInSystemContainers.map((builtInSystemContainer) =>
         containerNode({
@@ -287,7 +251,7 @@ async function createBuiltInSystemContainerFixture(): Promise<{
         }),
       ),
     ],
-    builtInRulesContext: createTestRulesContext({
+    context: createTestRulesContext({
       builtInSystemContainers,
       currentOrganizationId: null,
       selfContactIdentity,
@@ -300,21 +264,9 @@ test("built-in organization system containers are not offered as link targets", 
   // Organization Metadata in the tree. They are app-owned endpoints written by
   // the org workflows, so making them visible must not make them "Link
   // Document" destinations.
-  const { builtInNodes, builtInRulesContext } =
-    await createBuiltInSystemContainerFixture();
-  const userDocument = documentSummary({
-    id: "user-doc",
-    containerId: "user-container",
-    documentKind: "note",
-  });
+  const setup = await createBuiltInSystemContainerSetup();
 
-  const optionIds = linkTargets(
-    builtInNodes,
-    [userDocument],
-    userDocument.id,
-    ["user-container"],
-    builtInRulesContext,
-  ).map((option) => option.id);
+  const optionIds = ids(linkTargets(userDocument, setup));
 
   expect(optionIds).not.toContain(ROSTER_PROFILES_CONTAINER_ID);
   expect(optionIds).not.toContain(ORGANIZATION_METADATA_CONTAINER_ID);
@@ -327,119 +279,59 @@ test("built-in organization system containers remain move targets", async () => 
   // rules, so a revealed container still behaves like an ordinary folder for
   // moves. This is the deliberate scope of their rules — anything stricter
   // would fight the debugging the feature flag exists for.
-  const { builtInNodes, builtInRulesContext } =
-    await createBuiltInSystemContainerFixture();
-  const userDocument = documentSummary({
-    id: "user-doc",
-    containerId: "user-container",
-    documentKind: "note",
-  });
+  const setup = await createBuiltInSystemContainerSetup();
 
-  const optionIds = moveTargets(
-    builtInNodes,
-    [userDocument],
-    userDocument.id,
-    builtInRulesContext,
-  ).map((option) => option.id);
+  const optionIds = ids(moveTargets(userDocument, setup));
 
   expect(optionIds).toContain(ROSTER_PROFILES_CONTAINER_ID);
   expect(optionIds).toContain(ORGANIZATION_METADATA_CONTAINER_ID);
 });
 
 test("a document in a plain container can be moved out", () => {
-  const userDocument = documentSummary({
-    id: "user-doc",
-    containerId: "user-container",
-  });
-  const options = moveTargets(nodes, [userDocument], userDocument.id);
-
-  const optionIds = options.map((option) => option.id);
+  const optionIds = ids(moveTargets(userDocument));
   expect(optionIds).toContain(TRASH_CONTAINER_ID);
   expect(optionIds).not.toContain("user-container");
 });
 
 test("recovery is never a container, document move, or link target", () => {
-  const nodesWithRecovery = [
+  const testNodes = [
     ...nodes,
     createExplorerOrphanedDocumentsNode("org-1", "Orphaned Documents"),
   ];
-  const userDocument = documentSummary({ id: "user-doc" });
-  const containerTargetIds = getMoveTargetOptions(
-    nodesWithRecovery,
-    "user-container",
-    createExplorerTargetLookups(nodesWithRecovery, [userDocument]),
-    rulesContext,
-  ).map((option) => option.id);
-  const documentMoveTargetIds = moveTargets(
-    nodesWithRecovery,
-    [userDocument],
-    userDocument.id,
-  ).map((option) => option.id);
-  const documentLinkTargetIds = linkTargets(
-    nodesWithRecovery,
-    [userDocument],
-    userDocument.id,
-    ["user-container"],
-  ).map((option) => option.id);
 
-  expect(containerTargetIds).not.toContain(EXPLORER_ORPHANED_DOCUMENTS_ID);
-  expect(documentMoveTargetIds).not.toContain(EXPLORER_ORPHANED_DOCUMENTS_ID);
-  expect(documentLinkTargetIds).not.toContain(EXPLORER_ORPHANED_DOCUMENTS_ID);
+  for (const targets of [
+    folderMoveTargets({ testNodes }),
+    moveTargets(userDocument, { testNodes }),
+    linkTargets(userDocument, { testNodes }),
+  ]) {
+    expect(targets).not.toBeEmpty();
+    expect(ids(targets)).not.toContain(EXPLORER_ORPHANED_DOCUMENTS_ID);
+  }
 });
 
 test("system-slotted folders whose rules are unresolved are excluded from link, move, and folder-move targets", () => {
-  const unresolvedRulesContext = createTestRulesContext({
+  const context = createTestRulesContext({
     contactsContainerId: null,
     contactsSystemSlot: null,
     selfContactIdentity,
     trashSystemSlot: null,
   });
-  const photo = documentSummary({
-    containerId: "user-container",
-    documentKind: "file",
-    id: "photo-doc",
-  });
+  const photo = documentSummary({ documentKind: "file", id: "photo-doc" });
   const contact = documentSummary({
-    containerId: "user-container",
     documentKind: "contact",
     id: "contact-doc",
   });
 
-  const photoLinkIds = linkTargets(
-    nodes,
-    [photo],
-    photo.id,
-    ["user-container"],
-    unresolvedRulesContext,
-  ).map((option) => option.id);
-  const contactLinkIds = linkTargets(
-    nodes,
-    [contact],
-    contact.id,
-    ["user-container"],
-    unresolvedRulesContext,
-  ).map((option) => option.id);
-  const photoMoveIds = moveTargets(
-    nodes,
-    [photo],
-    photo.id,
-    unresolvedRulesContext,
-  ).map((option) => option.id);
-  const folderMoveIds = getMoveTargetOptions(
-    nodes,
-    "user-container",
-    createExplorerTargetLookups(nodes, [photo]),
-    unresolvedRulesContext,
-  ).map((option) => option.id);
-
-  expect(photoLinkIds).not.toContain(CONTACTS_CONTAINER_ID);
-  expect(photoLinkIds).not.toContain(TRASH_CONTAINER_ID);
-  expect(photoLinkIds).toContain("root-container");
-  expect(contactLinkIds).not.toContain(CONTACTS_CONTAINER_ID);
-  expect(photoMoveIds).not.toContain(CONTACTS_CONTAINER_ID);
-  expect(photoMoveIds).not.toContain(TRASH_CONTAINER_ID);
-  expect(photoMoveIds).toContain("root-container");
-  expect(folderMoveIds).not.toContain(CONTACTS_CONTAINER_ID);
-  expect(folderMoveIds).not.toContain(TRASH_CONTAINER_ID);
-  expect(folderMoveIds).toContain("root-container");
+  for (const targets of [
+    linkTargets(photo, { context }),
+    moveTargets(photo, { context }),
+    folderMoveTargets({ context }),
+  ]) {
+    expect(ids(targets)).not.toContain(CONTACTS_CONTAINER_ID);
+    expect(ids(targets)).not.toContain(TRASH_CONTAINER_ID);
+    expect(ids(targets)).toContain("root-container");
+  }
+  expect(ids(linkTargets(contact, { context }))).not.toContain(
+    CONTACTS_CONTAINER_ID,
+  );
 });

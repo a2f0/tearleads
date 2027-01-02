@@ -13,7 +13,7 @@ CONSTANTS Containers, Target, Unreadable, Signers, Self,
           CheckCreateSigner,   \* only this user's own create is adopted
           AcceptStaleBundle,   \* a bundle a folder rekey left stale is adopted
           ReportRefusedRead,   \* a refused read reaches the write queue
-          KeepDeferredListing, \* a pending create's listing stays staged
+          KeepDeferredListing, \* a pending create's listing stays owed
           RecordCreateTargets, \* prior POST /documents targets survive local moves
           ReplayLocalMove,     \* adopting after a local move enqueues its replay
           ReconcileParkedMove, \* a refused move reconciles placement from the head
@@ -189,7 +189,7 @@ ReplayMove ==
 
 (* The device lists the document's lanes, and the lane's watermark passes  *)
 (* the document. Discovery cannot bind a pending create to it, so it keeps *)
-(* the listing staged; while a placement move is pending, discovery leaves *)
+(* the listing owed; while a placement move is pending, discovery leaves *)
 (* the optimistic local placement intact; otherwise a held document is     *)
 (* placed where its verified head links it.                                *)
 ListLanes ==

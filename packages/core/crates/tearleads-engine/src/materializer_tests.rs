@@ -19,8 +19,7 @@ use crate::materializer::{
 };
 use crate::projectors::{
     ALL_REGISTERED_DOCUMENT_KINDS, extract_document_calendar_projection,
-    extract_document_search_projection, get_document_type_label, get_untitled_document_title,
-    project_document_state, project_loro_document,
+    extract_document_search_projection, project_document_state, project_loro_document,
 };
 use crate::test_support::TempTestDir;
 
@@ -31,15 +30,43 @@ fn fields_from(pairs: &[(&str, &str)]) -> StringMap<RawFieldValue> {
         .collect()
 }
 
+/// The title of an empty document of each kind, in the order of `ALL_REGISTERED_DOCUMENT_KINDS`.
+const UNTITLED_TITLES: [&str; ALL_REGISTERED_DOCUMENT_KINDS.len()] = [
+    "Untitled note",
+    "Untitled contact",
+    "Untitled driver's license",
+    "Untitled credit card",
+    "Untitled passport",
+    "Untitled birth certificate",
+    "Untitled insurance policy",
+    "Untitled license",
+    "Untitled .env file",
+    "Untitled passcode",
+    "Blood Pressure Tracker",
+    "Untitled eyeglass prescription",
+    "Untitled medication",
+    "Weight Tracker",
+    "Untitled to-do list",
+    "Untitled calendar",
+    "Untitled tool",
+    "Untitled appliance",
+    "Untitled vehicle",
+    "Untitled JSON file",
+    "Untitled image",
+    "Untitled audio",
+    "Untitled video",
+    "Untitled PDF",
+    "Untitled file",
+    "Organization Profile",
+];
+
 #[test]
 fn all_26_registered_document_kinds_project_titles_and_fallbacks() {
-    assert_eq!(ALL_REGISTERED_DOCUMENT_KINDS.len(), 26);
     let empty = StringMap::new();
-    for &kind in ALL_REGISTERED_DOCUMENT_KINDS {
+    for (&kind, title) in ALL_REGISTERED_DOCUMENT_KINDS.iter().zip(UNTITLED_TITLES) {
         let state = project_document_state(kind, "", &empty, &[]);
         assert_eq!(state.document_kind, kind);
-        assert_eq!(state.title, get_untitled_document_title(kind));
-        assert_ne!(get_document_type_label(kind), "");
+        assert_eq!(state.title, title, "{kind}");
         assert_eq!(state.field_validation_issues.len(), 0);
     }
 

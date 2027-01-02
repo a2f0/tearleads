@@ -13,9 +13,7 @@ pub use super::organization_directories::{
 pub use super::principal_history_retention::{
     COMPLETED_STAGE_LIMIT, INCOMPLETE_STAGE_LIMIT, MAX_RECLAIMED_HISTORY_NODES,
 };
-use super::principal_history_retention::{
-    load_nodes_by_hashes, reclaim_nodes_in_tx, upsert_node_row,
-};
+use super::principal_history_retention::{load_nodes_by_hashes, upsert_node_row};
 pub use super::principal_history_stages::{
     get_principal_history_prefix, get_principal_history_stage, save_principal_history_prefix,
     save_principal_history_stage,
@@ -322,18 +320,4 @@ fn apply_in_memory_delta(
         );
         dirty.insert(hash.to_owned());
     }
-}
-
-/// Runs one bounded reclamation pass over `principal_history_nodes`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn reclaim_principal_history_nodes<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    scope_id: &str,
-    organization_id: &str,
-) -> Result<usize, RepoError> {
-    run_in_savepoint(storage, "reclaim_history_nodes", |tx| {
-        reclaim_nodes_in_tx(tx, scope_id, organization_id)
-    })
 }

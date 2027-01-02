@@ -3,7 +3,7 @@
 use crate::ports::StoragePort;
 
 use super::org_read_model_types::OrgPresentationProjection;
-use super::{RepoError, exec_changed, row_exists, run_in_savepoint, run_sql, text_binds};
+use super::{RepoError, row_exists, run_in_savepoint, run_sql, text_binds};
 
 /// Records or updates `organization_presentation_denials` for `(organization_id, requester_user_id)`.
 ///
@@ -52,26 +52,6 @@ pub fn has_org_presentation_denial<S: StoragePort + ?Sized>(
              AND requester_user_id = ?2
              AND projection = ?3
            LIMIT 1"#,
-        text_binds(&[organization_id, requester_user_id, projection.as_str()]),
-    )
-}
-
-/// Clears a recorded denial for `(organization_id, requester_user_id, projection)`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn clear_org_presentation_denial<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-    requester_user_id: &str,
-    projection: OrgPresentationProjection,
-) -> Result<bool, RepoError> {
-    exec_changed(
-        storage,
-        r#"DELETE FROM "organization_presentation_denials"
-           WHERE organization_id = ?1
-             AND requester_user_id = ?2
-             AND projection = ?3"#,
         text_binds(&[organization_id, requester_user_id, projection.as_str()]),
     )
 }

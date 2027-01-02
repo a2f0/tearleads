@@ -136,28 +136,9 @@ const SELECT_ORG_BOUND_USER_SQL: &str = concat!(
     "AND signing_key_fingerprint = ?3 ORDER BY first_seen_at ASC, user_id ASC LIMIT 1",
 );
 
-/// Reads the `user_id` bound to `(identity_trust_domain, organization_id,
-/// signing_key_fingerprint)` in `organization_observed_identity_pins`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn get_bound_user_id_for_org_signing_key<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    identity_trust_domain: &str,
-    organization_id: &str,
-    signing_key_fingerprint: &str,
-) -> Result<Option<String>, RepoError> {
-    let mut s = StorageRef(storage);
-    get_bound_user_id_for_org_signing_key_dyn(
-        &mut s,
-        identity_trust_domain,
-        organization_id,
-        signing_key_fingerprint,
-    )
-}
-
+/// The user that `org_id` already binds `key_fp` to, if any.
 #[inline(never)]
-fn get_bound_user_id_for_org_signing_key_dyn(
+fn find_org_user_of_signing_key(
     storage: &mut dyn StoragePort,
     domain: &str,
     org_id: &str,
@@ -308,7 +289,7 @@ fn upsert_org_observed_identity_pin_dyn(
         };
         let org_match = org_existing.as_ref().map(|row| pin_keys_match(row, pin));
         let org_bound = if global_match.is_none() && global_bound.is_none() && org_match.is_none() {
-            get_bound_user_id_for_org_signing_key_dyn(
+            find_org_user_of_signing_key(
                 tx,
                 &pin.identity_trust_domain,
                 organization_id,

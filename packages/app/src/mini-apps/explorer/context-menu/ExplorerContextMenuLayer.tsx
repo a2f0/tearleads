@@ -3,12 +3,12 @@ import type { ExplorerContextMenuModel } from "../hooks/explorerPanelStateTypes"
 import { getExplorerContainerActions } from "../model/explorerContainerActions";
 import { ExplorerActionMenuItems } from "./ExplorerActionMenuItems";
 import type {
-  ExplorerContainerContextMenuVariant,
   ExplorerContextMenuState,
   ExplorerContextMenuTarget,
 } from "./ExplorerContextMenu";
 import {
   ExplorerDocumentContextMenu,
+  type ExplorerDocumentContextMenuProps,
   type ExplorerDocumentContextMenuState,
 } from "./ExplorerDocumentContextMenu";
 
@@ -28,30 +28,18 @@ function isExplorerContainerContextMenu(
   return contextMenu.id.kind === "container";
 }
 
-interface ExplorerContainerContextMenuProps {
-  canCreateChildContextMenuNode: boolean;
-  canCreateContactContextMenuNode: boolean;
-  canCreateStructuredDocumentContextMenuNode: boolean;
-  canEmptyTrashContextMenuNode: boolean;
-  canMoveToTrashContextMenuNode: boolean;
-  canMoveContextMenuNode: boolean;
-  canPurgeContextMenuNode: boolean;
-  canRenameContextMenuNode: boolean;
-  canUploadToContextMenuNode: boolean;
-  closeContextMenu: () => void;
-  contextMenu: ExplorerContainerContextMenuState;
-  containerContextMenuVariant: ExplorerContainerContextMenuVariant;
+interface ExplorerContainerMenuActions {
   moveContainerToTrash: (containerId: string) => Promise<unknown>;
-  openEmptyTrashModal: (containerId: string) => void;
-  openNewContactDocument: (containerId: string) => void;
-  triggerUpload: (containerId: string) => void;
-  openCreateChildModal: (containerId: string) => void;
   openContainerInfoRoute: (containerId: string) => void;
+  openCreateChildModal: (containerId: string) => void;
+  openEmptyTrashModal: (containerId: string) => void;
   openMoveModal: (containerId: string) => void;
+  openNewContactDocument: (containerId: string) => void;
   openNewStructuredDocumentRoute: (containerId: string) => void;
   openPurgeModal: (containerId: string) => void;
   openRenameModal: (containerId: string) => void;
   openSearchInContainer: (containerId: string) => void;
+  triggerUpload: (containerId: string) => void;
 }
 
 /**
@@ -60,7 +48,10 @@ interface ExplorerContainerContextMenuProps {
  * the standard layout, whose rules already leave out what they forbid.
  */
 function ExplorerContainerContextMenu(
-  params: ExplorerContainerContextMenuProps,
+  params: ExplorerContainerMenuActions &
+    Omit<ExplorerContextMenuModel, "contextMenu"> & {
+      contextMenu: ExplorerContainerContextMenuState;
+    },
 ) {
   const { closeContextMenu, contextMenu } = params;
   const containerId = contextMenu.id.containerId;
@@ -112,41 +103,15 @@ function ExplorerContainerContextMenu(
 
 // The layer takes the whole context-menu model (capability flags, variant, and
 // open-state) plus the document flags and actions resolved outside it.
-export function ExplorerContextMenuLayer(params: {
-  canCopySelectedDocument?: boolean | undefined;
-  canDeleteSelectedDocument: boolean;
-  canDiscardSelectedDocument?: boolean | undefined;
-  canDownloadSelectedDocument: boolean;
-  canEditContextMenuContact: boolean;
-  canLinkSelectedDocument: boolean;
-  canMoveSelectedDocument: boolean;
-  canPurgeSelectedDocument: boolean;
-  contextMenuContactUserId: string | null;
-  contextMenuState: ExplorerContextMenuModel;
-  deleteDocument: (localId: string, containerId: string) => Promise<unknown>;
-  downloadDocument: (localId: string) => void;
-  editContact: (localId: string, containerId: string) => void;
-  moveContainerToTrash: (containerId: string) => Promise<unknown>;
-  openContainerInfoRoute: (containerId: string) => void;
-  openCopyDocumentModal?: ((localId: string) => void) | undefined;
-  openCreateChildModal: (containerId: string) => void;
-  openDiscardLocalDocumentModal?:
-    | ((localId: string, discardKind?: "local-edits" | "local-copy") => void)
-    | undefined;
-  openDocument?: ((localId: string, containerId: string) => void) | undefined;
-  openDocumentInfoRoute: (localId: string, containerId: string) => void;
-  openEmptyTrashModal: (containerId: string) => void;
-  openLinkDocumentModal: (localId: string) => void;
-  openMoveDocumentModal: (localId: string) => void;
-  openMoveModal: (containerId: string) => void;
-  openNewContactDocument: (containerId: string) => void;
-  openNewStructuredDocumentRoute: (containerId: string) => void;
-  openPurgeModal: (containerId: string) => void;
-  openRenameModal: (containerId: string) => void;
-  openSearchInContainer: (containerId: string) => void;
-  purgeDocument: (localId: string, containerId: string) => Promise<unknown>;
-  triggerUpload: (containerId: string) => void;
-}) {
+export function ExplorerContextMenuLayer(
+  params: ExplorerContainerMenuActions &
+    Omit<
+      ExplorerDocumentContextMenuProps,
+      "closeContextMenu" | "contextMenu"
+    > & {
+      contextMenuState: ExplorerContextMenuModel;
+    },
+) {
   const { contextMenuState, ...actions } = params;
   const { contextMenu } = contextMenuState;
   if (!contextMenu) {

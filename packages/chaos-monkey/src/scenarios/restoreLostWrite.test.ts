@@ -167,15 +167,18 @@ test("while the original writer is offline, collaborators hit document_sync_peer
   // If Alice's device instead returns later and syncs (no manual edit needed),
   // her lost edit relays automatically and Bob's queued edit lands on the original.
   const restarted = await world.restartDevice(alice);
-  expect(await readText(restarted, world.documentRef(document))).toBe(
+  // Bob's device tries again by itself, so his line may be there already.
+  expect(await readText(restarted, world.documentRef(document))).toStartWith(
     "seed\nlost\n",
   );
   await restarted.idle();
   await readText(bobDevice, world.documentRef(document));
   await bobDevice.idle();
-  expect(await readText(fresh, world.documentRef(document))).toBe(
-    "seed\nlost\nbob\n",
-  );
+  for (const device of [fresh, restarted]) {
+    expect(await readText(device, world.documentRef(document))).toBe(
+      "seed\nlost\nbob\n",
+    );
+  }
 }, 120_000);
 
 // Opening + editing after a restore-dropped DEK rotation audits the rewind,

@@ -10,7 +10,7 @@
 pub mod backup;
 /// Host capability matrix validation and execution profile resolution.
 pub mod capabilities;
-/// Target-neutral Sans-I/O step and host-effect model.
+/// Target-neutral host-effect model.
 pub mod execution;
 mod handlers;
 /// Local SQLite migration classification, database availability classification,
@@ -116,11 +116,10 @@ mod tests {
     use tearleads_proto::v1::ErrorCode;
 
     use super::*;
-    use crate::execution::{EngineStep, HostEffect};
     use crate::ports::{
         ClockPort, HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError,
-        SaveFileRequest, SqlQuery, SqlQueryResult, SqlValue, StoragePort, WebSocketFrame,
-        WebSocketPort, WebSocketState,
+        SqlQuery, SqlQueryResult, SqlValue, StoragePort, WebSocketFrame, WebSocketPort,
+        WebSocketState,
     };
     use crate::test_rpc::{call_rpc, call_rpc_err};
 
@@ -387,23 +386,6 @@ mod tests {
         assert_eq!(ws.sent.len(), 1);
         ws.close(Some(1000), Some("done"));
         assert_eq!(ws.state(), WebSocketState::Closed);
-
-        let pure = EngineStep::pure("ready");
-        assert!(pure.is_pure());
-
-        let step = EngineStep::with_effects(
-            "saving",
-            vec![HostEffect::SaveFile {
-                request_id: 7,
-                request: SaveFileRequest {
-                    file_name: "backup.tbu".to_owned(),
-                    mime_type: "application/octet-stream".to_owned(),
-                    bytes: vec![9],
-                },
-            }],
-        );
-        assert!(!step.is_pure());
-        assert_eq!(step.effects.len(), 1);
     }
 
     #[test]

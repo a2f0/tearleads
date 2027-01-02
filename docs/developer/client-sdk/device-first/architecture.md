@@ -163,14 +163,14 @@ in `container_sync_watermarks` does
 | Durable evidence | Lane state |
 | --- | --- |
 | No row, or a row without `checked_at` | owed |
-| Staged candidates in `pending_document_discoveries` | owed |
 | A request in `document_lane_revalidations` | owed |
-| `checked_at` set, no staged candidate and no request | settled |
+| `checked_at` set and no request | settled |
 
-An applied listing that leaves no candidate pending settles its lane: it sets
+An applied listing that had to leave no document out settles its lane: it sets
 `checked_at` in the statement that stores the cursor, so a reload never leaves
-one without the other. An access change or a remote reset deletes the row, and
-staging a candidate owes the lane until the candidate is acknowledged. A tree
+one without the other. An access change or a remote reset deletes the row. A
+listing that names a document this device has yet to create or move keeps the
+cursor and records a request, so the lane stays owed until that is sent. A tree
 listing that is served the container's row requests a listing of its lane; the
 listing that read the request before it was sent settles it
 ([which lanes a catch-up lists](../../../sync/document-listing-coverage.md#which-lanes-a-catch-up-lists)).
@@ -311,7 +311,8 @@ session can recover the seed history and display the organization name
 immediately; later profile edits follow normal billing eligibility. The
 provisioning response acknowledges every committed seed update, which the client
 persists as settled, and acknowledged profile-document
-[heads](../../../glossary/sync.md#head) seed discovery evidence ([document links](../document-links.md)).
+[heads](../../../glossary/sync.md#head) become its
+[checkpoints](../../../glossary/sync.md#checkpoint) ([document links](../document-links.md)).
 
 All results flow into Layer A, never back to React directly. The service has no
 React imports; `bun run lint:architecture` enforces this.

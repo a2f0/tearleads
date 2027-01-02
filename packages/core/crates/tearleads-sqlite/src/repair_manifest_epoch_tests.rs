@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::document_discovery::list_owed_document_listing_revalidations;
+use tearleads_client::repos::document_listing_revalidations::list_owed_document_listing_revalidations;
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::watermarks::{
     get_document_lane_revalidation, is_full_rescan_revalidation, list_owed_document_lane_containers,

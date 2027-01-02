@@ -323,7 +323,7 @@ pub(in crate::sync) fn apply_document_lane_page<S: StoragePort + ?Sized, R: RngP
 /// Crawls one container's document listing lane to exhaustion from its persisted
 /// watermark, noting which documents owe a read, hiding those with a tombstone,
 /// advancing the lane watermark, and settling `revalidation_revision` via CAS
-/// upon completion (`DiscoveryLaneResumption.tla`: `SettledLaneIsApplied`).
+/// upon completion (`DiscoveryLaneResumption.tla`: `UnappliedLaneIsOwed`).
 ///
 /// Refuses without issuing HTTP requests if `container_id` currently has an
 /// uncleared hydration tombstone fence.

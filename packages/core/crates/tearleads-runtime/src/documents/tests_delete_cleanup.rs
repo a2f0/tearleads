@@ -134,13 +134,6 @@ fn seed_delete_guard_rows(host: &NativeCallbackHost) {
     );
     let _ = exec_raw(
         &mut storage,
-        r#"INSERT INTO "document_discovery_heads"
-           (document_id, organization_id, manifest_hash, access_epoch, links_json)
-           VALUES (?1, 'org-1', 'abcd', 1, '[]')"#,
-        vec![SqlValue::Text("srv-clean".to_owned())],
-    );
-    let _ = exec_raw(
-        &mut storage,
         r#"INSERT INTO "document_pending_attachments"
            (local_id, slot_id, name, storage_key, byte_length, content_sha256, created_at)
            VALUES ('other-doc', 's1', 'f.bin', 'blob-pending-shared', 13, 'aaaa', '2026-04-01T00:00:00Z')"#,
@@ -194,7 +187,7 @@ fn delete_document_guards_intents_purges_discovery_revalidations_and_preserves_p
         "pending_local_writes",
     );
 
-    // Forced delete removes intents, revalidations, discovery heads, AND preserves the blob referenced by other-doc's pending attachment.
+    // Forced delete removes intents and revalidations, AND preserves the blob referenced by other-doc's pending attachment.
     let deleted = delete_document_proto(&host, &mut state, "doc-clean", true, true);
     assert!(deleted.deleted);
     assert_eq!(deleted.purged_blob_count, 0);
@@ -204,7 +197,6 @@ fn delete_document_guards_intents_purges_discovery_revalidations_and_preserves_p
     for sql in [
         r#"SELECT id FROM "local_intents" WHERE local_id = 'doc-clean' OR subject_id = 'srv-clean'"#,
         r#"SELECT local_id FROM "document_listing_revalidations" WHERE local_id = 'doc-clean'"#,
-        r#"SELECT document_id FROM "document_discovery_heads" WHERE document_id = 'srv-clean'"#,
     ] {
         assert_eq!(
             exec_raw(&mut storage, sql, Vec::new()),

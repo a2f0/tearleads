@@ -191,7 +191,7 @@ the rows it serves.
 The first restart is the first launch after the notes were created. Their folders
 moved on the server, so the tree crawl is served their rows and the catch-up
 lists their documents, once. No listed row's head is read back: each is the head
-its create authored, which the create saved to the discovery head cache. The
+its create authored, which the create saved as a checkpoint. The
 unchanged reconnect lists those rows too and reads none of their heads; the peer
 case lists the new folder and reads one head, of the document that holds its
 name.
@@ -316,8 +316,8 @@ local application.
 - Initial hydration discovers authorized parent and document lanes.
 - A start whose connection is never acknowledged lists only the document lanes
   an earlier boot left [owed](../developer/client-sdk/device-first/architecture.md#owed-document-lanes):
-  never settled by an applied listing, holding staged candidates, or named by a
-  request a tree listing recorded. The resume lists up to four lanes per
+  never settled by an applied listing, or named by a request that a tree listing
+  or an unfinished lane recorded. The resume lists up to four lanes per
   batched request, so a reload that cuts discovery short costs one listing per
   four owed lanes at the next start, and a settled lane costs nothing. A start
   whose connect attempt is still pending at hydration does not resume: if the

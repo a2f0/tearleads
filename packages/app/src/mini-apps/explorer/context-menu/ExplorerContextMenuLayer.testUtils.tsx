@@ -47,6 +47,7 @@ export function ExplorerContextMenuLayerHarness(params: {
   triggerUpload?: (containerId: string) => void;
   moveContainerToTrash?: (containerId: string) => Promise<unknown>;
   openContainerInfoRoute?: (containerId: string) => void;
+  openEmptyTrashModal?: (containerId: string) => void;
   openNewContactDocument?: (containerId: string) => void;
   openNewStructuredDocumentRoute?: (containerId: string) => void;
   openPurgeModal?: (containerId: string) => void;
@@ -112,7 +113,7 @@ export function ExplorerContextMenuLayerHarness(params: {
           openContainerInfoRoute={params.openContainerInfoRoute ?? (() => {})}
           openCreateChildModal={() => {}}
           openDocumentInfoRoute={() => {}}
-          openEmptyTrashModal={() => {}}
+          openEmptyTrashModal={params.openEmptyTrashModal ?? (() => {})}
           openLinkDocumentModal={() => {}}
           openMoveDocumentModal={() => {}}
           openMoveModal={() => {}}

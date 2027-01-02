@@ -12,9 +12,33 @@ interface Page<Item, Context> {
    */
   readonly context?: Context;
 }
+
+/** What a request adds to ask for a page: nothing, for the first. */
+export interface RootPageQuery {
+  readonly cursor?: string;
+}
+
+/** A listing's answer as a page; `read` says which part of it is the rows. */
+export function toRootPage<
+  Data extends { readonly nextCursor: string | null },
+  Item,
+  Context = never,
+>(
+  outcome: RootRequestOutcome<Data>,
+  read: (data: Data) => Omit<Page<Item, Context>, "nextCursor">,
+): RootRequestOutcome<Page<Item, Context>> {
+  if (!outcome.ok) return outcome;
+  const { data } = outcome;
+  return { data: { ...read(data), nextCursor: data.nextCursor }, ok: true };
+}
+
+/**
+ * Pages through a listing. Another `request` starts again from its first page,
+ * and an answer that lands after a newer request started is dropped.
+ */
 export function useRootPage<Item, Context = never>(
   request: (
-    cursor: string | null,
+    query: RootPageQuery,
   ) => Promise<RootRequestOutcome<Page<Item, Context>>>,
 ) {
   const [state, setState] = useState<{
@@ -42,7 +66,7 @@ export function useRootPage<Item, Context = never>(
       }));
       let result: RootRequestOutcome<Page<Item, Context>>;
       try {
-        result = await request(cursor);
+        result = await request(cursor === null ? {} : { cursor });
       } catch (error) {
         result = { ok: false, message: describeThrown(error), status: null };
       }

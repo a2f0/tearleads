@@ -173,21 +173,6 @@ pub fn list_synced_containers_below<S: StoragePort + ?Sized>(
     Ok(below.into_iter().collect())
 }
 
-/// Lists all containers marked `root_lane_member = 1` for `organization_id`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn list_root_lane_containers<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-) -> Result<Vec<ContainerRecord>, RepoError> {
-    ContainerRecord::all(
-        storage,
-        "WHERE organization_id = ?1 AND root_lane_member = 1 ORDER BY id ASC",
-        text_binds(&[organization_id]),
-    )
-}
-
 /// Lists every cached container row across all organizations ordered by `id ASC`.
 ///
 /// # Errors

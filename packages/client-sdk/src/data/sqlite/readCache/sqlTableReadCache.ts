@@ -10,8 +10,8 @@
  * `principal_history_nodes`, `organization_founders`) are cached across
  * statements. Mutable security anchors (`trusted_user_identity_pins` whose
  * `observed` rows can be superseded or evicted, `organization_observed_identity_pins`,
- * `principal_policy_checkpoints`, `access_manifest_checkpoints`,
- * `document_discovery_sequence`) and mutable recovery tables are NOT cached so
+ * `principal_policy_checkpoints`, `access_manifest_checkpoints`) and mutable
+ * recovery tables are NOT cached so
  * multi-tab / multi-connection writers can never leave stale pins or fences.
  */
 

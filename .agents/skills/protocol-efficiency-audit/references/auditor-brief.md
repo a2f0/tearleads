@@ -166,7 +166,7 @@ repository's own request budgets or schema at the time of writing.
   with no product or operator consumer.
 - **Parallel mechanisms.** Two or more mechanisms for one job: tombstone
   tables, idempotency receipts, position markers (cursor, watermark, commit
-  LSN, version vector, lane check, discovery sequence), intent tables.
+  LSN, version vector, lane check, lane request), intent tables.
 - **Cold-path machinery on the hot path.** Paged private history,
   preparation workers, backpressure, and long deadlines paid by every
   ordinary write rather than only by cold recovery.

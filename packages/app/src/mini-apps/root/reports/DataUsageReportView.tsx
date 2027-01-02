@@ -1,18 +1,12 @@
-import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { useCallback, useState } from "react";
 import {
-  MiniAppButton,
   MiniAppSection,
   MiniAppSectionHeading,
   MiniAppStatus,
-  MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
 import {
   MiniAppColumnSetCells,
-  MiniAppTable,
   MiniAppTableActionButton,
-  MiniAppTableEmptyRow,
-  MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableText,
   useMiniAppColumnSet,
@@ -20,9 +14,14 @@ import {
 import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import { formatByteLength } from "../../../utils/formatByteLength";
 import { DATA_USAGE_LABELS } from "../../shared/dataUsageLabels";
-import { useRootPage } from "../organizations/useRootPage";
+import {
+  type RootPageQuery,
+  toRootPage,
+  useRootPage,
+} from "../organizations/useRootPage";
+import { RootLoadMore, RootTable } from "../tables/RootTable";
 import { ROOT_DATA_USAGE_COLUMNS } from "../tables/rootTableColumns";
-import { ROOT_TABLE_FRAME_CLASS_NAME } from "../tables/rootTableFrame";
+import { useRootRefresh } from "../tables/useRootRefresh";
 import { OrganizationSearchForm } from "./OrganizationSearchForm";
 
 function ByteLengthText({ bytes }: { bytes: number }) {
@@ -40,33 +39,19 @@ export function DataUsageReportView({
   const root = useRootAdminClient();
   const [search, setSearch] = useState("");
   const request = useCallback(
-    async (cursor: string | null) => {
-      const result = await root.listDataUsageReport({
-        search,
-        ...(cursor === null ? {} : { cursor }),
-      });
-      return result.ok
-        ? {
-            ok: true as const,
-            data: {
-              items: result.data.organizations,
-              nextCursor: result.data.nextCursor,
-            },
-          }
-        : result;
-    },
+    async (query: RootPageQuery) =>
+      toRootPage(
+        await root.listDataUsageReport({ search, ...query }),
+        ({ organizations }) => ({ items: organizations }),
+      ),
     [root, search],
   );
-  const { items, error, loading, nextCursor, loadMore, refresh } =
-    useRootPage(request);
+  const page = useRootPage(request);
+  const { items, error, loading, refresh } = page;
   const { columns, visibleColumnIds } = useMiniAppColumnSet(
     ROOT_DATA_USAGE_COLUMNS,
   );
-  useWindowRefreshMenuItem({
-    disabled: loading,
-    onRefresh: refresh,
-    refreshing: loading,
-  });
+  useRootRefresh({ loading, refresh });
   return (
     <MiniAppSection>
       <MiniAppSectionHeading>
@@ -83,50 +68,39 @@ export function DataUsageReportView({
         onRefresh={refresh}
       />
       {error && <MiniAppStatus tone="error">{error}</MiniAppStatus>}
-      <MiniAppTableFrame className={ROOT_TABLE_FRAME_CLASS_NAME.list}>
-        <MiniAppTable aria-label="Data usage by organization" columns={columns}>
-          {items.length === 0 ? (
-            <MiniAppTableEmptyRow colSpan={columns.length}>
-              {loading ? "Loading organizations..." : "No organizations found."}
-            </MiniAppTableEmptyRow>
-          ) : (
-            items.map(({ organization: org, dataUsage }) => (
-              <MiniAppTableRow
-                key={org.organizationId}
-                interactive
-                onActivate={() => onSelectOrganization(org.organizationId)}
-              >
-                <MiniAppColumnSetCells
-                  cells={{
-                    id: (
-                      <MiniAppTableActionButton
-                        onClick={() => onSelectOrganization(org.organizationId)}
-                      >
-                        {org.organizationId}
-                      </MiniAppTableActionButton>
-                    ),
-                    documents: (
-                      <ByteLengthText bytes={dataUsage.documents.byteLength} />
-                    ),
-                    blobs: (
-                      <ByteLengthText bytes={dataUsage.blobs.byteLength} />
-                    ),
-                    total: <ByteLengthText bytes={dataUsage.totalByteLength} />,
-                  }}
-                  columnIds={visibleColumnIds}
-                />
-              </MiniAppTableRow>
-            ))
-          )}
-        </MiniAppTable>
-      </MiniAppTableFrame>
-      {nextCursor !== null && (
-        <MiniAppToolbar>
-          <MiniAppButton disabled={loading} onClick={loadMore}>
-            Load more
-          </MiniAppButton>
-        </MiniAppToolbar>
-      )}
+      <RootTable
+        columns={columns}
+        empty={loading ? "Loading organizations..." : "No organizations found."}
+        frame="list"
+        label="Data usage by organization"
+      >
+        {items.map(({ organization: org, dataUsage }) => (
+          <MiniAppTableRow
+            key={org.organizationId}
+            interactive
+            onActivate={() => onSelectOrganization(org.organizationId)}
+          >
+            <MiniAppColumnSetCells
+              cells={{
+                id: (
+                  <MiniAppTableActionButton
+                    onClick={() => onSelectOrganization(org.organizationId)}
+                  >
+                    {org.organizationId}
+                  </MiniAppTableActionButton>
+                ),
+                documents: (
+                  <ByteLengthText bytes={dataUsage.documents.byteLength} />
+                ),
+                blobs: <ByteLengthText bytes={dataUsage.blobs.byteLength} />,
+                total: <ByteLengthText bytes={dataUsage.totalByteLength} />,
+              }}
+              columnIds={visibleColumnIds}
+            />
+          </MiniAppTableRow>
+        ))}
+      </RootTable>
+      <RootLoadMore page={page} />
     </MiniAppSection>
   );
 }

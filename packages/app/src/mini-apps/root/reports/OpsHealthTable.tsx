@@ -7,15 +7,12 @@ import {
   type MiniAppColumnSet,
   MiniAppColumnSetCells,
   type MiniAppColumnSetColumn,
-  MiniAppTable,
   MiniAppTableActionButton,
-  MiniAppTableEmptyRow,
-  MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableText,
   useMiniAppColumnSet,
 } from "../../../components/mini-app/MiniAppTable";
-import { ROOT_TABLE_FRAME_CLASS_NAME } from "../tables/rootTableFrame";
+import { RootTable } from "../tables/RootTable";
 
 export interface OpsHealthColumn<Row> extends MiniAppColumnSetColumn<string> {
   readonly cell: (row: Row) => ReactNode;
@@ -81,37 +78,34 @@ export function OpsHealthTable<Row extends { organizationId: string }>({
     <>
       <MiniAppInfoHeading>{label}</MiniAppInfoHeading>
       <MiniAppStatus>{description}</MiniAppStatus>
-      <MiniAppTableFrame className={ROOT_TABLE_FRAME_CLASS_NAME.inset}>
-        <MiniAppTable aria-label={label} columns={tableColumns}>
-          {section.rows.length === 0 ? (
-            <MiniAppTableEmptyRow colSpan={tableColumns.length}>
-              {empty}
-            </MiniAppTableEmptyRow>
-          ) : (
-            section.rows.map((row) => (
-              <MiniAppTableRow
-                key={row.organizationId}
-                interactive
-                onActivate={() => onSelectOrganization(row.organizationId)}
-              >
-                <MiniAppColumnSetCells
-                  cells={{
-                    [ORGANIZATION_COLUMN_ID]: (
-                      <MiniAppTableActionButton
-                        onClick={() => onSelectOrganization(row.organizationId)}
-                      >
-                        {row.organizationId}
-                      </MiniAppTableActionButton>
-                    ),
-                    ...opsHealthCells(columns, row),
-                  }}
-                  columnIds={visibleColumnIds}
-                />
-              </MiniAppTableRow>
-            ))
-          )}
-        </MiniAppTable>
-      </MiniAppTableFrame>
+      <RootTable
+        columns={tableColumns}
+        empty={empty}
+        frame="inset"
+        label={label}
+      >
+        {section.rows.map((row) => (
+          <MiniAppTableRow
+            key={row.organizationId}
+            interactive
+            onActivate={() => onSelectOrganization(row.organizationId)}
+          >
+            <MiniAppColumnSetCells
+              cells={{
+                [ORGANIZATION_COLUMN_ID]: (
+                  <MiniAppTableActionButton
+                    onClick={() => onSelectOrganization(row.organizationId)}
+                  >
+                    {row.organizationId}
+                  </MiniAppTableActionButton>
+                ),
+                ...opsHealthCells(columns, row),
+              }}
+              columnIds={visibleColumnIds}
+            />
+          </MiniAppTableRow>
+        ))}
+      </RootTable>
       {section.truncated && (
         <MiniAppStatus>
           Showing the first {section.rows.length} organizations; more match.

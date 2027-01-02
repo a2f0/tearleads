@@ -10,6 +10,32 @@ import { EXPLORER_LABELS } from "./labels";
 
 afterEach(() => cleanup());
 
+/** Collects the documents, and their folders, that an action was run for. */
+function recordDocuments() {
+  const documents: Array<[string, string]> = [];
+  return {
+    documents,
+    record: (localId: string, containerId: string) => {
+      documents.push([localId, containerId]);
+    },
+  };
+}
+
+/** One of a document's own screens, left through its back button. */
+function renderDocumentScreen(
+  screen: "document-history" | "document-info",
+  containerId: string,
+  localId: string,
+) {
+  const selected = recordDocuments();
+  const view = renderExplorerRoutedChrome({
+    routeState: { route: { containerId, localId, view: screen } },
+    selectDocumentProjection: selected.record,
+    selection: selectDocumentIn(containerId, { id: localId }),
+  });
+  return { selected, view };
+}
+
 // Get Info is a menu-only action (see EXPLORER_CONTAINER_ACTION_LAYOUTS): the
 // folder's ⋮ and right-click menus open it, the toolbar does not.
 test("folder toolbar leaves Get Info and Search to the folder's menu", async () => {
@@ -85,7 +111,7 @@ test("document toolbar hides move (not greyed) when it cannot be moved", async (
 // (sourced from the route) so the bar never empties mid-selection — the "toolbar
 // collapses when selecting a contact" report.
 test("document toolbar keeps history before the summary loads", async () => {
-  const openedHistory: Array<[string, string]> = [];
+  const openedHistory = recordDocuments();
   const view = renderExplorerRoutedChrome({
     // Link/Move are unavailable during the pending window: the summary has
     // not loaded, so no targets are known yet.
@@ -98,9 +124,7 @@ test("document toolbar keeps history before the summary loads", async () => {
         localId: "contact-1",
         view: "document-selection",
       },
-      openDocumentHistoryRoute: (localId, containerId) => {
-        openedHistory.push([localId, containerId]);
-      },
+      openDocumentHistoryRoute: openedHistory.record,
     },
     // Summary not yet merged into documentSummaries.
     selection: { activeContainerId: "folder-1", selectedDocument: undefined },
@@ -120,24 +144,15 @@ test("document toolbar keeps history before the summary loads", async () => {
 
   fireEvent.click(history);
 
-  expect(openedHistory).toEqual([["contact-1", "folder-1"]]);
+  expect(openedHistory.documents).toEqual([["contact-1", "folder-1"]]);
 });
 
 test("document-info back action returns to the document", async () => {
-  const selectedDocuments: Array<[string, string]> = [];
-  const view = renderExplorerRoutedChrome({
-    routeState: {
-      route: {
-        containerId: "contacts-container",
-        localId: "you-contact",
-        view: "document-info",
-      },
-    },
-    selectDocumentProjection: (localId, containerId) => {
-      selectedDocuments.push([localId, containerId]);
-    },
-    selection: selectDocumentIn("contacts-container", { id: "you-contact" }),
-  });
+  const { selected, view } = renderDocumentScreen(
+    "document-info",
+    "contacts-container",
+    "you-contact",
+  );
 
   const back = await findButton(view, EXPLORER_LABELS.documentInfoBackAction);
   // The selected document's toolbar steps aside while its info is open.
@@ -145,11 +160,11 @@ test("document-info back action returns to the document", async () => {
 
   fireEvent.click(back);
 
-  expect(selectedDocuments).toEqual([["you-contact", "contacts-container"]]);
+  expect(selected.documents).toEqual([["you-contact", "contacts-container"]]);
 });
 
 test("the History toolbar action opens the selected document's history", async () => {
-  const openedHistory: Array<[string, string]> = [];
+  const openedHistory = recordDocuments();
   const view = renderExplorerRoutedChrome({
     isActiveContactsContainer: false,
     routeState: {
@@ -158,9 +173,7 @@ test("the History toolbar action opens the selected document's history", async (
         localId: "note-1",
         view: "document-selection",
       },
-      openDocumentHistoryRoute: (localId, containerId) => {
-        openedHistory.push([localId, containerId]);
-      },
+      openDocumentHistoryRoute: openedHistory.record,
     },
     selection: { activeContainerId: "folder-1" },
   });
@@ -170,30 +183,21 @@ test("the History toolbar action opens the selected document's history", async (
   expect(history.disabled).toBe(false);
   fireEvent.click(history);
 
-  expect(openedHistory).toEqual([["note-1", "folder-1"]]);
+  expect(openedHistory.documents).toEqual([["note-1", "folder-1"]]);
 });
 
 test("the history route hides the document toolbar and backs out to the document", async () => {
-  const selectedDocuments: Array<[string, string]> = [];
-  const view = renderExplorerRoutedChrome({
-    routeState: {
-      route: {
-        containerId: "folder-1",
-        localId: "note-1",
-        view: "document-history",
-      },
-    },
-    selectDocumentProjection: (localId, containerId) => {
-      selectedDocuments.push([localId, containerId]);
-    },
-    selection: selectDocumentIn("folder-1"),
-  });
+  const { selected, view } = renderDocumentScreen(
+    "document-history",
+    "folder-1",
+    "note-1",
+  );
 
   fireEvent.click(
     await findButton(view, EXPLORER_LABELS.documentHistoryBackAction),
   );
 
-  expect(selectedDocuments).toEqual([["note-1", "folder-1"]]);
+  expect(selected.documents).toEqual([["note-1", "folder-1"]]);
   expectNoButtons(
     view,
     EXPLORER_LABELS.documentHistoryAction,

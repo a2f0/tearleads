@@ -5,7 +5,7 @@
 
 use serde_json::json;
 use tearleads_client::execution::HostEffect;
-use tearleads_client::repos::document_discovery::{
+use tearleads_client::repos::document_listing_revalidations::{
     DocumentListingRevalidation, request_document_listing_revalidations,
 };
 use tearleads_client::repos::document_runtime::record_attachment_slots;

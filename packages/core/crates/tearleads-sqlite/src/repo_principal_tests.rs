@@ -2,26 +2,25 @@
 
 use std::collections::BTreeSet;
 
+use tearleads_client::ports::SqlValue;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::principal_history::{
     COMPLETED_STAGE_LIMIT, PrincipalHistoryEntry, PrincipalHistoryPrefix,
     PrincipalHistoryProofNode, PrincipalHistoryRootDelta, PrincipalHistoryStage,
     get_principal_history_prefix, get_principal_history_stage, read_principal_history_entries,
-    read_principal_history_proof_nodes, reclaim_principal_history_nodes,
-    save_principal_history_prefix, save_principal_history_stage, write_principal_history_entries,
-    write_principal_history_nodes,
+    read_principal_history_proof_nodes, save_principal_history_prefix,
+    save_principal_history_stage, write_principal_history_entries, write_principal_history_nodes,
 };
 use tearleads_client::repos::principal_policy::{
     PrincipalMutationJournalRow, PrincipalPolicyBundle, PrincipalPolicyBundleReference,
     claim_principal_mutation_journal, clear_principal_mutation_journal,
     get_current_principal_policy_bundle, get_principal_mutation_journal,
-    get_signed_member_identity, list_all_principal_policy_bundles,
-    load_current_and_retained_bundles, prune_superseded_principal_policy_bundles,
-    save_current_principal_policy_bundle,
+    get_signed_member_identity, load_current_and_retained_bundles,
+    prune_superseded_principal_policy_bundles, save_current_principal_policy_bundle,
 };
 
 use crate::NativeSqliteConnection;
-use crate::test_support::open_db;
+use crate::test_support::{open_db, query};
 
 fn sample_policy_bundle(state_hash: &str, key_fp: &str) -> PrincipalPolicyBundle {
     PrincipalPolicyBundle {
@@ -111,8 +110,20 @@ fn principal_policy_bundles_references_and_mutation_journal() {
         save_current_principal_policy_bundle(&mut db, &b3, 3, None, None, &[]),
         Err(RepoError::InvalidInput(_))
     ));
-    assert_eq!(list_all_principal_policy_bundles(&mut db).unwrap().len(), 2);
+    assert_eq!(stored_bundles(&mut db).len(), 2);
     assert_prune_preserves_bundle_state_hash(&mut db, &b3, &ref1);
+}
+
+/// The state hashes of every stored bundle, current or not.
+fn stored_bundles(db: &mut NativeSqliteConnection) -> BTreeSet<String> {
+    query(db, r#"SELECT state_hash FROM "principal_policy_bundles""#)
+        .rows
+        .iter()
+        .filter_map(|row| match row.columns.get("state_hash") {
+            Some(SqlValue::Text(hash)) => Some(hash.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn assert_prune_preserves_bundle_state_hash(
@@ -136,11 +147,7 @@ fn assert_prune_preserves_bundle_state_hash(
     );
     assert!(save_current_principal_policy_bundle(db, &b5, 6, Some(5), None, &[]).unwrap());
     prune_superseded_principal_policy_bundles(db, "group", "grp-1", Some("sh-4")).unwrap();
-    let kept: BTreeSet<String> = list_all_principal_policy_bundles(db)
-        .unwrap()
-        .into_iter()
-        .map(|row| row.state_hash)
-        .collect();
+    let kept = stored_bundles(db);
     assert!(!kept.contains("sh-4-unreferenced"));
     assert!(kept.contains("sh-1"));
     assert!(kept.contains("sh-2"));
@@ -314,10 +321,6 @@ fn principal_history_merkle_refcounts_and_org_move_reclaim() {
         root_hash: Some("root-a".to_owned()),
     };
     assert!(save_principal_history_prefix(&mut db, &prefix_v2, false).unwrap());
-    assert_eq!(
-        reclaim_principal_history_nodes(&mut db, scope, org).unwrap(),
-        0
-    );
     // Monotonicity: older version refused; identical version preserves stored progress.
     let mut older = prefix_v2.clone();
     older.version = 1;

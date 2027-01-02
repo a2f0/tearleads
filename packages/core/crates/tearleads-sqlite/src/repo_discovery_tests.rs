@@ -1,27 +1,18 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use tearleads_client::repos::RepoError;
-use tearleads_client::repos::checkpoints::{
-    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
-};
 use tearleads_client::repos::container_reconcile::{
     ContainerMetadataRevalidation, DormantContainerMetadata, clear_dormant_container_metadata,
     list_container_metadata_revalidations, list_dormant_container_metadata_by_org,
     request_container_metadata_revalidation, retain_dormant_container_metadata,
     settle_container_metadata_revalidation,
 };
-use tearleads_client::repos::document_discovery::{
-    DocumentDiscoveryHead, DocumentListingRevalidation, StagePendingDiscoveryInput,
-    acknowledge_pending_discoveries, begin_discovery_generation,
-    clear_discovery_evidence_on_remote_reset, defer_pending_discovery,
-    find_document_listing_revalidation, forget_unheld_document_listing_revalidations,
-    get_document_discovery_head, is_discovery_generation_current, list_due_pending_discoveries,
-    list_owed_document_listing_revalidations, next_pending_discovery_retry_at,
-    request_document_listing_revalidations, save_document_discovery_head,
-    settle_document_listing_revalidation, stage_pending_document_discoveries,
+use tearleads_client::repos::document_listing_revalidations::{
+    DocumentListingRevalidation, find_document_listing_revalidation,
+    forget_unheld_document_listing_revalidations, list_owed_document_listing_revalidations,
+    request_document_listing_revalidations, settle_document_listing_revalidation,
 };
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
+    DocumentRecord, replace_document_container_links, upsert_document,
 };
 
 use tearleads_client::repos::tombstone_holds::{
@@ -30,6 +21,7 @@ use tearleads_client::repos::tombstone_holds::{
     list_tombstone_holds_of_document, prune_unlinked_tombstone_holds, save_tombstone_hold,
 };
 
+use crate::repo_docs_tests::sample_document;
 use crate::test_support::open_db;
 
 #[test]
@@ -139,179 +131,13 @@ fn container_metadata_revalidations_and_dormant_metadata() {
 }
 
 #[test]
-fn document_discovery_fencing_heads_and_listing_revalidations() {
-    let mut db = open_db();
-    let gen1 = begin_discovery_generation(&mut db).unwrap();
-    assert!(is_discovery_generation_current(&mut db, gen1).unwrap());
-
-    let entry = StagePendingDiscoveryInput {
-        container_id: "ctr-1".to_owned(),
-        document_id: "doc-1".to_owned(),
-        access_epoch: 1,
-        input_json: r#"{"doc":"doc-1","requiresCurrentHead":false}"#.to_owned(),
-    };
-    assert!(
-        stage_pending_document_discoveries(&mut db, std::slice::from_ref(&entry), gen1, &[], &[])
-            .unwrap()
-    );
-    assert!(
-        defer_pending_discovery(&mut db, "ctr-1", "doc-1", &entry.input_json, gen1, 1000).unwrap()
-    );
-    let retry_after_defer = next_pending_discovery_retry_at(&mut db, &["ctr-1".to_owned()])
-        .unwrap()
-        .unwrap();
-    assert!(retry_after_defer > 1000);
-
-    // Invalid JSON input is rejected without corrupting stored sticky flags.
-    let bad_entry = StagePendingDiscoveryInput {
-        input_json: "{not-json".to_owned(),
-        ..entry.clone()
-    };
-    assert!(matches!(
-        stage_pending_document_discoveries(&mut db, &[bad_entry], gen1, &[], &[]),
-        Err(RepoError::InvalidInput(_))
-    ));
-
-    // Conflicting doc_id sets sticky requiresCurrentHead=true while PRESERVING retry_at/attempts!
-    assert!(
-        stage_pending_document_discoveries(&mut db, &[], gen1, &[], &["doc-1".to_owned()]).unwrap()
-    );
-    assert_eq!(
-        next_pending_discovery_retry_at(&mut db, &["ctr-1".to_owned()]).unwrap(),
-        Some(retry_after_defer)
-    );
-    let gen2 = begin_discovery_generation(&mut db).unwrap();
-    assert!(
-        stage_pending_document_discoveries(&mut db, std::slice::from_ref(&entry), gen2, &[], &[])
-            .unwrap()
-    );
-    // Older generation (gen1 < gen2) is skipped and does not overwrite gen2.
-    assert!(
-        stage_pending_document_discoveries(&mut db, std::slice::from_ref(&entry), gen1, &[], &[])
-            .unwrap()
-    );
-    let due = list_due_pending_discoveries(
-        &mut db,
-        &["ctr-1".to_owned()],
-        retry_after_defer.saturating_add(1),
-        10,
-    )
-    .unwrap();
-    assert_eq!(due.len(), 1);
-    assert!(due[0].input_json.contains("true"));
-    assert_eq!(due[0].generation, gen2);
-    assert_eq!(due[0].attempts, 1);
-    assert_eq!(
-        acknowledge_pending_discoveries(
-            &mut db,
-            &[(
-                "ctr-1".to_owned(),
-                "doc-1".to_owned(),
-                due[0].input_json.clone(),
-            )],
-            gen2,
-        )
-        .unwrap(),
-        1
-    );
-
-    // removed_pairs deletion + remote-reset deletion by document_ids.
-    assert!(
-        stage_pending_document_discoveries(&mut db, std::slice::from_ref(&entry), gen2, &[], &[])
-            .unwrap()
-    );
-    assert!(
-        stage_pending_document_discoveries(
-            &mut db,
-            &[],
-            gen2,
-            &[("ctr-1".to_owned(), "doc-1".to_owned())],
-            &[],
-        )
-        .unwrap()
-    );
-    assert_eq!(
-        next_pending_discovery_retry_at(&mut db, &["ctr-1".to_owned()]).unwrap(),
-        None
-    );
-    assert!(stage_pending_document_discoveries(&mut db, &[entry], gen2, &[], &[]).unwrap());
-    clear_discovery_evidence_on_remote_reset(&mut db, &[], &["doc-1".to_owned()]).unwrap();
-    assert_eq!(
-        next_pending_discovery_retry_at(&mut db, &["ctr-1".to_owned()]).unwrap(),
-        None
-    );
-}
-
-#[test]
-fn document_discovery_heads_monotonic_equivocation_and_reset() {
-    let mut db = open_db();
-    let gen3 = begin_discovery_generation(&mut db).unwrap();
-
-    let head = DocumentDiscoveryHead {
-        document_id: "doc-1".to_owned(),
-        organization_id: "org-1".to_owned(),
-        manifest_hash: "mh-1".to_owned(),
-        access_epoch: 2,
-        links_json: "[]".to_owned(),
-    };
-    assert!(save_document_discovery_head(&mut db, &head, Some(gen3)).unwrap());
-    let mut fork_head = head.clone();
-    fork_head.manifest_hash = "mh-fork".to_owned();
-    assert!(matches!(
-        save_document_discovery_head(&mut db, &fork_head, Some(gen3)),
-        Err(RepoError::EquivocationDetected(_))
-    ));
-    assert!(
-        get_document_discovery_head(&mut db, "doc-1", "mh-1")
-            .unwrap()
-            .is_some()
-    );
-    let _ = advance_access_manifest_checkpoint(
-        &mut db,
-        &AccessManifestCheckpoint {
-            object_kind: "document".to_owned(),
-            organization_id: "org-1".to_owned(),
-            object_id: "doc-1".to_owned(),
-            epoch: 3,
-            manifest_hash: "mh-3".to_owned(),
-            updated_at: "t1".to_owned(),
-        },
-    )
-    .unwrap();
-    assert!(
-        get_document_discovery_head(&mut db, "doc-1", "mh-1")
-            .unwrap()
-            .is_none()
-    );
-
-    clear_discovery_evidence_on_remote_reset(&mut db, &["ctr-1".to_owned()], &[]).unwrap();
-    assert!(!is_discovery_generation_current(&mut db, gen3).unwrap());
-    assert!(!save_document_discovery_head(&mut db, &head, Some(gen3)).unwrap());
-}
-
-#[test]
 fn document_listing_revalidations_preserve_revision_and_prune_unheld() {
     let mut db = open_db();
     let _ = upsert_document(
         &mut db,
         &DocumentRecord {
-            app_kind: "documents".to_owned(),
-            local_id: "loc-1".to_owned(),
             document_id: Some("doc-1".to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "write".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: String::new(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: "t1".to_owned(),
+            ..sample_document()
         },
     )
     .unwrap();

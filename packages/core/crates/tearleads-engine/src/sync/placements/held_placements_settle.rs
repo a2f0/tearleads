@@ -4,7 +4,7 @@ use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
-use tearleads_client::repos::document_discovery::find_document_listing_revalidation;
+use tearleads_client::repos::document_listing_revalidations::find_document_listing_revalidation;
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::documents::{
     DocumentRecord, find_document_by_server_id, get_document,

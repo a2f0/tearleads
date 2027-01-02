@@ -29,31 +29,47 @@ type LoadExplorerDocumentSummary = (
   sourceContainerId?: string,
 ) => Promise<DocumentSummary | null>;
 
-async function resolveExplorerActionDocument(params: {
-  documentSummaries: ReadonlyArray<DocumentSummary>;
-  loadDocumentSummary: LoadExplorerDocumentSummary;
-  documentId: string;
-  sourceContainerId?: string | null | undefined;
-}): Promise<DocumentSummary | null> {
-  if (params.sourceContainerId != null) {
-    const placed = await params.loadDocumentSummary(
-      params.documentId,
-      params.sourceContainerId,
-    );
-    if (
-      placed?.containerId !==
-      explorerDocumentQueryContainerId(params.sourceContainerId)
-    )
-      return null;
-    return placed;
-  }
-  return (
-    getDocumentByLocalId(params.documentSummaries, params.documentId) ??
-    (await params.loadDocumentSummary(params.documentId))
+/**
+ * Finds the document an action names. One reached through a folder has to be in
+ * that folder still; any other may come from the summaries already on screen.
+ */
+type FindActionDocument = (
+  documentId: string,
+  sourceContainerId?: string | null,
+) => Promise<DocumentSummary | null>;
+
+function useFindActionDocument(
+  documentSummaries: ReadonlyArray<DocumentSummary>,
+  loadDocumentSummary: LoadExplorerDocumentSummary,
+): FindActionDocument {
+  return useCallback(
+    async (documentId, sourceContainerId) => {
+      if (sourceContainerId != null) {
+        const placed = await loadDocumentSummary(documentId, sourceContainerId);
+        return placed?.containerId ===
+          explorerDocumentQueryContainerId(sourceContainerId)
+          ? placed
+          : null;
+      }
+      return (
+        getDocumentByLocalId(documentSummaries, documentId) ??
+        (await loadDocumentSummary(documentId))
+      );
+    },
+    [documentSummaries, loadDocumentSummary],
   );
 }
 
-interface MoveDocumentActionParams {
+/** {@link FindActionDocument}, for what only a document's writers may do. */
+async function findWritableDocument(
+  findDocument: FindActionDocument,
+  ...target: Parameters<FindActionDocument>
+): Promise<DocumentSummary | null> {
+  const document = await findDocument(...target);
+  return document && canWriteDocumentSummary(document) ? document : null;
+}
+
+export interface SelectedDocumentActionParams {
   appData: ContainerDocumentLinks;
   documentSummaries: ReadonlyArray<DocumentSummary>;
   expandNode: (nodeId: string) => void;
@@ -67,39 +83,46 @@ interface MoveDocumentActionParams {
   setLinkedContainerIdsForDocument: SetLinkedContainerIdsForDocument;
 }
 
-async function resolveMoveActionDocument(params: {
-  sourceContainerId?: string | null | undefined;
-  documentId: string;
-  documentSummaries: ReadonlyArray<DocumentSummary>;
-  linkedContainerIdsByDocumentId: ReadonlyMap<string, ReadonlyArray<string>>;
-  loadDocumentSummary: LoadExplorerDocumentSummary;
-  loadOrphanedDocumentSummary: LoadExplorerDocumentSummary;
-}): Promise<DocumentSummary | null> {
-  const document = await resolveExplorerActionDocument(params);
-  if (!document || !canWriteDocumentSummary(document)) {
-    return null;
-  }
+type DocumentActionParams = SelectedDocumentActionParams & {
+  readonly findDocument: FindActionDocument;
+};
+
+/** A document that its viewer may move, unless what holds it is in doubt. */
+async function findMovableDocument(
+  {
+    findDocument,
+    linkedContainerIdsByDocumentId,
+    loadOrphanedDocumentSummary,
+  }: Pick<
+    DocumentActionParams,
+    | "findDocument"
+    | "linkedContainerIdsByDocumentId"
+    | "loadOrphanedDocumentSummary"
+  >,
+  ...target: Parameters<FindActionDocument>
+): Promise<DocumentSummary | null> {
+  const document = await findWritableDocument(findDocument, ...target);
+  if (!document) return null;
   if (document.containerId === null) {
-    const scopedOrphan = await params.loadOrphanedDocumentSummary(document.id);
+    const scopedOrphan = await loadOrphanedDocumentSummary(document.id);
     if (!scopedOrphan || scopedOrphan.documentId !== document.documentId) {
       return null;
     }
   }
   return canRecoverNullContainerDocument(
     document,
-    params.linkedContainerIdsByDocumentId,
+    linkedContainerIdsByDocumentId,
   )
     ? document
     : null;
 }
 
-function useMoveDocumentAction(params: MoveDocumentActionParams) {
+function useMoveDocumentAction(params: DocumentActionParams) {
   const {
     appData,
-    documentSummaries,
     expandNode,
+    findDocument,
     linkedContainerIdsByDocumentId,
-    loadDocumentSummary,
     loadOrphanedDocumentSummary,
     mergeDocumentSummary,
     nodes,
@@ -114,25 +137,26 @@ function useMoveDocumentAction(params: MoveDocumentActionParams) {
       targetContainerId: string,
       options?: ExplorerDocumentMutationOptions,
     ) => {
-      const existingDocument = await resolveMoveActionDocument({
-        sourceContainerId: options?.sourceContainerId,
-        documentSummaries,
-        loadDocumentSummary,
-        loadOrphanedDocumentSummary,
+      const document = await findMovableDocument(
+        {
+          findDocument,
+          linkedContainerIdsByDocumentId,
+          loadOrphanedDocumentSummary,
+        },
         documentId,
-        linkedContainerIdsByDocumentId,
-      });
+        options?.sourceContainerId,
+      );
       const admission = selfContactIdentityAdmission(
         rulesContext.selfContactIdentity,
       );
-      if (!existingDocument || !admission) {
+      if (!document || !admission) {
         return null;
       }
       return admission.runWhenCurrent(async () => {
         if (
           !canMoveExplorerActionDocument({
             appData,
-            document: existingDocument,
+            document,
             nodes,
             rulesContext,
             targetContainerId,
@@ -144,7 +168,7 @@ function useMoveDocumentAction(params: MoveDocumentActionParams) {
         const moveResult = await appData.moveDocumentToContainer({
           expandNode,
           mergeDocumentSummary,
-          note: existingDocument,
+          note: document,
           replaceLinkedContainers: options?.replaceLinkedContainers,
           setLinkedContainerIdsForDocument,
           sourceContainerId: options?.sourceContainerId,
@@ -156,7 +180,7 @@ function useMoveDocumentAction(params: MoveDocumentActionParams) {
           onDocumentLinksChanged(
             [
               targetContainerId,
-              existingDocument.containerId,
+              document.containerId,
               options?.sourceContainerId,
             ].filter((id): id is string => typeof id === "string"),
           );
@@ -167,10 +191,9 @@ function useMoveDocumentAction(params: MoveDocumentActionParams) {
     },
     [
       appData,
-      documentSummaries,
       expandNode,
+      findDocument,
       linkedContainerIdsByDocumentId,
-      loadDocumentSummary,
       loadOrphanedDocumentSummary,
       mergeDocumentSummary,
       nodes,
@@ -208,20 +231,8 @@ function canPurgeResolvedDocument(params: {
     : appData.canMutateDocumentLinks;
 }
 
-function usePurgeDocumentAction(params: {
-  appData: ContainerDocumentLinks;
-  documentSummaries: ReadonlyArray<DocumentSummary>;
-  loadDocumentSummary: LoadExplorerDocumentSummary;
-  nodes: ReadonlyArray<ContainerNode>;
-  rulesContext: ExplorerContainerRulesContext;
-}) {
-  const {
-    appData,
-    documentSummaries,
-    loadDocumentSummary,
-    nodes,
-    rulesContext,
-  } = params;
+function usePurgeDocumentAction(params: DocumentActionParams) {
+  const { appData, findDocument, nodes, rulesContext } = params;
 
   return useCallback(
     async (
@@ -229,39 +240,27 @@ function usePurgeDocumentAction(params: {
       sourceContainerId?: string,
       expectedTrashId?: string,
     ) => {
-      const existingDocument = await resolveExplorerActionDocument({
-        sourceContainerId,
-        documentSummaries,
-        loadDocumentSummary,
+      const document = await findWritableDocument(
+        findDocument,
         documentId,
-      });
-      if (!existingDocument || !canWriteDocumentSummary(existingDocument)) {
-        return null;
-      }
+        sourceContainerId,
+      );
+      if (!document) return null;
       const admission = selfContactIdentityAdmission(
         rulesContext.selfContactIdentity,
       );
       if (!admission) return null;
-      return admission.runWhenCurrent(() => {
-        if (
-          !canPurgeResolvedDocument({
-            appData,
-            document: existingDocument,
-            nodes,
-            rulesContext,
-          })
-        ) {
-          return null;
-        }
-        return appData.purgeDocument({
-          expectedContainerId:
-            sourceContainerId ?? existingDocument.containerId,
-          expectedTrashId,
-          note: existingDocument,
-        });
-      });
+      return admission.runWhenCurrent(() =>
+        canPurgeResolvedDocument({ appData, document, nodes, rulesContext })
+          ? appData.purgeDocument({
+              expectedContainerId: sourceContainerId ?? document.containerId,
+              expectedTrashId,
+              note: document,
+            })
+          : null,
+      );
     },
-    [appData, documentSummaries, loadDocumentSummary, nodes, rulesContext],
+    [appData, findDocument, nodes, rulesContext],
   );
 }
 
@@ -281,20 +280,14 @@ function canLinkOutOfCurrentContainer(
   );
 }
 
-function useLinkDocumentAction(params: {
-  appData: ContainerDocumentLinks;
-  documentSummaries: ReadonlyArray<DocumentSummary>;
-  loadDocumentSummary: LoadExplorerDocumentSummary;
-  mergeDocumentSummary: MergeDocumentSummary;
-  nodes: ReadonlyArray<ContainerNode>;
-  onDocumentLinksChanged: (changedContainerIds: Iterable<string>) => void;
-  rulesContext: ExplorerContainerRulesContext;
-  setLinkedContainerIdsForDocument: SetLinkedContainerIdsForDocument;
-}) {
+/**
+ * A document's folders, one added or removed at a time. Either way the document
+ * comes back with the folders it then has, and the folder that changed is told.
+ */
+function useDocumentLinkActions(params: DocumentActionParams) {
   const {
     appData,
-    documentSummaries,
-    loadDocumentSummary,
+    findDocument,
     mergeDocumentSummary,
     nodes,
     onDocumentLinksChanged,
@@ -302,23 +295,33 @@ function useLinkDocumentAction(params: {
     setLinkedContainerIdsForDocument,
   } = params;
 
-  return useCallback(
-    async (documentId: string, targetContainerId: string) => {
-      if (!appData.canMutateUnsyncedDocumentLinks) {
-        return null;
-      }
-
-      const existingDocument = await resolveExplorerActionDocument({
-        documentSummaries,
-        loadDocumentSummary,
-        documentId,
+  const changeLink = useCallback(
+    async (
+      containerId: string,
+      change: (stores: {
+        mergeDocumentSummary: MergeDocumentSummary;
+        setLinkedContainerIdsForDocument: SetLinkedContainerIdsForDocument;
+      }) => Promise<DocumentSummary | null>,
+    ) => {
+      const document = await change({
+        mergeDocumentSummary,
+        setLinkedContainerIdsForDocument,
       });
-      if (!existingDocument || !canWriteDocumentSummary(existingDocument)) {
-        return null;
-      }
-      if (
-        !canLinkOutOfCurrentContainer(existingDocument, nodes, rulesContext)
-      ) {
+      if (document) onDocumentLinksChanged([containerId]);
+      return document;
+    },
+    [
+      mergeDocumentSummary,
+      onDocumentLinksChanged,
+      setLinkedContainerIdsForDocument,
+    ],
+  );
+
+  const linkDocument = useCallback(
+    async (documentId: string, targetContainerId: string) => {
+      if (!appData.canMutateUnsyncedDocumentLinks) return null;
+      const note = await findWritableDocument(findDocument, documentId);
+      if (!note || !canLinkOutOfCurrentContainer(note, nodes, rulesContext)) {
         return null;
       }
       const targetContainer = nodes.find(
@@ -332,148 +335,76 @@ function useLinkDocumentAction(params: {
         !canLinkDocumentIntoContainerByRules(
           rulesContext,
           targetContainer,
-          existingDocument,
+          note,
         )
       ) {
         return null;
       }
-
-      const linkedNote = await appData.linkDocumentToContainer({
-        mergeDocumentSummary,
-        note: existingDocument,
-        setLinkedContainerIdsForDocument,
-        targetContainerId,
-      });
-      if (linkedNote) {
-        onDocumentLinksChanged([targetContainerId]);
-      }
-
-      return linkedNote;
+      return changeLink(targetContainerId, (stores) =>
+        appData.linkDocumentToContainer({ ...stores, note, targetContainerId }),
+      );
     },
-    [
-      appData,
-      documentSummaries,
-      loadDocumentSummary,
-      mergeDocumentSummary,
-      nodes,
-      onDocumentLinksChanged,
-      rulesContext,
-      setLinkedContainerIdsForDocument,
-    ],
+    [appData, changeLink, findDocument, nodes, rulesContext],
   );
-}
 
-function useUnlinkDocumentAction(params: {
-  appData: ContainerDocumentLinks;
-  documentSummaries: ReadonlyArray<DocumentSummary>;
-  loadDocumentSummary: LoadExplorerDocumentSummary;
-  mergeDocumentSummary: MergeDocumentSummary;
-  nodes: ReadonlyArray<ContainerNode>;
-  onDocumentLinksChanged: (changedContainerIds: Iterable<string>) => void;
-  setLinkedContainerIdsForDocument: SetLinkedContainerIdsForDocument;
-}) {
-  const {
-    appData,
-    documentSummaries,
-    loadDocumentSummary,
-    mergeDocumentSummary,
-    nodes,
-    onDocumentLinksChanged,
-    setLinkedContainerIdsForDocument,
-  } = params;
-
-  return useCallback(
+  const unlinkDocument = useCallback(
     async (documentId: string, removedContainerId: string) => {
-      if (!appData.canMutateDocumentLinks) {
-        return null;
-      }
-
-      const existingDocument = await resolveExplorerActionDocument({
-        documentSummaries,
-        loadDocumentSummary,
-        documentId,
-      });
-      if (!existingDocument || !canWriteDocumentSummary(existingDocument)) {
-        return null;
-      }
+      if (!appData.canMutateDocumentLinks) return null;
+      const note = await findWritableDocument(findDocument, documentId);
       if (
+        !note ||
         !canWriteContainerNode(
           nodes.find((node) => node.id === removedContainerId),
         )
       ) {
         return null;
       }
-
-      const unlinkedNote = await appData.unlinkDocumentFromContainer({
-        mergeDocumentSummary,
-        note: existingDocument,
-        removedContainerId,
-        setLinkedContainerIdsForDocument,
-      });
-      if (unlinkedNote) {
-        onDocumentLinksChanged([removedContainerId]);
-      }
-
-      return unlinkedNote;
+      return changeLink(removedContainerId, (stores) =>
+        appData.unlinkDocumentFromContainer({
+          ...stores,
+          note,
+          removedContainerId,
+        }),
+      );
     },
-    [
-      appData,
-      documentSummaries,
-      loadDocumentSummary,
-      mergeDocumentSummary,
-      nodes,
-      onDocumentLinksChanged,
-      setLinkedContainerIdsForDocument,
-    ],
+    [appData, changeLink, findDocument, nodes],
   );
+
+  return { linkDocument, unlinkDocument };
 }
 
-function useActivateLinkedDocumentAction(params: {
-  appData: ContainerDocumentLinks;
-  documentSummaries: ReadonlyArray<DocumentSummary>;
-  loadDocumentSummary: LoadExplorerDocumentSummary;
-  mergeDocumentSummary: MergeDocumentSummary;
-}) {
-  const {
-    appData,
-    documentSummaries,
-    loadDocumentSummary,
-    mergeDocumentSummary,
-  } = params;
+function useActivateLinkedDocumentAction(params: DocumentActionParams) {
+  const { appData, findDocument, mergeDocumentSummary } = params;
 
   return useCallback(
     async (documentId: string, targetContainerId: string) => {
-      if (appData.infra.dbStatus !== "ready") {
-        return null;
-      }
-
-      const existingDocument = await resolveExplorerActionDocument({
-        documentSummaries,
-        loadDocumentSummary,
-        documentId,
-      });
-      if (!existingDocument) {
-        return null;
-      }
-
-      return appData.setActiveDocumentContainer({
-        mergeDocumentSummary,
-        note: existingDocument,
-        targetContainerId,
-      });
+      if (appData.infra.dbStatus !== "ready") return null;
+      const note = await findDocument(documentId);
+      return (
+        note &&
+        appData.setActiveDocumentContainer({
+          mergeDocumentSummary,
+          note,
+          targetContainerId,
+        })
+      );
     },
-    [appData, documentSummaries, loadDocumentSummary, mergeDocumentSummary],
+    [appData, findDocument, mergeDocumentSummary],
   );
 }
 
-// Each sub-hook's params are a structural subset of these, so the one params
-// object flows through unchanged.
-export function useSelectedDocumentActions(params: MoveDocumentActionParams) {
+export function useSelectedDocumentActions(
+  params: SelectedDocumentActionParams,
+) {
+  const findDocument = useFindActionDocument(
+    params.documentSummaries,
+    params.loadDocumentSummary,
+  );
+  const actionParams = { ...params, findDocument };
   return {
-    activateLinkedDocument: useActivateLinkedDocumentAction(params),
-    linkDocument: useLinkDocumentAction(params),
-    moveDocument: useMoveDocumentAction(params),
-    purgeDocument: usePurgeDocumentAction(params),
-    unlinkDocument: useUnlinkDocumentAction(params),
+    ...useDocumentLinkActions(actionParams),
+    activateLinkedDocument: useActivateLinkedDocumentAction(actionParams),
+    moveDocument: useMoveDocumentAction(actionParams),
+    purgeDocument: usePurgeDocumentAction(actionParams),
   };
 }

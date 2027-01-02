@@ -118,18 +118,6 @@ pub fn load_current_and_retained_bundles<S: StoragePort + ?Sized>(
     select_bundles(storage, which, &[principal_type, principal_id, state_hash])
 }
 
-/// Lists all stored `principal_policy_bundles`, ordered deterministically by
-/// `is_current DESC, principal_type ASC, principal_id ASC, state_hash ASC`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn list_all_principal_policy_bundles<S: StoragePort + ?Sized>(
-    storage: &mut S,
-) -> Result<Vec<PrincipalPolicyBundle>, RepoError> {
-    let which = "ORDER BY is_current DESC, principal_type ASC, principal_id ASC, state_hash ASC";
-    select_bundles(storage, which, &[])
-}
-
 fn upsert_bundle_row<S: StoragePort + ?Sized>(
     tx: &mut S,
     bundle: &PrincipalPolicyBundle,

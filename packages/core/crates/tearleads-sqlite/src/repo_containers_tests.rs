@@ -7,18 +7,18 @@ use tearleads_client::repos::container_restorations::{
 use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, VerifiedSessionRoot, clear_container_tombstone_if_generation,
     delete_containers_cascade, get_container, is_container_binding_superseded,
-    list_child_containers, list_root_lane_containers, record_container_tombstone,
-    record_superseded_container_binding, upsert_container, upsert_verified_session_root,
+    list_child_containers, record_container_tombstone, record_superseded_container_binding,
+    upsert_container, upsert_verified_session_root,
 };
+use tearleads_client::repos::intent_ops::delete_local_intent_cas;
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     LocalSyncNoticeRecord, MAX_LOCAL_SYNC_NOTICES, list_local_intents_by_lane_status,
-    list_local_sync_notices, record_local_sync_notice, settle_local_intent_cas,
-    upsert_local_intent,
+    list_local_sync_notices, record_local_sync_notice, upsert_local_intent,
 };
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, DocumentLaneRevalidation,
-    forget_unheld_document_lanes, get_container_sync_watermark, list_owed_document_lane_containers,
+    get_container_sync_watermark, list_owed_document_lane_containers,
     request_document_lane_revalidations, save_container_sync_watermark,
     settle_document_lane_revalidation,
 };
@@ -85,10 +85,6 @@ fn containers_tombstones_roots_and_superseded_bindings_enforce_guards() {
         Err(RepoError::OwnershipMismatch(_))
     ));
     assert_eq!(list_child_containers(&mut conn, "root-1").unwrap().len(), 1);
-    assert_eq!(
-        list_root_lane_containers(&mut conn, "org-1").unwrap().len(),
-        1
-    );
 
     upsert_verified_session_root(
         &mut conn,
@@ -179,21 +175,13 @@ fn watermarks_and_lane_revalidations_work() {
 
     request_document_lane_revalidations(
         &mut conn,
-        &[
-            DocumentLaneRevalidation {
-                container_id: "child-1".to_owned(),
-                revision: "r1".to_owned(),
-                requested_at: "2026-01-05".to_owned(),
-            },
-            DocumentLaneRevalidation {
-                container_id: "unheld-99".to_owned(),
-                revision: "r2".to_owned(),
-                requested_at: "2026-01-05".to_owned(),
-            },
-        ],
+        &[DocumentLaneRevalidation {
+            container_id: "child-1".to_owned(),
+            revision: "r1".to_owned(),
+            requested_at: "2026-01-05".to_owned(),
+        }],
     )
     .unwrap();
-    forget_unheld_document_lanes(&mut conn).unwrap();
     assert_eq!(
         list_owed_document_lane_containers(&mut conn).unwrap(),
         vec!["child-1"]
@@ -392,8 +380,13 @@ fn local_intents_coalesce_with_cas_and_notices_prune_overflow() {
     .unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].target_container_id, "dest-2");
-    assert!(!settle_local_intent_cas(&mut conn, "rev-1", "2026-01-01").unwrap());
-    assert!(settle_local_intent_cas(&mut conn, "rev-2", "2026-01-02").unwrap());
+    let mut settle = |id: &str, updated_at: &str| {
+        let lane = LocalIntentLane::ContainerMove;
+        delete_local_intent_cas(&mut conn, lane, &pending[0].subject_id, id, updated_at).unwrap()
+    };
+    assert!(!settle("rev-1", "2026-01-01"));
+    assert!(!settle("rev-2", "2026-01-01"));
+    assert!(settle("rev-2", "2026-01-02"));
 
     for i in 0..205_u32 {
         record_local_sync_notice(

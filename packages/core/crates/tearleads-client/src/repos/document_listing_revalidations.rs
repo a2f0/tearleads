@@ -1,124 +1,12 @@
-//! Repositories for `document_discovery_heads` and `document_listing_revalidations`.
+//! Reads that documents owe because a listing showed them changed
+//! (`document_listing_revalidations`).
 
 use crate::ports::StoragePort;
 
-use super::document_discovery::is_discovery_generation_current;
 use super::{
-    RepoError, TableRow, WritableRow, exec_changed, exec_sql, query_first, req_i64, req_text,
-    run_in_savepoint, text_binds, writable_row,
+    RepoError, TableRow, WritableRow, exec_changed, exec_sql, run_in_savepoint, text_binds,
+    writable_row,
 };
-
-/// Cached verified discovery head in `document_discovery_heads`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DocumentDiscoveryHead {
-    /// Document id.
-    pub document_id: String,
-    /// Owning organization id.
-    pub organization_id: String,
-    /// Verified manifest hash.
-    pub manifest_hash: String,
-    /// Monotonic access epoch.
-    pub access_epoch: i64,
-    /// Serialized container links JSON.
-    pub links_json: String,
-}
-
-writable_row! { DocumentDiscoveryHead in "document_discovery_heads" =>
-    document_id, organization_id, manifest_hash, access_epoch, links_json
-}
-
-/// Monotonically upserts a `document_discovery_heads` row (never regresses
-/// `access_epoch` and rejects same-epoch `manifest_hash` equivocation),
-/// optionally gated by `generation`.
-///
-/// # Errors
-/// Returns [`RepoError::EquivocationDetected`], [`RepoError::Storage`], or
-/// [`RepoError::CorruptRow`].
-pub fn save_document_discovery_head<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    head: &DocumentDiscoveryHead,
-    generation: Option<i64>,
-) -> Result<bool, RepoError> {
-    run_in_savepoint(storage, "save_discovery_head", |tx| {
-        if let Some(gen_val) = generation
-            && !is_discovery_generation_current(tx, gen_val)?
-        {
-            return Ok(false);
-        }
-        let existing = exec_sql(
-            tx,
-            r#"SELECT manifest_hash, access_epoch
-               FROM "document_discovery_heads"
-               WHERE document_id = ?1 AND organization_id = ?2"#,
-            text_binds(&[&head.document_id, &head.organization_id]),
-        )?;
-        if let Some(row) = existing.rows.first() {
-            let stored_epoch = req_i64(row, "document_discovery_heads", "access_epoch")?;
-            let stored_hash = req_text(row, "document_discovery_heads", "manifest_hash")?;
-            if stored_epoch > head.access_epoch {
-                return Ok(false);
-            }
-            if stored_epoch == head.access_epoch && stored_hash != head.manifest_hash {
-                return Err(RepoError::equivocation_detected(
-                    format!(
-                        "document_discovery_heads:{}:{}",
-                        head.organization_id, head.document_id
-                    ),
-                    format!(
-                        "conflicting manifest_hash at access_epoch {stored_epoch}: stored {stored_hash}, got {}",
-                        head.manifest_hash
-                    ),
-                ));
-            }
-        }
-        exec_changed(
-            tx,
-            &DocumentDiscoveryHead::insert_sql(
-                "INSERT",
-                "ON CONFLICT (document_id, organization_id) DO UPDATE SET
-                 manifest_hash = excluded.manifest_hash,
-                 access_epoch = excluded.access_epoch,
-                 links_json = excluded.links_json",
-            ),
-            head.bindings(),
-        )
-    })
-}
-
-/// Reads a `document_discovery_heads` row matching `(document_id, manifest_hash)`,
-/// verifying it has not been purged in `document_purge_checkpoints` and matches
-/// any stored `access_manifest_checkpoints` entry.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn get_document_discovery_head<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    document_id: &str,
-    manifest_hash: &str,
-) -> Result<Option<DocumentDiscoveryHead>, RepoError> {
-    query_first(
-        storage,
-        r#"SELECT h.document_id, h.organization_id, h.manifest_hash, h.access_epoch, h.links_json
-           FROM "document_discovery_heads" h
-           WHERE h.document_id = ?1
-             AND h.manifest_hash = ?2
-             AND NOT EXISTS (
-               SELECT 1 FROM "document_purge_checkpoints" p
-               WHERE p.document_id = h.document_id
-             )
-             AND NOT EXISTS (
-               SELECT 1 FROM "access_manifest_checkpoints" c
-               WHERE c.object_kind = 'document'
-                 AND c.organization_id = h.organization_id
-                 AND c.object_id = h.document_id
-                 AND (c.epoch > h.access_epoch
-                      OR (c.epoch = h.access_epoch AND c.manifest_hash != h.manifest_hash))
-             )
-           LIMIT 1"#,
-        text_binds(&[document_id, manifest_hash]),
-        DocumentDiscoveryHead::decode,
-    )
-}
 
 /// Persisted row in `document_listing_revalidations`.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -62,45 +62,17 @@ pub(in crate::sync) fn clear_derived_remote_tables<S: StoragePort + ?Sized>(
             bindings: vec![SqlValue::Text(organization_id.to_owned())],
         })?;
     }
-    clear_discovery_and_principal_caches(tx, snapshot)?;
+    clear_principal_caches(tx, snapshot)?;
     clear_container_and_placement_rows(tx, snapshot)?;
     clear_document_sync_rows(tx, snapshot)?;
     clear_sync_cursors(tx, &snapshot.container_ids)?;
     Ok(())
 }
 
-fn clear_discovery_and_principal_caches<S: StoragePort + ?Sized>(
+fn clear_principal_caches<S: StoragePort + ?Sized>(
     tx: &mut S,
     snapshot: &RemoteSyncStateSnapshot,
 ) -> Result<(), SyncError> {
-    tx.exec(&SqlQuery {
-        sql: r#"DELETE FROM "document_discovery_heads""#.to_owned(),
-        bindings: Vec::new(),
-    })?;
-    tx.exec(&SqlQuery {
-        sql:
-            r#"INSERT INTO "document_discovery_sequence" ("id", "generation", "invalidated_through")
-                VALUES ('requests', 1, 1)
-                ON CONFLICT("id") DO UPDATE SET
-                  "generation" = "document_discovery_sequence"."generation" + 1,
-                  "invalidated_through" = "document_discovery_sequence"."generation" + 1"#
-                .to_owned(),
-        bindings: Vec::new(),
-    })?;
-    for cid in &snapshot.container_ids {
-        tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "pending_document_discoveries" WHERE "container_id" = ?1"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text(cid.clone())],
-        })?;
-    }
-    for did in &snapshot.old_document_ids {
-        tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "pending_document_discoveries" WHERE "document_id" = ?1"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text(did.clone())],
-        })?;
-    }
     for key in &snapshot.principal_keys {
         for table in [
             "principal_policy_bundles",
