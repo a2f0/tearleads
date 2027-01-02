@@ -290,23 +290,18 @@ fn provisioning_root_metadata_access_state_hash_verifies_as_container_manifest()
         ));
     }
 
-    let without = |drop_pos: usize| -> Vec<usize> {
-        idxs.iter()
-            .enumerate()
-            .filter_map(|(i, &v)| (i != drop_pos).then_some(v))
-            .collect()
-    };
-    let mut missing_dev = resp.clone();
-    missing_dev["transparencyProof"] = proof_json(&fx, &without(1));
-    let err = verify_single_response(
-        &manifest,
-        HttpMethod::Post,
-        "/auth/register",
-        Some(&req),
-        &missing_dev,
-    )
-    .unwrap_err();
-    assert!(matches!(err, SyncError::TransparencyProofRefused(_)));
+    // The proof of each leaf is required.
+    for missing in &idxs {
+        let proven: Vec<usize> = idxs.iter().copied().filter(|i| i != missing).collect();
+        let mut body = resp.clone();
+        body["transparencyProof"] = proof_json(&fx, &proven);
+        let post = HttpMethod::Post;
+        let result = verify_single_response(&manifest, post, "/auth/register", Some(&req), &body);
+        assert!(
+            matches!(result, Err(SyncError::TransparencyProofRefused(_))),
+            "leaf {missing}"
+        );
+    }
 
     let req_without_dev = json!({ "rootIdentityPop": id_body["rootIdentityPop"] });
     let err = verify_single_response(
@@ -322,18 +317,6 @@ fn provisioning_root_metadata_access_state_hash_verifies_as_container_manifest()
         SyncError::TransparencyProofRefused(r)
             if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::InvalidShape)
     ));
-
-    let mut missing_root = resp;
-    missing_root["transparencyProof"] = proof_json(&fx, &without(2));
-    let err = verify_single_response(
-        &manifest,
-        HttpMethod::Post,
-        "/auth/register",
-        Some(&req),
-        &missing_root,
-    )
-    .unwrap_err();
-    assert!(matches!(err, SyncError::TransparencyProofRefused(_)));
 }
 
 #[test]

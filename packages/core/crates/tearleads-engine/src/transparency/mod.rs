@@ -49,6 +49,8 @@ pub use wire::{
 pub use wire_followup::TransparencyFollowupMachine;
 
 #[cfg(test)]
+mod extract_tests;
+#[cfg(test)]
 mod transparency_enforce_concurrency_tests;
 #[cfg(test)]
 mod transparency_enforce_evidence_tests;
