@@ -50,8 +50,8 @@ fn stops_everything(err: &SyncError) -> bool {
 }
 
 /// What the app says about the move. `None` if the next try usually succeeds, as long as
-/// there was none yet.
-fn reason_of_refusal(err: &SyncError, was_refused_before: bool) -> Option<SyncRefusalCode> {
+/// it does not last.
+fn reason_of_refusal(err: &SyncError, lasts: bool) -> Option<SyncRefusalCode> {
     match err {
         SyncError::ContainerKekRepairInaccessible { .. }
         | SyncError::ContainerKekTargetUnreachable { .. } => {
@@ -63,7 +63,7 @@ fn reason_of_refusal(err: &SyncError, was_refused_before: bool) -> Option<SyncRe
         | SyncError::RecipientBehind(_)
         | SyncError::ContainerKekRepairRequired { .. }
         | SyncError::ContainerKeyringOverrideStale
-            if !was_refused_before =>
+            if !lasts =>
         {
             None
         }
@@ -135,9 +135,16 @@ impl WasmSyncRuntime {
         if intent.lane == LocalIntentLane::ContainerCreate || stops_everything(err) {
             return false;
         }
-        let was_refused_before = self.refused_retry_until_ms(intent).is_some();
+        let asked_ms = err.asked_pause_ms();
+        // Pauses that the server asked for say nothing until they are as long as others.
+        let scheduler = self.engine.scheduler();
+        let lasts = self.refused_retry(intent).is_some_and(|retry| {
+            scheduler.pause_ms(retry.attempts.into(), asked_ms) >= scheduler.backoff_bounds().0
+        });
+        let reason = reason_of_refusal(err, lasts);
+        let now_ms = host.now_ms();
         let mut still_active = true;
-        if let Some(reason) = reason_of_refusal(err, was_refused_before)
+        if let Some(reason) = reason
             && intent.failure_code.as_deref() != Some(reason.as_str())
         {
             let refusal = RecordIntentErrorCas {
@@ -159,23 +166,32 @@ impl WasmSyncRuntime {
                 Err(_) => return false,
             }
         }
-        self.failed_tries.forget(&op.work);
+        if asked_ms.is_some() && reason.is_none() {
+            self.failed_tries.note(&op.work, now_ms, err);
+            effects.push(HostEffect::InvalidateSlices {
+                slice_keys: vec!["sync-queues".to_owned()],
+            });
+        } else {
+            self.failed_tries.forget(&op.work);
+        }
         if still_active {
-            let _ = self.record_refused_move_retry(intent, host.now_ms());
+            let _ = self.record_refused_move_retry(intent, now_ms, asked_ms);
         }
         self.finish_intent_replay_lane(host, op, ReplayFollowup::Normal, effects);
         true
     }
 
-    fn refused_retry_until_ms(&self, intent: &LocalIntentRecord) -> Option<u64> {
+    fn refused_retry(&self, intent: &LocalIntentRecord) -> Option<AdoptionRetry> {
         match intent.lane {
-            LocalIntentLane::ContainerCreate => self.adoption_retry_until_ms(&intent.subject_id),
+            LocalIntentLane::ContainerCreate => {
+                self.adoption_retry_state.get(&intent.subject_id).copied()
+            }
             LocalIntentLane::ContainerMove | LocalIntentLane::DocumentPlacement => {
                 let key = move_retry_key(intent.lane, &intent.subject_id);
                 self.refused_move_retry_state
                     .get(&key)
                     .filter(|(id, _)| id == &intent.id)
-                    .map(|(_, retry)| retry.retry_at_ms)
+                    .map(|(_, retry)| *retry)
             }
         }
     }
@@ -184,29 +200,28 @@ impl WasmSyncRuntime {
         &mut self,
         intent: &LocalIntentRecord,
         now_ms: u64,
+        asked_ms: Option<u64>,
     ) -> u64 {
-        let key = move_retry_key(intent.lane, &intent.subject_id);
-        let prev = self
-            .refused_move_retry_state
-            .get(&key)
-            .filter(|(id, _)| id == &intent.id)
-            .map_or(0_u8, |(_, r)| r.attempts);
-        let (base_ms, max_ms) = self.engine.scheduler().backoff_bounds();
-        let delay = base_ms
-            .saturating_mul(1_u64 << u32::from(prev.min(5)))
-            .min(max_ms);
-        let retry_at_ms = now_ms.saturating_add(delay);
+        let retry = self.next_retry(self.refused_retry(intent), now_ms, asked_ms);
         self.refused_move_retry_state.insert(
-            key,
-            (
-                intent.id.clone(),
-                AdoptionRetry {
-                    attempts: prev.saturating_add(1).min(5),
-                    retry_at_ms,
-                },
-            ),
+            move_retry_key(intent.lane, &intent.subject_id),
+            (intent.id.clone(), retry),
         );
-        retry_at_ms
+        retry.retry_at_ms
+    }
+
+    fn next_retry(
+        &self,
+        last: Option<AdoptionRetry>,
+        now_ms: u64,
+        asked_ms: Option<u64>,
+    ) -> AdoptionRetry {
+        let attempts = last.map_or(0, |retry| retry.attempts);
+        let pause_ms = self.engine.scheduler().pause_ms(attempts.into(), asked_ms);
+        AdoptionRetry {
+            attempts: attempts.saturating_add(1),
+            retry_at_ms: now_ms.saturating_add(pause_ms),
+        }
     }
 
     pub(crate) fn clear_refused_move_retry(&mut self, lane: LocalIntentLane, subject_id: &str) {
@@ -223,7 +238,7 @@ impl WasmSyncRuntime {
         intent: LocalIntentRecord,
         later: &mut RefusedBefore,
     ) -> Option<LocalIntentRecord> {
-        let refused_until_ms = self.refused_retry_until_ms(&intent);
+        let refused_until_ms = self.refused_retry(&intent).map(|retry| retry.retry_at_ms);
         if let Some(retry_at_ms) = refused_until_ms.filter(|until_ms| later.now_ms < *until_ms) {
             let next = later.next_retry_at.unwrap_or(retry_at_ms);
             later.next_retry_at = Some(next.min(retry_at_ms));
@@ -263,23 +278,11 @@ impl WasmSyncRuntime {
     }
 
     pub(crate) fn record_adoption_retry_backoff(&mut self, subject_id: &str, now_ms: u64) -> u64 {
-        let prev = self
-            .adoption_retry_state
-            .get(subject_id)
-            .map_or(0_u8, |r| r.attempts);
-        let (base_ms, max_ms) = self.engine.scheduler().backoff_bounds();
-        let delay = base_ms
-            .saturating_mul(1_u64 << u32::from(prev.min(5)))
-            .min(max_ms);
-        let retry_at_ms = now_ms.saturating_add(delay);
-        self.adoption_retry_state.insert(
-            subject_id.to_owned(),
-            AdoptionRetry {
-                attempts: prev.saturating_add(1).min(5),
-                retry_at_ms,
-            },
-        );
-        retry_at_ms
+        let last = self.adoption_retry_state.get(subject_id).copied();
+        let retry = self.next_retry(last, now_ms, None);
+        self.adoption_retry_state
+            .insert(subject_id.to_owned(), retry);
+        retry.retry_at_ms
     }
 
     pub(crate) fn defer_adoption_retry_until(&mut self, subject_id: &str, min_retry_at_ms: u64) {
@@ -440,7 +443,7 @@ mod tests {
             created_at: "2026-04-01T00:00:00.000Z".to_owned(),
             updated_at: "2026-04-01T00:00:00.000Z".to_owned(),
         };
-        let _ = rt.record_refused_move_retry(&first, 1_000);
+        let _ = rt.record_refused_move_retry(&first, 1_000, None);
         assert_eq!(rt.earliest_adoption_retry_after(), None);
 
         // An adoption retry backoff is never clamped by a past/earlier move retry.
@@ -457,7 +460,7 @@ mod tests {
             rt.unless_refused_before(replaced.clone(), &mut later)
                 .is_some()
         );
-        let _ = rt.record_refused_move_retry(&replaced, 2_000);
+        let _ = rt.record_refused_move_retry(&replaced, 2_000, None);
         assert_eq!(rt.refused_move_retry_state.len(), 1);
 
         // Cancelling removes the move retry entry completely.

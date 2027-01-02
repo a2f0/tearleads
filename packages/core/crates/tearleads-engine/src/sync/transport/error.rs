@@ -279,6 +279,16 @@ impl SyncError {
         matches!(self, Self::Port(PortError::Network(_)))
     }
 
+    /// How long the server asked to wait, because it is still preparing what the request
+    /// needs. It has committed nothing, and the same request can go out again.
+    #[must_use]
+    pub fn asked_pause_ms(&self) -> Option<u64> {
+        match self {
+            Self::PreparationExhausted(wait) => wait.retry_after_ms,
+            _ => None,
+        }
+    }
+
     /// Returns `true` when the failure is temporary (no answer, rate limit, `5xx`,
     /// `202` preparation pending, expired session, a recipient, a listed folder or
     /// the members to read again, or a folder to rekey first), so the engine retries it without a

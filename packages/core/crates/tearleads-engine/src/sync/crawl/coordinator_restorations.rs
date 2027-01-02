@@ -35,6 +35,17 @@ impl SyncLaneScheduler {
         }
     }
 
+    /// The pause after a failure that followed `failures` others: the one that the server
+    /// asked for, or else the general one, doubled for each of them.
+    #[must_use]
+    pub fn pause_ms(&self, failures: u32, asked_ms: Option<u64>) -> u64 {
+        let (base_ms, max_ms) = self.backoff_bounds();
+        asked_ms
+            .unwrap_or(base_ms)
+            .saturating_mul(1_u64 << failures.min(8))
+            .min(max_ms)
+    }
+
     /// Overrides `(base_ms, max_ms)` backoff bounds for native test harnesses.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn set_backoff_bounds(&mut self, base_ms: u64, max_ms: u64) {
@@ -404,7 +415,7 @@ mod tests {
                 &admitted.key,
                 admitted.token,
                 lane_now,
-                true
+                None
             ));
             let next_ms = engine.scheduler_mut().next_wakeup_ms().unwrap();
             lane_pauses.push(next_ms - lane_now);
