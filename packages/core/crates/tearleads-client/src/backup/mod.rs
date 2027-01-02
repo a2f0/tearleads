@@ -63,6 +63,8 @@ impl BackupError {
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_anchor_table;
+#[cfg(test)]
 mod tests_anchors;
 #[cfg(test)]
 mod tests_org_identity_anchors;
