@@ -8,11 +8,13 @@ use std::fmt::Debug;
 use serde_json::{Value, json};
 use tearleads_core::canonical::StringMap;
 
+use super::ack_verify::expected_targets_json;
 use super::projection_verify::parse::ManifestBundleSliceWire;
 use super::projection_verify::verify_container_writer_projection;
 use super::{
-    ContainerMutationAckWire, ContainerProjectionWire, parse_and_verify_container_mutation_ack,
-    parse_and_verify_container_rotation_ack,
+    ContainerMutationAckSliceWire, ContainerMutationAckWire, ContainerProjectionWire,
+    match_acknowledged_mutations_by_container_id, parse_and_verify_container_mutation_ack,
+    parse_and_verify_container_recite_ack, parse_and_verify_container_rotation_ack,
 };
 use crate::sync::SyncError;
 use crate::sync::crypto_kek_wrap::compute_container_kek_recipient_target_hash;
@@ -116,6 +118,26 @@ fn an_answer_to_something_else_than_the_change_is_refused() {
     );
 }
 
+/// A recitation makes no new key, so its answer is only about the folder and the manifest.
+#[test]
+fn an_answer_to_something_else_than_the_recitation_is_refused() {
+    let mut rng = TestRng(44);
+    let (_, root) = alice_root(&mut rng);
+    let good = change_ack(&root.request, None);
+    let read = |answer: &Value| {
+        let answer = ContainerMutationAckWire::from_wire(answer);
+        parse_and_verify_container_recite_ack(&root.head, answer)
+    };
+    assert!(read(&good).is_ok());
+    for (field, value) in [
+        ("/containerId", json!("ctr-other")),
+        ("/manifestHead/manifestHash", other_hash()),
+    ] {
+        let answer = with(&good, field, value);
+        assert_refused(read(&answer), "does not match the signed plan", field);
+    }
+}
+
 /// A new key of a folder can come with one of the folder below it.
 #[test]
 fn an_answer_has_to_speak_of_each_folder_that_got_a_key() {
@@ -143,6 +165,49 @@ fn an_answer_has_to_speak_of_each_folder_that_got_a_key() {
 }
 
 #[test]
+fn a_list_of_answers_has_to_have_one_for_each_change() {
+    let mut rng = TestRng(45);
+    let (bundle, root) = alice_root(&mut rng);
+    let other = make_root_plan(&mut rng, "org-1", "ctr-other", &bundle.alice);
+    let heads = [root.head, other.head];
+    let [one, two] = [&root.request, &other.request].map(|request| change_ack(request, None));
+    let read = |heads: &_, answers: &[Value]| {
+        let answers = ContainerMutationAckSliceWire::from_wire(answers);
+        match_acknowledged_mutations_by_container_id(heads, answers, "Test")
+    };
+    let matched = read(&heads, &[two.clone(), one.clone()]).unwrap();
+    assert_eq!(matched[0].head.container_id, "ctr-root");
+
+    let mut nameless = two.clone();
+    let _ = nameless.as_object_mut().unwrap().remove("containerId");
+    let unknown = with(&two, "/containerId", json!("ctr-unknown"));
+    for (answers, why) in [
+        (vec![one.clone()], "mismatched containerMutations ack count"),
+        (
+            vec![one.clone(), nameless],
+            "ack missing non-empty containerId",
+        ),
+        (
+            vec![one.clone(), unknown],
+            "unexpected ack containerId ctr-unknown",
+        ),
+        (
+            vec![one.clone(), one.clone()],
+            "duplicate ack containerId ctr-root",
+        ),
+    ] {
+        assert_refused(read(&heads, &answers), why, why);
+    }
+    let [head, _] = heads;
+    let twice = read(&[head.clone(), head], &[one.clone(), one]);
+    assert_refused(
+        twice,
+        "duplicate planned containerId ctr-root",
+        "one folder twice",
+    );
+}
+
+#[test]
 fn a_folder_that_does_not_follow_from_its_signed_changes_is_refused() {
     let mut rng = TestRng(43);
     let (bundle, root) = alice_root(&mut rng);
@@ -161,7 +226,23 @@ fn a_folder_that_does_not_follow_from_its_signed_changes_is_refused() {
     };
     read(&good).unwrap();
 
+    let root_kek = good["containerKeks"][0].clone();
     for (field, value, why) in [
+        (
+            "/containerId",
+            json!("ctr-other"),
+            "containerId disagrees with verified leaf",
+        ),
+        (
+            "/organizationId",
+            json!("org-other"),
+            "organizationId disagrees with verified path",
+        ),
+        (
+            "/containerKeks",
+            json!([root_kek]),
+            "containerKeks length must match path",
+        ),
         (
             "/path/1/event/eventHash",
             other_hash(),
@@ -229,7 +310,9 @@ fn a_folder_that_does_not_follow_from_its_signed_changes_is_refused() {
     let mut fewer = good.clone();
     let level = &mut fewer["containerKeks"][1];
     let _ = level["wraps"].as_array_mut().unwrap().pop().unwrap();
-    level["keyTargetHash"] = json!(target_hash(&level["wraps"]));
+    let targets = expected_targets_json(level["wraps"].as_array().unwrap()).unwrap();
+    let fitting = compute_container_kek_recipient_target_hash(&json!(targets)).unwrap();
+    level["keyTargetHash"] = json!(fitting);
     assert_refused(read(&fewer), "wraps recipient set disagrees", "a recipient");
 
     let mut alone = good.clone();
@@ -251,21 +334,4 @@ fn a_folder_that_does_not_follow_from_its_signed_changes_is_refused() {
         }
         assert_refused(read(&moved), why, organization);
     }
-}
-
-fn target_hash(wraps: &Value) -> String {
-    let fields = [
-        "recipientKind",
-        "recipientId",
-        "recipientKeyEpochId",
-        "recipientKeyFingerprint",
-    ];
-    let target = |wrap: &Value| -> Value {
-        fields
-            .map(|field| (field.to_owned(), wrap[field].clone()))
-            .into_iter()
-            .collect()
-    };
-    let targets = wraps.as_array().unwrap().iter().map(target).collect();
-    compute_container_kek_recipient_target_hash(&targets).unwrap()
 }
