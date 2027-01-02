@@ -124,8 +124,8 @@ test("a device that is still signed in does not count as removed", async () => {
     const bob = world.allUsers.find(({ name }) => name === "bob");
     const phone = bob?.devices[1];
     if (!bob || !phone) throw new Error("expected bob's phone");
-    const textsBefore = world.model.allTextsVisibleWithoutAccess(bob.userId);
-    const removed = { device: phone, textsBefore };
+    const knownBefore = world.model.allVisibleWithoutAccess(bob.userId);
+    const removed = { device: phone, knownBefore };
     const check = () => expectStaysRemoved(world, [note], removed);
     await expect(check()).rejects.toThrow(/"isSignedOut": false/u);
 
@@ -146,9 +146,10 @@ test("a removed device that shows something newer fails the check", async () => 
     );
     const [phone] = world.allUsers.flatMap((user) => user.removedDevices);
     if (!phone) throw new Error("expected the removed phone");
-    const textsBefore = new Map([[note.documentId, ["seed-0\n"]]]);
+    const old = { files: [], texts: ["seed-0\n"] };
+    const knownBefore = new Map([[note.documentId, old]]);
     await expect(
-      expectStaysRemoved(world, [note], { ...phone, textsBefore }),
+      expectStaysRemoved(world, [note], { ...phone, knownBefore }),
     ).rejects.toThrow("leaked");
   });
 }, 120_000);

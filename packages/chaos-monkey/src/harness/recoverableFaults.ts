@@ -10,6 +10,7 @@ import {
 } from "@tearleads/bob-and-alice/harness/purges";
 import { until } from "@tearleads/bob-and-alice/harness/until";
 import type { SharedDocument } from "@tearleads/bob-and-alice/harness/world";
+import { expectFiles } from "@tearleads/bob-and-alice/harness/worldAttachments";
 import { type ChaosState, isOffline } from "./chaosState";
 import { restoreDatabase, snapshotDatabase } from "./databaseSnapshot";
 import { unexpectedIncidents } from "./expectedIncidents";
@@ -41,6 +42,7 @@ function expectNoUnexpectedIncidents(state: ChaosState): void {
 export async function verifyWorldState(state: ChaosState): Promise<void> {
   for (const document of state.documents.values()) {
     await expectAccess(state.world, document, isOffline);
+    await expectFiles(state.world, document, isOffline);
   }
   const notes = [
     ...state.documents.values(),

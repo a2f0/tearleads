@@ -17,6 +17,17 @@ interface ModelContainer {
   readonly grants: Map<string, { subject: GrantSubject; level: AccessLevel }>;
 }
 
+export interface AttachedFile {
+  readonly name: string;
+  readonly text: string;
+}
+
+/** What somebody may have of one document. */
+export interface KnownContent {
+  readonly files: readonly AttachedFile[];
+  readonly texts: readonly string[];
+}
+
 interface ModelDocument {
   readonly containerIds: Set<string>;
   /**
@@ -25,6 +36,12 @@ interface ModelDocument {
    * history, so any of them may have it.
    */
   readonly versions: { text: string; observers: Set<string> }[];
+  /** The same for every file that it has had. */
+  readonly files: {
+    readonly file: AttachedFile;
+    isAttached: boolean;
+    readonly observers: Set<string>;
+  }[];
   /** Who learns that the document was purged, if it was. */
   purgedFor?: ReadonlySet<string>;
 }
@@ -95,6 +112,7 @@ export class AccessModel {
   addDocument(documentId: string, containerId: string, text: string): void {
     this.documents.set(documentId, {
       containerIds: new Set([containerId]),
+      files: [],
       versions: [],
     });
     this.recordVersion(documentId, text);
@@ -183,6 +201,35 @@ export class AccessModel {
     return true;
   }
 
+  /** Attaches a file. No other one that is attached has its name. */
+  attachFile(documentId: string, file: AttachedFile): void {
+    if (this.attachedFiles(documentId).some(({ name }) => name === file.name)) {
+      throw new Error(`${documentId} has ${file.name} already`);
+    }
+    this.requireDocument(documentId).files.push({
+      file,
+      isAttached: true,
+      observers: new Set(),
+    });
+    this.observeCurrentAccess();
+  }
+
+  detachFile(documentId: string, name: string): void {
+    const attached = this.requireDocument(documentId).files.find(
+      ({ file, isAttached }) => isAttached && file.name === name,
+    );
+    if (!attached) throw new Error(`${documentId} has no ${name}`);
+    attached.isAttached = false;
+  }
+
+  /** The files that every current reader of the document has, by name. */
+  attachedFiles(documentId: string): readonly AttachedFile[] {
+    return this.requireDocument(documentId)
+      .files.filter(({ isAttached }) => isAttached)
+      .map(({ file }) => file)
+      .sort((one, other) => (one.name < other.name ? -1 : 1));
+  }
+
   /** `containerId` and every container above it, nearest first. */
   containerPath(containerId: string): readonly string[] {
     const path = new Set<string>();
@@ -247,14 +294,25 @@ export class AccessModel {
       .map((version) => version.text);
   }
 
-  /** The same for each document that `userId` could read at any time. */
-  allTextsVisibleWithoutAccess(
+  /** The same for files, also those that are not attached any more. */
+  filesVisibleWithoutAccess(
     userId: string,
-  ): ReadonlyMap<string, readonly string[]> {
+    documentId: string,
+  ): readonly AttachedFile[] {
+    return this.requireDocument(documentId)
+      .files.filter(({ observers }) => observers.has(userId))
+      .map(({ file }) => file);
+  }
+
+  /** Both, for every document. */
+  allVisibleWithoutAccess(userId: string): ReadonlyMap<string, KnownContent> {
     return new Map(
       [...this.documents.keys()].map((documentId) => [
         documentId,
-        this.textsVisibleWithoutAccess(userId, documentId),
+        {
+          files: this.filesVisibleWithoutAccess(userId, documentId),
+          texts: this.textsVisibleWithoutAccess(userId, documentId),
+        },
       ]),
     );
   }
@@ -272,7 +330,9 @@ export class AccessModel {
     for (const [documentId, document] of this.documents) {
       for (const userId of this.users) {
         if (!this.canRead(userId, documentId)) continue;
-        for (const version of document.versions) version.observers.add(userId);
+        for (const { observers } of [...document.versions, ...document.files]) {
+          observers.add(userId);
+        }
       }
     }
   }

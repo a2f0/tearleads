@@ -70,6 +70,25 @@ test("a purge takes a folder with all that is nowhere else", () => {
   }
 });
 
+test("files are for current readers, and for who could read while they were there", () => {
+  const model = tree();
+  const file = { name: "a.txt", text: "first" };
+  model.addDocument("doc", "b", "v1");
+  model.attachFile("doc", file);
+  expect(() => model.attachFile("doc", file)).toThrow("has a.txt already");
+  model.grant("b", { kind: "user", id: "bob" }, "read");
+  model.revoke("b", { kind: "user", id: "bob" });
+  model.detachFile("doc", "a.txt");
+  model.attachFile("doc", { name: "a.txt", text: "second" });
+
+  expect(model.attachedFiles("doc")).toEqual([
+    { name: "a.txt", text: "second" },
+  ]);
+  expect(model.filesVisibleWithoutAccess("bob", "doc")).toEqual([file]);
+  expect(model.filesVisibleWithoutAccess("carol", "doc")).toEqual([]);
+  expect(() => model.detachFile("doc", "b.txt")).toThrow("has no b.txt");
+});
+
 test("who cannot read every place of a note may not learn of its purge", () => {
   const model = tree();
   model.grant("a", { kind: "user", id: "bob" }, "read");

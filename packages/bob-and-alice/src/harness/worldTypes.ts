@@ -1,3 +1,4 @@
+import type { KnownContent } from "./accessModel";
 import type { Device, DeviceKeys } from "./device";
 
 export type { WorldOptions } from "./engineDeviceTypes";
@@ -5,8 +6,8 @@ export type { WorldOptions } from "./engineDeviceTypes";
 /** An install that its user took off the account while it was running. */
 export interface RemovedDevice {
   readonly device: Device;
-  /** Every text that its user could have read by then, by document. */
-  readonly textsBefore: ReadonlyMap<string, readonly string[]>;
+  /** What its user could have read by then, by document. */
+  readonly knownBefore: ReadonlyMap<string, KnownContent>;
 }
 
 export interface User {
