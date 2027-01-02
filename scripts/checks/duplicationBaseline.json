@@ -78,7 +78,7 @@
     "packages/core/crates/tearleads-sqlite/src": 205,
     "packages/core/crates/tearleads-viewmodels/src/documents": 139,
     "packages/core/crates/tearleads-viewmodels/src/handlers": 212,
-    "packages/core/crates/tearleads-viewmodels/src/runtime": 285,
+    "packages/core/crates/tearleads-viewmodels/src/runtime": 115,
     "packages/core/crates/tearleads-viewmodels/src/slices": 145,
     "packages/core/src/engine": 281,
     "packages/core/src/engine-proto": 490,
