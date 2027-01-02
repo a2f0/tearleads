@@ -1,5 +1,6 @@
 import {
   type BrowserId,
+  type CandidateBrowserReport,
   type CrossBrowserBenchmarkReport,
   computeSpeedup,
   type LatencyStats,
@@ -36,6 +37,21 @@ function browserDisplayName(browser: BrowserId): string {
 
 function formatLatencyPair(stats: LatencyStats): string {
   return `${formatMs(stats.medianMs)} (p95 ${formatMs(stats.p95Ms)})`;
+}
+
+function formatRange(stats: LatencyStats): string {
+  return `${formatMs(stats.minMs)}..${formatMs(stats.maxMs)}`;
+}
+
+/** The engine worker's figures as one table row for each browser. */
+function browserRows(
+  report: CrossBrowserBenchmarkReport,
+  cells: (engineWorker: CandidateBrowserReport) => readonly (string | number)[],
+): string[] {
+  return report.browsers.map(
+    ({ browser, engineWorker }) =>
+      `| ${[browserDisplayName(browser), ...cells(engineWorker)].join(" | ")} |`,
+  );
 }
 
 function renderEnvironmentSection(
@@ -89,10 +105,13 @@ function renderLatencySections(report: CrossBrowserBenchmarkReport): string[] {
     "",
     "| Browser | Open median (p95) | Migrate median (p95) | Total median (p95) | Total min..max | Tables |",
     "| --- | ---: | ---: | ---: | ---: | ---: |",
-    ...report.browsers.map(
-      (b) =>
-        `| ${browserDisplayName(b.browser)} | ${formatLatencyPair(b.engineWorker.coldInit.open)} | ${formatLatencyPair(b.engineWorker.coldInit.migrate)} | ${formatLatencyPair(b.engineWorker.coldInit.total)} | ${formatMs(b.engineWorker.coldInit.total.minMs)}..${formatMs(b.engineWorker.coldInit.total.maxMs)} | ${b.engineWorker.coldInit.tableCount} |`,
-    ),
+    ...browserRows(report, ({ coldInit }) => [
+      formatLatencyPair(coldInit.open),
+      formatLatencyPair(coldInit.migrate),
+      formatLatencyPair(coldInit.total),
+      formatRange(coldInit.total),
+      coldInit.tableCount,
+    ]),
     "",
     "## 2. Per-Query Latency (Warm Reads & Document Hydration)",
     "",
@@ -116,10 +135,10 @@ function renderLatencySections(report: CrossBrowserBenchmarkReport): string[] {
     "",
     "| Browser | `/engine-worker.js` median (p95) | `/engine-worker.js` min..max |",
     "| --- | ---: | ---: |",
-    ...report.browsers.map(
-      (b) =>
-        `| ${browserDisplayName(b.browser)} | ${formatLatencyPair(b.engineWorker.transactions.saveDocumentTx)} | ${formatMs(b.engineWorker.transactions.saveDocumentTx.minMs)}..${formatMs(b.engineWorker.transactions.saveDocumentTx.maxMs)} |`,
-    ),
+    ...browserRows(report, ({ transactions }) => [
+      formatLatencyPair(transactions.saveDocumentTx),
+      formatRange(transactions.saveDocumentTx),
+    ]),
     "",
   ];
 }
@@ -140,10 +159,13 @@ function renderMemoryAndSizeSections(
     "",
     "| Browser | Worker WASM Linear Memory (instances) | Worker JS Heap Used | Page JS Heap Used | CDP Page JS Heap | CDP Worker JS Heap |",
     "| --- | ---: | ---: | ---: | ---: | ---: |",
-    ...report.browsers.map(
-      (b) =>
-        `| ${browserDisplayName(b.browser)} | ${formatBytes(b.engineWorker.memory.workerWasmLinearMemoryBytes)} (${b.engineWorker.memory.workerWasmMemoryCount ?? "N/A"}) | ${formatBytes(b.engineWorker.memory.workerJsHeapUsedBytes)} | ${formatBytes(b.engineWorker.memory.pageJsHeapUsedBytes)} | ${formatBytes(b.engineWorker.memory.cdpPageJsHeapUsedBytes)} | ${formatBytes(b.engineWorker.memory.cdpWorkerJsHeapUsedBytes)} |`,
-    ),
+    ...browserRows(report, ({ memory }) => [
+      `${formatBytes(memory.workerWasmLinearMemoryBytes)} (${memory.workerWasmMemoryCount ?? "N/A"})`,
+      formatBytes(memory.workerJsHeapUsedBytes),
+      formatBytes(memory.pageJsHeapUsedBytes),
+      formatBytes(memory.cdpPageJsHeapUsedBytes),
+      formatBytes(memory.cdpWorkerJsHeapUsedBytes),
+    ]),
     "",
     "## 5. Bundle & WASM Raw + Gzip Sizes",
     "",

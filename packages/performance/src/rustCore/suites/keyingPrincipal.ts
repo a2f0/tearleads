@@ -23,13 +23,14 @@ import {
   patternBytes,
   type SuiteContext,
 } from "../suite";
-import { clearVerifiedSignatureCaches } from "./signatureCaches";
 import {
   accepted,
   artifact,
+  firstSight,
   obligationHolds,
   obligationsHoldInBatch,
   refused,
+  verifyOperation,
   WRONG_HASH,
 } from "./verification";
 
@@ -76,6 +77,15 @@ async function policyChain() {
   return { signer, first, second, third };
 }
 
+/** `verify` of the core, after it accepted `what` here once. */
+function provenOnce(what: string, verify: () => boolean): () => boolean {
+  crossCheck(
+    verify(),
+    `@tearleads/core refuses ${what} @tearleads/crypto accepts`,
+  );
+  return verify;
+}
+
 /**
  * Verifies `state` through `@tearleads/core` directly: the core reads the
  * state and names its signature, and the signature is then checked. Throws
@@ -85,24 +95,21 @@ function coreVerifier(
   context: SuiteContext,
   state: object,
   publicKey: Uint8Array,
-): () => void {
+): () => boolean {
   const principal = createPrincipalKeyingServiceClient(context.transport);
   const pqc = createPqcClient(context.transport);
   const request = { state: artifact(state), publicKey };
-  const verify = (): void => {
+  return provenOnce("a signed principal state", () => {
     const { obligations, outcome } =
       principal.verifySignedPrincipalState(request);
     const [obligation] = obligations;
-    crossCheck(
+    return (
       outcome.case === "value" &&
-        obligations.length === 1 &&
-        obligation !== undefined &&
-        obligationHolds(pqc, obligation),
-      "@tearleads/core refuses a signed principal state @tearleads/crypto accepts",
+      obligations.length === 1 &&
+      obligation !== undefined &&
+      obligationHolds(pqc, obligation)
     );
-  };
-  verify();
-  return verify;
+  });
 }
 
 /**
@@ -117,7 +124,7 @@ function coreBundleVerifier(
   bundle: PrincipalPolicyBundle,
   expectedReference: ReferencedPrincipalHead,
   signer: PolicySigner,
-): () => void {
+): () => boolean {
   const principal = createPrincipalKeyingServiceClient(context.transport);
   const pqc = createPqcClient(context.transport);
   const request = {
@@ -138,18 +145,15 @@ function coreBundleVerifier(
     ),
   };
   const states = bundle.previousStates.length + 1;
-  const verify = (): void => {
+  return provenOnce("a principal policy bundle", () => {
     const { obligations, outcome } =
       principal.verifyPrincipalPolicyChain(request);
-    crossCheck(
+    return (
       outcome.case === "value" &&
-        obligations.length === states &&
-        obligationsHoldInBatch(pqc, obligations),
-      "@tearleads/core refuses a principal policy bundle @tearleads/crypto accepts",
+      obligations.length === states &&
+      obligationsHoldInBatch(pqc, obligations)
     );
-  };
-  verify();
-  return verify;
+  });
 }
 
 /**
@@ -163,7 +167,7 @@ function coreHistoryVerifier(
   context: SuiteContext,
   entries: readonly object[],
   signer: PolicySigner,
-): () => void {
+): () => boolean {
   const principal = createPrincipalKeyingServiceClient(context.transport);
   const pqc = createPqcClient(context.transport);
   const request = {
@@ -181,19 +185,16 @@ function coreHistoryVerifier(
     signerPublicKeys: [signer.signingPublicKey],
     more: false,
   };
-  const verify = (): void => {
+  return provenOnce("a principal history page", () => {
     const { obligations, outcome } =
       principal.verifyPrincipalPolicyHistoryPage(request);
-    crossCheck(
+    return (
       outcome.case === "value" &&
-        outcome.value.index?.root !== undefined &&
-        obligations.length === entries.length &&
-        obligationsHoldInBatch(pqc, obligations),
-      "@tearleads/core refuses a principal history page @tearleads/crypto accepts",
+      outcome.value.index?.root !== undefined &&
+      obligations.length === entries.length &&
+      obligationsHoldInBatch(pqc, obligations)
     );
-  };
-  verify();
-  return verify;
+  });
 }
 
 /** The head a signed state is, as a policy bundle is expected to end at. */
@@ -231,19 +232,20 @@ async function prepare(
     entries: [first.entry, second.entry, third.entry],
     signerPublicKeys: [signer],
   };
-  const verifyHistory = async (): Promise<boolean> => {
+  const verifyHistory = async (): Promise<{ readonly ok: boolean }> => {
     const verifier = createPrincipalPolicyHistoryVerifier({
       principalId: PRINCIPAL_ID,
       principalType: "group",
     });
-    return (await verifier.append(page)).ok && verifier.finish(head).ok;
+    const appended = await verifier.append(page);
+    return appended.ok ? verifier.finish(head) : appended;
   };
 
   const bundleInCore = coreBundleVerifier(context, bundle.bundle, head, signer);
   const historyInCore = coreHistoryVerifier(context, page.entries, signer);
   await accepted(verifyPrincipalPolicyBundle(bundle));
   crossCheck(
-    (await verifyHistory()) &&
+    (await verifyHistory()).ok &&
       (await verifySignedPrincipalState(third.state, signer.signingPublicKey)),
     "an honest principal policy history or state does not verify",
   );
@@ -262,53 +264,38 @@ async function prepare(
   );
 
   return [
-    {
+    verifyOperation({
       id: "keying-principal.verify-policy-bundle",
       group: "Principal policy",
       label: "Verify a policy bundle (3 signed states, first sight)",
       iterationsPerSample: 30,
-      activeBackend: "rust-wasm",
-      runActive: async () => {
-        clearVerifiedSignatureCaches();
-        if (!(await verifyPrincipalPolicyBundle(bundle)).ok) {
-          throw new Error("principal policy bundle refused");
-        }
-      },
-      runRust: bundleInCore,
-    },
-    {
+      subject: "principal policy bundle",
+      verify: firstSight(() => verifyPrincipalPolicyBundle(bundle)),
+      acceptedByCore: bundleInCore,
+    }),
+    verifyOperation({
       id: "keying-principal.verify-policy-history",
       group: "Principal policy history",
       label: "Verify a policy history page (3 signed states, first sight)",
       iterationsPerSample: 30,
-      activeBackend: "rust-wasm",
-      runActive: async () => {
-        clearVerifiedSignatureCaches();
-        if (!(await verifyHistory())) {
-          throw new Error("principal policy history refused");
-        }
-      },
-      runRust: historyInCore,
-    },
-    {
+      subject: "principal policy history",
+      verify: firstSight(verifyHistory),
+      acceptedByCore: historyInCore,
+    }),
+    verifyOperation({
       id: "keying-principal.verify-signed-state",
       group: "Principal state",
       label: "Verify one signed principal state (first sight)",
       iterationsPerSample: 120,
-      activeBackend: "rust-wasm",
-      runActive: async () => {
-        clearVerifiedSignatureCaches();
-        if (
-          !(await verifySignedPrincipalState(
-            third.state,
-            signer.signingPublicKey,
-          ))
-        ) {
-          throw new Error("signed principal state refused");
-        }
-      },
-      runRust: inCore,
-    },
+      subject: "signed principal state",
+      verify: firstSight(async () => ({
+        ok: await verifySignedPrincipalState(
+          third.state,
+          signer.signingPublicKey,
+        ),
+      })),
+      acceptedByCore: inCore,
+    }),
   ];
 }
 
