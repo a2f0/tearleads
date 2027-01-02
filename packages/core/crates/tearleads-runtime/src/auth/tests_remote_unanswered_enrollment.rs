@@ -114,6 +114,7 @@ impl AddingInstall {
     }
 
     /// The server adds the device, but its answer does not arrive.
+    #[track_caller]
     pub(crate) fn serve_unheard(&mut self, at_put: &Value, put: &Request) {
         assert_eq!(serve_request(&mut self.server, at_put, put.id).0, 200);
     }
@@ -133,18 +134,21 @@ impl AddingInstall {
         drive_workflow(&self.host, &mut self.state, &mut self.server, status)
     }
 
+    #[track_caller]
     pub(crate) fn finish_refused(&mut self, status: Value) {
         let ended = self.finish(status);
         assert_eq!(ended["lastWorkflowResult"]["ok"], false, "{ended}");
     }
 
     /// The workflow succeeds, with the device that has been pending since its first try.
+    #[track_caller]
     pub(crate) fn finish_enrolled(&mut self, status: Value, device_id: &str) {
         let done = self.finish(status);
         assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
         self.expect_row(DeviceEnrollmentStatus::Enrolled, device_id);
     }
 
+    #[track_caller]
     pub(crate) fn expect_row(&self, status: DeviceEnrollmentStatus, device_id: &str) {
         let row = read_enrollment(&self.host).map(|row| (row.status, row.device_id));
         assert_eq!(row, Some((status, device_id.to_owned())));

@@ -110,6 +110,7 @@ fn live_install_with(stored: &str) -> (NativeCallbackHost, WasmEngineState, Root
     (host, state, keys)
 }
 
+#[track_caller]
 fn assert_goes_live(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     go_live(host, state);
     assert!(is_live(state));

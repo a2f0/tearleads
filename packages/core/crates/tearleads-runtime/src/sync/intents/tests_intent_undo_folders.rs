@@ -249,6 +249,7 @@ fn settle_cancelled_after_parent_crawl(
 
 /// The server refuses the next move of the folder for its depth, which leaves the move
 /// blocked. The folder is not where this device last knew it to be.
+#[track_caller]
 fn assert_refused_move_stays(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
@@ -264,6 +265,7 @@ fn assert_refused_move_stays(
 }
 
 /// A cancelled move only reads where the server has the folder, which is in `TEAM`.
+#[track_caller]
 fn assert_cancelled_move_ends_in_team(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,

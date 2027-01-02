@@ -100,6 +100,7 @@ impl AddingInstall {
     }
 
     /// The app goes offline, which ends the workflow with nothing more to send.
+    #[track_caller]
     fn cancel_by_going_offline(&mut self) {
         let offline = crate::test_host::sync_set_online_proto(&self.host, &mut self.state, false);
         assert!(
@@ -109,6 +110,7 @@ impl AddingInstall {
     }
 
     /// The request is refused, which leaves `expected` stored.
+    #[track_caller]
     fn refuse_and_expect(
         &mut self,
         request: &Request,

@@ -168,6 +168,7 @@ impl OwnerTwoDeviceHarness {
     }
 
     /// Both devices show `expected` in the contact of the user.
+    #[track_caller]
     pub(super) fn assert_self_fields(&self, expected: &[(&str, &str)]) {
         for (label, host) in [("dev_a", &self.host_a), ("dev_b", &self.host_b)] {
             let fields = read_raw_structured_fields(&load_doc(host, &self.self_local));

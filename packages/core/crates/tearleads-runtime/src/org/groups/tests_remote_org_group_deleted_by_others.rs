@@ -312,6 +312,7 @@ fn assert_only_returned_ancestor_incident(shared: &SharedFolder) {
 
 impl SharedFolder {
     /// Takes Bob out of Members, which first gives the returned folder a new key.
+    #[track_caller]
     fn take_bob_out_of_members(&mut self) -> Change {
         let bob = json!({ "groupId": MEMBER_GRP, "userId": BOB_ID });
         let asked = self.groups.ask("removeUserFromGroup", &bob);
@@ -328,6 +329,7 @@ impl SharedFolder {
 
     /// Sends the new key of the returned folder. The change after it drops the grant for the
     /// deleted folder and nothing else.
+    #[track_caller]
     fn commit_drops_the_second_grant(&mut self, rekey: &Change) {
         let commit = self.take_new_key(rekey);
         let state = self.state_below();

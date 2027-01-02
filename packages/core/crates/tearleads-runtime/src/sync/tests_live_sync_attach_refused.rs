@@ -122,6 +122,7 @@ fn a_reader_gets_new_files_while_an_own_one_waits() {
 }
 
 /// The file has gone out, and with it the refusal that the note showed.
+#[track_caller]
 fn assert_waiting_file_was_sent(host: &NativeCallbackHost, trace: &AttachmentHttpTrace) {
     assert!(sends_a_file(trace), "{:?}", trace.seen_steps);
     assert_eq!(waiting_files(host), 0);

@@ -16,6 +16,7 @@ fn setup_sync(authenticated: bool) -> (NativeCallbackHost, WasmEngineState) {
     setup_sync_host("u-1", "d-1", authenticated.then_some("tok-1"))
 }
 
+#[track_caller]
 fn assert_operation_is_required<Req: tearleads_proto::Message>(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,

@@ -165,6 +165,7 @@ impl JournalFixture {
     }
 }
 
+#[track_caller]
 fn assert_diverged(status: &pb::SyncStatus, code: &str, may_have_committed: bool) {
     let result = last_remote_workflow_result(status);
     assert!(!result.ok);
@@ -172,6 +173,7 @@ fn assert_diverged(status: &pb::SyncStatus, code: &str, may_have_committed: bool
     assert_eq!(result.server_may_have_committed, Some(may_have_committed));
 }
 
+#[track_caller]
 fn assert_needs_claim_token<Req: tearleads_proto::Message>(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,

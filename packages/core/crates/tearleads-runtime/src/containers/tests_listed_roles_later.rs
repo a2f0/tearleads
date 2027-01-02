@@ -59,6 +59,7 @@ fn is_listing_confirmed(state: &WasmEngineState) -> bool {
 
 /// The role that the folder was listed with holds a create back. Returns whether it still
 /// does once the signed head has refuted that role.
+#[track_caller]
 fn holds_a_create_once_refuted(host: &NativeCallbackHost, state: &mut WasmEngineState) -> bool {
     let mut storage = HostStoragePort::new(host);
     let claim = find_container_role_claim(&mut storage, FOLDER_ID).unwrap();

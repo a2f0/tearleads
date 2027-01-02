@@ -193,6 +193,7 @@ fn deliver_unsigned_listing_for_f1(
 }
 
 /// The cancelled move still waits for its check, and the note is shown where it was.
+#[track_caller]
 fn assert_cancelled_move_is_parked(host: &NativeCallbackHost) {
     let mut storage = HostStoragePort::new(host);
     let lane = LocalIntentLane::DocumentPlacement;

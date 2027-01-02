@@ -79,12 +79,14 @@ pub(super) fn open_seeded_identity(
 }
 
 /// Starts to log out, and returns the ID of the request.
+#[track_caller]
 pub(super) fn start_logout(host: &NativeCallbackHost, state: &mut WasmEngineState) -> u64 {
     let sent = auth_op_proto(host, state, pb::RemoteAuthWorkflowOperation::Logout);
     take_post(&sent, "/auth/logout").0
 }
 
 /// The request that `status` sends, which has to be a POST to `path`: its ID and body.
+#[track_caller]
 fn take_post(status: &pb::SyncStatus, path: &str) -> (u64, Value) {
     let (request_id, method, url, body) = find_proto_http(status).unwrap();
     assert_eq!(method, "POST", "{url}");
@@ -94,6 +96,7 @@ fn take_post(status: &pb::SyncStatus, path: &str) -> (u64, Value) {
 
 /// Answers a sign-in with a challenge and then with `signed_in`. Returns the step after
 /// that, and the bodies of the two requests.
+#[track_caller]
 pub(super) fn answer_sign_in(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
@@ -110,6 +113,7 @@ pub(super) fn answer_sign_in(
 
 /// The result that everybody hears of has none of the secrets in `signed_in`. Only whoever
 /// has the claim token gets them.
+#[track_caller]
 pub(super) fn assert_secrets_are_claimed(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,

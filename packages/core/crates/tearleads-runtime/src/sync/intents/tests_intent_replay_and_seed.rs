@@ -142,6 +142,7 @@ pub(crate) fn wrap_container_projection_batch(fixture: &Value, cid: &str) -> Val
 
 /// Sends the create of a folder in the root, which the server has already and refuses with
 /// `code`. Returns the request for the folder that the server has.
+#[track_caller]
 pub(crate) fn create_until_conflict(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
@@ -159,6 +160,7 @@ pub(crate) fn create_until_conflict(
 }
 
 /// The create of `child_id`, and no other, is blocked because somebody else made the folder.
+#[track_caller]
 pub(crate) fn assert_create_is_foreign(host: &NativeCallbackHost, child_id: &str) {
     let mut creates = list_all_local_intents(&mut HostStoragePort::new(host), 100).unwrap();
     creates.retain(|intent| intent.lane == LocalIntentLane::ContainerCreate);

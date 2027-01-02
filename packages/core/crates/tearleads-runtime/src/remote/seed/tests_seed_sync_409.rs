@@ -425,12 +425,7 @@ fn incomplete_seed_verification_read_refuses_to_push_duplicate_local_seed() {
         server_updates_before,
         "incomplete verify_raw must never push duplicate local seed updates"
     );
-    let queued = list_queued_history_updates(
-        &mut HostStoragePort::new(&env.host_b),
-        "documents",
-        &note_local,
-    )
-    .unwrap();
+    let queued = queued_updates(&env.host_b, &note_local);
     assert_ne!(
         queued.len(),
         0,

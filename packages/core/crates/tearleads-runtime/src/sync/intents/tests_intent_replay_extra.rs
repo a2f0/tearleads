@@ -79,6 +79,7 @@ pub(crate) fn first_http_body_utf8(status: &Value) -> String {
 
 /// The listing that `step` has read is only confirmed once the children of its new root were
 /// asked for too.
+#[track_caller]
 fn confirm_after_the_children_of(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
