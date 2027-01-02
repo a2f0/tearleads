@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import type { Device } from "./device";
 import { openAsHeld, readDocument, readText } from "./documentReads";
 import { expectAccess } from "./expectations";
+import { preparingAnswer } from "./preparingServer";
 import { primary, type SharedDocument, World } from "./world";
 
 let world: World | undefined;
@@ -40,14 +41,7 @@ function answerPreparing(
     () => {
       if (answered >= count) return null;
       answered += 1;
-      return Response.json(
-        {
-          code: "principal_history_preparation_pending",
-          committed: false,
-          progressToken: `test-${answered}`,
-        },
-        { status: 202 },
-      );
+      return preparingAnswer(`test-${answered}`);
     },
   );
   return () => answered;

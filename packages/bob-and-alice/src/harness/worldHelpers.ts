@@ -1,6 +1,7 @@
 import type { AccessLevel, AccessModel } from "./accessModel";
 import type { Device } from "./device";
 import { setEngineSyncOnline } from "./engineDeviceSyncControl";
+import { PREPARING_ERROR, PREPARING_WAIT_MS } from "./preparingServer";
 import { trace } from "./trace";
 import type { Folder, Group, SharedDocument, User } from "./worldTypes";
 
@@ -133,21 +134,36 @@ export async function settleOrganizationMutation(
  * was refused, it waits to be tried again, or it is too large for one request
  * and is never sent. A new folder has no remote id while its name is queued, but
  * `objectId` is its local id too.
+ *
+ * A change that waits only because the server is still preparing is on its way,
+ * so it gets until the device counts it as refused, or else `timeoutMs`.
  */
 export async function requireWriteReachedApi(
   device: Device,
   objectId: string,
   write: "create" | "edit" | "link" | "move" | "unlink",
+  timeoutMs = 20_000,
 ): Promise<void> {
-  const pending = await device.sdk.containerContents
-    .documentQueries()
-    .listPendingWrites();
-  if (
-    pending.some(
+  const deadline = performance.now() + timeoutMs;
+  for (;;) {
+    const pending = await device.sdk.containerContents
+      .documentQueries()
+      .listPendingWrites();
+    const queued = pending.filter(
       ({ localId, remoteId }) => localId === objectId || remoteId === objectId,
-    )
-  ) {
-    throw device.failure(`${write} did not reach the API`);
+    );
+    if (queued.length === 0) return;
+    const changes = queued.flatMap(({ operations }) => operations);
+    const tries = changes.flatMap(({ lastTryError }) => lastTryError ?? []);
+    const isPreparing =
+      changes.every(({ lastError }) => lastError === null) &&
+      tries.length > 0 &&
+      tries.every((error) => error.includes(PREPARING_ERROR));
+    if (!isPreparing || performance.now() > deadline) {
+      throw device.failure(`${write} did not reach the API`);
+    }
+    await Bun.sleep(PREPARING_WAIT_MS);
+    await device.idle();
   }
 }
 

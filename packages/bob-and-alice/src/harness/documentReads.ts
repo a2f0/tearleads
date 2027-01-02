@@ -1,6 +1,7 @@
 import type { DocumentStore } from "@tearleads/client-sdk";
 import type { Device } from "./device";
 import { flushEngineSyncControl } from "./engineDeviceHost";
+import { PREPARING_ERROR, PREPARING_WAIT_MS } from "./preparingServer";
 
 interface DocumentRef {
   readonly documentId: string;
@@ -125,9 +126,6 @@ export async function readDocument(
 
 /** How often a read may be answered 202 before it counts as it is. */
 const MAX_PREPARING_PULLS = 20;
-const PREPARING_WAIT_MS = 100;
-/** How the engine reports a lane whose last run the server answered 202. */
-const PREPARING_ERROR = "principal history preparation did not settle";
 
 /**
  * Whether a read that began after `sent` requests met a server that was still
