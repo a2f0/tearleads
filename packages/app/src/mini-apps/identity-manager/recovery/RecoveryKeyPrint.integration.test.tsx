@@ -1,36 +1,32 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
-import { act, fireEvent } from "@testing-library/react";
-import {
-  createIdentityManagerHostConfig,
-  TestWebSocket,
-} from "../../../../test/helpers/identity/identityManagerTestRuntime";
+import { beforeEach, expect, test } from "bun:test";
+import { fireEvent } from "@testing-library/react";
+import { createIdentityManagerHostConfig } from "../../../../test/helpers/identity/identityManagerTestRuntime";
 import { installPrintFrameStub } from "../../../../test/helpers/identity/printFrameTestKit";
 import {
-  ACKNOWLEDGEMENT_LABEL,
-  cleanupRecoveryKeyTestEnvironment,
+  confirmDisclosure,
+  importTestSeedPhrase,
   renderRecoveryKeyView,
 } from "../../../../test/helpers/identity/recoveryKeyTestKit";
-import "../../../../test/helpers/msw/server";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
-import { RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE } from "../../../components/identity/recovery-key/recoveryKeyDisclosure";
+import { isolateIdentityRuntime } from "../../../../test/helpers/identity/renderInIdentityRuntime";
 
-const originalWebSocket = globalThis.WebSocket;
-let printFrames: ReturnType<typeof installPrintFrameStub> | undefined;
+const restores = isolateIdentityRuntime();
+let printed: readonly Document[] = [];
 beforeEach(() => {
-  Reflect.set(globalThis, "WebSocket", TestWebSocket);
-  printFrames = installPrintFrameStub();
+  const frames = installPrintFrameStub();
+  printed = frames.printed;
+  restores.push(frames.restore, () => {
+    for (const frame of document.querySelectorAll("iframe")) frame.remove();
+  });
 });
-afterEach(async () => {
-  await cleanupRecoveryKeyTestEnvironment();
-  printFrames?.restore();
-  printFrames = undefined;
-  for (const frame of document.querySelectorAll("iframe")) frame.remove();
-  Reflect.set(globalThis, "WebSocket", originalWebSocket);
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+
+async function printSheet(
+  view: Awaited<ReturnType<typeof renderRecoveryKeyView>>["view"],
+) {
+  await confirmDisclosure(view, "Print Recovery Key", "Print");
+  expect(document.querySelectorAll("iframe")).toHaveLength(1);
+}
 
 test("printing the recovery key requires the acknowledgement phrase", async () => {
-  const printed = printFrames?.printed ?? [];
   const { seedPhrase, view } = await renderRecoveryKeyView(0x15);
 
   fireEvent.click(view.getByRole("button", { name: "Print Recovery Key" }));
@@ -45,13 +41,7 @@ test("printing the recovery key requires the acknowledgement phrase", async () =
   fireEvent.click(view.getByRole("button", { name: "Cancel" }));
   expect(printed).toHaveLength(0);
 
-  fireEvent.click(view.getByRole("button", { name: "Print Recovery Key" }));
-  fireEvent.change(view.getByLabelText(ACKNOWLEDGEMENT_LABEL), {
-    target: { value: RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE },
-  });
-  await act(async () => {
-    fireEvent.click(view.getByRole("button", { name: "Print" }));
-  });
+  await confirmDisclosure(view, "Print Recovery Key", "Print");
 
   expect(printed).toHaveLength(1);
   expect(
@@ -66,41 +56,17 @@ test("printing the recovery key requires the acknowledgement phrase", async () =
 test("revoking the disclosure removes a sheet whose dialog never reported closing", async () => {
   const { view } = await renderRecoveryKeyView(0x17);
 
-  fireEvent.click(view.getByRole("button", { name: "Print Recovery Key" }));
-  fireEvent.change(view.getByLabelText(ACKNOWLEDGEMENT_LABEL), {
-    target: { value: RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE },
-  });
-  await act(async () => {
-    fireEvent.click(view.getByRole("button", { name: "Print" }));
-  });
-  expect(document.querySelectorAll("iframe")).toHaveLength(1);
+  await printSheet(view);
 
   fireEvent.click(view.getByRole("tab", { name: "Recovery" }));
   expect(document.querySelectorAll("iframe")).toHaveLength(0);
 });
 
-async function printSheet(
-  view: Awaited<ReturnType<typeof renderRecoveryKeyView>>["view"],
-) {
-  fireEvent.click(view.getByRole("button", { name: "Print Recovery Key" }));
-  fireEvent.change(view.getByLabelText(ACKNOWLEDGEMENT_LABEL), {
-    target: { value: RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE },
-  });
-  await act(async () => {
-    fireEvent.click(view.getByRole("button", { name: "Print" }));
-  });
-  expect(document.querySelectorAll("iframe")).toHaveLength(1);
-}
-
 test("switching identities removes the previous identity's sheet", async () => {
   const { tearleads, view } = await renderRecoveryKeyView(0x18);
   await printSheet(view);
 
-  await act(async () => {
-    await tearleads.identity.importSeedPhrase(
-      createIdentitySeedPhraseFromEntropy(new Uint8Array(32).fill(0x19)),
-    );
-  });
+  await importTestSeedPhrase(tearleads, 0x19);
   expect(document.querySelectorAll("iframe")).toHaveLength(0);
 });
 

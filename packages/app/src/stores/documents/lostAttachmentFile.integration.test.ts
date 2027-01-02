@@ -2,10 +2,10 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { EngineClient } from "@tearleads/client-sdk";
 import { localAttachmentStorageKey } from "@tearleads/client-sdk/engine-workflows";
 import { sha256Hex } from "@tearleads/crypto";
+import { engineWithDispatch } from "../../../test/helpers/engine/engineWith";
 import { makeBaseSyncStatus } from "../../../test/helpers/engineIntegrationHarness";
 import {
   createNoteVault,
-  engineWithDispatch,
   engineWithSync,
   type NoteVault,
 } from "../../../test/helpers/noteVault";

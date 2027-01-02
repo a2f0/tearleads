@@ -1,4 +1,3 @@
-import { expect } from "bun:test";
 import type { Tearleads } from "@tearleads/client-sdk";
 import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
 import {
@@ -6,19 +5,11 @@ import {
   type SystemTrayDefinition,
   SystemTrayProvider,
 } from "@tearleads/windowing";
-import {
-  act,
-  fireEvent,
-  type RenderResult,
-  render,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, type RenderResult } from "@testing-library/react";
 import { type ComponentType, type ReactNode, useEffect } from "react";
 import { useLogEntries } from "../../../src/providers/logging/LogProvider";
-import {
-  createIdentityManagerHostConfig,
-  IdentityManagerTestRuntime,
-} from "./identityManagerTestRuntime";
+import { createIdentityManagerHostConfig } from "./identityManagerTestRuntime";
+import { renderInIdentityRuntime } from "./renderInIdentityRuntime";
 
 function LogProbe({
   onChange,
@@ -54,39 +45,33 @@ export async function renderPairDeviceInRuntime(
     },
     order: ["pair-device"],
   };
-  const sdkRef: { current: Tearleads | null } = { current: null };
   const logsRef: { current: readonly string[] } = { current: [] };
   const trayNode = options.wrapTray ? (
     options.wrapTray(<SystemTray />)
   ) : (
     <SystemTray />
   );
-  const view = render(
-    <SystemTrayProvider definition={definition} storageKey="test.pair.tray">
-      <IdentityManagerTestRuntime
-        hostConfig={createIdentityManagerHostConfig({
-          browserManagedKeyring: options.browserManagedKeyring ?? false,
-        })}
-        onTearleadsReady={(sdk) => {
-          sdkRef.current = sdk;
+  const { tearleads, view } = await renderInIdentityRuntime(
+    <>
+      <LogProbe
+        onChange={(messages) => {
+          logsRef.current = messages;
         }}
-      >
-        <LogProbe
-          onChange={(messages) => {
-            logsRef.current = messages;
-          }}
-        />
-        {options.extra}
-        {trayNode}
-      </IdentityManagerTestRuntime>
-    </SystemTrayProvider>,
+      />
+      {options.extra}
+      {trayNode}
+    </>,
+    {
+      around: (runtime) => (
+        <SystemTrayProvider definition={definition} storageKey="test.pair.tray">
+          {runtime}
+        </SystemTrayProvider>
+      ),
+      hostConfig: createIdentityManagerHostConfig({
+        browserManagedKeyring: options.browserManagedKeyring ?? false,
+      }),
+    },
   );
-
-  await waitFor(() => expect(sdkRef.current).not.toBeNull());
-  const tearleads = sdkRef.current;
-  if (!tearleads) {
-    throw new Error("Expected Tearleads SDK to be available after render.");
-  }
 
   let seedPhrase: string | null = null;
   if (entropyByte !== undefined) {

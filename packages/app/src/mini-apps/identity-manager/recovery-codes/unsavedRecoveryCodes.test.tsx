@@ -1,20 +1,16 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { Tearleads, TwoFactorStatus } from "@tearleads/client-sdk";
 import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
 import {
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
 } from "@tearleads/crypto";
-import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, waitFor } from "@testing-library/react";
 import { createDeferred } from "../../../../test/helpers/deferred";
 import {
-  cleanupIdentityManagerTestEnvironment,
-  createIdentityManagerHostConfig,
-  IdentityManagerTestRuntime,
-  TestWebSocket,
-} from "../../../../test/helpers/identity/identityManagerTestRuntime";
-import "../../../../test/helpers/msw/server";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
+  isolateIdentityRuntime,
+  renderInIdentityRuntime,
+} from "../../../../test/helpers/identity/renderInIdentityRuntime";
 import * as engineClientHook from "../../../providers/engine/useIdentityEngineClient";
 import { IdentityManager } from "../IdentityManager";
 import { getOrCreateRecoveryCodesStore } from "./useUnsavedRecoveryCodes";
@@ -24,15 +20,7 @@ const NEW_CODE = "eeeee-fffff";
 const CODE_LIST = { name: "Recovery codes" };
 const SIGN_IN_GATE = "Log in to manage two-factor authentication.";
 
-const originalWebSocket = globalThis.WebSocket;
-const restorers: Array<() => void> = [];
-
-beforeEach(() => Reflect.set(globalThis, "WebSocket", TestWebSocket));
-afterEach(async () => {
-  for (const restore of restorers.splice(0)) restore();
-  await cleanupIdentityManagerTestEnvironment();
-  Reflect.set(globalThis, "WebSocket", originalWebSocket);
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+const restores = isolateIdentityRuntime();
 
 /** Answers the two-factor requests in place of the server. */
 function serveTwoFactor(enabled: boolean) {
@@ -66,9 +54,7 @@ function serveTwoFactor(enabled: boolean) {
     engineWorkflows,
     "regenerateEngineTwoFactorRecoveryCodes",
   ).mockResolvedValue([NEW_CODE]);
-  for (const spy of [enable, engineStatus, regenerate, setup]) {
-    restorers.push(() => spy.mockRestore());
-  }
+  restores.push(enable, engineStatus, regenerate, setup);
   return { enable, status: readStatus };
 }
 
@@ -79,22 +65,9 @@ const newIdentity = () => ({
 
 async function openTwoFactor(enabled = false) {
   const server = serveTwoFactor(enabled);
-  const hostConfig = createIdentityManagerHostConfig();
-  const ref: { current: Tearleads | null } = { current: null };
-  const surface = (open: boolean) => (
-    <IdentityManagerTestRuntime
-      hostConfig={hostConfig}
-      onTearleadsReady={(ready) => {
-        ref.current = ready;
-      }}
-    >
-      {open && <IdentityManager />}
-    </IdentityManagerTestRuntime>
+  const { tearleads: sdk, view } = await renderInIdentityRuntime(
+    <IdentityManager />,
   );
-  const view = render(surface(true));
-  await waitFor(() => expect(ref.current).toBeTruthy());
-  const sdk = ref.current;
-  if (!sdk) throw new Error("Expected the SDK after render.");
   const keys = newIdentity();
   await act(() => sdk.identity.setKeyPairs(keys));
   const signIn = (authToken = "tok") =>
@@ -113,7 +86,7 @@ async function openTwoFactor(enabled = false) {
   const openSection = (name: string) =>
     fireEvent.click(view.getByRole("button", { name }));
   openSection("Two-Factor");
-  return { ...server, keys, openSection, sdk, signIn, signOut, surface, view };
+  return { ...server, keys, openSection, sdk, signIn, signOut, view };
 }
 
 type Opened = Awaited<ReturnType<typeof openTwoFactor>>;
@@ -174,7 +147,7 @@ test("codes that arrive after the sign-out are shown", async () => {
 test("codes that arrive after the panel reloaded are shown", async () => {
   const answer = createDeferred<string[]>();
   const opened = await openTwoFactor();
-  const { enable, surface, view } = opened;
+  const { enable, view } = opened;
   enable.mockReturnValue(answer.promise);
   await turnOn(opened);
   await waitFor(() => expect(enable).toHaveBeenCalled());
@@ -183,7 +156,7 @@ test("codes that arrive after the panel reloaded are shown", async () => {
   // which outdates the in-flight request.
   using engine = spyOn(engineClientHook, "useIdentityEngineClient");
   engine.mockReturnValue(null);
-  view.rerender(surface(true));
+  view.rerender(<IdentityManager />);
   expect(await view.findByRole("button", { name: "Try again" })).toBeTruthy();
   await act(async () => answer.resolve([FIRST_CODE]));
   expect(view.getByRole("list", CODE_LIST).textContent).toBe(FIRST_CODE);
@@ -191,7 +164,7 @@ test("codes that arrive after the panel reloaded are shown", async () => {
 
 test("codes stay through a new sign-in and a closed window", async () => {
   const opened = await openTwoFactor();
-  const { openSection, signIn, signOut, surface, view } = opened;
+  const { openSection, signIn, signOut, view } = opened;
   await turnOn(opened);
   await view.findByRole("list", CODE_LIST);
 
@@ -199,9 +172,9 @@ test("codes stay through a new sign-in and a closed window", async () => {
   await signIn("tok-2");
   expect(view.getByRole("list", CODE_LIST).textContent).toBe(FIRST_CODE);
 
-  view.rerender(surface(false));
+  view.rerender(null);
   expect(view.queryByText(FIRST_CODE)).toBeNull();
-  view.rerender(surface(true));
+  view.rerender(<IdentityManager />);
   openSection("Two-Factor");
   expect(view.getByRole("list", CODE_LIST).textContent).toBe(FIRST_CODE);
 
@@ -231,10 +204,10 @@ for (const [title, change] of identityChanges) {
     const place = open ? "shown" : "waiting in a closed window";
     test(`codes ${place} are gone for good once the identity is ${title}`, async () => {
       const opened = await openTwoFactor();
-      const { keys, openSection, sdk, surface, view } = opened;
+      const { keys, openSection, sdk, view } = opened;
       await turnOn(opened);
       await view.findByRole("list", CODE_LIST);
-      if (!open) view.rerender(surface(false));
+      if (!open) view.rerender(null);
 
       await act(async () => {
         await change(sdk);
@@ -245,7 +218,7 @@ for (const [title, change] of identityChanges) {
       // The same identity coming back does not bring them back.
       await act(() => sdk.identity.setKeyPairs(keys));
       if (!open) {
-        view.rerender(surface(true));
+        view.rerender(<IdentityManager />);
         openSection("Two-Factor");
       }
       expect(view.queryByRole("list", CODE_LIST)).toBeNull();
