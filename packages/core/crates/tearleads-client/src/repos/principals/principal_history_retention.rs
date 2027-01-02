@@ -7,8 +7,8 @@ use crate::ports::{SqlValue, StoragePort};
 
 use super::principal_history_types::{PrincipalHistoryNode, PrincipalHistoryRootDelta};
 use super::{
-    RepoError, RowReader, binds, exec_sql, in_batches, in_placeholders, opt_text, req_i64,
-    req_text, run_sql, text_binds,
+    RepoError, TableRow, WritableRow, binds, exec_sql, in_batches, in_placeholders, opt_text,
+    req_i64, req_text, run_sql, text_binds, writable_row,
 };
 
 /// Maximum Merkle proof nodes reclaimed per bounded reclamation pass.
@@ -22,6 +22,10 @@ pub(super) const PROTECTED_PUBLISHED_STAGES: i64 = 2;
 /// Maximum excess stages deleted per retention pass.
 pub(super) const MAX_RECLAIMED_STAGES_PER_PASS: i64 = 16;
 
+writable_row! { PrincipalHistoryNode in "principal_history_nodes" =>
+    scope_id, organization_id, hash, reference_count, managed, left_hash, right_hash
+}
+
 pub(super) fn load_nodes_by_hashes<S: StoragePort + ?Sized>(
     tx: &mut S,
     scope_id: &str,
@@ -30,32 +34,11 @@ pub(super) fn load_nodes_by_hashes<S: StoragePort + ?Sized>(
     if hashes.is_empty() {
         return Ok(StringMap::new());
     }
-    let table = "principal_history_nodes";
     let mut out = StringMap::new();
     for (ph, bindings) in in_batches(&[scope_id], hashes) {
-        let res = exec_sql(
-            tx,
-            &format!(
-                r#"SELECT scope_id, organization_id, hash, reference_count,
-                          managed, left_hash, right_hash
-                   FROM "principal_history_nodes"
-                   WHERE scope_id = ?1 AND hash IN ({ph})"#
-            ),
-            bindings,
-        )?;
-        for row in &res.rows {
-            let mut r = RowReader::new(row, table);
-            let hash = r.req_text("hash");
-            let node = PrincipalHistoryNode {
-                scope_id: r.req_text("scope_id"),
-                organization_id: r.req_text("organization_id"),
-                hash: hash.clone(),
-                reference_count: r.req_i64("reference_count"),
-                managed: r.req_bool("managed"),
-                left_hash: r.opt_text("left_hash"),
-                right_hash: r.opt_text("right_hash"),
-            };
-            out.insert(hash, r.finish(node)?);
+        let clauses = format!("WHERE scope_id = ?1 AND hash IN ({ph})");
+        for node in PrincipalHistoryNode::all(tx, &clauses, bindings)? {
+            out.insert(node.hash.clone(), node);
         }
     }
     Ok(out)
@@ -65,27 +48,7 @@ pub(super) fn upsert_node_row<S: StoragePort + ?Sized>(
     tx: &mut S,
     node: &PrincipalHistoryNode,
 ) -> Result<(), RepoError> {
-    run_sql(
-        tx,
-        r#"INSERT INTO "principal_history_nodes"
-             (scope_id, organization_id, hash, reference_count, managed, left_hash, right_hash)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-           ON CONFLICT (scope_id, hash) DO UPDATE SET
-             organization_id = excluded.organization_id,
-             reference_count = excluded.reference_count,
-             managed = excluded.managed,
-             left_hash = excluded.left_hash,
-             right_hash = excluded.right_hash"#,
-        binds![
-            &node.scope_id,
-            &node.organization_id,
-            &node.hash,
-            node.reference_count,
-            node.managed,
-            &node.left_hash,
-            &node.right_hash
-        ],
-    )
+    node.upsert(tx, "scope_id, hash")
 }
 
 pub(super) fn apply_root_deltas_in_tx<S: StoragePort + ?Sized>(

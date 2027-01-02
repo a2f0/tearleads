@@ -12,8 +12,8 @@ use super::org_read_model_types::{
     OrgReadModelStateRow, ReplacedGroupMembership,
 };
 use super::{
-    RepoError, binds, exec_sql, in_batches, req_bool, req_i64, req_text, row_exists,
-    run_in_savepoint, run_sql, text_binds,
+    RepoError, TableRow, binds, exec_sql, in_batches, req_bool, req_i64, req_text, row_exists,
+    run_in_savepoint, run_sql, text_binds, upsert,
 };
 
 fn validate_memberships(
@@ -68,15 +68,11 @@ fn upsert_requester_and_clear_denial<S: StoragePort + ?Sized>(
     cursor: &str,
     updated_at: &str,
 ) -> Result<(), RepoError> {
-    run_sql(
+    upsert(
         tx,
-        r#"INSERT INTO "organization_read_model_requesters"
-             (organization_id, user_id, is_org_admin, applied_cursor, updated_at)
-           VALUES (?1, ?2, ?3, ?4, ?5)
-           ON CONFLICT (organization_id, user_id) DO UPDATE SET
-             is_org_admin = excluded.is_org_admin,
-             applied_cursor = excluded.applied_cursor,
-             updated_at = excluded.updated_at"#,
+        "organization_read_model_requesters",
+        "organization_id, user_id, is_org_admin, applied_cursor, updated_at",
+        "organization_id, user_id",
         binds![org_id, user_id, is_org_admin, cursor, updated_at],
     )?;
     run_sql(
@@ -289,25 +285,11 @@ fn upsert_org_read_model_state_row<S: StoragePort + ?Sized>(
     organization_id: &str,
     state: &OrgReadModelStateRow,
 ) -> Result<(), RepoError> {
-    run_sql(
+    upsert(
         tx,
-        r#"INSERT INTO "organization_read_model_state"
-             (organization_id, cursor, profile_document_id, member_group_id,
-              member_group_state_hash, organization_state_hash,
-              organization_state_version, organization_key_epoch,
-              organization_key_fingerprint, organization_member_count, updated_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-           ON CONFLICT (organization_id) DO UPDATE SET
-             cursor = excluded.cursor,
-             profile_document_id = excluded.profile_document_id,
-             member_group_id = excluded.member_group_id,
-             member_group_state_hash = excluded.member_group_state_hash,
-             organization_state_hash = excluded.organization_state_hash,
-             organization_state_version = excluded.organization_state_version,
-             organization_key_epoch = excluded.organization_key_epoch,
-             organization_key_fingerprint = excluded.organization_key_fingerprint,
-             organization_member_count = excluded.organization_member_count,
-             updated_at = excluded.updated_at"#,
+        OrgReadModelStateRow::TABLE,
+        OrgReadModelStateRow::COLUMNS,
+        "organization_id",
         binds![
             organization_id,
             &state.cursor,

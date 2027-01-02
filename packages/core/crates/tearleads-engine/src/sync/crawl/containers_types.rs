@@ -4,6 +4,7 @@
 
 use serde_json::Value;
 use tearleads_client::repos::containers::TombstoneReason;
+use tearleads_client::repos::documents::DocumentRecord;
 use tearleads_core::dates::{days_in_month, ymd_to_unix_days};
 
 /// Maximum lanes per parent-lane or document-lane batch request.
@@ -296,28 +297,14 @@ pub struct DocumentLaneCrawlOutcome {
 pub(in crate::sync) fn build_discovered_document_record(
     app_kind: &str,
     item: &ContainerDocumentSummaryWire,
-    effective_access_level: String,
+    effective_access_level: &str,
     peer_salt: &str,
     now_iso: &str,
-) -> tearleads_client::repos::documents::DocumentRecord {
-    tearleads_client::repos::documents::DocumentRecord {
-        app_kind: app_kind.to_owned(),
-        local_id: item.id.clone(),
+) -> DocumentRecord {
+    DocumentRecord {
         document_id: Some(item.id.clone()),
-        access_epoch: 1,
-        access_state_hash: None,
-        effective_access_level,
-        last_commit_lsn: None,
-        pending_base_version: None,
-        pull_continuation: None,
         peer_salt: Some(peer_salt.to_owned()),
-        committed_version: None,
-        recovery_generation: 0,
-        recovery_document_id: None,
-        snapshot_end_version: String::new(),
-        restored_from_backup: false,
-        sync_failure: tearleads_client::repos::documents::DocumentSyncFailure::None,
-        updated_at: now_iso.to_owned(),
+        ..DocumentRecord::new(app_kind, &item.id, effective_access_level, now_iso)
     }
 }
 

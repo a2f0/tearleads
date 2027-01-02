@@ -8,7 +8,7 @@ use tearleads_proto::v1::{
 
 use super::{HASH, call, event_json, manifest_json, read_manifest, source};
 use crate::encode_lower_hex;
-use crate::handlers::testing::{artifact, assert_malformed, assert_refused};
+use crate::handlers::testing::{artifact, assert_malformed, assert_refused, expect_case};
 
 fn hash_of_event(event: &str) -> AccessEventHashResponse {
     call(
@@ -25,9 +25,7 @@ fn an_event_is_hashed_and_its_signing_input_answered() {
     use tearleads_proto::v1::access_event_hash_response::Outcome as HashOutcome;
     use tearleads_proto::v1::access_event_signing_input_response::Outcome as InputOutcome;
     let event = event_json(HASH);
-    let Some(HashOutcome::Digest(digest)) = hash_of_event(&event).outcome else {
-        panic!("expected a digest");
-    };
+    let digest = expect_case!(hash_of_event(&event).outcome, HashOutcome::Digest);
     assert_eq!(digest.len(), 32);
     assert_refused!(
         hash_of_event(&event.replace(r#""version":1"#, r#""version":2"#)).outcome,
@@ -50,18 +48,16 @@ fn an_event_is_hashed_and_its_signing_input_answered() {
             },
         )
     };
-    let Some(InputOutcome::Refusal(refusal)) = sign(Some(&event)).unwrap().outcome else {
-        panic!("expected a refusal");
-    };
+    let refusal = expect_case!(sign(Some(&event)).unwrap().outcome, InputOutcome::Refusal);
     assert_eq!(
         refusal.code,
         i32::from(KeyingVerificationCode::InvalidShape)
     );
     let (unsigned, _) = event.split_once(r#","signature""#).unwrap();
-    let Some(InputOutcome::Value(input)) = sign(Some(&format!("{unsigned}}}"))).unwrap().outcome
-    else {
-        panic!("expected a value");
-    };
+    let input = expect_case!(
+        sign(Some(&format!("{unsigned}}}"))).unwrap().outcome,
+        InputOutcome::Value
+    );
     assert!(
         input
             .signing_bytes
@@ -79,12 +75,12 @@ fn a_manifest_that_is_what_its_caller_expects_is_verified() {
         AccessEventEvidence, VerifyAccessManifestRequest, VerifyAccessManifestResponse,
     };
     let manifest = manifest_json(HASH);
-    let Some(ReadOutcome::Value(read)) = read_manifest(Some(source(&manifest)), None)
-        .unwrap()
-        .outcome
-    else {
-        panic!("expected a value");
-    };
+    let read = expect_case!(
+        read_manifest(Some(source(&manifest)), None)
+            .unwrap()
+            .outcome,
+        ReadOutcome::Value
+    );
     let text = |text: &str| {
         Some(CitedText {
             value: Some(cited_text::Value::Text(text.to_owned())),
@@ -106,9 +102,7 @@ fn a_manifest_that_is_what_its_caller_expects_is_verified() {
     };
     let verified: VerifyAccessManifestResponse =
         call("VerifyAccessManifest", &request(HASH)).unwrap();
-    let Some(Outcome::Value(value)) = verified.outcome else {
-        panic!("expected a value");
-    };
+    let value = expect_case!(verified.outcome, Outcome::Value);
     assert_eq!(value.manifest_hash, read.manifest_hash);
     let other = "cd".repeat(32);
     let refused: VerifyAccessManifestResponse =

@@ -261,19 +261,12 @@ fn replace_damaged_name_resolves_org_scoped_peer_claim_author() {
     upsert_container(
         &mut db,
         &ContainerRecord {
-            id: folder_id.to_owned(),
-            organization_id: ORG_ID.to_owned(),
             parent_id: Some("root-1".to_owned()),
-            system_slot: None,
             metadata_document_id: Some(meta_doc_id.to_owned()),
             display_name: Some("Old Name".to_owned()),
-            icon: None,
-            effective_access_level: "admin".to_owned(),
-            root_lane_member: false,
             server_created_at: Some(NOW_ISO.to_owned()),
             server_updated_at: Some(NOW_ISO.to_owned()),
-            local_created_at: NOW_ISO.to_owned(),
-            local_updated_at: NOW_ISO.to_owned(),
+            ..ContainerRecord::new(folder_id, ORG_ID, "admin", NOW_ISO)
         },
     )
     .unwrap();

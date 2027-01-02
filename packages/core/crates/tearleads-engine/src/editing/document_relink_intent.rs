@@ -3,6 +3,7 @@
 
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
+use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::document_runtime::{
     IntentLinkOperation, list_intent_link_targets, replace_intent_link_targets,
 };
@@ -272,7 +273,7 @@ pub(crate) fn write_relink_projections<S: StoragePort + ?Sized>(
         }
     }
     let places = ShownPlaces {
-        primary: fallback_primary_container(Some(primary_container_id), None, &shown),
+        primary: first_known_folder(tx, Some(primary_container_id), None, &shown)?,
         folders: shown.into_iter().collect(),
     };
     let primary = Some(&places.primary).filter(|folder| !folder.is_empty());
@@ -331,6 +332,38 @@ pub(crate) fn fallback_primary_container(
         .or_else(|| links.iter().next().map(String::as_str))
         .unwrap_or_default()
         .to_owned()
+}
+
+/// Those of `links` that this device knows. A document can also be in folders that the user
+/// cannot see.
+pub(crate) fn known_folders<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    links: &StringSet,
+) -> Result<StringSet, RepoError> {
+    let mut known = StringSet::new();
+    for folder in links {
+        if get_container(storage, folder)?.is_some() {
+            known.insert(folder.clone());
+        }
+    }
+    Ok(known)
+}
+
+/// The same, among the folders that this device knows. Another one shows the document first
+/// only if the device knows none.
+pub(crate) fn first_known_folder<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    preferred: Option<&str>,
+    existing_primary: Option<&str>,
+    links: &StringSet,
+) -> Result<String, RepoError> {
+    let known = known_folders(storage, links)?;
+    let among = if known.is_empty() { links } else { &known };
+    Ok(fallback_primary_container(
+        preferred,
+        existing_primary,
+        among,
+    ))
 }
 
 pub(crate) fn invert_placement_intent_links<S: StoragePort + ?Sized>(
@@ -416,28 +449,23 @@ pub(crate) fn write_document_placement_intent<S: StoragePort + ?Sized>(
     write: DocumentPlacementIntentWrite<'_>,
 ) -> Result<(), RepoError> {
     let intent = LocalIntentRecord {
-        id: write.intent_id.to_owned(),
-        lane: LocalIntentLane::DocumentPlacement,
-        intent_type: write.intent_type.to_owned(),
-        subject_id: write.server_doc_id.to_owned(),
         local_id: Some(write.local_id.to_owned()),
-        target_container_id: write.target_container_id.to_owned(),
         source_container_id: write.source_container_id,
         replace_linked_containers: write.replace_linked_containers,
-        remote_container_id: None,
-        remote_metadata_document_id: None,
-        remote_metadata_access_state_hash: None,
         sync_status: if write.blocked_by_local_target {
             LocalIntentSyncStatus::Blocked
         } else {
             LocalIntentSyncStatus::Pending
         },
-        hold: LocalIntentHold::None,
-        failure_code: None,
-        last_error: None,
-        last_attempted_at: None,
         created_at: write.created_at,
-        updated_at: write.now_iso.to_owned(),
+        ..LocalIntentRecord::new(
+            write.intent_id,
+            LocalIntentLane::DocumentPlacement,
+            write.intent_type,
+            write.server_doc_id,
+            write.target_container_id,
+            write.now_iso,
+        )
     };
     upsert_local_intent(tx, &intent)?;
     replace_intent_link_targets(tx, write.old_intent_id, write.intent_id, write.targets)

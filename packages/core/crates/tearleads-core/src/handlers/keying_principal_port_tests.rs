@@ -14,7 +14,7 @@ use tearleads_proto::v1::{
 };
 
 use crate::handlers::testing::{
-    artifact, assert_malformed, assert_refused, assert_verification_refusal, rpc_call,
+    artifact, assert_malformed, assert_refused, assert_verification_refusal, expect_case, rpc_call,
 };
 use crate::hash::sha256_bytes;
 use crate::keying::limits::{ML_DSA87_PUBLIC_KEY_BYTES, ML_DSA87_SIGNATURE_BYTES};
@@ -86,11 +86,10 @@ fn a_refused_state_is_answered_with_the_error_its_typescript_threw() {
         )
         .unwrap()
     };
-    let Some(Outcome::Refusal(plain)) =
-        call(&state(None).replace(r#""version":7"#, r#""version":0"#)).outcome
-    else {
-        panic!("expected a refusal");
-    };
+    let plain = expect_case!(
+        call(&state(None).replace(r#""version":7"#, r#""version":0"#)).outcome,
+        Outcome::Refusal
+    );
     assert_eq!(plain.kind, i32::from(KeyingErrorKind::Error));
     assert_eq!((plain.code, plain.policy_code), (0, 0));
     assert_eq!(
@@ -98,10 +97,10 @@ fn a_refused_state_is_answered_with_the_error_its_typescript_threw() {
         "Principal state version must be a positive safe integer"
     );
 
-    let Some(Outcome::Refusal(policy)) = call(&state(None).replace("BwcHBwcH", "BwcH")).outcome
-    else {
-        panic!("expected a refusal");
-    };
+    let policy = expect_case!(
+        call(&state(None).replace("BwcHBwcH", "BwcH")).outcome,
+        Outcome::Refusal
+    );
     assert_eq!(
         policy.kind,
         i32::from(KeyingErrorKind::PrincipalPolicyValidation)
@@ -204,10 +203,10 @@ fn replacement_frame(payload: &str) -> OrganizationReplacementFrameResponse {
 fn an_organization_request_is_answered_with_its_canonical_frame() {
     use organization_leave_request_frame_response::Outcome as Leave;
     use organization_replacement_frame_response::Outcome as Replacement;
-    let Some(Replacement::Frame(frame)) = replacement_frame(&format!("{REPLACEMENT}}}")).outcome
-    else {
-        panic!("expected a frame");
-    };
+    let frame = expect_case!(
+        replacement_frame(&format!("{REPLACEMENT}}}")).outcome,
+        Replacement::Frame
+    );
     assert_eq!(
         String::from_utf8(frame).unwrap(),
         r#"{"adminGroupId":"g1","adminGroupStateHash":"h2","domain":"tearleads.organization-replacement.v2","memberGroupId":"g2","memberGroupStateHash":"h3","organizationId":"o-2","organizationStateHash":"h1","replacesOrganizationId":"o-1","rootContainerId":"c","rootManifestHash":"h4","rootMetadataDocumentId":"d","signerDeviceId":"root","signerKeyFingerprint":"f","userId":"u"}"#
@@ -229,9 +228,7 @@ fn an_organization_request_is_answered_with_its_canonical_frame() {
         .unwrap()
     };
     let request = r#"{"userId":"u","organizationId":"o","requestedAt":"t","signerDeviceId":"root","signerKeyFingerprint":"f","membersHead":{"version":3,"principalId":"g","keyEpoch":2,"stateHash":"h","keyFingerprint":"k"}}"#;
-    let Some(Leave::Frame(frame)) = leave(request).outcome else {
-        panic!("expected a frame");
-    };
+    let frame = expect_case!(leave(request).outcome, Leave::Frame);
     assert_eq!(
         String::from_utf8(frame).unwrap(),
         r#"{"domain":"tearleads.organization-leave-request.v3","membersHead":{"keyEpoch":2,"keyFingerprint":"k","principalId":"g","stateHash":"h","version":3},"organizationId":"o","requestedAt":"t","signerDeviceId":"root","signerKeyFingerprint":"f","userId":"u"}"#
@@ -267,9 +264,7 @@ fn a_replacement_is_answered_with_its_signature_and_what_follows_it() {
     let [obligation] = accepted.obligations.as_slice() else {
         panic!("expected one obligation");
     };
-    let Some(Frame::Frame(frame)) = replacement_frame(&signed).outcome else {
-        panic!("expected a frame");
-    };
+    let frame = expect_case!(replacement_frame(&signed).outcome, Frame::Frame);
     assert_eq!(obligation.message, frame);
     assert_eq!(obligation.public_key, public_key);
     assert_verification_refusal(

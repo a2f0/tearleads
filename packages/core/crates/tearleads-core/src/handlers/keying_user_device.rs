@@ -10,6 +10,7 @@ use tearleads_proto::v1::{self as proto, UserDeviceStateServiceHandler};
 use self::wire::{chain_advance, state_value, trusted_chain};
 use crate::CoreError;
 use crate::handlers::answer::{respond, respond_owing};
+use crate::handlers::methods::methods;
 use crate::handlers::request::{carried_bytes, invalid};
 use crate::keying::device::chain::{ChainMode, ChainRun, RootIdentity};
 use crate::keying::device::state::UserDeviceState;
@@ -51,16 +52,21 @@ fn assert_links_fit_one_request(links: &[proto::ArtifactJson]) -> Result<(), Cor
 impl UserDeviceStateServiceHandler for UserDeviceStateHandler {
     type Error = CoreError;
 
-    fn device_pairing_commitment(
-        &self,
-        request: proto::DevicePairingCommitmentRequest,
-    ) -> Result<proto::DevicePairingCommitmentResponse, Self::Error> {
-        read_artifact(
-            request.pairing.as_ref(),
-            "pairing",
-            device::device_pairing_commitment,
-        )
-        .map(respond)
+    methods! {
+        device_pairing_commitment(DevicePairingCommitmentRequest { pairing })
+            -> DevicePairingCommitmentResponse = device::device_pairing_commitment;
+        format_device_pairing_token(FormatDevicePairingTokenRequest)
+            -> FormatDevicePairingTokenResponse = pairing::format_device_pairing_token_rpc;
+        verify_device_pairing_request(VerifyDevicePairingRequestRequest)
+            -> VerifyDevicePairingRequestResponse = pairing::verify_device_pairing_request_rpc;
+        device_pairing_approval_tag(DevicePairingApprovalTagRequest)
+            -> DevicePairingApprovalTagResponse = pairing::device_pairing_approval_tag_rpc;
+        normalize_user_key_envelopes(NormalizeUserKeyEnvelopesRequest)
+            -> NormalizeUserKeyEnvelopesResponse = bundle::normalize_user_key_envelopes_rpc;
+        normalize_sealed_user_keyring(NormalizeSealedUserKeyringRequest)
+            -> NormalizeSealedUserKeyringResponse = bundle::normalize_sealed_user_keyring_rpc;
+        normalize_user_device_state_bundle(NormalizeUserDeviceStateBundleRequest)
+            -> NormalizeUserDeviceStateBundleResponse = bundle::normalize_user_device_state_bundle_rpc;
     }
 
     fn parse_device_pairing_token(
@@ -70,46 +76,11 @@ impl UserDeviceStateServiceHandler for UserDeviceStateHandler {
         Ok(pairing::parse_device_pairing_token_rpc(&request))
     }
 
-    fn format_device_pairing_token(
-        &self,
-        request: proto::FormatDevicePairingTokenRequest,
-    ) -> Result<proto::FormatDevicePairingTokenResponse, Self::Error> {
-        pairing::format_device_pairing_token_rpc(&request)
-    }
-
     fn format_device_pairing_sas_code(
         &self,
         request: proto::FormatDevicePairingSasCodeRequest,
     ) -> Result<proto::FormatDevicePairingSasCodeResponse, Self::Error> {
         Ok(pairing::format_device_pairing_sas_code_rpc(&request))
-    }
-
-    fn verify_device_pairing_request(
-        &self,
-        request: proto::VerifyDevicePairingRequestRequest,
-    ) -> Result<proto::VerifyDevicePairingRequestResponse, Self::Error> {
-        pairing::verify_device_pairing_request_rpc(&request)
-    }
-
-    fn device_pairing_approval_tag(
-        &self,
-        request: proto::DevicePairingApprovalTagRequest,
-    ) -> Result<proto::DevicePairingApprovalTagResponse, Self::Error> {
-        pairing::device_pairing_approval_tag_rpc(&request)
-    }
-
-    fn normalize_user_key_envelopes(
-        &self,
-        request: proto::NormalizeUserKeyEnvelopesRequest,
-    ) -> Result<proto::NormalizeUserKeyEnvelopesResponse, Self::Error> {
-        bundle::normalize_user_key_envelopes_rpc(&request)
-    }
-
-    fn normalize_sealed_user_keyring(
-        &self,
-        request: proto::NormalizeSealedUserKeyringRequest,
-    ) -> Result<proto::NormalizeSealedUserKeyringResponse, Self::Error> {
-        bundle::normalize_sealed_user_keyring_rpc(&request)
     }
 
     fn verify_user_device_head_artifacts(
@@ -124,13 +95,6 @@ impl UserDeviceStateServiceHandler for UserDeviceStateHandler {
         request: proto::VerifyUserDeviceStateBundleRequest,
     ) -> Result<proto::VerifyUserDeviceStateBundleResponse, Self::Error> {
         bundle::verify_user_device_state_bundle_rpc(request)
-    }
-
-    fn normalize_user_device_state_bundle(
-        &self,
-        request: proto::NormalizeUserDeviceStateBundleRequest,
-    ) -> Result<proto::NormalizeUserDeviceStateBundleResponse, Self::Error> {
-        bundle::normalize_user_device_state_bundle_rpc(&request)
     }
 
     fn normalize_user_device_state(

@@ -103,7 +103,7 @@ fn step_attach_detach_rejects_bad_ack_and_org_change_restoring_slot_states() {
     replace_document_container_links(deps.storage, doc_id, &["ctr-1"], now).unwrap();
     let (id, at) = ("move".to_owned(), now.to_owned());
     let waiting =
-        new_container_move_intent(id, "ctr-1", "ctr-2", "ctr-0".to_owned(), false, at, now);
+        new_container_move_intent(&id, "ctr-1", "ctr-2", "ctr-0".to_owned(), false, at, now);
     upsert_local_intent(deps.storage, &waiting).unwrap();
     let mut waits = DetachRemovedSlotsStep::new(
         "loc-det".to_owned(),

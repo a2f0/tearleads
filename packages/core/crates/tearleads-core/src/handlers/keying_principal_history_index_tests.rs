@@ -10,7 +10,9 @@ use tearleads_proto::v1::{
     verify_principal_policy_bundle_history_response, verify_principal_policy_current_response,
 };
 
-use crate::handlers::testing::{artifact, assert_malformed, assert_refused, rpc_call};
+use crate::handlers::testing::{
+    artifact, assert_malformed, assert_refused, expect_case, object_with, rpc_call,
+};
 use crate::handlers::vector_fixtures::{text, with_arguments};
 use crate::hash::sha256_bytes;
 use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_LENGTH;
@@ -167,21 +169,13 @@ fn current_request(fields: &[(&str, &str)]) -> VerifyPrincipalPolicyCurrentReque
                 text(current, "currentState"),
                 text(state, "signature"),
             );
-            let mut held: Vec<(&str, String)> = vec![
+            let held = vec![
                 ("entry", entry),
                 ("expected", expected),
                 ("memberEnvelopes", text(current, "currentMemberEnvelopes")),
             ];
-            for (key, value) in fields {
-                held.retain(|(name, _)| name != key);
-                held.push((key, (*value).to_owned()));
-            }
-            let fields: Vec<String> = held
-                .iter()
-                .map(|(key, value)| format!(r#""{key}":{value}"#))
-                .collect();
             VerifyPrincipalPolicyCurrentRequest {
-                current: Some(artifact(&format!("{{{}}}", fields.join(",")))),
+                current: Some(object_with(held, fields)),
                 payload_ciphertext: Some(b"payload".to_vec()),
             }
         },
@@ -293,23 +287,15 @@ fn bundle_request(
                 previous.trim_end_matches(']'),
                 text(args, "currentEntry")
             );
-            let mut held: Vec<(&str, String)> = vec![
+            let held = vec![
                 ("principalType", r#""group""#.to_owned()),
                 ("principalId", r#""group-1""#.to_owned()),
                 ("firstVersion", "1".to_owned()),
                 ("entries", entries),
                 ("indexFrontier", "[]".to_owned()),
             ];
-            for (key, value) in fields {
-                held.retain(|(name, _)| name != key);
-                held.push((key, (*value).to_owned()));
-            }
-            let fields: Vec<String> = held
-                .iter()
-                .map(|(key, value)| format!(r#""{key}":{value}"#))
-                .collect();
             VerifyPrincipalPolicyBundleHistoryRequest {
-                run: Some(artifact(&format!("{{{}}}", fields.join(",")))),
+                run: Some(object_with(held, fields)),
                 more,
             }
         },
@@ -325,11 +311,10 @@ fn verify_bundle(
 #[test]
 fn a_bundle_run_is_pending_until_the_last_names_the_historys_root() {
     use verify_principal_policy_bundle_history_response::Outcome;
-    let Some(Outcome::Pending(pending)) =
-        verify_bundle(&bundle_request(&[], true)).unwrap().outcome
-    else {
-        panic!("expected a pending run");
-    };
+    let pending = expect_case!(
+        verify_bundle(&bundle_request(&[], true)).unwrap().outcome,
+        Outcome::Pending
+    );
     assert_eq!(pending.entries.len(), 3);
     let frontier = pending.frontier;
     assert_eq!(frontier.iter().map(Vec::len).collect::<Vec<_>>(), [32, 32]);
@@ -342,13 +327,12 @@ fn a_bundle_run_is_pending_until_the_last_names_the_historys_root() {
     let root = append(&leaves).unwrap().root.unwrap();
     let root: [u8; 32] = root.try_into().unwrap();
     let named = format!(r#""{}""#, hex(&root));
-    let Some(Outcome::Value(accepted)) =
+    let accepted = expect_case!(
         verify_bundle(&bundle_request(&[("expectedRootHash", &named)], false))
             .unwrap()
-            .outcome
-    else {
-        panic!("expected an accepted bundle");
-    };
+            .outcome,
+        Outcome::Value
+    );
     assert_eq!(accepted.entries.len(), 3);
     // Another root than the states' is refused; a run that is the last
     // must name one, and no other may.

@@ -6,7 +6,7 @@ use super::content_key_fixtures::{
     one_manifest, sealed_bytes, verify, verify_request, zeros,
 };
 use crate::handlers::testing::{
-    artifact, assert_malformed, assert_refused, assert_verification_refusal, rpc_call,
+    artifact, assert_malformed, assert_refused, assert_verification_refusal, expect_case, rpc_call,
 };
 
 use proto::verify_document_content_key_bundle_response::Outcome as Verified;
@@ -30,9 +30,7 @@ fn an_accepted_bundle_is_answered_with_its_signature_left_to_check() {
         KeyingVerificationCode::SignatureMismatch,
         "document content-key bundle signature verification failed",
     );
-    let Some(Verified::Value(verified)) = response.outcome else {
-        panic!("expected a value, got {:?}", response.outcome);
-    };
+    let verified = expect_case!(response.outcome, Verified::Value);
     let view = verified.bundle.unwrap();
     assert_eq!(view.document_id, "document-1");
     assert_eq!(view.content_key_epoch, 2);
@@ -78,9 +76,7 @@ fn expectations_that_are_no_object_are_refused_as_a_plain_error() {
     request.expected = Some(artifact("1"));
     let response = verify(&request);
     assert_eq!(response.obligations.len(), 0);
-    let Some(Verified::Refusal(refusal)) = response.outcome else {
-        panic!("expected a refusal, got {:?}", response.outcome);
-    };
+    let refusal = expect_case!(response.outcome, Verified::Refusal);
     assert_eq!(refusal.kind, i32::from(proto::KeyingErrorKind::Error));
     assert_eq!(
         refusal.message,
@@ -215,9 +211,7 @@ fn a_bundle_whose_keyring_crossed_in_parts_leaves_the_keyring_hash_to_its_caller
     request.sealed_in_parts = Some(in_parts(true, sealed_bytes(2)));
     let response = verify(&request);
     assert_eq!(response.obligations.len(), 1);
-    let Some(Verified::Value(verified)) = response.outcome else {
-        panic!("expected a value, got {:?}", response.outcome);
-    };
+    let verified = expect_case!(response.outcome, Verified::Value);
     let keyring = verified.sealed_keyring.unwrap();
     assert_eq!(keyring.document_id, "document-1");
     assert_eq!(keyring.content_key_epoch, 2);

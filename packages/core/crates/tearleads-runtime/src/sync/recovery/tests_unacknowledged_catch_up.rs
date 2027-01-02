@@ -121,19 +121,10 @@ impl CatchUpHarness {
         upsert_container(
             &mut storage,
             &ContainerRecord {
-                id: container_id.to_owned(),
-                organization_id: org_id.to_owned(),
-                parent_id: None,
-                metadata_document_id: None,
-                system_slot: None,
-                display_name: None,
-                icon: None,
-                effective_access_level: "admin".to_owned(),
                 root_lane_member: true,
-                local_created_at: now_iso.to_owned(),
-                local_updated_at: now_iso.to_owned(),
                 server_created_at: Some(now_iso.to_owned()),
                 server_updated_at: Some(now_iso.to_owned()),
+                ..ContainerRecord::new(container_id, org_id, "admin", now_iso)
             },
         )
         .unwrap();

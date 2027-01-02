@@ -77,7 +77,7 @@ fn the_listed_place_counts_although_the_user_is_moving_the_folder() {
     let mut db = open_db();
     list_sub_g_elsewhere(&mut db);
     let (id, from, at) = ("mv-1".to_owned(), "root-f".to_owned(), T1.to_owned());
-    let waiting = new_container_move_intent(id, "sub-g", "sub-direct", from, false, at, T1);
+    let waiting = new_container_move_intent(&id, "sub-g", "sub-direct", from, false, at, T1);
     upsert_local_intent(&mut db, &waiting).unwrap();
 
     let levels = [

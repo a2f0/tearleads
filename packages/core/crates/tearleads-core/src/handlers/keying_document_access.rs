@@ -135,19 +135,13 @@ pub(super) fn verify_manifest(
         [
             (request.body.as_ref(), "body"),
             (request.evidence.as_ref(), "evidence"),
-            (Some(request.paths.as_ref().unwrap_or(&absent)), "paths"),
+            (request.paths.as_ref().or(Some(&absent)), "paths"),
             (
-                Some(request.path_hashes.as_ref().unwrap_or(&absent)),
+                request.path_hashes.as_ref().or(Some(&absent)),
                 "path_hashes",
             ),
-            (
-                Some(request.manifest.as_ref().unwrap_or(&absent)),
-                "manifest",
-            ),
-            (
-                Some(local_checkpoint.unwrap_or(&absent)),
-                "local_checkpoint",
-            ),
+            (request.manifest.as_ref().or(Some(&absent)), "manifest"),
+            (local_checkpoint.or(Some(&absent)), "local_checkpoint"),
         ],
         |[
             body,
@@ -204,9 +198,9 @@ pub(super) fn verify_attachment_event(
             (request.event.as_ref(), "event"),
             (request.body.as_ref(), "body"),
             (request.evidence.as_ref(), "evidence"),
-            (Some(request.paths.as_ref().unwrap_or(&absent)), "paths"),
+            (request.paths.as_ref().or(Some(&absent)), "paths"),
             (
-                Some(request.path_hashes.as_ref().unwrap_or(&absent)),
+                request.path_hashes.as_ref().or(Some(&absent)),
                 "path_hashes",
             ),
         ],

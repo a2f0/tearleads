@@ -27,7 +27,7 @@ fn seed_create(
     now: &str,
 ) {
     let base = new_container_move_intent(
-        format!("i-{id}"),
+        &format!("i-{id}"),
         id,
         parent,
         String::new(),
@@ -123,7 +123,7 @@ fn adopted_create_settlement_breaks_conflicting_local_move_cycle_and_records_not
     )
     .unwrap();
     let mv = new_container_move_intent(
-        "mv-archive".to_owned(),
+        "mv-archive",
         "archive",
         "folder-f",
         "root-1".to_owned(),
@@ -353,24 +353,22 @@ fn wake_two_factor_denied_skips_placement_reconciled_and_preserves_targets() {
     let mut conn = open_db();
     let now = "2026-04-07T00:08:00.000Z";
     let mk = |id: &str, doc: &str, replace: bool, hold: LocalIntentHold| LocalIntentRecord {
-        id: id.to_owned(),
-        lane: LocalIntentLane::DocumentPlacement,
-        subject_id: doc.to_owned(),
-        intent_type: "document.move".to_owned(),
         local_id: Some(format!("loc-{doc}")),
-        target_container_id: "c-dst".to_owned(),
         source_container_id: Some("c-src".to_owned()),
         replace_linked_containers: replace,
-        remote_container_id: None,
-        remote_metadata_document_id: None,
-        remote_metadata_access_state_hash: None,
         sync_status: LocalIntentSyncStatus::Denied,
         hold,
         failure_code: Some("two_factor_required".to_owned()),
         last_error: Some("2fa required".to_owned()),
         last_attempted_at: Some(now.to_owned()),
-        created_at: now.to_owned(),
-        updated_at: now.to_owned(),
+        ..LocalIntentRecord::new(
+            id,
+            LocalIntentLane::DocumentPlacement,
+            "document.move",
+            doc,
+            "c-dst",
+            now,
+        )
     };
     upsert_local_intent(
         &mut conn,

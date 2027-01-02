@@ -23,8 +23,8 @@ pub use super::transparency_pin_decisions::{
     TransparencyPinKind, VerifiedCandidateWitnessed, decide_transparency_pin_advance,
 };
 use super::{
-    RepoError, binds, opt_text, query_all, query_first, req_text, run_in_savepoint, run_sql,
-    text_binds,
+    RepoError, binds, opt_text, query_all, query_first, req_text, run_in_savepoint, text_binds,
+    upsert,
 };
 
 const TABLE: &str = "transparency_log_pins";
@@ -201,17 +201,12 @@ fn write_transparency_log_pin_in_tx<S: StoragePort + ?Sized>(
     let queue_json = encode_unwitnessed_checkpoint_queue_json(&pin.unwitnessed_checkpoints)
         .map_err(RepoError::invalid_input)?;
 
-    run_sql(
+    upsert(
         tx,
-        r#"INSERT INTO "transparency_log_pins"
-             (log_id, latest_seen_checkpoint_json, latest_witnessed_checkpoint_json,
-              unwitnessed_checkpoints_json, updated_at)
-           VALUES (?1, ?2, ?3, ?4, ?5)
-           ON CONFLICT (log_id) DO UPDATE SET
-             latest_seen_checkpoint_json = excluded.latest_seen_checkpoint_json,
-             latest_witnessed_checkpoint_json = excluded.latest_witnessed_checkpoint_json,
-             unwitnessed_checkpoints_json = excluded.unwitnessed_checkpoints_json,
-             updated_at = excluded.updated_at"#,
+        "transparency_log_pins",
+        "log_id, latest_seen_checkpoint_json, latest_witnessed_checkpoint_json, \
+         unwitnessed_checkpoints_json, updated_at",
+        "log_id",
         binds![
             &pin.log_id,
             seen_json,

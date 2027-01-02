@@ -11,7 +11,7 @@ use super::org_read_model_types::{
     OrgReadModelMode,
 };
 use super::{
-    RepoError, binds, exec_sql, in_batches, opt_i64, req_i64, req_text, run_sql, text_binds,
+    RepoError, binds, exec_sql, in_batches, opt_i64, req_i64, req_text, run_sql, text_binds, upsert,
 };
 
 /// Lists `(organization_id, user_key_epoch)` for every locally synced
@@ -163,31 +163,14 @@ pub(super) fn apply_directory_lane<S: StoragePort + ?Sized>(
     }
     for (idx, u) in users.iter().enumerate() {
         let sort_order = i64::try_from(idx).unwrap_or(u.sort_order);
-        run_sql(
+        upsert(
             tx,
-            r#"INSERT INTO "organization_read_model_directory_users"
-                 (organization_id, user_id, sort_order, signing_key_fingerprint,
-                  encapsulation_key_fingerprint, is_personal_organization_owner,
-                  created_at, status, profile_document_id, joined_at, updated_at,
-                  disabled_at, disabled_by_user_id, leave_request, two_factor_required,
-                  user_key_epoch)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                       ?16)
-               ON CONFLICT (organization_id, user_id) DO UPDATE SET
-                 sort_order = excluded.sort_order,
-                 signing_key_fingerprint = excluded.signing_key_fingerprint,
-                 encapsulation_key_fingerprint = excluded.encapsulation_key_fingerprint,
-                 is_personal_organization_owner = excluded.is_personal_organization_owner,
-                 created_at = excluded.created_at,
-                 status = excluded.status,
-                 profile_document_id = excluded.profile_document_id,
-                 joined_at = excluded.joined_at,
-                 updated_at = excluded.updated_at,
-                 disabled_at = excluded.disabled_at,
-                 disabled_by_user_id = excluded.disabled_by_user_id,
-                 leave_request = excluded.leave_request,
-                 two_factor_required = excluded.two_factor_required,
-                 user_key_epoch = excluded.user_key_epoch"#,
+            "organization_read_model_directory_users",
+            "organization_id, user_id, sort_order, signing_key_fingerprint, \
+             encapsulation_key_fingerprint, is_personal_organization_owner, created_at, status, \
+             profile_document_id, joined_at, updated_at, disabled_at, disabled_by_user_id, \
+             leave_request, two_factor_required, user_key_epoch",
+            "organization_id, user_id",
             binds![
                 org_id,
                 &u.user_id,

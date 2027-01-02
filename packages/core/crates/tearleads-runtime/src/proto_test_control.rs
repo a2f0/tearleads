@@ -292,26 +292,14 @@ mod tests {
         assert_eq!(rt.engine.scheduler().backoff_bounds(), (100, 1_000));
         assert_eq!(rt.record_adoption_retry_backoff("ctr-1", 10_000), 10_100);
         assert_eq!(rt.record_adoption_retry_backoff("ctr-1", 10_100), 10_300);
-        let move_intent = tearleads_client::repos::intents::LocalIntentRecord {
-            id: "intent-1".to_owned(),
-            lane: tearleads_client::repos::intents::LocalIntentLane::ContainerMove,
-            subject_id: "ctr-move".to_owned(),
-            intent_type: "container.move".to_owned(),
-            local_id: None,
-            source_container_id: None,
-            target_container_id: "target-a".to_owned(),
-            replace_linked_containers: false,
-            remote_container_id: None,
-            remote_metadata_document_id: None,
-            remote_metadata_access_state_hash: None,
-            sync_status: tearleads_client::repos::intents::LocalIntentSyncStatus::Pending,
-            failure_code: None,
-            last_error: None,
-            last_attempted_at: None,
-            hold: tearleads_client::repos::intents::LocalIntentHold::None,
-            created_at: "2026-01-01T00:00:00Z".to_owned(),
-            updated_at: "2026-01-01T00:00:00Z".to_owned(),
-        };
+        let move_intent = tearleads_client::repos::intents::LocalIntentRecord::new(
+            "intent-1",
+            tearleads_client::repos::intents::LocalIntentLane::ContainerMove,
+            "container.move",
+            "ctr-move",
+            "target-a",
+            "2026-01-01T00:00:00Z",
+        );
         assert_eq!(
             rt.record_refused_move_retry(&move_intent, 20_000, None),
             20_100

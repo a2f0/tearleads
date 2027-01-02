@@ -208,13 +208,7 @@ pub fn advance_access_manifest_checkpoint_along<S: StoragePort + ?Sized>(
                 )
             });
         }
-        candidate.insert(
-            tx,
-            "ON CONFLICT (object_kind, organization_id, object_id) DO UPDATE SET
-                 epoch = excluded.epoch,
-                 manifest_hash = excluded.manifest_hash,
-                 updated_at = excluded.updated_at",
-        )?;
+        candidate.upsert(tx, "object_kind, organization_id, object_id")?;
         Ok(candidate.clone())
     })
 }

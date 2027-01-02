@@ -16,7 +16,7 @@ use tearleads_proto::v1::{
 };
 
 use crate::encode_lower_hex;
-use crate::handlers::testing::{artifact, assert_malformed, assert_refused, rpc_call};
+use crate::handlers::testing::{artifact, assert_malformed, assert_refused, expect_case, rpc_call};
 use crate::hash::sha256_bytes;
 use crate::keying::container::access::{access_event_body_hash, hash_access_manifest};
 use crate::keying::document::access::DocumentLinkSetManifestState;
@@ -164,9 +164,7 @@ fn state_canonical() -> String {
 #[test]
 fn a_link_set_event_is_accepted_only_as_a_value() {
     let expected = manifest_hash(&state());
-    let Some(Outcome::Value(derived)) = verify(&request()).unwrap().outcome else {
-        panic!("the link was refused");
-    };
+    let derived = expect_case!(verify(&request()).unwrap().outcome, Outcome::Value);
     assert_eq!(derived.manifest_hash, expected);
     assert_eq!(derived.state, state_canonical());
 
@@ -198,9 +196,7 @@ fn a_link_set_event_is_accepted_only_as_a_value() {
 fn a_manifest_received_apart_is_derived_and_never_accepted() {
     let mut apart = request();
     apart.received_apart = true;
-    let Some(Outcome::DerivedApart(derived)) = verify(&apart).unwrap().outcome else {
-        panic!("a manifest received apart was answered as held or refused");
-    };
+    let derived = expect_case!(verify(&apart).unwrap().outcome, Outcome::DerivedApart);
     assert_eq!(derived.manifest_hash, manifest_hash(&state()));
 
     // The event is still judged: one that derives another state is refused.
@@ -259,9 +255,7 @@ fn a_link_set_verification_is_bounded_and_takes_a_whole_checkpoint() {
     );
     over.path_hashes = None;
     over.paths = None;
-    let Some(Outcome::Refusal(_)) = verify(&over).unwrap().outcome else {
-        panic!("three long artifacts did not cross");
-    };
+    let _ = expect_case!(verify(&over).unwrap().outcome, Outcome::Refusal);
 }
 
 // The tests of the event methods, in a file of their own.

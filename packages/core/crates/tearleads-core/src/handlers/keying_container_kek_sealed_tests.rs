@@ -3,7 +3,7 @@
 //! crosses in parts is measured and held to, and what a request must hold.
 
 use tearleads_proto::v1::{
-    CheckContainerKekSealedArtifactRequest, CheckContainerKekSealedArtifactResponse,
+    ArtifactJson, CheckContainerKekSealedArtifactRequest, CheckContainerKekSealedArtifactResponse,
     ContainerKekPartHashRequest, ContainerKekPartHashResponse, DeriveContentKeyKekTargetsRequest,
     DeriveContentKeyKekTargetsResponse, ErrorResponse, KeyingErrorKind, KeyingVerificationCode,
     MeasureSealedContainerKekKeyringPartRequest, MeasureSealedContainerKekKeyringPartResponse,
@@ -136,40 +136,44 @@ fn part_hash(part: Part) -> String {
 
 #[test]
 fn each_part_is_hashed_under_its_own_domain() {
-    let argument = |file, name, argument| {
+    type InPart = fn(ArtifactJson) -> Part;
+    let parts: [(_, _, _, InPart); 5] = [
+        (
+            TARGETS,
+            "computeDocumentContentKeyTargetHash of one target",
+            "targets",
+            Part::DocumentContentKeyTargets,
+        ),
+        (
+            TARGETS,
+            "computeBlobContentKeyTargetHash of one target",
+            "targets",
+            Part::BlobContentKeyTargets,
+        ),
+        (
+            TARGETS,
+            "computeBlobAccessManifestHash of a manifest",
+            "manifest",
+            Part::BlobAccessManifest,
+        ),
+        (
+            SEALED,
+            "computeContainerKekKeyringHash of a keyring of one entry",
+            "keyring",
+            Part::Keyring,
+        ),
+        (
+            SEALED,
+            "computeContainerKekPredecessorBridgeHash of a bridge",
+            "bridge",
+            Part::PredecessorBridge,
+        ),
+    ];
+    for (file, name, argument, part) in parts {
         let line = vector(file, name);
-        (artifact(&at(line, &["args", argument])), recorded(line))
-    };
-    let (targets, hash) = argument(
-        TARGETS,
-        "computeDocumentContentKeyTargetHash of one target",
-        "targets",
-    );
-    assert_eq!(part_hash(Part::DocumentContentKeyTargets(targets)), hash);
-    let (targets, hash) = argument(
-        TARGETS,
-        "computeBlobContentKeyTargetHash of one target",
-        "targets",
-    );
-    assert_eq!(part_hash(Part::BlobContentKeyTargets(targets)), hash);
-    let (manifest, hash) = argument(
-        TARGETS,
-        "computeBlobAccessManifestHash of a manifest",
-        "manifest",
-    );
-    assert_eq!(part_hash(Part::BlobAccessManifest(manifest)), hash);
-    let (keyring, hash) = argument(
-        SEALED,
-        "computeContainerKekKeyringHash of a keyring of one entry",
-        "keyring",
-    );
-    assert_eq!(part_hash(Part::Keyring(keyring)), hash);
-    let (bridge, hash) = argument(
-        SEALED,
-        "computeContainerKekPredecessorBridgeHash of a bridge",
-        "bridge",
-    );
-    assert_eq!(part_hash(Part::PredecessorBridge(bridge)), hash);
+        let hashed = part_hash(part(artifact(&at(line, &["args", argument]))));
+        assert_eq!(hashed, recorded(line), "{name}");
+    }
 }
 
 fn measure(

@@ -5,8 +5,7 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_client::repos::documents::{
-    DocumentProjectionRecord, DocumentRecord, DocumentSyncFailure, upsert_document,
-    upsert_document_projection,
+    DocumentProjectionRecord, DocumentRecord, upsert_document, upsert_document_projection,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
@@ -254,22 +253,7 @@ pub(in crate::sync) fn document_record(
     document_id: Option<&str>,
 ) -> DocumentRecord {
     DocumentRecord {
-        app_kind: app_kind.to_owned(),
-        local_id: local_id.to_owned(),
         document_id: document_id.map(str::to_owned),
-        access_epoch: 1,
-        access_state_hash: None,
-        effective_access_level: "write".to_owned(),
-        last_commit_lsn: None,
-        pending_base_version: None,
-        pull_continuation: None,
-        peer_salt: None,
-        committed_version: None,
-        recovery_generation: 0,
-        recovery_document_id: None,
-        snapshot_end_version: String::new(),
-        restored_from_backup: false,
-        sync_failure: DocumentSyncFailure::None,
-        updated_at: NOW.to_owned(),
+        ..DocumentRecord::new(app_kind, local_id, "write", NOW)
     }
 }

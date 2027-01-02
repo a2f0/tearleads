@@ -23,23 +23,12 @@ use tearleads_client::repos::history::{
 
 pub(crate) fn sample_document() -> DocumentRecord {
     DocumentRecord {
-        app_kind: "documents".to_owned(),
-        local_id: "loc-1".to_owned(),
         document_id: Some("srv-1".to_owned()),
-        access_epoch: 1,
         access_state_hash: Some("ash".to_owned()),
-        effective_access_level: "write".to_owned(),
-        last_commit_lsn: None,
         pending_base_version: Some("v1".to_owned()),
-        pull_continuation: None,
-        peer_salt: None,
-        committed_version: None,
-        recovery_generation: 0,
-        recovery_document_id: None,
         snapshot_end_version: "v2".to_owned(),
         restored_from_backup: true,
-        sync_failure: DocumentSyncFailure::None,
-        updated_at: "2026-01-01".to_owned(),
+        ..DocumentRecord::new("documents", "loc-1", "write", "2026-01-01")
     }
 }
 

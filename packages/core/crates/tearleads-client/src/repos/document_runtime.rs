@@ -13,7 +13,7 @@ pub use super::document_loro::{
 };
 use super::{
     RepoError, binds, exec_sql, in_batches, opt_text, query_all, req_name, req_text, row_exists,
-    run_in_savepoint, run_sql, text_binds,
+    run_in_savepoint, run_sql, text_binds, upsert,
 };
 
 tearleads_core::closed_names! {
@@ -134,13 +134,11 @@ pub fn replace_intent_link_targets<S: StoragePort + ?Sized>(
             )?;
         }
         for (op, container_id) in targets {
-            run_sql(
+            upsert(
                 tx,
-                r#"INSERT INTO "document_intent_link_targets"
-                     (intent_id, operation, container_id)
-                   VALUES (?1, ?2, ?3)
-                   ON CONFLICT (intent_id, container_id) DO UPDATE SET
-                     operation = excluded.operation"#,
+                "document_intent_link_targets",
+                "intent_id, operation, container_id",
+                "intent_id, container_id",
                 text_binds(&[new_intent_id, op.as_str(), container_id]),
             )?;
         }

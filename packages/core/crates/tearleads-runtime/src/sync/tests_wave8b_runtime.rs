@@ -12,8 +12,8 @@ use tearleads_client::ports::SqlValue;
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::document_runtime::record_attachment_slots;
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, get_document_projection,
-    replace_document_container_links, upsert_document,
+    DocumentRecord, get_document, get_document_projection, replace_document_container_links,
+    upsert_document,
 };
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, save_container_sync_watermark,
@@ -72,23 +72,10 @@ pub(crate) fn seed_doc_row(host: &NativeCallbackHost, local_id: &str, doc_id: &s
     let _ = upsert_document(
         &mut HostStoragePort::new(host),
         &DocumentRecord {
-            app_kind: "documents".to_owned(),
-            local_id: local_id.to_owned(),
             document_id: Some(doc_id.to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "admin".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
             committed_version: Some(snap_vv.to_owned()),
-            recovery_generation: 0,
-            recovery_document_id: None,
             snapshot_end_version: snap_vv.to_owned(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: NOW_ISO.to_owned(),
+            ..DocumentRecord::new("documents", local_id, "admin", NOW_ISO)
         },
     )
     .unwrap();

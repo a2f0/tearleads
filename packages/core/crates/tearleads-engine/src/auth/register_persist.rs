@@ -12,7 +12,7 @@ use tearleads_client::repos::containers::{
     ContainerRecord, upsert_container, upsert_verified_session_root,
 };
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
+    DocumentRecord, replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
 use tearleads_client::repos::verdicts::record_committed_seed_progress;
@@ -384,23 +384,12 @@ fn persist_seeded_doc_row<S: StoragePort + ?Sized>(
     upsert_document(
         tx,
         &DocumentRecord {
-            app_kind: app_kind.to_owned(),
-            local_id: local_id.to_owned(),
             document_id: Some(doc.document_id.clone()),
-            access_epoch: 1,
             access_state_hash: Some(doc.manifest_hash.clone()),
-            effective_access_level: "admin".to_owned(),
             last_commit_lsn: commit_lsn.map(str::to_owned),
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
             committed_version: committed_seed.then(|| doc.snapshot_end_version.clone()),
-            recovery_generation: 0,
-            recovery_document_id: None,
             snapshot_end_version: doc.snapshot_end_version.clone(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: now_iso.to_owned(),
+            ..DocumentRecord::new(app_kind, local_id, "admin", now_iso)
         },
     )?;
     if !doc.initial_update.is_empty() {

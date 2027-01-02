@@ -295,19 +295,11 @@ fn seed_rebound_container_fixture(db: &mut NativeSqliteConnection, meta_kind: &s
     upsert_container(
         db,
         &ContainerRecord {
-            id: "ctr-1".to_owned(),
-            organization_id: "org-1".to_owned(),
-            parent_id: None,
             metadata_document_id: Some("meta-old".to_owned()),
-            system_slot: None,
             display_name: Some("Folder".to_owned()),
-            icon: None,
-            effective_access_level: "admin".to_owned(),
-            root_lane_member: false,
-            local_created_at: "2026-04-10T00:00:00.000Z".to_owned(),
-            local_updated_at: "2026-04-10T00:00:00.000Z".to_owned(),
             server_created_at: Some("2026-04-10T00:00:00.000Z".to_owned()),
             server_updated_at: Some("2026-04-10T00:00:00.000Z".to_owned()),
+            ..ContainerRecord::new("ctr-1", "org-1", "admin", "2026-04-10T00:00:00.000Z")
         },
     )
     .unwrap();

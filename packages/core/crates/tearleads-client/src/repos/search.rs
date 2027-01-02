@@ -10,7 +10,9 @@ use crate::persistence::search::parse_hybrid_search_query;
 use crate::ports::{SqlValue, StoragePort};
 use tearleads_core::canonical::StringSet;
 
-use super::{RepoError, binds, exec_sql, req_i64, req_text, run_in_savepoint, run_sql, text_binds};
+use super::{
+    RepoError, binds, exec_sql, req_i64, req_text, run_in_savepoint, run_sql, text_binds, upsert,
+};
 
 /// Searchable container type text indexed in `container_search_fts_word`.
 pub const CONTAINER_SEARCH_TYPE_TEXT: &str = "folder folders";
@@ -170,16 +172,12 @@ pub fn upsert_document_search_entry<S: StoragePort + ?Sized>(
                 return Ok(*rowid);
             }
         }
-        run_sql(
+        upsert(
             tx,
-            r#"INSERT INTO "document_search_content"
-                 (local_id, title, structured_text, attachment_text, body_text, type_text, index_version, snapshot_end_version)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-               ON CONFLICT (local_id) DO UPDATE SET
-                 title = excluded.title, structured_text = excluded.structured_text,
-                 attachment_text = excluded.attachment_text, body_text = excluded.body_text,
-                 type_text = excluded.type_text, index_version = excluded.index_version,
-                 snapshot_end_version = excluded.snapshot_end_version"#,
+            "document_search_content",
+            "local_id, title, structured_text, attachment_text, body_text, type_text, \
+             index_version, snapshot_end_version",
+            "local_id",
             binds![
                 &entry.local_id,
                 &entry.title,
