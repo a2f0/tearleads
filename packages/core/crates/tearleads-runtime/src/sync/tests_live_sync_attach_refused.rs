@@ -121,6 +121,18 @@ fn a_reader_gets_new_files_while_an_own_one_waits() {
     }
 }
 
+/// The file has gone out, and with it the refusal that the note showed.
+#[track_caller]
+fn assert_waiting_file_was_sent(host: &NativeCallbackHost, trace: &AttachmentHttpTrace) {
+    assert!(sends_a_file(trace), "{:?}", trace.seen_steps);
+    assert_eq!(waiting_files(host), 0);
+    let note = get_document(&mut HostStoragePort::new(host), "documents", LOCAL_ID);
+    assert_eq!(
+        note.unwrap().unwrap().sync_failure,
+        DocumentSyncFailure::None
+    );
+}
+
 /// The note goes first: its pass reads the folder and finds that its user may write.
 #[test]
 fn a_waiting_file_is_sent_once_its_user_may_write_again() {
@@ -128,13 +140,7 @@ fn a_waiting_file_is_sent_once_its_user_may_write_again() {
     set_level(&host, "write");
     crate::test_host::queue_doc_sync_proto(&host, &mut state, LOCAL_ID, DOC_ID);
     let (trace, _) = drive_attachment_sync_http(&host, &mut state, &fixture.projection);
-    assert!(sends_a_file(&trace), "{:?}", trace.seen_steps);
-    assert_eq!(waiting_files(&host), 0);
-    let note = get_document(&mut HostStoragePort::new(&host), "documents", LOCAL_ID);
-    assert_eq!(
-        note.unwrap().unwrap().sync_failure,
-        DocumentSyncFailure::None
-    );
+    assert_waiting_file_was_sent(&host, &trace);
 }
 
 fn clear_queued_text_edits(host: &NativeCallbackHost) {
@@ -161,13 +167,7 @@ fn an_attachment_only_note_clears_refusal_once_sent() {
     set_level(&host, "write");
     let _ = crate::test_host::sync_request_attachment_proto(&host, &mut state, LOCAL_ID, DOC_ID);
     let (trace, _) = drive_attachment_sync_http(&host, &mut state, &fixture.projection);
-    assert!(sends_a_file(&trace), "{:?}", trace.seen_steps);
-    assert_eq!(waiting_files(&host), 0);
-    let note = get_document(&mut HostStoragePort::new(&host), "documents", LOCAL_ID);
-    assert_eq!(
-        note.unwrap().unwrap().sync_failure,
-        DocumentSyncFailure::None
-    );
+    assert_waiting_file_was_sent(&host, &trace);
 }
 
 /// Without restarting the engine, a cached read-only projection in the live
@@ -222,11 +222,5 @@ fn a_live_cached_attachment_only_note_recovers_without_restart() {
 
     let _ = crate::test_host::sync_request_attachment_proto(&host, &mut state, LOCAL_ID, DOC_ID);
     let (trace, _) = drive_attachment_sync_http(&host, &mut state, &write_fixture.projection);
-    assert!(sends_a_file(&trace), "{:?}", trace.seen_steps);
-    assert_eq!(waiting_files(&host), 0);
-    let note = get_document(&mut HostStoragePort::new(&host), "documents", LOCAL_ID);
-    assert_eq!(
-        note.unwrap().unwrap().sync_failure,
-        DocumentSyncFailure::None
-    );
+    assert_waiting_file_was_sent(&host, &trace);
 }

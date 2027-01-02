@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useCryptoSession } from "../providers/crypto/CryptoSessionProvider";
 import { useLog } from "../providers/logging/LogProvider";
 import { useTearleadsRuntime } from "../providers/sdk/TearleadsProvider";
@@ -25,6 +25,8 @@ import {
   isSupersededByPendingImport,
   planDemoPeerSeed,
 } from "./demoPeerSeed";
+import { type DemoSeed, useDemoSeedLoop } from "./demoPeerSeedLoop";
+import { demoPersonalOrganization } from "./demoPersonalOrganization";
 import { useVerifiedPeerUserId } from "./useVerifiedPeerUserId";
 
 async function runDemoPeerSeedAction(
@@ -113,44 +115,19 @@ function DemoPeerContactSeeder({
   return null;
 }
 
-// How many times to re-attempt the roster seed, and how long to wait between
-// attempts. The peer's verified identity can arrive before the roster
-// projection reflects the member-group write; a bounded retry closes that gap
-// without polling forever.
-const ROSTER_SEED_MAX_ATTEMPTS = 10;
-const ROSTER_SEED_RETRY_MS = 2000;
-
-function canSeedPersonalOrgRoster(
-  runtime: ReturnType<typeof useTearleadsRuntime>,
-  peerUserId: string | null,
-): boolean {
-  const isPersonalOrganization = Boolean(
-    runtime.auth.organizationId &&
-      runtime.auth.organizationId === runtime.auth.defaultOrganizationId,
-  );
-  const canWrite = Boolean(
-    runtime.auth.organizationId &&
-      runtime.auth.userId &&
-      runtime.crypto.signingFingerprint &&
-      runtime.crypto.signingKeyPair &&
-      runtime.crypto.encapsulationKeyPair,
-  );
-  return shouldAttemptRosterSeed({
-    canWrite,
-    isAuthenticated: runtime.auth.isAuthenticated,
-    isPersonalOrganization,
-    peerUserId,
-  });
-}
+const ROSTER_SEED_MESSAGES = {
+  gaveUp: "Demo peer bootstrap: gave up seeding the peer roster entry",
+  stopped:
+    "Demo peer bootstrap: stopped roster seeding after an identity integrity failure.",
+};
 
 // Headless seeder: once this pane is authenticated with its personal org and the
 // peer's identity link is verified, adds the peer to the pane's own member group so the
 // peer appears on the pane's roster and gives the peer's roster entry a friendly
 // nickname ("Peer 2"). Retries a bounded number of times while the preconditions
 // (directory, member list, peer key, roster sync) settle. Idempotent by
-// construction — each attempt re-checks state and settles once the peer is on
-// the roster with a profile document — and the `active` flag cancels a
-// superseded effect run so only the latest retry loop stays live.
+// construction: each attempt re-checks state and settles once the peer is on
+// the roster with a profile document.
 function DemoPeerRosterSeeder({
   enabled,
   onSettled,
@@ -164,95 +141,43 @@ function DemoPeerRosterSeeder({
   const runtime = useTearleadsRuntime();
   const orgManagerActions = useOrgManagerActions();
   const { log, logError } = useLog();
-  // Holds the (org, peer) scope whose roster seed has settled, so a changed
-  // peer or personal org is treated as unsettled and re-seeded rather than
-  // skipped.
-  const settledScopeRef = useRef<string | null>(null);
   const peerNickname = peerPaneLabel(side);
-
-  const canSeedRoster = canSeedPersonalOrgRoster(runtime, peerUserId);
   const organizationId = runtime.auth.organizationId;
-
-  useEffect(() => {
-    if (!enabled || !canSeedRoster || !peerUserId || !organizationId) {
-      return;
-    }
-    const targetOrganizationId = organizationId;
-    const targetPeerUserId = peerUserId;
-    const targetScopeKey = `${targetOrganizationId}:${targetPeerUserId}`;
-    if (settledScopeRef.current === targetScopeKey) {
-      return;
-    }
-
-    let active = true;
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    let attempts = 0;
-
-    const stopAfterIdentityIntegrityFailure = (error: unknown): void => {
-      active = false;
-      logError(
-        "Demo peer bootstrap: stopped roster seeding after an identity integrity failure.",
-        error,
-      );
-    };
-    const startAttempt = (): void => {
-      void attempt().catch(stopAfterIdentityIntegrityFailure);
-    };
-    const retryOrGiveUp = (spendsAttempt: boolean): void => {
-      if (spendsAttempt) attempts += 1;
-      if (attempts < ROSTER_SEED_MAX_ATTEMPTS) {
-        retryTimer = setTimeout(startAttempt, ROSTER_SEED_RETRY_MS);
-      } else {
-        logError(
-          `Demo peer bootstrap: gave up seeding the peer roster entry after ${ROSTER_SEED_MAX_ATTEMPTS} attempts.`,
-        );
-      }
-    };
-    async function attempt(): Promise<void> {
-      if (!active || settledScopeRef.current === targetScopeKey) {
-        return;
-      }
-
-      const outcome = await attemptPeerRosterSeed(
-        orgManagerActions,
-        targetPeerUserId,
-        peerNickname,
-        { log, logError },
-        () => active,
-      );
-      if (!active) {
-        return;
-      }
-      if (outcome === "settled") {
-        settledScopeRef.current = targetScopeKey;
-        onSettled({
-          organizationId: targetOrganizationId,
-          peerUserId: targetPeerUserId,
-        });
-        return;
-      }
-      // Another tab's transaction is not this seed's failure (#3360).
-      retryOrGiveUp(outcome !== "busy");
-    }
-
-    startAttempt();
-    return () => {
-      active = false;
-      if (retryTimer) {
-        clearTimeout(retryTimer);
-      }
-    };
-  }, [
-    canSeedRoster,
-    enabled,
-    log,
-    logError,
-    onSettled,
-    organizationId,
-    orgManagerActions,
-    peerNickname,
+  const canSeedRoster = shouldAttemptRosterSeed({
+    ...demoPersonalOrganization(runtime),
+    isAuthenticated: runtime.auth.isAuthenticated,
     peerUserId,
-  ]);
+  });
+
+  const seed = useMemo<DemoSeed | null>(
+    () =>
+      enabled && canSeedRoster && peerUserId && organizationId
+        ? {
+            attempt: (isCurrent) =>
+              attemptPeerRosterSeed(
+                orgManagerActions,
+                peerUserId,
+                peerNickname,
+                { log, logError },
+                isCurrent,
+              ),
+            onSettled: () => onSettled({ organizationId, peerUserId }),
+            scope: `${organizationId}:${peerUserId}`,
+          }
+        : null,
+    [
+      canSeedRoster,
+      enabled,
+      log,
+      logError,
+      onSettled,
+      organizationId,
+      orgManagerActions,
+      peerNickname,
+      peerUserId,
+    ],
+  );
+  useDemoSeedLoop(seed, ROSTER_SEED_MESSAGES);
 
   return null;
 }

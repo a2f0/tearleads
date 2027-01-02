@@ -19,7 +19,7 @@ use crate::sync::intents::tests_intent_replay_and_seed::wrap_container_projectio
 use crate::sync::intents::tests_intent_replay_extra::{first_http_body_utf8, upsert_synced_ctr};
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    build_doc_projection_fixture, deliver_http_json, find_http_effect, sync_step_json,
+    build_doc_projection_fixture, deliver_http_json, expect_post, find_http_effect, sync_step_json,
 };
 use crate::test_host::{NativeCallbackHost, cancel_container_move_proto};
 
@@ -52,9 +52,7 @@ fn container_create_slot_taken_and_path_too_deep_holds_without_tight_loop() {
             200,
             &wrap_container_projection_batch(&root_fix.projection, ROOT_ID),
         );
-        let (r2, _, url2, _) = find_http_effect(&st2)
-            .unwrap_or_else(|| panic!("expected create post after parent proj, got: {st2}"));
-        assert!(url2.contains("/containers/with-metadata-document"));
+        let r2 = expect_post(&st2, "/containers/with-metadata-document");
         let st3 = deliver_http_json(&host, &mut state, r2, 409, &body);
         let mut storage = HostStoragePort::new(&host);
         let intent = list_all_local_intents(&mut storage, 50)
@@ -439,12 +437,7 @@ fn cancel_move_and_structural_revert_refuse_cycles() {
     // Also prove structural 409 container_path_too_deep revert parks instead of creating P->A->P.
     let _ = actor;
     let cur = sync_step_json(&host, &mut state);
-    let (rid, method, url, _) = find_http_effect(&cur).expect("move projection fetch");
-    assert_eq!(method, "POST");
-    assert!(
-        url.contains("/containers/writer-projections/query"),
-        "url={url}"
-    );
+    let rid = expect_post(&cur, "/containers/writer-projections/query");
     let req_body = first_http_body_utf8(&cur);
     assert!(
         req_body.contains(a_id),

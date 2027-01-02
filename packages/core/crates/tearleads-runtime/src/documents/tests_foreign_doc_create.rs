@@ -16,8 +16,8 @@ use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::sync::intents::tests_intent_replay_and_seed::wrap_container_projection_batch;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, build_doc_projection_fixture, deliver_http_json, find_http_effect, know_founder,
-    sync_step_json,
+    LiveActor, build_doc_projection_fixture, deliver_http_json, expect_post, find_http_effect,
+    know_founder, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -134,9 +134,7 @@ fn drive_conflicted_create_from_step(
         409,
         &json!({ "code": "document_manifest_already_exists", "error": "already exists" }),
     );
-    let (req3, method3, url3, _) = find_http_effect(&step3).expect("fetch doc projection");
-    assert_eq!(method3, "POST");
-    assert!(url3.contains("/documents/writer-projections/query"));
+    let req3 = expect_post(&step3, "/documents/writer-projections/query");
     deliver_http_json(host, state, req3, 200, doc_proj)
 }
 

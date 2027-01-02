@@ -310,35 +310,48 @@ fn assert_only_returned_ancestor_incident(shared: &SharedFolder) {
     assert_eq!(incidents[0].code, "rollback");
 }
 
+impl SharedFolder {
+    /// Takes Bob out of Members, which first gives the returned folder a new key.
+    #[track_caller]
+    fn take_bob_out_of_members(&mut self) -> Change {
+        let bob = json!({ "groupId": MEMBER_GRP, "userId": BOB_ID });
+        let asked = self.groups.ask("removeUserFromGroup", &bob);
+        let rekey = self.next_change(asked);
+        let path = format!("/{CONTAINER_ID}/rekey");
+        assert!(rekey.url.ends_with(&path), "{}", rekey.url);
+        rekey
+    }
+
+    fn delete_the_second(&mut self, signer: &LiveActor) {
+        let second = self.second.as_ref().unwrap();
+        self.second_deleted = Some(deletion_proof(&self.groups.host, second, signer));
+    }
+
+    /// Sends the new key of the returned folder. The change after it drops the grant for the
+    /// deleted folder and nothing else.
+    #[track_caller]
+    fn commit_drops_the_second_grant(&mut self, rekey: &Change) {
+        let commit = self.take_new_key(rekey);
+        let state = self.state_below();
+        let sent = self.accept(&commit, &[&state]);
+        assert_eq!(
+            sent["groupPolicy"]["grants"],
+            json!([{ "containerId": BELOW_ID, "accessLevel": "read" }])
+        );
+        assert_eq!(rewritten_by(&sent["groupPolicy"]), 1);
+        assert_eq!(self.notices(), [""; 0]);
+        assert_only_returned_ancestor_incident(self);
+    }
+}
+
 /// One key change can both renew a returned ancestor (`/rekey`) and drop the grant of a
 /// deleted folder via `SignAgain` without renewing the ancestor a second time.
 #[test]
 fn one_change_renews_a_returned_folder_and_drops_a_deleted_grant() {
     let (mut shared, alice) = with_returned_and_second_folder();
-    let second = shared.second.as_ref().unwrap().clone();
-    shared.second_deleted = Some(deletion_proof(&shared.groups.host, &second, &alice));
-
-    let asked = shared.groups.ask(
-        "removeUserFromGroup",
-        &json!({ "groupId": MEMBER_GRP, "userId": BOB_ID }),
-    );
-    let rekey = shared.next_change(asked);
-    assert!(
-        rekey.url.ends_with(&format!("/{CONTAINER_ID}/rekey")),
-        "{}",
-        rekey.url
-    );
-    let commit = shared.take_new_key(&rekey);
-    assert!(commit.url.ends_with("/policy-commit"), "{}", commit.url);
-    let state = shared.state_below();
-    let sent = shared.accept(&commit, &[&state]);
-    assert_eq!(
-        sent["groupPolicy"]["grants"],
-        json!([{ "containerId": BELOW_ID, "accessLevel": "read" }])
-    );
-    assert_eq!(rewritten_by(&sent["groupPolicy"]), 1);
-    assert_eq!(shared.notices(), [""; 0]);
-    assert_only_returned_ancestor_incident(&shared);
+    shared.delete_the_second(&alice);
+    let rekey = shared.take_bob_out_of_members();
+    shared.commit_drops_the_second_grant(&rekey);
 }
 
 /// A folder that was live on the first read of a change can be deleted before the second
@@ -346,31 +359,11 @@ fn one_change_renews_a_returned_folder_and_drops_a_deleted_grant() {
 #[test]
 fn a_folder_deleted_between_two_reads_of_the_same_change() {
     let (mut shared, alice) = with_returned_and_second_folder();
-    let second = shared.second.as_ref().unwrap().clone();
-    let asked = shared.groups.ask(
-        "removeUserFromGroup",
-        &json!({ "groupId": MEMBER_GRP, "userId": BOB_ID }),
-    );
-    let rekey = shared.next_change(asked);
-    assert!(
-        rekey.url.ends_with(&format!("/{CONTAINER_ID}/rekey")),
-        "{}",
-        rekey.url
-    );
+    let rekey = shared.take_bob_out_of_members();
 
     // `SECOND_ID` is deleted after read 1, before read 2 runs after the `/rekey` ack.
-    shared.second_deleted = Some(deletion_proof(&shared.groups.host, &second, &alice));
-    let commit = shared.take_new_key(&rekey);
-    assert!(commit.url.ends_with("/policy-commit"), "{}", commit.url);
-    let state = shared.state_below();
-    let sent = shared.accept(&commit, &[&state]);
-    assert_eq!(
-        sent["groupPolicy"]["grants"],
-        json!([{ "containerId": BELOW_ID, "accessLevel": "read" }])
-    );
-    assert_eq!(rewritten_by(&sent["groupPolicy"]), 1);
-    assert_eq!(shared.notices(), [""; 0]);
-    assert_only_returned_ancestor_incident(&shared);
+    shared.delete_the_second(&alice);
+    shared.commit_drops_the_second_grant(&rekey);
 }
 
 /// A folder above (`HOME_ID`) changes between read 1 and read 2, while `SECOND_ID` is
@@ -381,17 +374,7 @@ fn a_folder_deleted_between_two_reads_of_the_same_change() {
 fn a_folder_above_changed_between_two_reads_of_the_same_change() {
     for shows_home in [false, true] {
         let (mut shared, alice) = with_returned_and_second_folder();
-        let second = shared.second.as_ref().unwrap().clone();
-        let asked = shared.groups.ask(
-            "removeUserFromGroup",
-            &json!({ "groupId": MEMBER_GRP, "userId": BOB_ID }),
-        );
-        let rekey = shared.next_change(asked);
-        assert!(
-            rekey.url.ends_with(&format!("/{CONTAINER_ID}/rekey")),
-            "{}",
-            rekey.url
-        );
+        let rekey = shared.take_bob_out_of_members();
 
         // Between read 1 and read 2, `HOME_ID` advances to v2 (learned via `BELOW_ID` on
         // read 2, not pre-pinned locally) and `SECOND_ID` is deleted citing `HOME_ID` v1.
@@ -411,11 +394,10 @@ fn a_folder_above_changed_between_two_reads_of_the_same_change() {
             rebase_container_writer_projection(shared.below.as_ref().unwrap(), &home_v2).unwrap(),
         );
         shared.home_now = shows_home.then_some(home_v2);
-        shared.second_deleted = Some(deletion_proof(&shared.groups.host, &second, &alice));
+        shared.delete_the_second(&alice);
         let Groups { host, state, .. } = &mut shared.groups;
         let step = deliver_json(host, state, rekey.id, 200, &ack);
         let commit = shared.next_change(step);
-        assert!(commit.url.ends_with("/policy-commit"), "{}", commit.url);
         let state = shared.state_below();
         let sent = shared.accept(&commit, &[&state]);
         let grants = sent["groupPolicy"]["grants"].as_array().unwrap();

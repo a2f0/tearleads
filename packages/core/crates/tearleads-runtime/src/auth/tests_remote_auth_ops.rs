@@ -78,6 +78,61 @@ pub(super) fn open_seeded_identity(
     open_identity_proto(host, state, &verify, &sign, &encap, &decap).signing_fingerprint
 }
 
+/// Starts to log out, and returns the ID of the request.
+#[track_caller]
+pub(super) fn start_logout(host: &NativeCallbackHost, state: &mut WasmEngineState) -> u64 {
+    let sent = auth_op_proto(host, state, pb::RemoteAuthWorkflowOperation::Logout);
+    take_post(&sent, "/auth/logout").0
+}
+
+/// The request that `status` sends, which has to be a POST to `path`: its ID and body.
+#[track_caller]
+fn take_post(status: &pb::SyncStatus, path: &str) -> (u64, Value) {
+    let (request_id, method, url, body) = find_proto_http(status).unwrap();
+    assert_eq!(method, "POST", "{url}");
+    assert!(url.ends_with(path), "{url}");
+    (request_id, body)
+}
+
+/// Answers a sign-in with a challenge and then with `signed_in`. Returns the step after
+/// that, and the bodies of the two requests.
+#[track_caller]
+pub(super) fn answer_sign_in(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    started: &pb::SyncStatus,
+    signed_in: &Value,
+) -> (pb::SyncStatus, [Value; 2]) {
+    let (request_id, asked) = take_post(started, "/auth/challenge");
+    let challenge = json!({ "challenge": "a".repeat(64) });
+    let step = deliver_http_json_proto(host, state, request_id, 200, &challenge);
+    let (request_id, proof) = take_post(&step, "/auth/verify");
+    let done = deliver_http_json_proto(host, state, request_id, 200, signed_in);
+    (done, [asked, proof])
+}
+
+/// The result that everybody hears of has none of the secrets in `signed_in`. Only whoever
+/// has the claim token gets them.
+#[track_caller]
+pub(super) fn assert_secrets_are_claimed(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    done: &pb::SyncStatus,
+    claim_token: &str,
+    signed_in: &Value,
+) {
+    let result = last_remote_workflow_result(done);
+    assert!(result.ok);
+    assert_eq!(result.sensitive_result_available, Some(true));
+    let heard = parse_workflow_data_json(result);
+    let claimed = take_remote_data_proto(host, state, result.request_id.unwrap(), claim_token);
+    for name in ["token", "wsTicket", "twoFactorDeviceToken"] {
+        assert!(heard.get(name).is_none(), "{name}");
+        assert!(signed_in[name].is_string(), "{name}");
+        assert_eq!(claimed[name], signed_in[name], "{name}");
+    }
+}
+
 #[test]
 fn remote_auth_login_enforces_claim_token_redacts_secrets_and_supports_enrolled_device() {
     let (host, mut state) = setup_sync(false);
@@ -94,58 +149,24 @@ fn remote_auth_login_enforces_claim_token_redacts_secrets_and_supports_enrolled_
     req.add_device = true;
     req.claim_token = Some(CLAIM_TOKEN.to_owned());
     let step1 = remote_auth_proto(&host, &mut state, &req);
-    let (req1, m1, u1, _) = find_proto_http(&step1).unwrap();
-    assert_eq!(m1, "POST");
-    assert!(u1.ends_with("/auth/challenge"));
-    let step2 = deliver_http_json_proto(
-        &host,
-        &mut state,
-        req1,
-        200,
-        &json!({ "challenge": "a".repeat(64) }),
-    );
-    let (req2, m2, u2, verify_body) = find_proto_http(&step2).unwrap();
-    assert_eq!(m2, "POST");
-    assert!(u2.ends_with("/auth/verify"));
+    let signed_in = json!({
+        "authenticated": true,
+        "userId": "u-1",
+        "token": "secret-session-tok-1",
+        "wsTicket": "secret-ws-ticket-1",
+        "twoFactorDeviceToken": "secret-tf-dev-1",
+        "organizationId": "org-1",
+        "rootContainerId": "ctr-1",
+        "isRoot": false
+    });
+    let (done, [_, verify_body]) = answer_sign_in(&host, &mut state, &step1, &signed_in);
     assert_eq!(verify_body["fingerprint"], root_fp);
-
-    let done = deliver_http_json_proto(
-        &host,
-        &mut state,
-        req2,
-        200,
-        &json!({
-            "authenticated": true,
-            "userId": "u-1",
-            "token": "secret-session-tok-1",
-            "wsTicket": "secret-ws-ticket-1",
-            "twoFactorDeviceToken": "secret-tf-dev-1",
-            "organizationId": "org-1",
-            "rootContainerId": "ctr-1",
-            "isRoot": false
-        }),
-    );
     let done = refuse_enrollment(&host, &mut state, &done);
     assert!(done.authenticated);
-    let wf = last_remote_workflow_result(&done);
-    assert!(wf.ok);
-    assert_eq!(wf.sensitive_result_available, Some(true));
-    let wf_data = parse_workflow_data_json(wf);
-    assert!(wf_data.get("token").is_none());
-    assert!(wf_data.get("wsTicket").is_none());
-    assert!(wf_data.get("twoFactorDeviceToken").is_none());
-
-    let claimed_data =
-        take_remote_data_proto(&host, &mut state, wf.request_id.unwrap(), CLAIM_TOKEN);
-    assert_eq!(claimed_data["token"], "secret-session-tok-1");
-    assert_eq!(claimed_data["wsTicket"], "secret-ws-ticket-1");
-    assert_eq!(claimed_data["twoFactorDeviceToken"], "secret-tf-dev-1");
+    assert_secrets_are_claimed(&host, &mut state, &done, CLAIM_TOKEN, &signed_in);
 
     // 2) Logout clears session on runtime.
-    let logout_step = auth_op_proto(&host, &mut state, pb::RemoteAuthWorkflowOperation::Logout);
-    let (lreq, lm, lu, _) = find_proto_http(&logout_step).unwrap();
-    assert_eq!(lm, "POST");
-    assert!(lu.ends_with("/auth/logout"));
+    let lreq = start_logout(&host, &mut state);
     let logout_done =
         deliver_http_json_proto(&host, &mut state, lreq, 200, &json!({ "loggedOut": true }));
     assert!(!logout_done.authenticated);
@@ -214,24 +235,11 @@ fn remote_auth_login_with_enrolled_device_key() {
     req.claim_token = Some(CLAIM_TOKEN.to_owned());
     req.root_signing_key_fingerprint = Some(root_fp);
     let dstep1 = remote_auth_proto(&host, &mut state, &req);
-    let (dreq1, _, _, dbody1) = find_proto_http(&dstep1).unwrap();
-    assert_eq!(dbody1["fingerprint"], dev_fp);
-    let dstep2 = deliver_http_json_proto(
-        &host,
-        &mut state,
-        dreq1,
-        200,
-        &json!({ "challenge": "b".repeat(64) }),
-    );
-    let (dreq2, _, _, dbody2) = find_proto_http(&dstep2).unwrap();
-    assert_eq!(dbody2["fingerprint"], dev_fp);
-    let device_done = deliver_http_json_proto(
-        &host,
-        &mut state,
-        dreq2,
-        200,
-        &json!({ "authenticated": true, "userId": "u-1", "token": "tok-dev-9" }),
-    );
+    let signed_in = json!({ "authenticated": true, "userId": "u-1", "token": "tok-dev-9" });
+    let (device_done, asked) = answer_sign_in(&host, &mut state, &dstep1, &signed_in);
+    for body in asked {
+        assert_eq!(body["fingerprint"], dev_fp);
+    }
     assert!(last_remote_workflow_result(&device_done).ok);
 }
 

@@ -716,7 +716,7 @@ fn doc_lane_404_on_transparency_followup_is_not_classified_as_access_loss() {
     use crate::remote::tests_mutations::ROOT_ID;
     use crate::sync::tests_live_sync::{ORG_ID, setup_authed_engine};
     use crate::sync::tests_live_sync_fixtures::{
-        deliver_http_json, find_http_effect, sync_step_json,
+        deliver_http_json, expect_post, find_http_effect, sync_step_json,
     };
     use tearleads_core::transparency::{AccessManifestHeadLeaf, TransparencyManifestObjectKind};
 
@@ -755,8 +755,7 @@ fn doc_lane_404_on_transparency_followup_is_not_classified_as_access_loss() {
 
     crate::test_host::queue_doc_sync_proto(&host, &mut state, "local-404", "doc-404");
     let step = sync_step_json(&host, &mut state);
-    let (proj_req_id, _, url, _) = find_http_effect(&step).expect("doc writer-projections query");
-    assert!(url.contains("/documents/writer-projections/query"));
+    let proj_req_id = expect_post(&step, "/documents/writer-projections/query");
     commit_doc_lane_pin(&host, &fx, &manifest, (2, 1, i1), &l1, (now_unix, &now_iso));
 
     let mut proj_resp = json!({

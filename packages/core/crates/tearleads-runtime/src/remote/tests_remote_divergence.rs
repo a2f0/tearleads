@@ -123,6 +123,24 @@ impl JournalFixture {
         require_send_http_effect(&start).request_id
     }
 
+    /// Starts to recover the pending change of `original`. Before the server answers, that
+    /// change is abandoned, and the one of `next` takes its place. Returns the request's ID.
+    fn recover_while_replaced(
+        &self,
+        host: &NativeCallbackHost,
+        state: &mut WasmEngineState,
+        original: &str,
+        next: Option<&str>,
+    ) -> u64 {
+        self.seed_pending(host, original);
+        let request_id = self.start_recover(host, state);
+        self.abandon_pending(host, state, original);
+        if let Some(next) = next {
+            self.seed_pending(host, next);
+        }
+        request_id
+    }
+
     fn abandon_pending(
         &self,
         host: &NativeCallbackHost,
@@ -147,6 +165,30 @@ impl JournalFixture {
     }
 }
 
+#[track_caller]
+fn assert_diverged(status: &pb::SyncStatus, code: &str, may_have_committed: bool) {
+    let result = last_remote_workflow_result(status);
+    assert!(!result.ok);
+    assert_eq!(result.error_code.as_deref(), Some(code));
+    assert_eq!(result.server_may_have_committed, Some(may_have_committed));
+}
+
+#[track_caller]
+fn assert_needs_claim_token<Req: tearleads_proto::Message>(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    method: &str,
+    request: &Req,
+) {
+    let refused = call_proto_err(host, state, method, request);
+    assert_proto_err_tag(&refused, ErrorCode::InvalidArgument, "invalid_params");
+    assert!(
+        refused.message.contains("claimToken"),
+        "expected claimToken error, got: {}",
+        refused.message
+    );
+}
+
 #[test]
 fn remote_workflow_replay_divergence_aborts_on_request_mismatch() {
     let (host, mut state) = setup_authed_sync();
@@ -156,20 +198,10 @@ fn remote_workflow_replay_divergence_aborts_on_request_mismatch() {
 
     // Local SQLite mutates the pending journal entry between HTTP step 1 and delivery,
     // changing the outgoing HTTP request body -> digest mismatch aborts with replay_diverged!
-    fx.seed_pending(&host, orig_group);
-    let req_id = fx.start_recover(&host, &mut state);
-
-    fx.abandon_pending(&host, &mut state, orig_group);
-    fx.seed_pending(&host, next_group);
+    let req_id = fx.recover_while_replaced(&host, &mut state, orig_group, Some(next_group));
 
     let res = deliver_http_json_proto(&host, &mut state, req_id, 200, &json!({ "ok": true }));
-    let wf = last_remote_workflow_result(&res);
-    assert!(!wf.ok);
-    assert_eq!(
-        wf.error_code.as_deref(),
-        Some("replay_diverged_outcome_unknown")
-    );
-    assert_eq!(wf.server_may_have_committed, Some(true));
+    assert_diverged(&res, "replay_diverged_outcome_unknown", true);
     assert!(
         find_send_http_effect(&res).is_none(),
         "diverged replay must never emit follow-up HTTP requests"
@@ -198,17 +230,11 @@ fn remote_workflow_replay_divergence_distinguishes_rejected_mutating_post() {
     let orig_group = "33333333-3333-4333-8333-333333333333";
     let next_group = "44444444-4444-4444-8444-444444444444";
 
-    fx.seed_pending(&host, orig_group);
-    let req_id = fx.start_recover(&host, &mut state);
-    fx.abandon_pending(&host, &mut state, orig_group);
-    fx.seed_pending(&host, next_group);
+    let req_id = fx.recover_while_replaced(&host, &mut state, orig_group, Some(next_group));
 
     // 400 rejection means the server definitely did NOT commit -> plain replay_diverged.
     let res = deliver_http_json_proto(&host, &mut state, req_id, 400, &json!({ "error": "bad" }));
-    let wf = last_remote_workflow_result(&res);
-    assert!(!wf.ok);
-    assert_eq!(wf.error_code.as_deref(), Some("replay_diverged"));
-    assert_eq!(wf.server_may_have_committed, Some(false));
+    assert_diverged(&res, "replay_diverged", false);
 }
 
 #[test]
@@ -219,18 +245,10 @@ fn remote_workflow_replay_divergence_aborts_on_early_return() {
 
     // Local SQLite clears the pending journal before delivery -> workflow skips
     // request #0 and returns NothingPending early -> caught as replay_diverged_outcome_unknown!
-    fx.seed_pending(&host, group_id);
-    let req_id = fx.start_recover(&host, &mut state);
-    fx.abandon_pending(&host, &mut state, group_id);
+    let req_id = fx.recover_while_replaced(&host, &mut state, group_id, None);
 
     let res = deliver_http_json_proto(&host, &mut state, req_id, 200, &json!({ "ok": true }));
-    let wf = last_remote_workflow_result(&res);
-    assert!(!wf.ok);
-    assert_eq!(
-        wf.error_code.as_deref(),
-        Some("replay_diverged_outcome_unknown")
-    );
-    assert_eq!(wf.server_may_have_committed, Some(true));
+    assert_diverged(&res, "replay_diverged_outcome_unknown", true);
 }
 
 #[test]
@@ -242,17 +260,11 @@ fn secret_returning_workflows_reject_missing_claim_token_before_http() {
     tf_req.set_operation(pb::RemoteAuthWorkflowOperation::TwoFactorRegenerateRecoveryCodes);
     tf_req.two_factor_code = Some("123456".to_owned());
     tf_req.set_two_factor_method(pb::RemoteTwoFactorMethod::Totp);
-    let tf_err = call_proto_err(
+    assert_needs_claim_token(
         &host,
         &mut state,
         "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",
         &tf_req,
-    );
-    assert_proto_err_tag(&tf_err, ErrorCode::InvalidArgument, "invalid_params");
-    assert!(
-        tf_err.message.contains("claimToken"),
-        "expected claimToken error, got: {}",
-        tf_err.message
     );
 
     #[cfg(feature = "billing")]
@@ -263,17 +275,11 @@ fn secret_returning_workflows_reject_missing_claim_token_before_http() {
         bill_req.organization_id = "org-b1".to_owned();
         bill_req.action = billing_pb::BillingWorkflowAction::CreateStripeCheckout.into();
         bill_req.price_id = Some("price_pro".to_owned());
-        let bill_err = call_proto_err(
+        assert_needs_claim_token(
             &host,
             &mut state,
             "tearleads.engine.billing.v1.EngineBillingService/RemoteBillingWorkflow",
             &bill_req,
-        );
-        assert_proto_err_tag(&bill_err, ErrorCode::InvalidArgument, "invalid_params");
-        assert!(
-            bill_err.message.contains("claimToken"),
-            "expected claimToken error, got: {}",
-            bill_err.message
         );
     }
 

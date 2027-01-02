@@ -27,7 +27,7 @@ use crate::sync::intents::tests_intent_replay_extra::{
     empty_parent_pages_for_request, upsert_synced_ctr,
 };
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{deliver_http_json, find_http_effect};
+use crate::sync::tests_live_sync_fixtures::{deliver_http_json, expect_post};
 use crate::test_host::{
     NativeCallbackHost, find_proto_http, sync_refresh_root_lane_proto, sync_refresh_root_req,
 };
@@ -302,8 +302,7 @@ fn roles_that_cannot_be_read_leave_the_listing_unconfirmed() {
     assert_eq!(status["rootListingConfirmed"], false);
     // The same folder is asked for once more. A request on its way keeps its
     // failure until it ends.
-    let (request, _, url, _) = find_http_effect(&status).unwrap();
-    assert!(url.ends_with("/containers/parent-lanes/query"), "{url}");
+    let request = expect_post(&status, "/containers/parent-lanes/query");
     let unchanged = empty_parent_pages_for_request(&status);
     let _ = deliver_http_json(&host, &mut state, request, 200, &unchanged);
     let engine = &mut state.sync.as_mut().unwrap().engine;
