@@ -16,7 +16,7 @@ use super::super::container_roles_tests::{
 use super::super::{accept_held_name, confirm_signed_container, parse_signed_container_state};
 use crate::editing::{CONTAINER_METADATA_APP_KIND, move_container};
 use crate::sync::crawl::containers_membership::needs_full_root_fallback_for_ids_item;
-use crate::sync::crawl::containers_types::ContainerParentIdItemWire;
+use crate::sync::crawl::containers_types::{ContainerParentIdItemWire, ContainerSummaryWire};
 use crate::sync::crawl::listing_reads::settle_listed_document_read;
 use crate::test_support::{TestRng, seed_container, seed_document_stub};
 
@@ -34,6 +34,30 @@ pub(super) fn open_signed_db() -> NativeSqliteConnection {
     confirm_state(&mut db, &signed_state("root", None));
     read_name(&mut db, NAME);
     db
+}
+
+/// The folder as a listing shows it that gives alice this role on it.
+pub(super) fn listed_with(access_level: &str) -> ContainerSummaryWire {
+    ContainerSummaryWire {
+        effective_access_level: access_level.to_owned(),
+        ..listed(None, NAME)
+    }
+}
+
+/// Whether a sweep of ids asks for everything in full because of this place and role.
+/// The folder is listed like this afterwards.
+pub(super) fn is_news(db: &mut NativeSqliteConnection, parent_id: &str, level: &str) -> bool {
+    let item = ContainerParentIdItemWire {
+        id: "folder".to_owned(),
+        organization_id: "org-1".to_owned(),
+        parent_id: Some(parent_id.to_owned()),
+        effective_access_level: level.to_owned(),
+        system_slot: None,
+    };
+    let (seen, listed) = (StringSet::new(), StringMap::new());
+    let is_news = needs_full_root_fallback_for_ids_item(db, &item, &seen, &listed).unwrap();
+    let _ = list_page(db, parent_id, listed_with(level), true);
+    is_news
 }
 
 fn parent(db: &mut NativeSqliteConnection) -> Option<String> {
@@ -168,23 +192,7 @@ fn a_listing_of_another_folder_leaves_the_place_in_doubt() {
 #[test]
 fn a_sweep_of_ids_asks_again_only_for_a_place_that_was_not_listed_before() {
     let mut db = open_signed_db();
-    let mut is_news = |parent_id: &str| {
-        let item = ContainerParentIdItemWire {
-            id: "folder".to_owned(),
-            organization_id: "org-1".to_owned(),
-            parent_id: Some(parent_id.to_owned()),
-            effective_access_level: "admin".to_owned(),
-            system_slot: None,
-        };
-        let is_news = needs_full_root_fallback_for_ids_item(
-            &mut db,
-            &item,
-            &StringSet::new(),
-            &StringMap::new(),
-        );
-        let _ = list_page(&mut db, parent_id, listed(None, NAME), true);
-        is_news.unwrap()
-    };
+    let mut is_news = |parent_id: &str| is_news(&mut db, parent_id, "admin");
     assert!(!is_news("root"));
     assert!(is_news("elsewhere"));
     assert!(!is_news("elsewhere"));

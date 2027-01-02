@@ -26,14 +26,12 @@ use crate::test_support::{
 };
 
 #[test]
-fn container_lane_wire_refuses_ids_only_and_heads_only_shape_mismatches() {
+fn container_lane_wire_refuses_pages_that_were_not_asked_for() {
     let clock = FixedClock(1_765_000_000_000);
     let bad_ids_only = test_lane_page_resp("root", &json!([]), &json!([]));
-    let bad_heads_only = test_lane_page_resp("docs:ctr-1", &json!([]), &json!([]));
-    let mut http = ScriptedHttp::new(vec![
-        json_resp(200, &bad_ids_only),
-        json_resp(200, &bad_heads_only),
-    ]);
+    let mut heads = test_lane_page_resp("docs:ctr-1", &json!([]), &json!([]));
+    heads["results"][0]["page"]["heads"] = json!([]);
+    let mut http = ScriptedHttp::new(vec![json_resp(200, &bad_ids_only), json_resp(200, &heads)]);
     let mut client = authed_client(&mut http, &clock);
 
     assert!(matches!(
@@ -49,14 +47,9 @@ fn container_lane_wire_refuses_ids_only_and_heads_only_shape_mismatches() {
         ),
         Err(SyncError::Protocol(_))
     ));
-    assert!(matches!(
-        query_container_document_lanes(
-            &mut client,
-            &[document_lane("docs:ctr-1", "ctr-1", true)],
-            None,
-        ),
-        Err(SyncError::Protocol(_))
-    ));
+    let lanes = [document_lane("docs:ctr-1", "ctr-1")];
+    let refused = query_container_document_lanes(&mut client, &lanes).unwrap_err();
+    assert!(refused.to_string().contains("must not return heads"));
 }
 
 #[test]
@@ -189,17 +182,12 @@ fn lane_tombstones_and_pull_batch_refuse_cross_lane_and_unrequested_ids() {
 }
 
 /// The first page of the documents of a folder.
-pub(crate) fn document_lane(
-    lane_id: &str,
-    container_id: &str,
-    heads_only: bool,
-) -> ContainerDocumentLaneRequest {
+pub(crate) fn document_lane(lane_id: &str, container_id: &str) -> ContainerDocumentLaneRequest {
     ContainerDocumentLaneRequest {
         lane_id: lane_id.to_owned(),
         container_id: container_id.to_owned(),
         watermark: None,
         limit: Some(10),
-        heads_only,
     }
 }
 

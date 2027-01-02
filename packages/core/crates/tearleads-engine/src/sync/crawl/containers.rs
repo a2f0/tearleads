@@ -52,12 +52,12 @@ pub use crate::sync::crawl::containers_types::{
     DocumentLaneCrawlOutcome, MAX_LANE_CRAWL_PAGES, ParentLaneCrawlOutcome,
 };
 pub use crate::sync::crawl::containers_wire::{
-    ContainerDocumentHeadWire, ContainerDocumentLaneRequest, ContainerDocumentLaneResult,
-    ContainerDocumentSummaryWire, ContainerDocumentTombstoneWire, ContainerLaneFailure,
-    ContainerParentIdItemWire, ContainerParentLaneRequest, ContainerParentLaneResult,
-    ContainerSummaryWire, ContainerTombstoneWire, DEFAULT_CONTAINER_READ_LANE_LIMIT,
-    MAX_CONTAINER_READ_BATCH_LIMIT, MAX_CONTAINER_READ_LANES, SyncWatermarkWire,
-    query_container_document_lanes, query_container_parent_lanes,
+    ContainerDocumentLaneRequest, ContainerDocumentLaneResult, ContainerDocumentSummaryWire,
+    ContainerDocumentTombstoneWire, ContainerLaneFailure, ContainerParentIdItemWire,
+    ContainerParentLaneRequest, ContainerParentLaneResult, ContainerSummaryWire,
+    ContainerTombstoneWire, DEFAULT_CONTAINER_READ_LANE_LIMIT, MAX_CONTAINER_READ_BATCH_LIMIT,
+    MAX_CONTAINER_READ_LANES, SyncWatermarkWire, query_container_document_lanes,
+    query_container_parent_lanes,
 };
 use crate::sync::transport::http::SyncHttpClient;
 
@@ -71,6 +71,47 @@ pub struct ContainerLanePageStep {
     pub has_more: bool,
     /// Watermark cursor for the subsequent page when `has_more` is `true`.
     pub next_watermark: Option<SyncWatermarkWire>,
+}
+
+impl ContainerLanePageStep {
+    /// The server refused the lane, so no page follows.
+    pub(in crate::sync) const LANE_FAILED: Self = Self {
+        applied: false,
+        has_more: false,
+        next_watermark: None,
+    };
+
+    /// What follows a page that was read from `watermark` on. Another page has to start
+    /// somewhere else. `kind` says which lane it is in a refusal.
+    pub(in crate::sync) fn after_page(
+        kind: &str,
+        (applied, has_more): (bool, bool),
+        watermark: Option<&SyncWatermarkWire>,
+        next_watermark: Option<SyncWatermarkWire>,
+    ) -> Result<Self, SyncError> {
+        let has_more = applied && has_more;
+        if has_more && next_watermark.is_none() {
+            return Err(SyncError::Protocol(format!(
+                "{kind} lane returned hasMore: true without nextWatermark"
+            )));
+        }
+        if has_more && watermark == next_watermark.as_ref() {
+            return Err(SyncError::Protocol(format!(
+                "{kind} lane watermark failed to advance across pages"
+            )));
+        }
+        Ok(Self {
+            applied,
+            has_more,
+            next_watermark,
+        })
+    }
+}
+
+/// The most rows to ask for in each of `lanes` lanes of one request.
+pub(in crate::sync) fn rows_per_lane(lanes: usize) -> u32 {
+    let lanes = u32::try_from(lanes).unwrap_or(1).max(1);
+    (MAX_CONTAINER_READ_BATCH_LIMIT / lanes).clamp(1, DEFAULT_CONTAINER_READ_LANE_LIMIT)
 }
 
 struct ParentLanePageStepInput<'a> {
@@ -111,39 +152,20 @@ where
     outcome.pages_fetched += 1;
 
     match drop_left_folders(storage, first)? {
-        ContainerParentLaneResult::Failure {
-            lane_id: resp_lane,
-            failure,
-        } => {
-            if resp_lane != input.lane_id {
-                return Err(SyncError::Protocol(format!(
-                    "parent-lane response laneId {resp_lane} != requested {}",
-                    input.lane_id
-                )));
-            }
+        ContainerParentLaneResult::Failure { failure, .. } => {
             outcome.lane_failure = Some(failure);
-            Ok(ContainerLanePageStep {
-                applied: false,
-                has_more: false,
-                next_watermark: None,
-            })
+            Ok(ContainerLanePageStep::LANE_FAILED)
         }
         ContainerParentLaneResult::IdsPage { .. } => Err(SyncError::protocol(
             "unexpected idsPage during full parent-lane crawl",
         )),
         ContainerParentLaneResult::Page {
-            lane_id: resp_lane,
             items,
             tombstones,
             has_more,
             next_watermark,
+            ..
         } => {
-            if resp_lane != input.lane_id {
-                return Err(SyncError::Protocol(format!(
-                    "parent-lane response laneId {resp_lane} != requested {}",
-                    input.lane_id
-                )));
-            }
             let empty_paused = StringSet::new();
             let mut ignored_root_items = Vec::new();
             let applied = apply_parent_lane_page(
@@ -166,7 +188,8 @@ where
                 outcome,
                 &mut ignored_root_items,
             )? == PageApplication::Applied;
-            check_parent_lane_next_step(applied, has_more, input.watermark, next_watermark)
+            let page = (applied, has_more);
+            ContainerLanePageStep::after_page("parent", page, input.watermark, next_watermark)
         }
     }
 }
@@ -224,35 +247,6 @@ where
     )))
 }
 
-fn check_parent_lane_next_step(
-    applied: bool,
-    has_more: bool,
-    current_watermark: Option<&SyncWatermarkWire>,
-    next_watermark: Option<SyncWatermarkWire>,
-) -> Result<ContainerLanePageStep, SyncError> {
-    if applied && has_more {
-        match next_watermark.as_ref() {
-            None => Err(SyncError::protocol(
-                "parent lane returned hasMore: true without nextWatermark",
-            )),
-            Some(next) if current_watermark == Some(next) => Err(SyncError::protocol(
-                "parent lane watermark failed to advance across pages",
-            )),
-            Some(_) => Ok(ContainerLanePageStep {
-                applied,
-                has_more: true,
-                next_watermark,
-            }),
-        }
-    } else {
-        Ok(ContainerLanePageStep {
-            applied,
-            has_more: false,
-            next_watermark,
-        })
-    }
-}
-
 fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
     storage: &mut S,
     entry: &mut ParentLaneBatchEntry,
@@ -268,11 +262,7 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
     match res {
         ContainerParentLaneResult::Failure { failure, .. } => {
             entry.outcome.lane_failure = Some(failure);
-            Ok(ContainerLanePageStep {
-                applied: false,
-                has_more: false,
-                next_watermark: None,
-            })
+            Ok(ContainerLanePageStep::LANE_FAILED)
         }
         ContainerParentLaneResult::IdsPage {
             items,
@@ -287,7 +277,8 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
             }
             validate_root_ids_page_items(&items)?;
             entry.last_page_root_items = items;
-            check_parent_lane_next_step(true, has_more, entry.watermark.as_ref(), next_watermark)
+            let (page, watermark) = ((true, has_more), entry.watermark.as_ref());
+            ContainerLanePageStep::after_page("parent", page, watermark, next_watermark)
         }
         ContainerParentLaneResult::Page {
             items,
@@ -336,7 +327,8 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
                     .unwrap_or_default()
                     .to_vec();
             }
-            check_parent_lane_next_step(applied, has_more, entry.watermark.as_ref(), next_watermark)
+            let (page, watermark) = ((applied, has_more), entry.watermark.as_ref());
+            ContainerLanePageStep::after_page("parent", page, watermark, next_watermark)
         }
     }
 }
@@ -357,16 +349,14 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let lane_count = u32::try_from(entries.len()).unwrap_or(1).max(1);
-    let per_lane_limit =
-        (MAX_CONTAINER_READ_BATCH_LIMIT / lane_count).clamp(1, DEFAULT_CONTAINER_READ_LANE_LIMIT);
+    let limit = Some(rows_per_lane(entries.len()));
     let requests: Vec<ContainerParentLaneRequest> = entries
         .iter()
         .map(|entry| ContainerParentLaneRequest {
             lane_id: entry.lane_id.clone(),
             parent_id: entry.parent_id.clone(),
             watermark: entry.watermark.clone(),
-            limit: Some(per_lane_limit),
+            limit,
             ids_only: entry.mode.is_ids_only(),
         })
         .collect();

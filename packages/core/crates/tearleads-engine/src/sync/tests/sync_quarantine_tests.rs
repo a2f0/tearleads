@@ -205,19 +205,15 @@ fn quarantined_document_lane_skips_http_and_wire_rejects_duplicate_container_ids
     let dup_err = query_container_document_lanes(
         &mut empty_client,
         &[
-            document_lane("lane-1", "ctr-dup", false),
-            document_lane("lane-2", "ctr-dup", false),
+            document_lane("lane-1", "ctr-dup"),
+            document_lane("lane-2", "ctr-dup"),
         ],
-        None,
     )
     .unwrap_err();
     assert!(matches!(dup_err, SyncError::Protocol(_)));
-    let empty_id_err = query_container_document_lanes(
-        &mut empty_client,
-        &[document_lane("lane-1", "", false)],
-        None,
-    )
-    .unwrap_err();
+    let empty_id_err =
+        query_container_document_lanes(&mut empty_client, &[document_lane("lane-1", "")])
+            .unwrap_err();
     assert!(matches!(empty_id_err, SyncError::Protocol(_)));
     assert_eq!(empty_http.seen.len(), 0);
 }
