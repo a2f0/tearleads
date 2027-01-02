@@ -56,6 +56,8 @@ pub(super) fn same_number(left: f64, right: f64) -> bool {
 #[cfg(test)]
 mod stream_chain_tests;
 #[cfg(test)]
+mod stream_fixture;
+#[cfg(test)]
 mod stream_tests;
 #[cfg(test)]
 mod tests;
