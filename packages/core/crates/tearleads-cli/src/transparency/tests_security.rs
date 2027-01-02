@@ -13,14 +13,12 @@ use super::*;
 
 type StateMutator = fn(&mut MockServerState);
 
-fn current_incidents(
-    env: &CliEnv<MemoryKeychain, MockMonitorFactory>,
-) -> Vec<SecurityIncidentRecord> {
+fn current_incidents(env: &MonitorEnv) -> Vec<SecurityIncidentRecord> {
     let mut store = open_test_store(env);
     list_security_incidents(store.db_mut(), 50).unwrap()
 }
 
-fn assert_has_audit_incident(env: &CliEnv<MemoryKeychain, MockMonitorFactory>, code: &str) {
+fn assert_has_audit_incident(env: &MonitorEnv, code: &str) {
     let incidents = current_incidents(env);
     assert!(
         incidents
@@ -37,18 +35,17 @@ fn device_leaf_keyed(
     key_epoch: u64,
     key_fill: char,
 ) -> TransparencyLeaf {
-    let repeat = |c: char| std::iter::repeat_n(c, 64).collect::<String>();
     TransparencyLeaf::UserDeviceStateHead(UserDeviceStateHeadLeaf {
         user_id: "user-monitor".to_owned(),
         device_state_version: version,
         prev_hash: prev.map(ToOwned::to_owned),
-        state_hash: repeat(state_fill),
+        state_hash: hex64(state_fill),
         key_epoch,
-        user_encryption_key_fingerprint: repeat(key_fill),
+        user_encryption_key_fingerprint: hex64(key_fill),
     })
 }
 
-fn seed_sync_pin(env: &CliEnv<MemoryKeychain, MockMonitorFactory>, state: &MockServerState) {
+fn seed_sync_pin(env: &MonitorEnv, state: &MockServerState) {
     let mut store = open_test_store(env);
     let cp = state.signed_and_witnessed();
     let (_, quorum) = state
@@ -96,11 +93,8 @@ fn pre_pinned_sync_log_still_audits_all_entries_and_catches_pre_pin_tampering() 
 
     // Restore honest leaf 0: audit scans all 2 entries and verifies full Merkle root.
     state.lock().unwrap().entries[0].tamper_json = None;
-    let mut json_args = audit_args(&manifest_arg);
-    json_args.push("--json".to_owned());
-    let mut io = MockIo::new();
-    run_cli(&json_args, &mut env, &mut io).unwrap();
-    let rep: Value = serde_json::from_str(&io.stdout_str()).unwrap();
+    let json_args = json_audit_args(&manifest_arg);
+    let rep = audit_report(&mut env, &json_args);
     assert_eq!(rep["logs"][0]["entriesAudited"].as_u64(), Some(2));
     assert_eq!(rep["logs"][0]["merkleRootVerified"].as_bool(), Some(true));
     assert_eq!(
@@ -119,12 +113,7 @@ fn post_audit_incremental_appends_enforce_full_lineage_from_genesis() {
         }),
         ("must advance", |s| {
             // Rolled-back version (v2 repeating after v2) citing the prior tip after first audit pinned size=3.
-            let prev = s.entries[2]
-                .visible_leaf
-                .as_ref()
-                .unwrap()
-                .commitment_hash()
-                .to_owned();
+            let prev = s.commitment_at(2);
             s.push_visible(device_leaf_keyed(2, Some(&prev), 'd', 2, '2'));
         }),
         ("terminal", |s| {
@@ -134,18 +123,14 @@ fn post_audit_incremental_appends_enforce_full_lineage_from_genesis() {
     ];
 
     for (expected, mutate) in cases {
-        let state = Arc::new(Mutex::new(MockServerState::new(now_secs)));
-        {
-            let mut s = state.lock().unwrap();
+        let state = state_with(now_secs, |s| {
             s.push_visible(pop_leaf("user-monitor", '4'));
             let v1 = device_leaf_keyed(1, None, 'a', 1, '1');
             let v2 = device_leaf_keyed(2, Some(v1.commitment_hash()), 'b', 2, '2');
             s.push_visible(v1);
             s.push_visible(v2);
-        }
-        let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
-        let args = audit_args(&manifest_arg);
-        run_cli(&args, &mut env, &mut MockIo::new()).unwrap();
+        });
+        let (mut env, _tmp, args) = audited_env(&state);
         assert_eq!(current_pin_size(&env), Some(3));
 
         mutate(&mut state.lock().unwrap());
@@ -175,21 +160,19 @@ fn core_lineage_rules_reject_key_swap_skipped_version_non_v1_start_and_orphan_pu
             s.push_visible(device_leaf_keyed(2, Some(&prior), 'a', 1, '1'));
         }),
         ("requires a prior logged access_manifest_head", |s| {
-            let repeat = |c: char| std::iter::repeat_n(c, 64).collect::<String>();
             s.push_visible(TransparencyLeaf::PurgeProof(PurgeProofLeaf {
                 object_kind: TransparencyManifestObjectKind::Document,
                 object_id: "doc-orphan".to_owned(),
                 organization_id: "org-personal".to_owned(),
-                prev_hash: repeat('1'),
-                event_hash: repeat('2'),
+                prev_hash: hex64('1'),
+                event_hash: hex64('2'),
                 source_container_id: None,
             }));
         }),
     ];
 
     for (expected, populate) in cases {
-        let state = Arc::new(Mutex::new(MockServerState::new(now_secs)));
-        populate(&mut state.lock().unwrap());
+        let state = state_with(now_secs, populate);
         let (mut env, _tmp, manifest_arg) = setup_saved_env(state);
         assert_audit_refused(&mut env, &audit_args(&manifest_arg), expected, None);
     }
@@ -198,15 +181,13 @@ fn core_lineage_rules_reject_key_swap_skipped_version_non_v1_start_and_orphan_pu
 #[test]
 fn multi_page_audit_exceeds_256_entries_and_surfaces_withheld_orgs_in_text_report() {
     let now_secs = NativeClock.now_ms() / 1_000;
-    let state = Arc::new(Mutex::new(MockServerState::new(now_secs)));
-    {
-        let mut s = state.lock().unwrap();
+    let state = state_with(now_secs, |s| {
         s.faults.withheld_orgs = vec!["org-2fa-locked".to_owned()];
         s.push_visible(pop_leaf("user-monitor", '4'));
         for i in 0..270 {
             s.push_opaque(&format!("opaque-entry-{i}"));
         }
-    }
+    });
     let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
     let mut io = MockIo::new();
     run_cli(&audit_args(&manifest_arg), &mut env, &mut io).unwrap();
@@ -231,9 +212,7 @@ fn multi_page_audit_exceeds_256_entries_and_surfaces_withheld_orgs_in_text_repor
 fn rollback_equivocation_and_consistency_failures_persist_security_incidents() {
     let now_secs = NativeClock.now_ms() / 1_000;
     let state = state_with_device_chain(now_secs, 2);
-    let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
-    let args = audit_args(&manifest_arg);
-    run_cli(&args, &mut env, &mut MockIo::new()).unwrap();
+    let (mut env, _tmp, args) = audited_env(&state);
     assert_eq!(current_incidents(&env).len(), 0);
 
     // 1. Signed rollback -> durable security_incidents row with code="rollback".
@@ -255,12 +234,7 @@ fn rollback_equivocation_and_consistency_failures_persist_security_incidents() {
     // 3. Forged consistency proof -> durable security_incidents row with code="hash_mismatch".
     {
         let mut s = state.lock().unwrap();
-        let prev = s.entries[1]
-            .visible_leaf
-            .as_ref()
-            .unwrap()
-            .commitment_hash()
-            .to_owned();
+        let prev = s.commitment_at(1);
         s.push_visible(device_leaf(3, Some(&prev), 'c'));
         s.faults = Faults {
             consistency_fault: ConsistencyFault::Corrupt,
@@ -276,9 +250,7 @@ fn adversarial_attacks_fail_closed_and_leave_durable_pins_unchanged() {
     let now_secs = NativeClock.now_ms() / 1_000;
     let state = state_with_device_chain(now_secs, 2);
     state.lock().unwrap().push_opaque("tenant-2");
-    let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
-    let args = audit_args(&manifest_arg);
-    run_cli(&args, &mut env, &mut MockIo::new()).unwrap();
+    let (mut env, _tmp, args) = audited_env(&state);
     assert_eq!(current_pin_size(&env), Some(3));
 
     for (faults, expected) in [
@@ -325,12 +297,7 @@ fn adversarial_attacks_fail_closed_and_leave_durable_pins_unchanged() {
     // Grow log 3 -> 4 and verify forged consistency and Merkle root mismatches are refused.
     {
         let mut s = state.lock().unwrap();
-        let prev = s.entries[1]
-            .visible_leaf
-            .as_ref()
-            .unwrap()
-            .commitment_hash()
-            .to_owned();
+        let prev = s.commitment_at(1);
         s.push_visible(device_leaf(3, Some(&prev), 'c'));
         s.faults = Faults {
             consistency_fault: ConsistencyFault::Corrupt,
@@ -372,8 +339,7 @@ fn refuses_tampered_visible_leaf_broken_lineage_and_post_terminal_sibling() {
         }),
     ];
     for (expected, populate) in cases {
-        let state = Arc::new(Mutex::new(MockServerState::new(now_secs)));
-        populate(&mut state.lock().unwrap());
+        let state = state_with(now_secs, populate);
         let (mut env, _tmp, manifest_arg) = setup_saved_env(state);
         assert_audit_refused(&mut env, &audit_args(&manifest_arg), expected, None);
     }
@@ -413,9 +379,7 @@ fn forensic_evasion_rollback_and_genesis_rollback_still_persist_incidents() {
         },
     ] {
         let state = state_with_device_chain(now_secs, 2);
-        let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
-        let args = audit_args(&manifest_arg);
-        run_cli(&args, &mut env, &mut MockIo::new()).unwrap();
+        let (mut env, _tmp, args) = audited_env(&state);
         state.lock().unwrap().faults = faults;
         assert_audit_refused(&mut env, &args, "rollback", Some(2));
         assert_has_audit_incident(&env, "rollback");
@@ -440,19 +404,12 @@ fn forensic_evasion_rollback_and_genesis_rollback_still_persist_incidents() {
 fn truncated_consistency_proof_fails_closed_without_writing_security_incident() {
     let now_secs = NativeClock.now_ms() / 1_000;
     let state = state_with_device_chain(now_secs, 2);
-    let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
-    let args = audit_args(&manifest_arg);
-    run_cli(&args, &mut env, &mut MockIo::new()).unwrap();
+    let (mut env, _tmp, args) = audited_env(&state);
     assert_eq!(current_incidents(&env).len(), 0);
 
     {
         let mut s = state.lock().unwrap();
-        let prev = s.entries[1]
-            .visible_leaf
-            .as_ref()
-            .unwrap()
-            .commitment_hash()
-            .to_owned();
+        let prev = s.commitment_at(1);
         s.push_visible(device_leaf(3, Some(&prev), 'c'));
         s.faults.consistency_fault = ConsistencyFault::Truncate;
     }
@@ -492,19 +449,12 @@ fn cross_slot_witnessed_fork_against_seen_pin_persists_equivocation_incident() {
     ] {
         let state = state_with_device_chain(now_secs, 3);
         state.lock().unwrap().faults.witnessed_size_override = Some(2);
-        let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
-        let args = audit_args(&manifest_arg);
-        run_cli(&args, &mut env, &mut MockIo::new()).unwrap();
+        let (mut env, _tmp, args) = audited_env(&state);
         assert_eq!(current_pin_size(&env), Some(3));
 
         {
             let mut s = state.lock().unwrap();
-            let prev = s.entries[2]
-                .visible_leaf
-                .as_ref()
-                .unwrap()
-                .commitment_hash()
-                .to_owned();
+            let prev = s.commitment_at(2);
             s.push_visible(device_leaf(4, Some(&prev), 'd'));
             s.faults = fork_faults;
         }
@@ -522,9 +472,7 @@ fn honest_checkpoint_wrong_top_level_log_id_refuses_without_incident_and_bad_lea
     //    writing a false security_incidents row (proving parse_checkpoint_response logId guard).
     {
         let state = state_with_device_chain(now_secs, 2);
-        let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
-        let args = audit_args(&manifest_arg);
-        run_cli(&args, &mut env, &mut MockIo::new()).unwrap();
+        let (mut env, _tmp, args) = audited_env(&state);
         assert_eq!(current_pin_size(&env), Some(2));
 
         state.lock().unwrap().faults.slot_fault = CheckpointSlotFault::MismatchedTopLevelLogId;

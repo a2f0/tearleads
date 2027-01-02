@@ -18,7 +18,7 @@ use tearleads_engine::seed::documents::{
     SELF_CONTACT_LOCAL_ID_PREFIX, SeedDocument, continuity_documents, owner_seed_document,
     resolve_seed_document_for_account, trash_seed_documents,
 };
-use tearleads_engine::seed::spec::{LoadedContinuityAssets, load_continuity_assets};
+use tearleads_engine::seed::spec::LoadedContinuityAssets;
 use tearleads_engine::sync::containers::crawl_container_document_lane;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::{DocumentSyncPassOutcome, SyncError};
@@ -77,10 +77,7 @@ pub(crate) fn run_verify_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     tracer: &Tracer,
     io: &mut I,
 ) -> Result<(), CliError> {
-    let mut asset_source = FsSeedAssetSource::discover(dataset_dir)?;
-    let assets = tracer.span("load Continuity dataset", || {
-        load_continuity_assets(&mut asset_source).map_err(CliError::from)
-    })?;
+    let (mut asset_source, assets) = FsSeedAssetSource::load(dataset_dir, tracer)?;
     let cred = resolve_credential(env, global, io)?;
     let summary = with_store_session(
         env,

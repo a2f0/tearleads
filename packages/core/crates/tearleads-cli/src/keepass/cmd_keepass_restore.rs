@@ -9,7 +9,8 @@ use crate::args::GlobalOptions;
 use crate::cmd_keepass_export::KeepassCommandArgs;
 use crate::error::CliError;
 use crate::io_ctx::{
-    CliEnv, CliIo, HttpPortFactory, open_sync_account_store, printable, resolve_credential,
+    CliEnv, CliIo, HttpPortFactory, open_sync_account_store, printable, refuse_two_piped_secrets,
+    resolve_credential,
 };
 use crate::keepass::file_io::read_local_keepass_file;
 use crate::keepass::passcode_map::passcode_from_entry;
@@ -37,12 +38,7 @@ pub(crate) fn run_restore_keepass<K: KeychainBackend, F: HttpPortFactory, I: Cli
     tracer: &Tracer,
     io: &mut I,
 ) -> Result<(), CliError> {
-    if global.key_stdin && !io.stdin_is_terminal() {
-        return Err(CliError::Runtime(
-            "restore-keepass --key-stdin reads the recovery key and then the master password, so it needs a terminal: piped stdin carries only one of them."
-                .to_owned(),
-        ));
-    }
+    refuse_two_piped_secrets(global, io, "restore-keepass", "master password")?;
     let cred = resolve_credential(env, global, io)?;
     let kdbx_bytes =
         read_local_keepass_file(args.file, "KeePass database", KEEPASS_MAX_FILE_BYTES)?;

@@ -19,7 +19,9 @@ use crate::online_sync_keys::DOCUMENTS_APP_KIND;
 use crate::online_sync_mock_crypto::{CTR_ROOT, DOC_NOTE, NOW, ORG_TEAM};
 use crate::online_sync_mock_server::OnlineSyncMockServer;
 use crate::runner::NativeHttpFactory;
-use crate::test_support::{TempDirGuard, empty_env, make_identity, run_stdout, run_with_secret};
+use crate::test_support::{
+    TempDirGuard, empty_env, make_identity, memory_store, run_stdout, run_with_secret,
+};
 
 fn run_backup_expect_err(
     tmp: &TempDirGuard,
@@ -156,7 +158,6 @@ fn crawl_target_container_tree_prunes_out_of_scope_roots_when_fallback_fails()
         save_container_sync_watermark,
     };
     use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
-    use tearleads_host::account_store::NativeAccountStore;
 
     struct ScriptedHttp(VecDeque<HttpResponse>);
     impl HttpPort for ScriptedHttp {
@@ -167,11 +168,7 @@ fn crawl_target_container_tree_prunes_out_of_scope_roots_when_fallback_fails()
         }
     }
 
-    let mut store = NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        "a".repeat(64),
-        1_765_000_000_000,
-    )?;
+    let mut store = memory_store(&"a".repeat(64), 1_765_000_000_000)?;
     let db = store.db_mut();
     let t0 = "2026-04-01T00:00:00.000Z";
     let t1 = "2026-04-01T00:01:00.000Z";

@@ -21,7 +21,6 @@ use tearleads_engine::sync::mutations::ContainerMutationAuthor;
 use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
-use tearleads_host::targets::TargetName;
 use zeroize::Zeroizing;
 
 use crate::cmd_seed_additions::PendingMemberTask;
@@ -36,7 +35,7 @@ use crate::online_sync_mock_crypto::{
 use crate::online_sync_mock_docs::{MockSyncDataset, build_dataset};
 use crate::sync_transfer::PersonalAccountContext;
 use crate::sync_transfer_doc_read::read_subtree_documents;
-use crate::test_support::local_folder;
+use crate::test_support::{local_folder, memory_store};
 use crate::trace::Tracer;
 
 fn fixture_author(fx: &CryptoFixture) -> ContainerMutationAuthor {
@@ -92,27 +91,26 @@ fn build_doc_projection_batch(ds: &MockSyncDataset, doc_id: &str) -> Value {
     })
 }
 
-#[test]
-fn apply_one_member_task_returns_false_without_queuing_on_purged_document() {
-    let fx = CryptoFixture::from_entropy(0x66).unwrap();
-    let mut store = NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        &fx.root_sign_fp,
-        1_775_044_800_000,
-    )
-    .unwrap();
-    let doc_id = "doc-member-purged";
+fn record_purge(store: &mut NativeAccountStore, document_id: &str, manifest: &str, event: &str) {
     let _ = record_document_purge_checkpoint(
         store.db_mut(),
         &DocumentPurgeCheckpoint {
-            document_id: doc_id.to_owned(),
+            document_id: document_id.to_owned(),
             organization_id: ORG_PERSONAL.to_owned(),
-            document_manifest_hash: "a".repeat(64),
-            purge_event_hash: "b".repeat(64),
+            document_manifest_hash: manifest.repeat(64),
+            purge_event_hash: event.repeat(64),
             updated_at: NOW.to_owned(),
         },
     )
     .unwrap();
+}
+
+#[test]
+fn apply_one_member_task_returns_false_without_queuing_on_purged_document() {
+    let fx = CryptoFixture::from_entropy(0x66).unwrap();
+    let mut store = memory_store(&fx.root_sign_fp, 1_775_044_800_000).unwrap();
+    let doc_id = "doc-member-purged";
+    record_purge(&mut store, doc_id, "a", "b");
 
     let mut session = make_session_for_fixture(0x66, &fx);
     let mut http = QueueHttp::new(Vec::new());
@@ -149,24 +147,9 @@ fn apply_one_member_task_returns_false_without_queuing_on_purged_document() {
 #[test]
 fn read_subtree_documents_omits_purged_doc_while_returning_live_sibling() {
     let ds = build_dataset(0x67, "https://api.example.test".to_owned()).unwrap();
-    let mut store = NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        &ds.fx.root_sign_fp,
-        1_775_044_800_000,
-    )
-    .unwrap();
+    let mut store = memory_store(&ds.fx.root_sign_fp, 1_775_044_800_000).unwrap();
     let purged_id = "doc-subtree-purged";
-    let _ = record_document_purge_checkpoint(
-        store.db_mut(),
-        &DocumentPurgeCheckpoint {
-            document_id: purged_id.to_owned(),
-            organization_id: ORG_PERSONAL.to_owned(),
-            document_manifest_hash: "c".repeat(64),
-            purge_event_hash: "d".repeat(64),
-            updated_at: NOW.to_owned(),
-        },
-    )
-    .unwrap();
+    record_purge(&mut store, purged_id, "c", "d");
 
     let session = make_session_for_fixture(0x67, &ds.fx);
     let live_doc = &ds.docs[DOC_NOTE];

@@ -27,12 +27,11 @@ use tearleads_core::pqc::{ml_dsa87_keygen, ml_dsa87_sign, ml_kem1024_keygen};
 use tearleads_core::transparency::{UnsignedRootIdentityPop, sign_root_identity_pop};
 use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
 use tearleads_engine::sync::{SyncError, artifact_from_json, hex_lower};
-use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::NativeClock;
-use tearleads_host::targets::TargetName;
 
 use crate::error::CliError;
 use crate::online_sync_keys::CliSyncSession;
+use crate::test_support::memory_store;
 
 pub(crate) const TEST_ORIGIN: &str = "https://api.example.test";
 pub(crate) const NOW_ISO: &str = "2026-04-07T00:05:00.000Z";
@@ -306,9 +305,7 @@ pub(crate) fn peer_routes(fx: &ThreeStepChainFixture) -> BTreeMap<String, Value>
 #[test]
 fn resolve_signer_key_enforces_canonical_device_history_and_root_separation() {
     let fx = build_three_step_chain(0x21);
-    let mut store =
-        NativeAccountStore::open_ephemeral(TargetName::Development, &fx.root_fp, 1_775_520_000_000)
-            .unwrap();
+    let mut store = memory_store(&fx.root_fp, 1_775_520_000_000).unwrap();
     let mut keys = CliSyncSession::empty_for_test();
     let mut http = ScriptedHttp::ok_routes(peer_routes(&fx));
     let clock = NativeClock;
@@ -389,9 +386,7 @@ fn resolve_signer_key_enforces_canonical_device_history_and_root_separation() {
 #[test]
 fn resolve_signer_key_refreshes_cached_chain_once_for_newly_enrolled_device_state() {
     let fx = build_three_step_chain(0x29);
-    let mut store =
-        NativeAccountStore::open_ephemeral(TargetName::Development, &fx.root_fp, 1_775_520_000_000)
-            .unwrap();
+    let mut store = memory_store(&fx.root_fp, 1_775_520_000_000).unwrap();
     let mut keys = CliSyncSession::empty_for_test();
     let dev_route = format!("/auth/device-states/{PEER_UID}");
     let mut routes = BTreeMap::new();

@@ -210,6 +210,15 @@ impl TestIdentity {
     }
 }
 
+/// An in-memory store of the account that `fingerprint` names.
+pub(crate) fn memory_store(fingerprint: &str, now_ms: i64) -> Result<NativeAccountStore, CliError> {
+    Ok(NativeAccountStore::open_ephemeral(
+        TargetName::Development,
+        fingerprint,
+        now_ms,
+    )?)
+}
+
 pub(crate) fn make_identity(fill: u8) -> Result<TestIdentity, CliError> {
     let entropy = [fill; 32];
     let phrase = seed_phrase_from_entropy(&entropy)?;

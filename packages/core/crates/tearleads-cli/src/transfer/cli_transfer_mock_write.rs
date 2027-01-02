@@ -5,6 +5,7 @@ use tearleads_core::keying::read_artifact;
 use tearleads_engine::sync::crypto_kek_wrap::{
     compute_container_kek_recipient_target_hash, compute_container_key_epoch_hash,
 };
+use tearleads_engine::sync::mutations::author::DerivedAccessManifestResult;
 use tearleads_engine::sync::mutations::{
     derive_container_manifest_from_state, derive_document_link_set_manifest_from_state,
 };
@@ -16,6 +17,52 @@ use tearleads_engine::sync::{artifact_from_json, hex_lower};
 use crate::cli_transfer_mock_state::{StoredContainer, StoredDoc};
 use crate::error::CliError;
 use crate::online_sync_mock_crypto::NOW;
+
+/// The value at `key`, or null.
+fn field(value: &Value, key: &str) -> Value {
+    value.get(key).cloned().unwrap_or(Value::Null)
+}
+
+/// The text at `key`, or an empty one.
+fn text(value: &Value, key: &str) -> String {
+    let text = value.get(key).and_then(Value::as_str);
+    text.unwrap_or("").to_owned()
+}
+
+/// The items at `key`, or none.
+fn list(value: &Value, key: &str) -> Vec<Value> {
+    let items = value.get(key).and_then(Value::as_array);
+    items.cloned().unwrap_or_default()
+}
+
+/// The stored form of a signed change and the manifest it leads to.
+fn manifest_bundle(
+    event: &Value,
+    body: &Value,
+    event_hash: &str,
+    derived: &DerivedAccessManifestResult,
+) -> Value {
+    json!({
+        "event": { "event": event, "body": body, "eventHash": event_hash },
+        "manifest": derived.manifest,
+        "manifestHash": derived.manifest_hash,
+        "state": derived.state,
+    })
+}
+
+fn document_key_targets(
+    document_id: &str,
+    manifest_hash: &str,
+    target_hash: &str,
+    targets: &[Value],
+) -> Value {
+    json!({
+        "documentId": document_id,
+        "linkSetManifestHash": manifest_hash,
+        "documentKeyTargetHash": target_hash,
+        "targets": targets,
+    })
+}
 
 pub(crate) fn apply_link_document_req(doc: &mut StoredDoc, req: &Value) -> Result<Value, CliError> {
     let target_cid = req
@@ -40,8 +87,8 @@ pub(crate) fn apply_link_document_req(doc: &mut StoredDoc, req: &Value) -> Resul
         linked.push(target_cid);
     }
     linked.sort_by(|a, b| compare_canonical_strings(a, b));
-    let event = req.get("event").cloned().unwrap_or(Value::Null);
-    let body = req.get("body").cloned().unwrap_or(Value::Null);
+    let event = field(req, "event");
+    let body = field(req, "body");
     let event_hash = compute_event_hash(&event)?;
     let next_state = json!({
         "version": 1,
@@ -55,29 +102,12 @@ pub(crate) fn apply_link_document_req(doc: &mut StoredDoc, req: &Value) -> Resul
     let derived = derive_document_link_set_manifest_from_state(&next_state)?;
     doc.history.push(doc.bundle.clone());
     doc.manifest_hash.clone_from(&derived.manifest_hash);
-    doc.bundle = json!({
-        "event": { "body": body, "event": event, "eventHash": event_hash },
-        "manifest": derived.manifest,
-        "manifestHash": derived.manifest_hash,
-        "state": derived.state,
-    });
+    doc.bundle = manifest_bundle(&event, &body, &event_hash, &derived);
     if let Some(ckb) = req.get("contentKeyBundle") {
-        let target_hash = ckb
-            .get("targetHash")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        let targets = ckb
-            .get("targets")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        doc.kek_targets = json!({
-            "documentId": doc.id,
-            "linkSetManifestHash": derived.manifest_hash,
-            "documentKeyTargetHash": target_hash,
-            "targets": targets,
-        });
+        let target_hash = text(ckb, "targetHash");
+        let targets = list(ckb, "targets");
+        doc.kek_targets =
+            document_key_targets(&doc.id, &derived.manifest_hash, &target_hash, &targets);
         let mut next_ckb = ckb.clone();
         if let Some(obj) = next_ckb.as_object_mut() {
             let _ = obj.insert("documentId".to_owned(), Value::String(doc.id.clone()));
@@ -143,27 +173,15 @@ pub(crate) fn compute_sorted_wrap_targets(wraps: &[Value]) -> Vec<Value> {
 pub(crate) fn build_stored_container_from_req(
     req: &Value,
 ) -> Result<(StoredContainer, Value), CliError> {
-    let body = req.get("body").cloned().unwrap_or(Value::Null);
-    let event = req.get("event").cloned().unwrap_or(Value::Null);
-    let cid = event
-        .get("objectId")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    let org_id = event
-        .get("organizationId")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
+    let body = field(req, "body");
+    let event = field(req, "event");
+    let cid = text(&event, "objectId");
+    let org_id = text(&event, "organizationId");
     let parent_id = body
         .get("parentContainerId")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let meta_doc_id = body
-        .get("metadataDocumentId")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
+    let meta_doc_id = text(&body, "metadataDocumentId");
     let event_hash = compute_event_hash(&event)?;
     let state = json!({
         "version": 1,
@@ -174,21 +192,16 @@ pub(crate) fn build_stored_container_from_req(
         "eventHash": event_hash,
         "metadataDocumentId": meta_doc_id,
         "parentContainerId": parent_id,
-        "parentManifestHash": body.get("parentManifestHash").cloned().unwrap_or(Value::Null),
-        "systemSlot": body.get("systemSlot").cloned().unwrap_or(Value::Null),
+        "parentManifestHash": field(&body, "parentManifestHash"),
+        "systemSlot": field(&body, "systemSlot"),
         "directGrants": body.get("directGrants").cloned().unwrap_or_else(|| json!([])),
         "referencedPrincipalHeads": body.get("referencedPrincipalHeads").cloned().unwrap_or_else(|| json!([])),
         "referencedUserDeviceHeads": body.get("referencedUserDeviceHeads").cloned().unwrap_or_else(|| json!([])),
-        "containerKeyEpochId": body.get("containerKeyEpochId").cloned().unwrap_or(Value::Null),
-        "containerKeyPublicKey": body.get("containerKeyPublicKey").cloned().unwrap_or(Value::Null),
+        "containerKeyEpochId": field(&body, "containerKeyEpochId"),
+        "containerKeyPublicKey": field(&body, "containerKeyPublicKey"),
     });
     let derived = derive_container_manifest_from_state(&state)?;
-    let bundle = json!({
-        "event": { "event": event, "body": body, "eventHash": event_hash },
-        "manifest": derived.manifest,
-        "manifestHash": derived.manifest_hash,
-        "state": derived.state,
-    });
+    let bundle = manifest_bundle(&event, &body, &event_hash, &derived);
     let bundle_digest =
         compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(&bundle)?)?;
     let (kek_level, kek_ack) = build_container_kek_from_req(req, &cid, &derived.manifest_hash)?;
@@ -197,7 +210,7 @@ pub(crate) fn build_stored_container_from_req(
         "containerId": cid,
         "organizationId": org_id,
         "parentId": parent_id,
-        "systemSlot": body.get("systemSlot").cloned().unwrap_or(Value::Null),
+        "systemSlot": field(&body, "systemSlot"),
         "manifestHead": { "epoch": 1, "manifestHash": derived.manifest_hash },
         "eventHash": event_hash,
         "createdAt": NOW,
@@ -227,22 +240,11 @@ fn build_container_kek_from_req(
     cid: &str,
     manifest_hash: &str,
 ) -> Result<(Value, Value), CliError> {
-    let key_epoch = req.get("keyEpoch").cloned().unwrap_or(Value::Null);
-    let wraps = req
-        .get("wraps")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let key_epoch = field(req, "keyEpoch");
+    let wraps = list(req, "wraps");
     let targets = compute_sorted_wrap_targets(&wraps);
-    let ep_id = key_epoch
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    let parent_ep_id = key_epoch
-        .get("parentContainerKeyEpochId")
-        .cloned()
-        .unwrap_or(Value::Null);
+    let ep_id = text(&key_epoch, "id");
+    let parent_ep_id = field(&key_epoch, "parentContainerKeyEpochId");
     let key_epoch_hash = compute_container_key_epoch_hash(&key_epoch)?;
     let key_target_hash =
         compute_container_kek_recipient_target_hash(&Value::Array(targets.clone()))?;
@@ -272,23 +274,11 @@ fn build_container_kek_from_req(
 }
 
 pub(crate) fn build_stored_doc_from_req(req: &Value) -> Result<(StoredDoc, Value), CliError> {
-    let body = req.get("body").cloned().unwrap_or(Value::Null);
-    let event = req.get("event").cloned().unwrap_or(Value::Null);
-    let doc_id = event
-        .get("objectId")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    let org_id = event
-        .get("organizationId")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    let container_id = body
-        .get("containerId")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
+    let body = field(req, "body");
+    let event = field(req, "event");
+    let doc_id = text(&event, "objectId");
+    let org_id = text(&event, "organizationId");
+    let container_id = text(&body, "containerId");
     let event_hash = compute_event_hash(&event)?;
     let state = json!({
         "version": 1,
@@ -300,38 +290,20 @@ pub(crate) fn build_stored_doc_from_req(req: &Value) -> Result<(StoredDoc, Value
         "linkedContainerIds": [container_id],
     });
     let derived = derive_document_link_set_manifest_from_state(&state)?;
-    let bundle = json!({
-        "event": { "event": event, "body": body, "eventHash": event_hash },
-        "manifest": derived.manifest,
-        "manifestHash": derived.manifest_hash,
-        "state": derived.state,
-    });
+    let bundle = manifest_bundle(&event, &body, &event_hash, &derived);
     let bundle_digest =
         compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(&bundle)?)?;
-    let ckb = req.get("contentKeyBundle").cloned().unwrap_or(Value::Null);
-    let target_hash = ckb
-        .get("targetHash")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    let targets = ckb
-        .get("targets")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let kek_targets = json!({
-        "documentId": doc_id,
-        "linkSetManifestHash": derived.manifest_hash,
-        "documentKeyTargetHash": target_hash,
-        "targets": targets,
-    });
+    let ckb = field(req, "contentKeyBundle");
+    let target_hash = text(&ckb, "targetHash");
+    let targets = list(&ckb, "targets");
+    let kek_targets = document_key_targets(&doc_id, &derived.manifest_hash, &target_hash, &targets);
     let stored_ckb = json!({
         "documentId": doc_id,
         "contentKeyEpoch": 1,
-        "contentKeyCommitment": ckb.get("contentKeyCommitment").cloned().unwrap_or(Value::Null),
+        "contentKeyCommitment": field(&ckb, "contentKeyCommitment"),
         "linkSetManifestHash": derived.manifest_hash,
         "targetHash": target_hash,
-        "signedBundle": ckb.get("signedBundle").cloned().unwrap_or(Value::Null),
+        "signedBundle": field(&ckb, "signedBundle"),
         "targets": targets,
     });
 
@@ -404,17 +376,17 @@ pub(crate) fn normalize_stored_update(
         .and_then(Value::as_str)
         .unwrap_or("");
     let mut out = json!({
-        "id": upd.get("id").cloned().unwrap_or(Value::Null),
+        "id": field(upd, "id"),
         "documentId": doc_id,
         "accessEpoch": 1,
         "authorFingerprint": author_fp,
         "createdAt": NOW,
-        "dependencyVersionVector": upd.get("dependencyVersionVector").cloned().unwrap_or(Value::Null),
-        "partialStartVersionVector": upd.get("partialStartVersionVector").cloned().unwrap_or(Value::Null),
-        "partialEndVersionVector": upd.get("partialEndVersionVector").cloned().unwrap_or(Value::Null),
-        "plaintextHash": upd.get("plaintextHash").cloned().unwrap_or(Value::Null),
-        "encryptedData": upd.get("encryptedData").cloned().unwrap_or(Value::Null),
-        "writeHeader": upd.get("writeHeader").cloned().unwrap_or(Value::Null),
+        "dependencyVersionVector": field(upd, "dependencyVersionVector"),
+        "partialStartVersionVector": field(upd, "partialStartVersionVector"),
+        "partialEndVersionVector": field(upd, "partialEndVersionVector"),
+        "plaintextHash": field(upd, "plaintextHash"),
+        "encryptedData": field(upd, "encryptedData"),
+        "writeHeader": field(upd, "writeHeader"),
     });
     if let (Some(targets), Some(obj)) = (auth_targets, out.as_object_mut()) {
         let _ = obj.insert("authorizationTargets".to_owned(), targets.clone());

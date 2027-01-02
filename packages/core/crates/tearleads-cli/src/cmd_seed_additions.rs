@@ -356,11 +356,7 @@ fn run_member_tasks<F: HttpPortFactory, I: CliIo>(
         io,
         |client, auth, rng, _io| {
             let crypto = PureRustBulkCrypto;
-            let mut store = NativeAccountStore::open_ephemeral(
-                scope.target,
-                &derived.signing_fingerprint,
-                now_ms,
-            )?;
+            let mut store = derived.open_memory_store(scope.target, now_ms)?;
             let res = (|| -> Result<(usize, usize), CliError> {
                 let member_peer_id = random_peer_id(rng)?;
                 let mut session = CliSyncSession::bootstrap(

@@ -1,132 +1,51 @@
 use std::fs;
 use std::path::Path;
 
-use tearleads_client::repos::attachments::{
-    AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
-};
 use tearleads_client::repos::containers::upsert_container;
-use tearleads_client::repos::documents::upsert_document;
-use tearleads_client::repos::history::{
-    DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
-};
-use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::blobs::envelope::ENCRYPTED_BLOB_CHUNK_SIZE;
 use tearleads_engine::blobs::{BlobStorePort, SliceBlobSource};
+use tearleads_engine::crdt::create_document_with_peer_id;
 use tearleads_engine::crdt::document_shape::{
-    DocumentAttachment, add_document_attachments, initialize_document_kind, set_document_text,
+    add_document_attachments, initialize_document_kind, set_document_text,
 };
-use tearleads_engine::crdt::{
-    create_document_with_peer_id, encode_base64, encode_version_vector, export_all_updates,
-};
-use tearleads_engine::materializer::{
-    DocumentMaterializationInput, materialize_document_projections,
-};
-use tearleads_engine::sync::hex_lower;
-use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::disk_paths::{clear_store, store_location};
 use tearleads_host::keychain::MemoryKeychain;
 use tearleads_host::targets::TargetName;
 
-use crate::cli_backup_fs_tests::make_saved_env;
+use crate::cli_backup_fs_tests::{
+    binary_attachment, make_saved_env, record_stored_blob, store_synced_doc,
+};
 use crate::error::CliError;
 use crate::io_ctx::CliEnv;
 use crate::runner::{NativeHttpFactory, run_cli};
 use crate::test_support::{
-    MockIo, TempDirGuard, TestIdentity, argv, local_document, local_folder, make_identity, run_on,
-    run_stdout, run_with_secret,
+    MockIo, TempDirGuard, TestIdentity, argv, local_folder, make_identity, run_on, run_stdout,
+    run_with_secret,
 };
 
 const NOW: &str = "2026-04-01T12:00:00.000Z";
-
-fn seed_media_doc(
-    store: &mut NativeAccountStore,
-    blob_len: u64,
-    blob_sha: &str,
-) -> Result<(), CliError> {
-    let doc = create_document_with_peer_id(77).map_err(CliError::runtime)?;
-    initialize_document_kind(&doc, "note").map_err(CliError::runtime)?;
-    set_document_text(&doc, "Large\n\nMulti-chunk attachment\n").map_err(CliError::runtime)?;
-    add_document_attachments(
-        &doc,
-        &[DocumentAttachment {
-            slot_id: "slot-big".to_owned(),
-            name: "video.bin".to_owned(),
-            mime_type: Some("application/octet-stream".to_owned()),
-            byte_length: blob_len,
-            content_sha256: blob_sha.to_owned(),
-        }],
-    )
-    .map_err(CliError::runtime)?;
-    let updates = export_all_updates(&doc).map_err(CliError::runtime)?;
-    let vv = encode_version_vector(&doc);
-    let _ = upsert_document(
-        store.db_mut(),
-        &local_document("doc-big", "srv-big", vv, NOW),
-    )?;
-    append_history_updates(
-        store.db_mut(),
-        &[DocumentHistoryUpdate {
-            id: "seed:big".to_owned(),
-            app_kind: "documents".to_owned(),
-            local_id: "doc-big".to_owned(),
-            update_data: encode_base64(&updates),
-            created_at: NOW.to_owned(),
-            state: HistoryUpdateState::SettledTail {
-                origin: SettledTailOrigin::Remote,
-                rekey_count: 0,
-            },
-        }],
-    )?;
-    let _ = materialize_document_projections(
-        store.db_mut(),
-        &doc,
-        &DocumentMaterializationInput {
-            local_id: "doc-big",
-            document_id: Some("srv-big"),
-            container_id: Some("c-media"),
-            organization_id: Some("org-1"),
-            icon: None,
-            updated_at: NOW,
-        },
-    )
-    .map_err(CliError::runtime)?;
-    Ok(())
-}
 
 fn seed_large_attachment_store(
     data_dir: &Path,
     id: &TestIdentity,
     big_payload: &[u8],
 ) -> Result<(), CliError> {
-    let blob_sha = hex_lower(&sha256_bytes(big_payload));
     let mut store = id.open_store(data_dir, TargetName::Production)?;
     upsert_container(
         store.db_mut(),
         &local_folder("c-media", "org-1", "Media", NOW),
     )?;
-    seed_media_doc(
-        &mut store,
-        u64::try_from(big_payload.len()).unwrap_or(0),
-        &blob_sha,
-    )?;
+    let att = binary_attachment("slot-big", "video.bin", big_payload);
+    let doc = create_document_with_peer_id(77).map_err(CliError::runtime)?;
+    initialize_document_kind(&doc, "note").map_err(CliError::runtime)?;
+    set_document_text(&doc, "Large\n\nMulti-chunk attachment\n").map_err(CliError::runtime)?;
+    add_document_attachments(&doc, std::slice::from_ref(&att)).map_err(CliError::runtime)?;
+    store_synced_doc(&mut store, &doc, "doc-big", "srv-big", "c-media")?;
     let (db, blobs) = store.split_mut();
     blobs
         .write_byte_source("blob-big-6m", &SliceBlobSource(big_payload))
         .map_err(CliError::runtime)?;
-    upsert_attachment_blob_projection(
-        db,
-        &AttachmentBlobProjectionRecord {
-            local_id: "doc-big".to_owned(),
-            slot_id: "slot-big".to_owned(),
-            blob_id: Some("b-6m".to_owned()),
-            storage_key: "blob-big-6m".to_owned(),
-            mime_type: Some("application/octet-stream".to_owned()),
-            byte_length: i64::try_from(big_payload.len()).unwrap_or(0),
-            content_sha256: blob_sha,
-            updated_at: NOW.to_owned(),
-            detached_at: None,
-        },
-    )?;
+    record_stored_blob(db, "doc-big", &att, "b-6m", "blob-big-6m")?;
     store.close_now();
     Ok(())
 }

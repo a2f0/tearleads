@@ -212,11 +212,7 @@ fn provision_one_external_share<F: HttpPortFactory, I: CliIo>(
         tracer,
         io,
         |peer_client, peer_auth, peer_rng, _inner_io| {
-            let mut peer_store = NativeAccountStore::open_ephemeral(
-                params.target,
-                &peer_derived.signing_fingerprint,
-                now_ms,
-            )?;
+            let mut peer_store = peer_derived.open_memory_store(params.target, now_ms)?;
             let run_res = run_peer_external_share_session(
                 &mut PeerExternalShareSession {
                     store: &mut peer_store,

@@ -14,7 +14,6 @@ use tearleads_engine::auth::register::{
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::auth::AuthenticatedSession;
-use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::identity_index::normalize_identity_label;
 use tearleads_host::keychain::KeychainBackend;
@@ -289,11 +288,7 @@ pub(crate) fn register_identity<F: HttpPortFactory, I: CliIo>(
 
     let now_ms = i64::try_from(clock.now_ms()).unwrap_or(i64::MAX);
     let now_iso = clock.now_iso();
-    let mut store = NativeAccountStore::open_ephemeral(
-        registration.target,
-        &derived.signing_fingerprint,
-        now_ms,
-    )?;
+    let mut store = derived.open_memory_store(registration.target, now_ms)?;
     let root_keys = RootKeyMaterial {
         signing_public_key: derived.keys.signing_public_key.clone(),
         signing_secret_key: derived.keys.signing_secret_key.clone(),

@@ -24,7 +24,6 @@ use tearleads_core::identity::seed_phrase_from_entropy;
 use tearleads_engine::auth::device_enrollment::self_pin_root_identity;
 use tearleads_engine::auth::device_management::{ListUserDevicesInput, list_user_devices};
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::http_port::{NativeHttpConfig, NativeHttpPort};
 use tearleads_host::targets::TargetName;
 
@@ -164,12 +163,9 @@ fn live_api_cli_keepass_roundtrip_identities_switch_storage_clear_and_logout() {
     let alice_derived = derive_identity_from_phrase(&alice_phrase).expect("derive alice");
     let now_ms = i64::try_from(env.clock.now_ms()).unwrap_or(i64::MAX);
     let now_iso = env.clock.now_iso();
-    let mut inspect_store = NativeAccountStore::open_ephemeral(
-        TargetName::Production,
-        &alice_derived.signing_fingerprint,
-        now_ms,
-    )
-    .expect("open ephemeral inspect store");
+    let mut inspect_store = alice_derived
+        .open_memory_store(TargetName::Production, now_ms)
+        .expect("open ephemeral inspect store");
     let mut inspect_io = MockIo::new();
     let tracer = Tracer::disabled();
     let devices = with_authenticated_session(

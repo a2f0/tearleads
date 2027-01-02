@@ -5,15 +5,29 @@ use std::io::{BufWriter, ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 
 use tearleads_client::ports::RngPort;
-use tearleads_engine::backup::{BackupByteSink, EngineBackupError};
+use tearleads_engine::backup::{BackupByteSink, EngineBackupError, ExportLocalBackupStreamResult};
 use tearleads_engine::blobs::BlobError;
 use tearleads_engine::sync::hex_lower;
 use tearleads_host::clock_rng::NativeRng;
 use tearleads_host::disk_blobs::FileBlobSource;
 
 use crate::error::CliError;
+use crate::io_ctx::format_bytes;
 
 const FILE_SINK_BUFFER_BYTES: usize = 64 * 1024;
+
+/// Where a written archive is, how big it is and what it holds.
+pub(crate) fn archive_counts(dest: &Path, exported: &ExportLocalBackupStreamResult) -> String {
+    let summary = &exported.manifest.summary;
+    format!(
+        "{} ({}, {} tables, {} rows, {} blobs)",
+        dest.display(),
+        format_bytes(exported.bytes_written),
+        summary.table_count,
+        summary.row_count,
+        summary.blob_count,
+    )
+}
 
 pub(crate) struct FileBackupSink {
     writer: BufWriter<File>,

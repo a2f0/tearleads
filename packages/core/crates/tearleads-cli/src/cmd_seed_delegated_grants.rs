@@ -298,11 +298,7 @@ fn run_co_admin_delegated_grants<F: HttpPortFactory, I: CliIo>(
         tracer,
         io,
         |client, auth, rng, _io| {
-            let mut store = NativeAccountStore::open_ephemeral(
-                scope.target,
-                &admin_derived.signing_fingerprint,
-                now_ms,
-            )?;
+            let mut store = admin_derived.open_memory_store(scope.target, now_ms)?;
             let run_res = execute_co_admin_session(
                 &mut store,
                 client,

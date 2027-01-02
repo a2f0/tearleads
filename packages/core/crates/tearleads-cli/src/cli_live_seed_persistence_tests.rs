@@ -205,12 +205,9 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
     let derived2 = derive_identity_from_phrase(&phrase2).expect("derive moved");
     let now_ms = i64::try_from(env.clock.now_ms()).unwrap_or(i64::MAX);
     let now_iso = env.clock.now_iso();
-    let mut mv_store = NativeAccountStore::open_ephemeral(
-        TargetName::Production,
-        &derived2.signing_fingerprint,
-        now_ms,
-    )
-    .expect("open ephemeral store");
+    let mut mv_store = derived2
+        .open_memory_store(TargetName::Production, now_ms)
+        .expect("open ephemeral store");
     let mut mv_io = MockIo::new();
     let tracer = Tracer::disabled();
     with_authenticated_session(
@@ -295,12 +292,9 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
     // 3. Enroll a real device and create a child container signed with canonical
     //    `device:<deviceId>:<stateHash>` (matching web/desktop/mobile app writes).
     //    `tearleads ls` and `tearleads seed --roster` must verify it cleanly.
-    let mut dev_store = NativeAccountStore::open_ephemeral(
-        TargetName::Production,
-        &derived2.signing_fingerprint,
-        now_ms,
-    )
-    .expect("open ephemeral device store");
+    let mut dev_store = derived2
+        .open_memory_store(TargetName::Production, now_ms)
+        .expect("open ephemeral device store");
     let mut dev_io = MockIo::new();
     let device_folder_id: String = with_authenticated_session(
         &mut env,

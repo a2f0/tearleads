@@ -28,7 +28,6 @@ use tearleads_engine::admin::policy_types::{
 use tearleads_engine::sync::{SyncError, hex_lower};
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
-use tearleads_host::targets::TargetName;
 
 use crate::cmd_seed_roster::load_roster_recipient_checkpoints;
 use crate::error::CliError;
@@ -39,83 +38,80 @@ use crate::online_sync_keys_tests::{
 };
 use crate::online_sync_orgs::sync_principal_and_unwrap;
 use crate::online_sync_orgs_tests::sign_policy_bundle_for_org;
+use crate::test_support::memory_store;
 
 const ORG_EVIL: &str = "org-evil";
 const ORG_GOOD: &str = "org-good";
+
+/// Resolves the key of the first device of `fx` as a signer in `org_id`.
+fn resolve_d1(
+    session: &mut CliSyncSession,
+    store: &mut NativeAccountStore,
+    http: &mut ScriptedHttp,
+    org_id: &str,
+    fx: &ThreeStepChainFixture,
+) -> Result<Vec<u8>, CliError> {
+    session.resolve_signer_key(
+        store.db_mut(),
+        &mut make_authed_client(http, &NativeClock),
+        SignerKeyQuery::new(org_id, PEER_UID, &fx.signer(D1_ID, 0), &fx.d1_fp),
+        NOW_ISO,
+    )
+}
+
+/// Syncs the policy that `http` serves for `org_id`.
+fn sync_org_policy(
+    session: &mut CliSyncSession,
+    store: &mut NativeAccountStore,
+    http: &mut ScriptedHttp,
+    org_id: &str,
+) -> Result<(), CliError> {
+    sync_principal_and_unwrap(
+        session,
+        store.db_mut(),
+        &mut make_authed_client(http, &NativeClock),
+        org_id,
+        "organization",
+        org_id,
+        NOW_ISO,
+    )
+}
+
+/// The root key under which `org_id` has seen the peer.
+fn observed_root(store: &mut NativeAccountStore, org_id: &str) -> String {
+    get_org_observed_identity_pin(store.db_mut(), TEST_ORIGIN, org_id, PEER_UID)
+        .unwrap()
+        .unwrap()
+        .signing_key_fingerprint
+}
 
 #[test]
 fn resolve_signer_key_isolates_org_observed_identities_across_orgs() {
     let fx_evil = build_three_step_chain(0x51);
     let fx_good = build_three_step_chain(0x61);
-    let mut store = NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        &fx_good.root_fp,
-        1_775_520_000_000,
-    )
-    .unwrap();
+    let mut store = memory_store(&fx_good.root_fp, 1_775_520_000_000).unwrap();
     let mut session = CliSyncSession::empty_for_test();
-    let clock = NativeClock;
 
     // 1. Server serves a false identity for `PEER_UID` while resolving inside `org-evil`.
     let mut http_evil = ScriptedHttp::ok_routes(peer_routes(&fx_evil));
-    {
-        let mut client = make_authed_client(&mut http_evil, &clock);
-        assert_eq!(
-            session
-                .resolve_signer_key(
-                    store.db_mut(),
-                    &mut client,
-                    SignerKeyQuery::new(
-                        ORG_EVIL,
-                        PEER_UID,
-                        &fx_evil.signer(D1_ID, 0),
-                        &fx_evil.d1_fp
-                    ),
-                    NOW_ISO,
-                )
-                .unwrap(),
-            fx_evil.d1_pk
-        );
-    }
+    assert_eq!(
+        resolve_d1(&mut session, &mut store, &mut http_evil, ORG_EVIL, &fx_evil).unwrap(),
+        fx_evil.d1_pk
+    );
 
     // 2. Resolving the real identity for `PEER_UID` inside `org-good` in the SAME session
     //    and store must succeed and remain unaffected by `org-evil`'s false observed pin.
     let mut http_good = ScriptedHttp::ok_routes(peer_routes(&fx_good));
-    {
-        let mut client = make_authed_client(&mut http_good, &clock);
-        assert_eq!(
-            session
-                .resolve_signer_key(
-                    store.db_mut(),
-                    &mut client,
-                    SignerKeyQuery::new(
-                        ORG_GOOD,
-                        PEER_UID,
-                        &fx_good.signer(D1_ID, 0),
-                        &fx_good.d1_fp
-                    ),
-                    NOW_ISO,
-                )
-                .unwrap(),
-            fx_good.d1_pk
-        );
-        // Cross-org signers must not bleed into the other organization's scope.
-        let evil_in_good = session.resolve_signer_key(
-            store.db_mut(),
-            &mut client,
-            SignerKeyQuery::new(
-                ORG_GOOD,
-                PEER_UID,
-                &fx_evil.signer(D1_ID, 0),
-                &fx_evil.d1_fp,
-            ),
-            NOW_ISO,
-        );
-        assert!(matches!(
-            evil_in_good,
-            Err(CliError::Sync(SyncError::Crypto(_)))
-        ));
-    }
+    assert_eq!(
+        resolve_d1(&mut session, &mut store, &mut http_good, ORG_GOOD, &fx_good).unwrap(),
+        fx_good.d1_pk
+    );
+    // Cross-org signers must not bleed into the other organization's scope.
+    let evil_in_good = resolve_d1(&mut session, &mut store, &mut http_good, ORG_GOOD, &fx_evil);
+    assert!(matches!(
+        evil_in_good,
+        Err(CliError::Sync(SyncError::Crypto(_)))
+    ));
 
     // Neither org observation promotes into global `trusted_user_identity_pins`.
     assert!(
@@ -123,20 +119,8 @@ fn resolve_signer_key_isolates_org_observed_identities_across_orgs() {
             .unwrap()
             .is_none()
     );
-    assert_eq!(
-        get_org_observed_identity_pin(store.db_mut(), TEST_ORIGIN, ORG_EVIL, PEER_UID)
-            .unwrap()
-            .unwrap()
-            .signing_key_fingerprint,
-        fx_evil.root_fp
-    );
-    assert_eq!(
-        get_org_observed_identity_pin(store.db_mut(), TEST_ORIGIN, ORG_GOOD, PEER_UID)
-            .unwrap()
-            .unwrap()
-            .signing_key_fingerprint,
-        fx_good.root_fp
-    );
+    assert_eq!(observed_root(&mut store, ORG_EVIL), fx_evil.root_fp);
+    assert_eq!(observed_root(&mut store, ORG_GOOD), fx_good.root_fp);
 }
 
 fn sign_d1_org(
@@ -165,14 +149,8 @@ fn sync_principal_and_unwrap_isolates_org_observed_identities_across_orgs() {
     let (evil_bundle, _, evil_hash) = sign_d1_org(ORG_EVIL, 1, &fx_evil, &evil_kem);
     let (good_bundle, _, good_hash) = sign_d1_org(ORG_GOOD, 1, &fx_good, &good_kem);
 
-    let mut store = NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        &fx_good.root_fp,
-        1_775_520_000_000,
-    )
-    .unwrap();
+    let mut store = memory_store(&fx_good.root_fp, 1_775_520_000_000).unwrap();
     let mut session = CliSyncSession::empty_for_test();
-    let clock = NativeClock;
 
     // 1. Sync `org-evil` whose policy is signed by the false identity for `PEER_UID`.
     let mut evil_routes = peer_routes(&fx_evil);
@@ -181,19 +159,8 @@ fn sync_principal_and_unwrap_isolates_org_observed_identities_across_orgs() {
         evil_bundle,
     );
     let mut http_evil = ScriptedHttp::ok_routes(evil_routes);
-    {
-        let mut client = make_authed_client(&mut http_evil, &clock);
-        sync_principal_and_unwrap(
-            &mut session,
-            store.db_mut(),
-            &mut client,
-            ORG_EVIL,
-            "organization",
-            ORG_EVIL,
-            NOW_ISO,
-        )
+    sync_org_policy(&mut session, &mut store, &mut http_evil, ORG_EVIL)
         .expect("org-evil policy sync should establish org-scoped observed pin");
-    }
 
     // 2. Sync `org-good` in the SAME CLI session with the honest identity for `PEER_UID`.
     let mut good_routes = peer_routes(&fx_good);
@@ -202,19 +169,8 @@ fn sync_principal_and_unwrap_isolates_org_observed_identities_across_orgs() {
         good_bundle,
     );
     let mut http_good = ScriptedHttp::ok_routes(good_routes);
-    {
-        let mut client = make_authed_client(&mut http_good, &clock);
-        sync_principal_and_unwrap(
-            &mut session,
-            store.db_mut(),
-            &mut client,
-            ORG_GOOD,
-            "organization",
-            ORG_GOOD,
-            NOW_ISO,
-        )
+    sync_org_policy(&mut session, &mut store, &mut http_good, ORG_GOOD)
         .expect("org-good policy sync must not be blocked by org-evil's false identity");
-    }
 
     // 3. A policy for `org-evil` forged with `org-good`'s signer key must still be refused.
     let (forged_evil_v2, _, _) = sign_d1_org(ORG_EVIL, 2, &fx_good, &evil_kem);
@@ -228,20 +184,9 @@ fn sync_principal_and_unwrap_isolates_org_observed_identities_across_orgs() {
             fx_evil.device_states_resp.clone(),
         ),
     ]));
-    {
-        let mut client = make_authed_client(&mut http_forged, &clock);
-        let err = sync_principal_and_unwrap(
-            &mut session,
-            store.db_mut(),
-            &mut client,
-            ORG_EVIL,
-            "organization",
-            ORG_EVIL,
-            NOW_ISO,
-        )
+    let err = sync_org_policy(&mut session, &mut store, &mut http_forged, ORG_EVIL)
         .expect_err("org-good signer must not validate inside org-evil");
-        assert!(matches!(err, CliError::Sync(_)));
-    }
+    assert!(matches!(err, CliError::Sync(_)));
 
     let evil_pin = get_principal_policy_checkpoint(store.db_mut(), "organization", ORG_EVIL)
         .unwrap()
@@ -262,12 +207,7 @@ fn sync_principal_and_unwrap_isolates_org_observed_identities_across_orgs() {
 #[test]
 fn add_group_member_rotates_group_with_org_observed_outdated_member() {
     let fx_member = build_three_step_chain(0xa1);
-    let mut store = NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        &fx_member.root_fp,
-        1_775_520_000_000,
-    )
-    .unwrap();
+    let mut store = memory_store(&fx_member.root_fp, 1_775_520_000_000).unwrap();
     let mut session = CliSyncSession::empty_for_test();
     let clock = NativeClock;
     let mut http = ScriptedHttp::ok_routes(peer_routes(&fx_member));
@@ -392,13 +332,14 @@ fn add_group_member_rotates_group_with_org_observed_outdated_member() {
 
     let signer_device = format!("signing-key:{}", hex_lower(&sha256_bytes(&signer_pub)));
     let checkpoints_good = load_roster_recipient_checkpoints(store.db_mut(), ORG_GOOD).unwrap();
-    let signer_good = PrincipalSigner {
+    let signer_with = |checkpoints| PrincipalSigner {
         user_id: "00000000-0000-4000-8000-000000000000",
         device_id: &signer_device,
         signing_public_key: &signer_pub,
         signing_secret_key: &signer_priv,
-        checkpoints: checkpoints_good,
+        checkpoints,
     };
+    let signer_good = signer_with(checkpoints_good);
     let mut rng = NativeRng;
     let rotated = build_add_group_member_policy(&mut rng, &signer_good, &input).expect(
         "org-scoped roster checkpoints must verify org-observed existing member on rotation",
@@ -414,13 +355,7 @@ fn add_group_member_rotates_group_with_org_observed_outdated_member() {
 
     // Cross-org isolation: checkpoints loaded for ORG_EVIL must NOT see ORG_GOOD's observed member.
     let checkpoints_evil = load_roster_recipient_checkpoints(store.db_mut(), ORG_EVIL).unwrap();
-    let signer_evil = PrincipalSigner {
-        user_id: "00000000-0000-4000-8000-000000000000",
-        device_id: &signer_device,
-        signing_public_key: &signer_pub,
-        signing_secret_key: &signer_priv,
-        checkpoints: checkpoints_evil,
-    };
+    let signer_evil = signer_with(checkpoints_evil);
     let err = build_add_group_member_policy(&mut rng, &signer_evil, &input)
         .expect_err("ORG_EVIL checkpoints must not see ORG_GOOD's observed member");
     assert!(err.to_string().contains("has not verified the devices of"));

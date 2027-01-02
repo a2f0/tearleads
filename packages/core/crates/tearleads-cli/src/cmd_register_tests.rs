@@ -19,7 +19,9 @@ use crate::cmd_register_mock_server::{
 use crate::error::CliError;
 use crate::io_ctx::short_fingerprint;
 use crate::runner::run_cli;
-use crate::test_support::{MockIo, TempDirGuard, argv, make_identity, run_with_secret};
+use crate::test_support::{
+    MockIo, TempDirGuard, argv, make_identity, memory_store, run_with_secret,
+};
 
 #[test]
 fn parses_and_validates_register_cli_flags() -> Result<(), CliError> {
@@ -629,12 +631,7 @@ fn cli_sync_and_admin_clients_refuse_missing_and_wrong_log_transparency_proofs()
         &sample_local_manifest_json(),
     )
     .unwrap();
-    let mut store = tearleads_host::account_store::NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        "a".repeat(64),
-        1_775_000_000_000,
-    )
-    .unwrap();
+    let mut store = memory_store(&"a".repeat(64), 1_775_000_000_000).unwrap();
     let session = tearleads_engine::sync::http::SessionContext {
         user_id: "user-1".to_owned(),
         token: "tok-test-123".to_owned(),

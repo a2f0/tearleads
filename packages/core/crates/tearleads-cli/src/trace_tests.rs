@@ -153,63 +153,58 @@ fn enabled_tracer_formats_durations_spans_failures_multiline_and_sanitization() 
 #[test]
 fn format_endpoint_label_normalizes_templates_and_redacts_signed_urls() {
     let origin = "https://api.tearleads.test";
-    for (method, url, origin, label) in [
+    for (method, path, label) in [
         (
             HttpMethod::Get,
-            "https://api.tearleads.test/auth/device-states/user-99?afterVersion=2",
-            origin,
+            "/auth/device-states/user-99?afterVersion=2",
             "GET /auth/device-states/:userId",
         ),
         (
             HttpMethod::Get,
-            "https://api.tearleads.test/principals/organization/org-1/policy?ifVersion=1",
-            origin,
+            "/principals/organization/org-1/policy?ifVersion=1",
             "GET /principals/:type/:id/policy",
         ),
         (
             HttpMethod::Post,
-            "https://api.tearleads.test/documents/doc-42/sync",
-            origin,
+            "/documents/doc-42/sync",
             "POST /documents/:id/sync",
         ),
         (
             HttpMethod::Get,
-            "https://api.tearleads.test/blobs/blob-7/bytes",
-            origin,
+            "/blobs/blob-7/bytes",
             "GET /blobs/:id/bytes",
         ),
         (
             HttpMethod::Get,
-            "https://r2.storage.example/bucket/secret-object?X-Amz-Signature=supersecret",
-            origin,
-            "GET /blobs/signed-url",
-        ),
-        (
-            HttpMethod::Get,
-            "https://api.tearleads.test/custom/550e8400-e29b-41d4-a716-446655440000/items/0123456789abcdef0123/status",
-            origin,
+            "/custom/550e8400-e29b-41d4-a716-446655440000/items/0123456789abcdef0123/status",
             "GET /custom/:id/items/:id/status",
         ),
         (
             HttpMethod::Get,
-            "https://api.tearleads.test/organizations/org-1/members",
-            origin,
+            "/organizations/org-1/members",
             "GET /organizations/:id/members",
         ),
         (
             HttpMethod::Get,
-            "https://api.tearleads.test/widgets/user-99/status",
-            origin,
+            "/widgets/user-99/status",
             "GET /widgets/:id/status",
         ),
+    ] {
+        let url = format!("{origin}{path}");
+        assert_eq!(format_endpoint_label(method, &url, origin), label);
+    }
+    for (url, origin) in [
         (
-            HttpMethod::Get,
+            "https://r2.storage.example/bucket/secret-object?X-Amz-Signature=supersecret",
+            origin,
+        ),
+        (
             "http://127.0.0.1:41234/secret/path",
             "http://127.0.0.1:4123",
-            "GET /blobs/signed-url",
         ),
     ] {
-        assert_eq!(format_endpoint_label(method, url, origin), label);
+        let label = format_endpoint_label(HttpMethod::Get, url, origin);
+        assert_eq!(label, "GET /blobs/signed-url");
     }
 }
 

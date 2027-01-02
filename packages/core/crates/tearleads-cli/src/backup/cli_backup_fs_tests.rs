@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use loro::LoroDoc;
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::attachments::{
@@ -43,6 +44,86 @@ use crate::test_support::{
 
 const NOW: &str = "2026-04-01T12:00:00.000Z";
 
+/// Stores `doc` as a synced document of `container_id`, with its history and projections.
+pub(crate) fn store_synced_doc(
+    store: &mut NativeAccountStore,
+    doc: &LoroDoc,
+    local_id: &str,
+    document_id: &str,
+    container_id: &str,
+) -> Result<(), CliError> {
+    let updates = export_all_updates(doc).map_err(CliError::runtime)?;
+    let vv = encode_version_vector(doc);
+    let _ = upsert_document(
+        store.db_mut(),
+        &local_document(local_id, document_id, vv, NOW),
+    )?;
+    append_history_updates(
+        store.db_mut(),
+        &[DocumentHistoryUpdate {
+            id: format!("seed:{local_id}"),
+            app_kind: "documents".to_owned(),
+            local_id: local_id.to_owned(),
+            update_data: encode_base64(&updates),
+            created_at: NOW.to_owned(),
+            state: HistoryUpdateState::SettledTail {
+                origin: SettledTailOrigin::Remote,
+                rekey_count: 0,
+            },
+        }],
+    )?;
+    let _ = materialize_document_projections(
+        store.db_mut(),
+        doc,
+        &DocumentMaterializationInput {
+            local_id,
+            document_id: Some(document_id),
+            container_id: Some(container_id),
+            organization_id: Some("org-1"),
+            icon: None,
+            updated_at: NOW,
+        },
+    )
+    .map_err(CliError::runtime)?;
+    Ok(())
+}
+
+/// A binary attachment whose content is `payload`.
+pub(crate) fn binary_attachment(slot_id: &str, name: &str, payload: &[u8]) -> DocumentAttachment {
+    DocumentAttachment {
+        slot_id: slot_id.to_owned(),
+        name: name.to_owned(),
+        mime_type: Some("application/octet-stream".to_owned()),
+        byte_length: u64::try_from(payload.len()).unwrap_or(0),
+        content_sha256: hex_lower(&sha256_bytes(payload)),
+    }
+}
+
+/// Records that the blob store holds the content of `attachment` at `storage_key`.
+pub(crate) fn record_stored_blob(
+    db: &mut impl StoragePort,
+    local_id: &str,
+    attachment: &DocumentAttachment,
+    blob_id: &str,
+    storage_key: &str,
+) -> Result<(), CliError> {
+    upsert_attachment_blob_projection(
+        db,
+        &AttachmentBlobProjectionRecord {
+            local_id: local_id.to_owned(),
+            slot_id: attachment.slot_id.clone(),
+            blob_id: Some(blob_id.to_owned()),
+            storage_key: storage_key.to_owned(),
+            mime_type: attachment.mime_type.clone(),
+            byte_length: i64::try_from(attachment.byte_length).unwrap_or(0),
+            content_sha256: attachment.content_sha256.clone(),
+            updated_at: NOW.to_owned(),
+            detached_at: None,
+        },
+    )?;
+    Ok(())
+}
+
 struct SeedDocSpec<'a> {
     local_id: &'a str,
     container_id: &'a str,
@@ -83,40 +164,8 @@ fn seed_doc(store: &mut NativeAccountStore, spec: &SeedDocSpec<'_>) -> Result<()
     if !spec.attachments.is_empty() {
         add_document_attachments(&doc, spec.attachments).map_err(CliError::runtime)?;
     }
-    let updates = export_all_updates(&doc).map_err(CliError::runtime)?;
-    let vv = encode_version_vector(&doc);
-    let _ = upsert_document(
-        store.db_mut(),
-        &local_document(spec.local_id, &format!("srv-{}", spec.local_id), vv, NOW),
-    )?;
-    append_history_updates(
-        store.db_mut(),
-        &[DocumentHistoryUpdate {
-            id: format!("seed:{}", spec.local_id),
-            app_kind: "documents".to_owned(),
-            local_id: spec.local_id.to_owned(),
-            update_data: encode_base64(&updates),
-            created_at: NOW.to_owned(),
-            state: HistoryUpdateState::SettledTail {
-                origin: SettledTailOrigin::Remote,
-                rekey_count: 0,
-            },
-        }],
-    )?;
-    let _ = materialize_document_projections(
-        store.db_mut(),
-        &doc,
-        &DocumentMaterializationInput {
-            local_id: spec.local_id,
-            document_id: Some(&format!("srv-{}", spec.local_id)),
-            container_id: Some(spec.container_id),
-            organization_id: Some("org-1"),
-            icon: None,
-            updated_at: NOW,
-        },
-    )
-    .map_err(CliError::runtime)?;
-    Ok(())
+    let server_id = format!("srv-{}", spec.local_id);
+    store_synced_doc(store, &doc, spec.local_id, &server_id, spec.container_id)
 }
 
 pub(crate) fn seed_rich_account_store(data_dir: &Path, id: &TestIdentity) -> Result<(), CliError> {
@@ -128,14 +177,7 @@ pub(crate) fn seed_rich_account_store(data_dir: &Path, id: &TestIdentity) -> Res
     )?;
 
     let blob_payload = b"hello-encrypted-attachment-bytes";
-    let blob_sha = hex_lower(&sha256_bytes(blob_payload));
-    let att = DocumentAttachment {
-        slot_id: "slot-diag".to_owned(),
-        name: "diagram.bin".to_owned(),
-        mime_type: Some("application/octet-stream".to_owned()),
-        byte_length: u64::try_from(blob_payload.len()).unwrap_or(0),
-        content_sha256: blob_sha.clone(),
-    };
+    let att = binary_attachment("slot-diag", "diagram.bin", blob_payload);
     let note_fields = BTreeMap::new();
     seed_doc(
         &mut store,
@@ -146,7 +188,7 @@ pub(crate) fn seed_rich_account_store(data_dir: &Path, id: &TestIdentity) -> Res
             text: "Plan\n\nInitial body\n",
             fields: &note_fields,
             rows: &[],
-            attachments: &[att],
+            attachments: std::slice::from_ref(&att),
         },
     )?;
 
@@ -169,20 +211,7 @@ pub(crate) fn seed_rich_account_store(data_dir: &Path, id: &TestIdentity) -> Res
     blobs
         .write_blob("blob-key-1", blob_payload)
         .map_err(CliError::runtime)?;
-    upsert_attachment_blob_projection(
-        db,
-        &AttachmentBlobProjectionRecord {
-            local_id: "doc-plan".to_owned(),
-            slot_id: "slot-diag".to_owned(),
-            blob_id: Some("blob-1".to_owned()),
-            storage_key: "blob-key-1".to_owned(),
-            mime_type: Some("application/octet-stream".to_owned()),
-            byte_length: i64::try_from(blob_payload.len()).unwrap_or(0),
-            content_sha256: blob_sha,
-            updated_at: NOW.to_owned(),
-            detached_at: None,
-        },
-    )?;
+    record_stored_blob(db, "doc-plan", &att, "blob-1", "blob-key-1")?;
     store.close_now();
     Ok(())
 }

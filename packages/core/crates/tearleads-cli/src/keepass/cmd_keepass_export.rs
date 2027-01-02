@@ -10,7 +10,8 @@ use zeroize::Zeroizing;
 use crate::args::GlobalOptions;
 use crate::error::CliError;
 use crate::io_ctx::{
-    CliEnv, CliIo, HttpPortFactory, open_empty_account_store, printable, resolve_credential,
+    CliEnv, CliIo, HttpPortFactory, open_empty_account_store, printable, refuse_two_piped_secrets,
+    resolve_credential,
 };
 use crate::keepass::file_io::{check_keepass_target, read_local_keepass_file, write_keepass_file};
 use crate::keepass::passcode_map::{
@@ -70,12 +71,7 @@ pub(crate) fn run_export_keepass_with_kdf<K: KeychainBackend, F: HttpPortFactory
         )?)),
         None => None,
     };
-    if global.key_stdin && !io.stdin_is_terminal() {
-        return Err(CliError::Runtime(
-            "export-keepass --key-stdin reads the recovery key and then the new master password, so it needs a terminal: piped stdin carries only one of them."
-                .to_owned(),
-        ));
-    }
+    refuse_two_piped_secrets(global, io, "export-keepass", "new master password")?;
     let cred = resolve_credential(env, global, io)?;
     // Ask before signing in, so a mistyped confirmation costs no session.
     let password = read_new_master_password(io, key_file_bytes.is_some())?;

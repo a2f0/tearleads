@@ -607,12 +607,10 @@ mod concurrent_pairing_tests {
         let mut fx = build_two_version_chain_fixture();
         let clock = FixedClock;
         let crypto = PureRustBulkCrypto;
-        let mut owner_store = NativeAccountStore::open_ephemeral(
-            TargetName::Development,
-            &fx.owner_derived.signing_fingerprint,
-            1,
-        )
-        .unwrap();
+        let mut owner_store = fx
+            .owner_derived
+            .open_memory_store(TargetName::Development, 1)
+            .unwrap();
         let mut owner_sync = {
             let mut client = authed_client(&mut fx.http, &clock, USER_ID, "tok-1", 1);
             CliSyncSession::bootstrap(
