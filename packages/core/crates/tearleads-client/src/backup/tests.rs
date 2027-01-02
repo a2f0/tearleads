@@ -110,6 +110,32 @@ fn purge_checkpoint_conflict_returns_structured_evidence() {
     }
 }
 
+/// The id names each of these columns, so a row that says something else is forged.
+fn assert_forged_incidents_are_refused(row: &BackupRow) {
+    for column in [
+        "id",
+        "trust_domain",
+        "code",
+        "operation",
+        "object_kind",
+        "object_id",
+        "organization_id",
+    ] {
+        let mut forged = row.clone();
+        for (name, value) in &mut forged.fields {
+            if name == column {
+                *value = BackupSqlValue::String("forged".to_owned());
+            }
+        }
+        assert_ne!(&forged, row, "{column}");
+        let error = validate_security_incident_identity(&forged).unwrap_err();
+        assert!(
+            error.to_string().contains("id does not match its evidence"),
+            "{column}: {error}"
+        );
+    }
+}
+
 #[test]
 fn security_incident_identity_and_retention_enforce_invariants() {
     assert!(is_canonical_iso_timestamp("1970-01-01T00:00:00.000Z"));
@@ -174,6 +200,7 @@ fn security_incident_identity_and_retention_enforce_invariants() {
         ],
     };
     validate_security_incident_identity(&row).unwrap();
+    assert_forged_incidents_are_refused(&row);
     let retained = retain_security_incident_rows(
         std::slice::from_ref(&row),
         &tearleads_core::canonical::StringSet::from_iter([id]),

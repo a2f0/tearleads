@@ -70,9 +70,9 @@ macro_rules! wire_enums {
 ///     Idle,
 ///     Loading { run: req.current_run, storage_key: req.current_storage_key },
 /// });
-/// let loaded = read_variant!(req.event_kind, proto::HeldHeadEventKind {
-///     HeldLoaded => true,
-///     HeldMissing => false,
+/// let backend = read_variant!(matrix.storage_backend, proto::StorageBackend {
+///     Unspecified => None,
+///     OpfsWorker => Some(StorageBackend::OpfsWorker),
 /// });
 /// ```
 #[macro_export]
@@ -147,7 +147,7 @@ macro_rules! write_variant {
 /// ```ignore
 /// forward_rpcs! {
 ///     proto;
-///     fold_search_text(FoldSearchTextRequest) -> FoldSearchTextResponse = fold;
+///     classify_sync_refusal(ClassifySyncRefusalRequest) -> ClassifySyncRefusalResponse = classify;
 /// }
 /// ```
 #[macro_export]

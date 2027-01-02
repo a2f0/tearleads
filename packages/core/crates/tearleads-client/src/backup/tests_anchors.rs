@@ -389,7 +389,7 @@ fn founders_and_retirements_enforce_invariants() {
 }
 
 #[test]
-fn security_incidents_reject_future_clock_forged_ids_and_duplicate_columns() {
+fn security_incidents_reject_a_future_clock_and_are_capped() {
     let build_incident = |obj_id: &str, detected: &str, last: &str| -> BackupRow {
         let identity = CanonicalJson::Array(vec![
             CanonicalJson::Null,

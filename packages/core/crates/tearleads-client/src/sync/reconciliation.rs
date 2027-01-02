@@ -1,19 +1,8 @@
-//! Sans-I/O reconciliation state machines for shared refresh, unacknowledged
-//! periodic catch-up, and owed discovery resumption.
+//! Sans-I/O reconciliation state machines for unacknowledged periodic catch-up and
+//! owed discovery resumption.
 //!
 //! Aligned with `formal/tla/document-sync/DiscoveryLaneResumption.tla` and
 //! `formal/tla/local-trust/UnacknowledgedInput.tla`.
-//!
-//! ### `SharedRefreshState` transition table
-//! | state    | event    | next                                   |
-//! | -------- | -------- | -------------------------------------- |
-//! | queued   | joined   | queued(waiters + 1)                    |
-//! | running  | joined   | running(waiters + 1)                   |
-//! | queued   | withdrew | queued(waiters - 1), or stopping at 0  |
-//! | running  | withdrew | running(waiters - 1), or stopping at 0 |
-//! | queued   | started  | running(waiters)                       |
-//! | stopping | started  | stopping (never runs)                  |
-//! | any      | settled  | settled                                |
 //!
 //! ### `UnacknowledgedCatchUpState` transition table
 //! | state     | event                        | next          | effect   |
