@@ -17,7 +17,7 @@ export interface TrackedGroup {
 export interface ChaosState {
   readonly world: World;
   readonly alice: User;
-  /** Everyone but Alice, who makes every change of access. */
+  /** Everyone but Alice, who owns the root that all folders are in. */
   readonly peers: readonly User[];
   readonly users: readonly User[];
   readonly folders: Map<string, Folder>;
