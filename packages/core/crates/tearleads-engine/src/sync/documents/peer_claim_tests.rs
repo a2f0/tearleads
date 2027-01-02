@@ -222,6 +222,49 @@ fn tampered_or_deleted_metadata_peer_claim_recovers_from_loro_oplog() {
 }
 
 #[test]
+fn a_claim_that_was_changed_after_signing_credits_nobody() {
+    let alice = make_signer(
+        1,
+        "user-alice",
+        "11111111-1111-4111-8111-111111111111",
+        &"a".repeat(64),
+    );
+    let (doc_id, salt) = ("doc-changed-claim", "salt-alice-1");
+    let peer = derive_peer_claim_peer_id(&alice.public_key, doc_id, salt).unwrap();
+    let signed_at = "2026-04-12T10:00:00Z";
+    let source = create_document_with_peer_id(peer).unwrap();
+    assert!(
+        ensure_peer_claim_in_doc(&source, &mut TestRng(11), peer, doc_id, salt, &alice, signed_at)
+            .unwrap()
+    );
+    source.commit();
+
+    let mut keys = WriterKeyMap::new();
+    keys.insert(
+        WriterKeyIdentity::new(&alice.user_id, &alice.device_id, &alice.key_fingerprint),
+        alice.public_key.clone(),
+    );
+    let peers = [peer.to_string()];
+    let genuine = read_peer_claims(&source, doc_id, &peers, &keys).verified;
+    let mut claim = genuine.get(&peers[0]).unwrap().clone();
+
+    for (new_signed_at, is_genuine) in [(signed_at, true), ("2026-04-12T10:00:01Z", false)] {
+        claim.payload.signed_at = new_signed_at.to_owned();
+        let doc = create_document_with_peer_id(999_999).unwrap();
+        let claim_json = encode_signed_document_peer_claim(&claim).unwrap();
+        doc.get_map(DOCUMENT_METADATA_MAP_KEY)
+            .insert(&peer_claim_metadata_key(peer), claim_json.as_str())
+            .unwrap();
+        doc.commit();
+
+        let claims = read_peer_claims(&doc, doc_id, &peers, &keys);
+        assert_eq!(claims.verified.contains_key(&peers[0]), is_genuine);
+        // The key of the signer is held, so there is nothing to fetch.
+        assert!(claims.into_missing_authors().is_empty());
+    }
+}
+
+#[test]
 fn peer_rebase_with_claim_embeds_fresh_peer_claim_without_carrying_refused_claim() {
     let mut rng = TestRng(22);
     let alice = make_signer(
