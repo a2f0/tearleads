@@ -27,15 +27,19 @@ use crate::crdt::{
 };
 use crate::sync::document_sync_wire::{DocumentPeerFrontier, WriterKeyIdentity, WriterKeyMap};
 use crate::sync::peer_claim::{
-    RebasePeerClaim, cache_own_device_labels_from_entries, collect_all_missing_peer_claim_authors,
-    ensure_peer_claim_in_doc, format_own_device_label, resolve_all_verified_peer_claims_in_doc,
-    verified_peer_author_for_claim,
+    PeerClaims, RebasePeerClaim, cache_own_device_labels_from_entries, ensure_peer_claim_in_doc,
+    format_own_device_label, read_peer_claims, verified_peer_author_for_claim,
 };
 use crate::sync::peer_rebase::{
     PeerRefusalBounds, PeerRefusalKind, PeerRefusalRecovery, QueuedRangeBounds,
     plan_peer_refusal_recovery_with_claim,
 };
 use crate::test_support::{TestRng, peer_claim_signer as make_signer};
+
+fn claims_of_all_peers(doc: &loro::LoroDoc, document_id: &str, keys: &WriterKeyMap) -> PeerClaims {
+    let peer_ids: Vec<String> = doc.oplog_vv().keys().map(ToString::to_string).collect();
+    read_peer_claims(doc, document_id, &peer_ids, keys)
+}
 
 /// The document that `live` becomes after the server refused the first of `peers`: the
 /// second one has the unsent changes, and `claim`.
@@ -157,7 +161,7 @@ fn tampered_or_deleted_metadata_peer_claim_recovers_from_loro_oplog() {
     );
 
     // Overwritten key: oplog fallback recovers Alice's authentic signed claim!
-    let resolved_after_overwrite = resolve_all_verified_peer_claims_in_doc(&doc_b, doc_id, &keys);
+    let resolved_after_overwrite = claims_of_all_peers(&doc_b, doc_id, &keys).verified;
     let claim = resolved_after_overwrite
         .get(&alice_peer.to_string())
         .expect("oplog fallback must recover overwritten PeerClaim");
@@ -171,9 +175,9 @@ fn tampered_or_deleted_metadata_peer_claim_recovers_from_loro_oplog() {
         .insert(&claim_key, forged_json.as_str())
         .unwrap();
     doc_b.commit();
-    let missing = collect_all_missing_peer_claim_authors(&doc_b, doc_id, &WriterKeyMap::new());
+    let missing = claims_of_all_peers(&doc_b, doc_id, &WriterKeyMap::new()).into_missing_authors();
     assert!(missing.iter().any(|u| u == "user-alice"), "{missing:?}");
-    let after_forged = resolve_all_verified_peer_claims_in_doc(&doc_b, doc_id, &keys);
+    let after_forged = claims_of_all_peers(&doc_b, doc_id, &keys).verified;
     assert_eq!(
         after_forged
             .get(&alice_peer.to_string())
@@ -189,17 +193,27 @@ fn tampered_or_deleted_metadata_peer_claim_recovers_from_loro_oplog() {
         .delete(&claim_key)
         .unwrap();
     doc_b.commit();
-    let resolved_after_delete = resolve_all_verified_peer_claims_in_doc(&doc_b, doc_id, &keys);
+    let resolved_after_delete = claims_of_all_peers(&doc_b, doc_id, &keys).verified;
     assert!(
         resolved_after_delete.contains_key(&alice_peer.to_string()),
         "oplog fallback must recover deleted PeerClaim"
     );
 
     // Cross-document replay must be refused!
-    let cross_doc = resolve_all_verified_peer_claims_in_doc(&doc_b, "doc-other", &keys);
+    let cross_doc = claims_of_all_peers(&doc_b, "doc-other", &WriterKeyMap::new());
     assert!(
-        cross_doc.is_empty(),
+        cross_doc.verified.is_empty(),
         "PeerClaim bound to doc-tamper-1 must never verify on doc-other"
+    );
+    assert_eq!(
+        cross_doc.into_missing_authors(),
+        Vec::<String>::new(),
+        "a claim for another document gives no reason to fetch its author"
+    );
+    assert!(
+        claims_of_all_peers(&doc_b, "doc-other", &keys)
+            .verified
+            .is_empty()
     );
 
     // Authority classification: same device UUID across state_hash rotation stays Authored,
@@ -215,6 +229,57 @@ fn tampered_or_deleted_metadata_peer_claim_recovers_from_loro_oplog() {
     let relayed = verified_peer_author_for_claim(claim, "user-alice", &sibling_dev, "fp-sibling");
     assert_eq!(relayed.authority_kind, AttributionAuthorityKind::Relayed);
     assert_eq!(relayed.author_user_id, "user-alice");
+}
+
+#[test]
+fn a_claim_that_was_changed_after_signing_credits_nobody() {
+    let alice = make_signer(
+        1,
+        "user-alice",
+        "11111111-1111-4111-8111-111111111111",
+        &"a".repeat(64),
+    );
+    let (doc_id, salt) = ("doc-changed-claim", "salt-alice-1");
+    let peer = derive_peer_claim_peer_id(&alice.public_key, doc_id, salt).unwrap();
+    let signed_at = "2026-04-12T10:00:00Z";
+    let source = create_document_with_peer_id(peer).unwrap();
+    assert!(
+        ensure_peer_claim_in_doc(
+            &source,
+            &mut TestRng(11),
+            peer,
+            doc_id,
+            salt,
+            &alice,
+            signed_at
+        )
+        .unwrap()
+    );
+    source.commit();
+
+    let mut keys = WriterKeyMap::new();
+    keys.insert(
+        WriterKeyIdentity::new(&alice.user_id, &alice.device_id, &alice.key_fingerprint),
+        alice.public_key.clone(),
+    );
+    let peers = [peer.to_string()];
+    let genuine = read_peer_claims(&source, doc_id, &peers, &keys).verified;
+    let mut claim = genuine.get(&peers[0]).unwrap().clone();
+
+    for (new_signed_at, is_genuine) in [(signed_at, true), ("2026-04-12T10:00:01Z", false)] {
+        claim.payload.signed_at = new_signed_at.to_owned();
+        let doc = create_document_with_peer_id(999_999).unwrap();
+        let claim_json = encode_signed_document_peer_claim(&claim).unwrap();
+        doc.get_map(DOCUMENT_METADATA_MAP_KEY)
+            .insert(&peer_claim_metadata_key(peer), claim_json.as_str())
+            .unwrap();
+        doc.commit();
+
+        let claims = read_peer_claims(&doc, doc_id, &peers, &keys);
+        assert_eq!(claims.verified.contains_key(&peers[0]), is_genuine);
+        // The key of the signer is held, so there is nothing to fetch.
+        assert_eq!(claims.into_missing_authors(), Vec::<String>::new());
+    }
 }
 
 #[test]
@@ -269,7 +334,7 @@ fn peer_rebase_with_claim_embeds_fresh_peer_claim_without_carrying_refused_claim
         WriterKeyIdentity::new(&alice.user_id, &alice.device_id, &alice.key_fingerprint),
         alice.public_key.clone(),
     );
-    let claims = resolve_all_verified_peer_claims_in_doc(&fork, doc_id, &keys);
+    let claims = claims_of_all_peers(&fork, doc_id, &keys).verified;
     assert!(
         !claims.contains_key(&old_peer.to_string()),
         "cut refused peer's claim must not be carried onto fresh peer"

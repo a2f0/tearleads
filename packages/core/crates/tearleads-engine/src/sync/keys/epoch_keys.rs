@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 
 use crate::sync::keys::sealing::{
     Base64Field, DistinctKeys, EpochKey, KeyringPlaintext, SealBridgeInput, are_consecutive_epochs,
-    open_sealed, opened_key, parse_keyring_entries, refused,
+    open_sealed, opened_key, parse_keyring_entries,
 };
 use crate::sync::{SyncError, decode_sha256_hex, hex_lower, is_sha256_hex};
 
@@ -84,7 +84,7 @@ impl KeyFamily {
     }
 
     fn refusal(&self, code: KeyingVerificationCode, problem: &str) -> SyncError {
-        refused(code, format!("{} {problem}", self.label))
+        SyncError::refused(code, format!("{} {problem}", self.label))
     }
 
     /// Checks `entries`, which are the keys of all epochs before `current`, and lays them out.

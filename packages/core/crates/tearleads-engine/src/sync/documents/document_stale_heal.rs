@@ -3,7 +3,7 @@
 //! healed document push coordination.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, RngPort, StoragePort};
+use tearleads_client::ports::StoragePort;
 use zeroize::Zeroizing;
 
 use crate::sync::SyncError;
@@ -12,12 +12,11 @@ use crate::sync::documents::document_push::{
 };
 pub(crate) use crate::sync::documents::document_stale_heal_parse::is_content_key_bundle_stale;
 use crate::sync::documents::document_stale_heal_parse::{
-    ParsedBundleStaleness, StaleHealWrapPlan, parse_active_bundle, parse_push_projection,
-    parse_stale_heal_input,
+    ParsedBundleStaleness, parse_active_bundle, parse_push_projection, parse_stale_heal_input,
 };
 use crate::sync::documents::document_stale_heal_seal::{
-    SealHealedBundleSpec, build_refreshed_frontier, repair_and_refresh_document_projection,
-    seal_and_sign_healed_bundle, wrap_dek_for_targets,
+    DekRotation, build_refreshed_frontier, repair_and_refresh_document_projection,
+    rotate_document_dek,
 };
 pub(crate) use crate::sync::documents::document_stale_heal_seal::{
     fetch_single_document_projection, query_single_document_projection,
@@ -28,10 +27,8 @@ use crate::sync::documents::document_stale_heal_support::{
 use crate::sync::documents::document_sync_wire::{DocumentPullFrontier, DocumentSyncConflictKind};
 use crate::sync::folders::folder_key_currency::assert_linked_folder_keys_current;
 use crate::sync::folders::folder_key_parse::parse_linked_folder_keys_check;
-use crate::sync::ids::{DocumentId, ManifestHash, OrganizationId};
-use crate::sync::keys::crypto_dek::{
-    derive_document_content_key_commitment, unwrap_document_dek_from_parsed_targets,
-};
+use crate::sync::ids::DocumentId;
+use crate::sync::keys::crypto_dek::unwrap_document_dek_from_parsed_targets;
 use crate::sync::mutations::DocumentProjectionWire;
 use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
@@ -100,18 +97,6 @@ tearleads_core::debug_fields! { ResolvedStaleHealMaterial {
     document_id, content_key_epoch, content_key_commitment, new_dek: "[REDACTED]", ..
 } }
 
-/// Scope and stale-bundle coordinates for [`finish_stale_heal_with_prior_entries`].
-pub(in crate::sync) struct StaleHealTarget<'a> {
-    pub(in crate::sync) document_id: DocumentId<'a>,
-    pub(in crate::sync) organization_id: OrganizationId<'a>,
-    pub(in crate::sync) link_set_manifest_hash: ManifestHash<'a>,
-    pub(in crate::sync) expected_target_hash: &'a str,
-    pub(in crate::sync) stale_epoch: u32,
-    pub(in crate::sync) stale_commitment: &'a str,
-    pub(in crate::sync) author: &'a ContainerMutationAuthor,
-    pub(in crate::sync) signed_at: &'a str,
-}
-
 /// Push target coordinates for [`push_queued_document_updates_with_heal`].
 pub(crate) struct StaleHealPushSpec<'a> {
     pub(crate) app_kind: &'a str,
@@ -170,81 +155,22 @@ fn plan_stale_document_content_key_heal_verified<P: PortTypes>(
         &parsed.stale_bundle,
         &collected_keks,
     )?;
-    finish_stale_heal_with_prior_entries(
+    rotate_document_dek(
         ports.crypto,
         ports.rng,
-        parsed.wrap_plan,
-        &StaleHealTarget {
+        &DekRotation {
             document_id: parsed.document_id,
             organization_id: parsed.organization_id,
             link_set_manifest_hash: parsed.link_set_manifest_hash,
-            expected_target_hash: parsed.expected_target_hash,
             stale_epoch: parsed.stale_epoch,
             stale_commitment: parsed.stale_commitment,
+            prior_entries: &prior_entries,
+            targets: &parsed.wrap_plan.verified_targets,
+            target_hash: parsed.expected_target_hash,
+            collected_keks: &collected_keks,
+            auth_hashes: &parsed.wrap_plan.auth_hashes,
             author,
             signed_at,
-        },
-        &prior_entries,
-        &collected_keks,
-    )
-}
-
-pub(in crate::sync) fn finish_stale_heal_with_prior_entries<
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
->(
-    crypto: &C,
-    rng: &mut R,
-    plan: StaleHealWrapPlan,
-    target: &StaleHealTarget<'_>,
-    prior_entries: &[crate::sync::keys::epoch_keys::KeyringEntry],
-    collected_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<ResolvedStaleHealMaterial, SyncError> {
-    let document_id = target.document_id.as_str();
-    let prior_dek = prior_entries
-        .last()
-        .filter(|e| e.epoch == target.stale_epoch)
-        .map(|e| e.key.clone())
-        .ok_or_else(|| SyncError::crypto("missing prior document DEK for stale heal"))?;
-
-    let next_epoch = target
-        .stale_epoch
-        .checked_add(1)
-        .ok_or_else(|| SyncError::protocol("document contentKeyEpoch overflow"))?;
-    let mut new_dek = Zeroizing::new([0_u8; 32]);
-    rng.fill_bytes(&mut *new_dek)?;
-    let next_commitment =
-        derive_document_content_key_commitment(document_id, next_epoch, &new_dek)?;
-
-    let (target_envelopes, opening_hashes, computed_target_hash) = wrap_dek_for_targets(
-        rng,
-        document_id,
-        next_epoch,
-        &new_dek,
-        &plan.verified_targets,
-        collected_keks,
-        target.expected_target_hash,
-    )?;
-    seal_and_sign_healed_bundle(
-        crypto,
-        rng,
-        SealHealedBundleSpec {
-            document_id: document_id.to_owned(),
-            organization_id: target.organization_id.as_str(),
-            link_set_manifest_hash: target.link_set_manifest_hash.as_str(),
-            stale_epoch: target.stale_epoch,
-            stale_commitment: target.stale_commitment,
-            prior_dek: &prior_dek,
-            prior_entries,
-            next_epoch,
-            next_commitment,
-            new_dek,
-            computed_target_hash,
-            target_envelopes,
-            opening_hashes,
-            auth_hashes: plan.auth_hashes,
-            author: target.author,
-            signed_at: target.signed_at,
         },
     )
 }

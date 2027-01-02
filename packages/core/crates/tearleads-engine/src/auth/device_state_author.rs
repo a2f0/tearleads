@@ -16,7 +16,6 @@ use tearleads_core::keying::device::progress::{ChainAdvance, UserDeviceChain};
 use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::keying::limits::USER_DEVICE_STATE_SUITE;
 use tearleads_core::keying::{Obligations, read_artifact};
-use tearleads_core::pqc::ml_dsa87_sign;
 use zeroize::Zeroizing;
 
 use super::device_enrollment::RootKeyMaterial;
@@ -27,6 +26,7 @@ use super::device_state_envelopes::{
     build_sealed_keyring, select_kept_devices,
 };
 use crate::sync::crypto::derive_user_encryption_key_pair;
+use crate::sync::crypto::sign_hedged;
 use crate::sync::{SyncError, artifact_from_json, f64_to_u64, hex_lower, verify_obligations};
 
 /// Public keys for an existing or newly added device in a device-state transition.
@@ -311,15 +311,8 @@ fn sign_and_assemble_bundle(
     input: &BundleAssemblyInput<'_>,
 ) -> Result<Value, SyncError> {
     let signing_bytes = input.unsigned_state.signing_bytes()?;
-    let mut hedge = Zeroizing::new([0_u8; 32]);
-    rng.fill_bytes(&mut *hedge)?;
-    let sig_b64 = encode_canonical_base64(&ml_dsa87_sign(
-        &signing_bytes,
-        input.signer_sk,
-        &*hedge,
-        &[],
-        false,
-    )?);
+    let signature = sign_hedged(rng, input.signer_sk, &signing_bytes)?;
+    let sig_b64 = encode_canonical_base64(&signature);
     let state_json = state_to_signed_json(input.unsigned_state, &sig_b64);
 
     let mut added_keys: Vec<Value> = input

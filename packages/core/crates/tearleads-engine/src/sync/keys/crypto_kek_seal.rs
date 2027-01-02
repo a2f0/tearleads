@@ -18,7 +18,7 @@ use crate::sync::keys::crypto_kek::{
 };
 use crate::sync::keys::crypto_wire::{compute_container_kek_predecessor_bridge_hash, with_hash};
 use crate::sync::keys::epoch_keys::{KeyringEntry, SealedBridge};
-use crate::sync::keys::sealing::{EpochKey, SealBridgeInput, refused, seal_with_fresh_iv};
+use crate::sync::keys::sealing::{EpochKey, SealBridgeInput, seal_with_fresh_iv};
 use crate::sync::{SyncError, artifact_from_json};
 
 /// Wire representation of a container KEK predecessor bridge
@@ -84,14 +84,14 @@ pub(crate) fn verify_container_kek_keyring_entries_for_seal(
     let mut entry_ids = StringSet::new();
     for (epoch, entry) in (1..).zip(entries) {
         if entry.epoch != epoch {
-            return Err(refused(
+            return Err(SyncError::refused(
                 KeyingVerificationCode::InvalidShape,
                 "container KEK keyring entry is of another epoch",
             ));
         }
         let computed = compute_container_kek_material_id(container_id, epoch, &entry.key)?;
         if computed != entry.name {
-            return Err(refused(
+            return Err(SyncError::refused(
                 KeyingVerificationCode::HashMismatch,
                 "container KEK keyring entry does not match its committed epoch id",
             ));
@@ -100,7 +100,7 @@ pub(crate) fn verify_container_kek_keyring_entries_for_seal(
     }
     for historical_id in signed_epoch_ids {
         if !entry_ids.contains(historical_id) {
-            return Err(refused(
+            return Err(SyncError::refused(
                 KeyingVerificationCode::MissingDependency,
                 "Container KEK keyring omits an epoch its manifest history commits to",
             ));
@@ -128,7 +128,7 @@ pub(crate) fn assert_override_matches_signed_lineage(
     );
     for epoch_id in &entry_ids {
         if !signed_epoch_ids.contains(epoch_id) {
-            return Err(refused(
+            return Err(SyncError::refused(
                 KeyingVerificationCode::ObjectMismatch,
                 "Container rekey keyring override names an epoch outside the container's signed lineage",
             ));
@@ -207,7 +207,7 @@ pub(crate) fn seal_container_kek_predecessor_bridge<
     if !is_container_kek_material_id(predecessor.name)
         || !is_container_kek_material_id(successor.name)
     {
-        return Err(refused(
+        return Err(SyncError::refused(
             KeyingVerificationCode::InvalidShape,
             "container KEK predecessor bridge epoch ids must commit to key material",
         ));

@@ -10,10 +10,11 @@ use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ml_dsa87_sign};
+use tearleads_core::pqc::ML_DSA87_PUBLIC_KEY_BYTES;
 use zeroize::Zeroizing;
 
 use super::{opt_str, req_str};
+use crate::sync::crypto::sign_hedged;
 use crate::sync::crypto::{two_factor_enable_signing_bytes, two_factor_setup_signing_bytes};
 use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, hex_lower, is_sha256_hex};
@@ -142,7 +143,8 @@ where
                 )
             })?;
         let signing_bytes = two_factor_setup_signing_bytes(&api_origin, challenge, &root_fp)?;
-        let root_signature = sign_with_ml_dsa87(&signing_bytes, root_signing_secret_key, rng)?;
+        let root_signature =
+            encode_canonical_base64(&sign_hedged(rng, root_signing_secret_key, &signing_bytes)?);
         match client.post_json(
             "/auth/two-factor/setup",
             Some(&crate::json_obj! { "rootSignature": root_signature }),
@@ -208,7 +210,8 @@ where
     let root_fp = validate_root_signing_public_key(root_signing_public_key)?;
     let api_origin = client.api_origin().to_owned();
     let signing_bytes = two_factor_enable_signing_bytes(&api_origin, &root_fp, setup_challenge)?;
-    let root_signature = sign_with_ml_dsa87(&signing_bytes, root_signing_secret_key, rng)?;
+    let root_signature =
+        encode_canonical_base64(&sign_hedged(rng, root_signing_secret_key, &signing_bytes)?);
 
     let body = crate::json_obj! {
         "code": totp_code,
@@ -304,17 +307,6 @@ fn validate_root_signing_public_key(public_key: &[u8]) -> Result<String, SyncErr
         )));
     }
     Ok(hex_lower(&sha256_bytes(public_key)))
-}
-
-fn sign_with_ml_dsa87<R: RngPort + ?Sized>(
-    msg: &[u8],
-    secret_key: &[u8],
-    rng: &mut R,
-) -> Result<String, SyncError> {
-    let mut hedge = Zeroizing::new([0_u8; 32]);
-    rng.fill_bytes(&mut *hedge)?;
-    let sig = ml_dsa87_sign(msg, secret_key, &*hedge, &[], false)?;
-    Ok(encode_canonical_base64(&sig))
 }
 
 fn parse_two_factor_status(val: &Value, label: &str) -> Result<TwoFactorStatus, SyncError> {

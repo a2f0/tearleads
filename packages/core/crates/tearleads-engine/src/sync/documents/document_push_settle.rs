@@ -228,12 +228,13 @@ fn resolve_push_peer_claims<S: StoragePort + ?Sized>(
     let mut ranges = accepted_meta
         .iter()
         .map(|m| (m.partial_start_vv.as_str(), m.partial_end_vv.as_str()));
-    let verified = super::peer_claim::resolve_verified_peer_claims_for_ranges(
+    let verified = super::peer_claim::read_peer_claims_in(
+        &mut ranges,
         &recon.doc,
         &req.frontier.document_id,
-        &mut ranges,
         &keys,
-    );
+    )
+    .verified;
     (!verified.is_empty()).then_some(verified)
 }
 

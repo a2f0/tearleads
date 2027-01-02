@@ -1,7 +1,8 @@
 //! Atomic local SQLite remote-sync reset and purged personal-organization
 //! replacement rebind (`clear_remote_sync_state`), porting `remoteReset.ts`.
 
-use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::binds;
+use tearleads_client::ports::{RngPort, SqlValue, StoragePort, exec_sql};
 use tearleads_client::repos::containers::{
     is_container_binding_superseded, record_superseded_container_binding,
 };
@@ -240,12 +241,13 @@ where
                     ],
                 )
             };
-            tx.exec(&SqlQuery {
-                sql: format!(
+            exec_sql(
+                tx,
+                &format!(
                     r#"UPDATE "documents" SET {RESET_DOC_COMMON_COLS}, {rec_expr}, "updated_at" = ?1 WHERE "app_kind" = ?2 AND "local_id" = ?3"#
                 ),
                 bindings,
-            })?;
+            )?;
         }
     }
     reset_document_projection_rows(tx, target_org_id, ctx)?;
@@ -274,28 +276,25 @@ fn reset_document_projection_rows<S: StoragePort + ?Sized>(
                     .cloned()
                     .unwrap_or_else(|| c.to_owned())
             });
-            tx.exec(&SqlQuery {
-                sql: r#"UPDATE "document_projection"
+            exec_sql(
+                tx,
+                r#"UPDATE "document_projection"
                         SET "container_id" = ?1, "document_id" = NULL, "organization_id" = ?2
-                        WHERE "local_id" = ?3"#
-                    .to_owned(),
-                bindings: vec![
+                        WHERE "local_id" = ?3"#,
+                binds![
                     next_cid.map_or(SqlValue::Null, SqlValue::Text),
-                    SqlValue::Text(target_org_id.to_owned()),
-                    SqlValue::Text(lid.clone()),
+                    target_org_id,
+                    &lid
                 ],
-            })?;
+            )?;
         } else {
-            tx.exec(&SqlQuery {
-                sql: r#"UPDATE "document_projection"
+            exec_sql(
+                tx,
+                r#"UPDATE "document_projection"
                         SET "document_id" = NULL, "organization_id" = ?1
-                        WHERE "local_id" = ?2"#
-                    .to_owned(),
-                bindings: vec![
-                    SqlValue::Text(target_org_id.to_owned()),
-                    SqlValue::Text(lid.clone()),
-                ],
-            })?;
+                        WHERE "local_id" = ?2"#,
+                binds![target_org_id, &lid],
+            )?;
         }
     }
     Ok(())
@@ -312,18 +311,14 @@ fn reset_container_server_identity<S: StoragePort + ?Sized>(
 ) -> Result<(), SyncError> {
     let Some((rep, rep_ids)) = input.replacement.as_ref().zip(replacement_ids) else {
         for row in &snapshot.container_rows {
-            tx.exec(&SqlQuery {
-                sql: r#"UPDATE "containers"
+            exec_sql(
+                tx,
+                r#"UPDATE "containers"
                         SET "metadata_document_id" = NULL, "organization_id" = ?1,
                             "server_created_at" = NULL, "server_updated_at" = NULL, "local_updated_at" = ?2
-                        WHERE "id" = ?3"#
-                    .to_owned(),
-                bindings: vec![
-                    SqlValue::Text(input.organization_id.clone()),
-                    SqlValue::Text(now_iso.to_owned()),
-                    SqlValue::Text(row.id.clone()),
-                ],
-            })?;
+                        WHERE "id" = ?3"#,
+                binds![&input.organization_id, now_iso, &row.id],
+            )?;
         }
         return Ok(());
     };
@@ -339,10 +334,11 @@ fn reset_container_server_identity<S: StoragePort + ?Sized>(
     for row in &snapshot.container_rows {
         let target_id = rep_ids.container_ids.get(&row.id).unwrap_or(&row.id);
         if existing_container_ids.is_some_and(|set| set.contains(target_id)) {
-            tx.exec(&SqlQuery {
-                sql: r#"DELETE FROM "containers" WHERE "id" = ?1"#.to_owned(),
-                bindings: vec![SqlValue::Text(row.id.clone())],
-            })?;
+            exec_sql(
+                tx,
+                r#"DELETE FROM "containers" WHERE "id" = ?1"#,
+                binds![&row.id],
+            )?;
         } else {
             remapped_rows.push(row);
         }
@@ -352,38 +348,27 @@ fn reset_container_server_identity<S: StoragePort + ?Sized>(
     }
     for (cid, proj) in merged_meta {
         if let Some(ref name) = proj.name {
-            tx.exec(&SqlQuery {
-                sql: r#"UPDATE "containers" SET "display_name" = ?1, "local_updated_at" = ?2 WHERE "id" = ?3"#
-                    .to_owned(),
-                bindings: vec![
-                    SqlValue::Text(name.clone()),
-                    SqlValue::Text(now_iso.to_owned()),
-                    SqlValue::Text(cid.clone()),
-                ],
-            })?;
+            exec_sql(
+                tx,
+                r#"UPDATE "containers" SET "display_name" = ?1, "local_updated_at" = ?2 WHERE "id" = ?3"#,
+                binds![&name, now_iso, &cid],
+            )?;
         }
         match &proj.icon {
             MergedIconPatch::Unchanged => {}
             MergedIconPatch::Clear => {
-                tx.exec(&SqlQuery {
-                    sql: r#"UPDATE "containers" SET "icon" = NULL, "local_updated_at" = ?1 WHERE "id" = ?2"#
-                        .to_owned(),
-                    bindings: vec![
-                        SqlValue::Text(now_iso.to_owned()),
-                        SqlValue::Text(cid.clone()),
-                    ],
-                })?;
+                exec_sql(
+                    tx,
+                    r#"UPDATE "containers" SET "icon" = NULL, "local_updated_at" = ?1 WHERE "id" = ?2"#,
+                    binds![now_iso, &cid],
+                )?;
             }
             MergedIconPatch::Set(icon_val) => {
-                tx.exec(&SqlQuery {
-                    sql: r#"UPDATE "containers" SET "icon" = ?1, "local_updated_at" = ?2 WHERE "id" = ?3"#
-                        .to_owned(),
-                    bindings: vec![
-                        SqlValue::Text(icon_val.clone()),
-                        SqlValue::Text(now_iso.to_owned()),
-                        SqlValue::Text(cid.clone()),
-                    ],
-                })?;
+                exec_sql(
+                    tx,
+                    r#"UPDATE "containers" SET "icon" = ?1, "local_updated_at" = ?2 WHERE "id" = ?3"#,
+                    binds![&icon_val, now_iso, &cid],
+                )?;
             }
         }
     }
@@ -401,8 +386,9 @@ fn remap_containers_batch<S: StoragePort + ?Sized>(
         return Ok(());
     }
     let mut id_cases = Vec::with_capacity(batch.len());
+    let mut in_parts = Vec::with_capacity(batch.len());
     let mut parent_cases = Vec::with_capacity(batch.len());
-    let mut bindings = Vec::with_capacity(batch.len() * 5 + 2);
+    let mut bindings = Vec::with_capacity(batch.len() * 3 + 2);
     for row in batch {
         let next_id = rep_container_ids.get(&row.id).unwrap_or(&row.id);
         let next_parent = match row.parent_id.as_deref() {
@@ -415,6 +401,7 @@ fn remap_containers_batch<S: StoragePort + ?Sized>(
         bindings.push(SqlValue::Text(next_id.clone()));
         let p_parent = bindings.len() + 1;
         bindings.push(SqlValue::Text(next_parent.to_owned()));
+        in_parts.push(format!("?{p_when}"));
         id_cases.push(format!("WHEN ?{p_when} THEN ?{p_id}"));
         parent_cases.push(format!("WHEN ?{p_when} THEN ?{p_parent}"));
     }
@@ -422,14 +409,9 @@ fn remap_containers_batch<S: StoragePort + ?Sized>(
     bindings.push(SqlValue::Text(replacement.organization_id.clone()));
     let p_now = bindings.len() + 1;
     bindings.push(SqlValue::Text(now_iso.to_owned()));
-    let mut in_parts = Vec::with_capacity(batch.len());
-    for row in batch {
-        let p = bindings.len() + 1;
-        bindings.push(SqlValue::Text(row.id.clone()));
-        in_parts.push(format!("?{p}"));
-    }
-    tx.exec(&SqlQuery {
-        sql: format!(
+    exec_sql(
+        tx,
+        &format!(
             r#"UPDATE "containers" SET
                "id" = CASE "id" {} ELSE "id" END,
                "parent_id" = CASE "id" {} ELSE "parent_id" END,
@@ -442,7 +424,7 @@ fn remap_containers_batch<S: StoragePort + ?Sized>(
             in_parts.join(", ")
         ),
         bindings,
-    })?;
+    )?;
     Ok(())
 }
 

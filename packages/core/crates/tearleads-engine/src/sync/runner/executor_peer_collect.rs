@@ -134,10 +134,7 @@ fn record_missing_signer_triplet_filtered(
     if device_only && matches!(parse_artifact_signer(did), ArtifactSigner::Root) {
         return;
     }
-    let known = signers.contains_key(&WriterKeyIdentity::new(uid, did, fp))
-        || (matches!(parse_artifact_signer(did), ArtifactSigner::Root)
-            && signers.contains_key(&WriterKeyIdentity::new(uid, "root", fp)));
-    if !known {
+    if signers.signer_key(uid, did, fp).is_none() {
         let _ = out.insert(uid.to_owned());
     }
 }

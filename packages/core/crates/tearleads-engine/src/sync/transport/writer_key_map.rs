@@ -1,7 +1,7 @@
 //! Compact deterministic map from [`WriterKeyIdentity`] to raw ML-DSA-87 public
 //! key bytes backed by [`tearleads_core::canonical::StringMap`].
 
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{ArtifactSigner, StringMap, parse_artifact_signer};
 
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 
@@ -56,6 +56,23 @@ impl WriterKeyMap {
     #[must_use]
     pub fn get(&self, id: &WriterKeyIdentity) -> Option<&Vec<u8>> {
         self.inner.get(&encode_key(id)).map(|(_, pk)| pk)
+    }
+
+    /// Returns the key that `user_id` signs with under the name `device_id`.
+    ///
+    /// A name that is not a device's stands for the root key, which may also be held as `root`.
+    #[must_use]
+    pub(crate) fn signer_key(
+        &self,
+        user_id: &str,
+        device_id: &str,
+        fingerprint: &str,
+    ) -> Option<&Vec<u8>> {
+        let named = |device_id| self.get(&WriterKeyIdentity::new(user_id, device_id, fingerprint));
+        named(device_id).or_else(|| match parse_artifact_signer(device_id) {
+            ArtifactSigner::Root => named("root"),
+            ArtifactSigner::Device { .. } => None,
+        })
     }
 
     /// Inserts or replaces the public key bytes for `id`.

@@ -5,6 +5,7 @@ use tearleads_client::backup::table::{
     BackupIndex, BackupRow, BackupSqlValue, BackupTable, is_security_anchor_table_name,
 };
 use tearleads_client::ports::{SqlQuery, SqlQueryResult, SqlRow, SqlValue, StoragePort};
+use tearleads_client::repos::in_placeholders;
 use tearleads_client::repos::restored_checkpoints::replace_restored_checkpoints;
 use tearleads_client::repos::watermarks::forget_all_listing_marks;
 use tearleads_client::schema::{ensure_all_client_tables, run_local_repairs};
@@ -320,10 +321,7 @@ fn insert_backup_table<S: StoragePort + ?Sized>(
             .map(|c| quote_sql_identifier(c))
             .collect::<Vec<_>>()
             .join(", ");
-        let placeholders = (1..=present_cols.len())
-            .map(|i| format!("?{i}"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let placeholders = in_placeholders(1, present_cols.len());
         let bindings: Vec<SqlValue> = present_cols
             .iter()
             .map(|col| row.get(col).map_or(SqlValue::Null, backup_to_sql_value))

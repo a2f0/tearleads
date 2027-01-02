@@ -85,6 +85,43 @@ fn unauthorized_401_vs_two_factor_401_classification() {
 }
 
 #[test]
+fn a_failure_of_the_device_or_the_account_stops_every_request() {
+    let account_or_device = [
+        SyncError::Port(PortError::Unavailable("database is closed".to_owned())),
+        SyncError::Repo(RepoError::InvalidInput("bad row".to_owned())),
+        classify_http_error(&resp(
+            401,
+            Some("application/json"),
+            br#"{"code":"two_factor_required","error":"2FA code needed"}"#,
+        )),
+        SyncError::AccountDeleted("deleted".to_owned()),
+        SyncError::AccountSuspended("suspended".to_owned()),
+        SyncError::SessionActorChanged(Box::new(SessionActorChangedError {
+            expected_user_id: "alice".to_owned(),
+            actual_user_id: "bob".to_owned(),
+        })),
+        SyncError::TransparencyWitnessFreshnessExpired("old witness".to_owned()),
+        SyncError::TransparencyFollowupFailed(Box::new(SyncError::protocol("no proof"))),
+    ];
+    for err in account_or_device {
+        assert!(err.blocks_best_effort_followup(), "{err:?}");
+        assert!(err.is_temporary(), "{err:?}");
+    }
+
+    let false_policy = SyncError::Repo(RepoError::false_group_policy("org", "group"));
+    assert!(false_policy.blocks_best_effort_followup());
+    assert!(!false_policy.is_temporary());
+
+    for err in [
+        SyncError::protocol("bad answer"),
+        SyncError::crypto("bad signature"),
+    ] {
+        assert!(!err.blocks_best_effort_followup(), "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+    }
+}
+
+#[test]
 fn classify_sync_error_handles_transient_and_refusal_variants() {
     use crate::sync::coordinator::classify_sync_error;
     use tearleads_client::sync::attention::SyncRefusalCode;

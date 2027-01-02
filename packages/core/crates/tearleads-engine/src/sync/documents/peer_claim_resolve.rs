@@ -5,7 +5,7 @@ use loro::{
     ContainerID, ContainerType, JsonMapOp, JsonOpContent, LoroDoc, LoroValue, ValueOrContainer,
 };
 use tearleads_client::repos::document_attribution::{AttributionAuthorityKind, VerifiedPeerAuthor};
-use tearleads_core::canonical::{ArtifactSigner, StringMap, StringSet, parse_artifact_signer};
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::document::peer_claim::{
     PEER_CLAIM_METADATA_KEY_PREFIX, SignedDocumentPeerClaim, classify_peer_claim_authority,
     parse_signed_document_peer_claim, verify_document_peer_claim,
@@ -14,7 +14,6 @@ use tearleads_core::keying::document::peer_claim::{
 use crate::crdt::document_shape::DOCUMENT_METADATA_MAP_KEY;
 
 use crate::sync::WriterKeyMap;
-use crate::sync::documents::document_sync_wire::WriterKeyIdentity;
 
 fn claim_key(peer_str: &str) -> String {
     let mut key = String::with_capacity(PEER_CLAIM_METADATA_KEY_PREFIX.len() + peer_str.len());
@@ -33,40 +32,6 @@ fn read_lww_peer_claim(
     };
     let parsed = parse_signed_document_peer_claim(&raw).ok()?;
     (parsed.payload.peer_id == peer_str).then_some(parsed)
-}
-
-fn lookup_signer_key<'a>(
-    writer_public_keys: &'a WriterKeyMap,
-    user_id: &str,
-    device_id: &str,
-    fingerprint: &str,
-) -> Option<&'a Vec<u8>> {
-    let key_id = WriterKeyIdentity::new(user_id, device_id, fingerprint);
-    writer_public_keys
-        .get(&key_id)
-        .or_else(|| match parse_artifact_signer(device_id) {
-            ArtifactSigner::Root => {
-                writer_public_keys.get(&WriterKeyIdentity::new(user_id, "root", fingerprint))
-            }
-            ArtifactSigner::Device { .. } => None,
-        })
-}
-
-fn verify_claim_with_keys(
-    claim: &SignedDocumentPeerClaim,
-    document_id: &str,
-    peer_id: &str,
-    writer_public_keys: &WriterKeyMap,
-) -> bool {
-    let Some(pk) = lookup_signer_key(
-        writer_public_keys,
-        &claim.payload.author_user_id,
-        &claim.payload.author_device_id,
-        &claim.payload.author_key_fingerprint,
-    ) else {
-        return false;
-    };
-    verify_document_peer_claim(claim, document_id, peer_id, pk).is_ok()
 }
 
 /// Scans ONLY `fallback_peers`' own `metadata["peerClaim:<peer>"]` `MapSet`
@@ -139,123 +104,97 @@ pub(crate) fn collect_peer_ids_from_vv_ranges(
     peers.into_iter().collect()
 }
 
+/// What the peer claims in a document say of some of its peers.
+#[derive(Default)]
+pub(crate) struct PeerClaims {
+    /// The claim of each peer that has a genuine one.
+    pub(crate) verified: StringMap<SignedDocumentPeerClaim>,
+    missing_authors: StringSet,
+}
+
+impl PeerClaims {
+    /// The users that a claim names, but whose key is not held. Each comes once.
+    pub(crate) fn into_missing_authors(self) -> Vec<String> {
+        self.missing_authors.into_iter().collect()
+    }
+
+    /// Takes the claim of a peer that has no genuine one yet.
+    fn take(
+        &mut self,
+        peer_id: &str,
+        claim: SignedDocumentPeerClaim,
+        document_id: &str,
+        keys: &WriterKeyMap,
+    ) {
+        let payload = &claim.payload;
+        if self.verified.contains_key(peer_id) || payload.document_id != document_id {
+            return;
+        }
+        let Some(key) = keys.signer_key(
+            &payload.author_user_id,
+            &payload.author_device_id,
+            &payload.author_key_fingerprint,
+        ) else {
+            self.missing_authors.insert(claim.payload.author_user_id);
+            return;
+        };
+        if verify_document_peer_claim(&claim, document_id, peer_id, key).is_ok() {
+            let _ = self.verified.insert(peer_id.to_owned(), claim);
+        }
+    }
+}
+
+/// Reads what `doc`, which is the document `document_id`, claims of `peer_ids`.
+///
+/// Each claim is checked against `keys`. A peer's own operations are searched if its current
+/// claim is missing or not genuine, since anyone who can write could have replaced it.
 #[inline(never)]
-fn scan_peer_claims_in_doc(
+pub(crate) fn read_peer_claims(
     doc: &LoroDoc,
     document_id: &str,
     peer_ids: &[String],
-    writer_public_keys: &WriterKeyMap,
-) -> (StringMap<SignedDocumentPeerClaim>, Vec<String>) {
-    if document_id.is_empty() || peer_ids.is_empty() {
-        return (StringMap::new(), Vec::new());
+    keys: &WriterKeyMap,
+) -> PeerClaims {
+    let mut claims = PeerClaims::default();
+    if document_id.is_empty() {
+        return claims;
     }
     let meta = doc.get_map(DOCUMENT_METADATA_MAP_KEY);
-    let mut verified = StringMap::new();
-    let mut missing = StringSet::new();
     let mut fallback_peers = StringMap::new();
-    for peer_str in peer_ids.iter().map(String::as_str) {
-        if peer_str.is_empty()
-            || verified.contains_key(peer_str)
-            || fallback_peers.contains_key(peer_str)
-        {
+    for peer_id in peer_ids.iter().filter(|peer_id| !peer_id.is_empty()) {
+        if claims.verified.contains_key(peer_id) || fallback_peers.contains_key(peer_id) {
             continue;
         }
-        let key = claim_key(peer_str);
-        if let Some(parsed) = read_lww_peer_claim(&meta, &key, peer_str)
-            && parsed.payload.document_id == document_id
-        {
-            if verify_claim_with_keys(&parsed, document_id, peer_str, writer_public_keys) {
-                let _ = verified.insert(peer_str.to_owned(), parsed);
-                continue;
-            }
-            if lookup_signer_key(
-                writer_public_keys,
-                &parsed.payload.author_user_id,
-                &parsed.payload.author_device_id,
-                &parsed.payload.author_key_fingerprint,
-            )
-            .is_none()
-            {
-                missing.insert(parsed.payload.author_user_id);
-            }
+        let key = claim_key(peer_id);
+        if let Some(claim) = read_lww_peer_claim(&meta, &key, peer_id) {
+            claims.take(peer_id, claim, document_id, keys);
         }
-        let _ = fallback_peers.insert(peer_str.to_owned(), key);
+        if !claims.verified.contains_key(peer_id) {
+            let _ = fallback_peers.insert(peer_id.clone(), key);
+        }
     }
     if !fallback_peers.is_empty() {
-        for_each_peer_claim_op_in_oplog(doc, &fallback_peers, &mut |peer_str, parsed| {
-            if verified.contains_key(peer_str) || parsed.payload.document_id != document_id {
-                return;
-            }
-            if verify_claim_with_keys(&parsed, document_id, peer_str, writer_public_keys) {
-                let _ = verified.insert(peer_str.to_owned(), parsed);
-                return;
-            }
-            if lookup_signer_key(
-                writer_public_keys,
-                &parsed.payload.author_user_id,
-                &parsed.payload.author_device_id,
-                &parsed.payload.author_key_fingerprint,
-            )
-            .is_none()
-            {
-                missing.insert(parsed.payload.author_user_id);
-            }
+        for_each_peer_claim_op_in_oplog(doc, &fallback_peers, &mut |peer_id, claim| {
+            claims.take(peer_id, claim, document_id, keys);
         });
     }
-    (verified, missing.into_iter().collect())
+    claims
 }
 
-/// Returns deduplicated `authorUserId`s named by `PeerClaim`s in `doc` for
-/// `document_id` whose verifying key is not yet in `writer_public_keys`.
-pub(crate) fn collect_missing_peer_claim_authors(
-    doc: &LoroDoc,
-    document_id: &str,
-    peer_ids: &[String],
-    writer_public_keys: &WriterKeyMap,
-) -> Vec<String> {
-    scan_peer_claims_in_doc(doc, document_id, peer_ids, writer_public_keys).1
-}
-
-/// Cryptographically verifies all `PeerClaim`s in `doc` for `peer_ids` against
-/// `document_id` and `writer_public_keys` (requiring the cited
-/// `device:<deviceId>:<stateHash>` to fall within the device's verified
-/// `[added_version, removed_version)` chain window). Falls back to each peer's
-/// own oplog ops whenever the current LWW entry is missing or fails verification.
-pub(crate) fn resolve_verified_peer_claims_in_doc(
-    doc: &LoroDoc,
-    document_id: &str,
-    peer_ids: &[String],
-    writer_public_keys: &WriterKeyMap,
-) -> StringMap<SignedDocumentPeerClaim> {
-    scan_peer_claims_in_doc(doc, document_id, peer_ids, writer_public_keys).0
-}
-
-/// Resolves verified `PeerClaim`s for peers touched by `ranges`.
+/// Reads the claims of the peers that wrote in `ranges`, as [`read_peer_claims`] does.
 #[inline(never)]
-pub(crate) fn resolve_verified_peer_claims_for_ranges(
+pub(crate) fn read_peer_claims_in(
+    ranges: &mut dyn Iterator<Item = (&str, &str)>,
     doc: &LoroDoc,
     document_id: &str,
-    ranges: &mut dyn Iterator<Item = (&str, &str)>,
-    writer_public_keys: &WriterKeyMap,
-) -> StringMap<SignedDocumentPeerClaim> {
-    let peers = collect_peer_ids_from_vv_ranges(ranges);
-    resolve_verified_peer_claims_in_doc(doc, document_id, &peers, writer_public_keys)
-}
-
-/// Collects uncached `PeerClaim` author user IDs for peers touched by `ranges`.
-#[inline(never)]
-pub(crate) fn collect_missing_peer_claim_authors_for_ranges(
-    doc: &LoroDoc,
-    document_id: &str,
-    ranges: &mut dyn Iterator<Item = (&str, &str)>,
-    writer_public_keys: &WriterKeyMap,
-) -> Vec<String> {
-    let peers = collect_peer_ids_from_vv_ranges(ranges);
-    collect_missing_peer_claim_authors(doc, document_id, &peers, writer_public_keys)
+    keys: &WriterKeyMap,
+) -> PeerClaims {
+    let peer_ids = collect_peer_ids_from_vv_ranges(ranges);
+    read_peer_claims(doc, document_id, &peer_ids, keys)
 }
 
 /// Where each of the `credited` updates starts and ends.
-fn credited_ranges(
+pub(crate) fn credited_ranges(
     credited: &[crate::editing::CreditedHistoryUpdate],
 ) -> impl Iterator<Item = (&str, &str)> {
     credited.iter().map(|c| {
@@ -264,54 +203,6 @@ fn credited_ranges(
             c.partial_end_version_vector.as_str(),
         )
     })
-}
-
-/// Resolves verified `PeerClaim`s for peers touched by `credited` history updates.
-#[inline(never)]
-pub(crate) fn resolve_verified_peer_claims_for_credited(
-    doc: &LoroDoc,
-    document_id: &str,
-    credited: &[crate::editing::CreditedHistoryUpdate],
-    writer_public_keys: &WriterKeyMap,
-) -> StringMap<SignedDocumentPeerClaim> {
-    let mut ranges = credited_ranges(credited);
-    resolve_verified_peer_claims_for_ranges(doc, document_id, &mut ranges, writer_public_keys)
-}
-
-/// Collects uncached `PeerClaim` author user IDs for peers touched by `credited`.
-#[inline(never)]
-pub(crate) fn collect_missing_peer_claim_authors_for_credited(
-    doc: &LoroDoc,
-    document_id: &str,
-    credited: &[crate::editing::CreditedHistoryUpdate],
-    writer_public_keys: &WriterKeyMap,
-) -> Vec<String> {
-    let mut ranges = credited_ranges(credited);
-    collect_missing_peer_claim_authors_for_ranges(doc, document_id, &mut ranges, writer_public_keys)
-}
-
-/// Resolves verified `PeerClaim`s for every peer currently in `doc`'s oplog.
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn resolve_all_verified_peer_claims_in_doc(
-    doc: &LoroDoc,
-    document_id: &str,
-    writer_public_keys: &WriterKeyMap,
-) -> StringMap<SignedDocumentPeerClaim> {
-    let peers: Vec<String> = doc.oplog_vv().keys().map(ToString::to_string).collect();
-    resolve_verified_peer_claims_in_doc(doc, document_id, &peers, writer_public_keys)
-}
-
-/// Collects uncached `PeerClaim` author user IDs across all peers in `doc`'s oplog.
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn collect_all_missing_peer_claim_authors(
-    doc: &LoroDoc,
-    document_id: &str,
-    writer_public_keys: &WriterKeyMap,
-) -> Vec<String> {
-    let peers: Vec<String> = doc.oplog_vv().keys().map(ToString::to_string).collect();
-    collect_missing_peer_claim_authors(doc, document_id, &peers, writer_public_keys)
 }
 
 /// Classifies a verified [`SignedDocumentPeerClaim`] relative to a verified

@@ -4,7 +4,6 @@
 
 use serde_json::Value;
 use tearleads_client::ports::BulkCryptoPort;
-use tearleads_core::canonical::CanonicalJson;
 use tearleads_core::envelope::content_key::unwrap_content_key;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::KeyingVerificationCode;
@@ -12,7 +11,7 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::limits::MAX_DOCUMENT_CONTENT_KEY_EPOCH;
 use zeroize::Zeroizing;
 
-use crate::sync::keys::crypto::{canonical_domain_bytes, canonical_obj, canonical_u64, hkdf_32};
+use crate::sync::keys::crypto::{canonical, canonical_domain_bytes, hkdf_32};
 use crate::sync::keys::crypto_kek::derive_container_kek_wrapping_key_pair;
 use crate::sync::keys::epoch_keys::{KeyFamily, KeyringEntry, SealedBridge};
 use crate::sync::keys::sealing::{Base64Field, EpochKey, open_sealed};
@@ -59,15 +58,12 @@ fn derive_from_document_dek(
     content_key_epoch: u32,
     dek: &[u8; 32],
 ) -> Result<Zeroizing<[u8; 32]>, SyncError> {
-    let payload = canonical_obj(vec![
-        ("version", canonical_u64(1)?),
-        ("objectKind", CanonicalJson::from("document")),
-        ("objectId", CanonicalJson::from(document_id)),
-        (
-            "contentKeyEpoch",
-            canonical_u64(u64::from(content_key_epoch))?,
-        ),
-    ])?;
+    let payload = canonical! {
+        "version": 1_u32,
+        "objectKind": "document",
+        "objectId": document_id,
+        "contentKeyEpoch": content_key_epoch,
+    }?;
     let info = canonical_domain_bytes(domain, payload)?;
     hkdf_32(dek, DOCUMENT_CONTENT_RECORD_HKDF_SALT, &info)
 }
@@ -105,22 +101,13 @@ pub(super) fn document_dek_keyring_aad(
     content_key_epoch: u32,
     content_key_commitment: &str,
 ) -> Result<Vec<u8>, SyncError> {
-    let payload = canonical_obj(vec![
-        ("version", canonical_u64(1)?),
-        (
-            "sealingSuite",
-            CanonicalJson::from(DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE),
-        ),
-        ("documentId", CanonicalJson::from(document_id)),
-        (
-            "contentKeyEpoch",
-            canonical_u64(u64::from(content_key_epoch))?,
-        ),
-        (
-            "contentKeyCommitment",
-            CanonicalJson::from(content_key_commitment),
-        ),
-    ])?;
+    let payload = canonical! {
+        "version": 1_u32,
+        "sealingSuite": DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE,
+        "documentId": document_id,
+        "contentKeyEpoch": content_key_epoch,
+        "contentKeyCommitment": content_key_commitment,
+    }?;
     canonical_domain_bytes("tearleads.document-content-key-keyring.aad", payload)
 }
 
@@ -165,27 +152,15 @@ pub(super) fn document_dek_predecessor_bridge_aad(
     (predecessor_epoch, predecessor_commitment): (u32, &str),
     (successor_epoch, successor_commitment): (u32, &str),
 ) -> Result<Vec<u8>, SyncError> {
-    let payload = canonical_obj(vec![
-        ("version", canonical_u64(1)?),
-        (
-            "wrappingSuite",
-            CanonicalJson::from(DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE),
-        ),
-        ("documentId", CanonicalJson::from(document_id)),
-        (
-            "predecessorEpoch",
-            canonical_u64(u64::from(predecessor_epoch))?,
-        ),
-        (
-            "predecessorCommitment",
-            CanonicalJson::from(predecessor_commitment),
-        ),
-        ("successorEpoch", canonical_u64(u64::from(successor_epoch))?),
-        (
-            "successorCommitment",
-            CanonicalJson::from(successor_commitment),
-        ),
-    ])?;
+    let payload = canonical! {
+        "version": 1_u32,
+        "wrappingSuite": DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE,
+        "documentId": document_id,
+        "predecessorEpoch": predecessor_epoch,
+        "predecessorCommitment": predecessor_commitment,
+        "successorEpoch": successor_epoch,
+        "successorCommitment": successor_commitment,
+    }?;
     canonical_domain_bytes(
         "tearleads.document-content-key-predecessor-bridge.aad",
         payload,
@@ -216,35 +191,25 @@ pub(crate) fn open_document_dek_predecessor_bridge<C: BulkCryptoPort + ?Sized>(
     DOCUMENT_DEKS.open_bridge(crypto, bridge, successor_dek, &seal_key, &aad)
 }
 
-/// The AAD of a document DEK that is wrapped to a container's public key. The document comes with
-/// the epoch of its DEK, and the container with the ID of its key epoch.
-pub(super) fn document_dek_wrap_aad(
-    (document_id, content_key_epoch): (&str, u32),
+/// The AAD of the content key of a document or a blob, which is wrapped to a container's public
+/// key with `suite`. The object comes with the epoch of its key, and the container with the ID of
+/// its key epoch.
+pub(in crate::sync) fn content_key_wrap_aad(
+    suite: &str,
+    (object_id, content_key_epoch): (&str, u32),
     (container_id, container_key_epoch_id): (&str, &str),
     container_public_key: &[u8],
 ) -> Result<Vec<u8>, SyncError> {
     let fingerprint = hex_lower(&sha256_bytes(container_public_key));
-    let payload = canonical_obj(vec![
-        ("containerId", CanonicalJson::from(container_id)),
-        (
-            "containerKeyEpochId",
-            CanonicalJson::from(container_key_epoch_id),
-        ),
-        (
-            "containerKeyPublicKeyFingerprint",
-            CanonicalJson::from(fingerprint.as_str()),
-        ),
-        (
-            "contentKeyEpoch",
-            canonical_u64(u64::from(content_key_epoch))?,
-        ),
-        ("objectId", CanonicalJson::from(document_id)),
-        (
-            "suite",
-            CanonicalJson::from(DOCUMENT_CONTENT_KEY_WRAP_SUITE),
-        ),
-        ("version", canonical_u64(1)?),
-    ])?;
+    let payload = canonical! {
+        "containerId": container_id,
+        "containerKeyEpochId": container_key_epoch_id,
+        "containerKeyPublicKeyFingerprint": fingerprint.as_str(),
+        "contentKeyEpoch": content_key_epoch,
+        "objectId": object_id,
+        "suite": suite,
+        "version": 1_u32,
+    }?;
     canonical_domain_bytes(CONTENT_KEY_KEM_WRAP_AAD_DOMAIN, payload)
 }
 
@@ -278,7 +243,8 @@ pub(crate) fn unwrap_document_dek_from_parsed_targets(
             continue;
         };
         let pair = derive_container_kek_wrapping_key_pair(cid, container_kek)?;
-        let aad = document_dek_wrap_aad(
+        let aad = content_key_wrap_aad(
+            DOCUMENT_CONTENT_KEY_WRAP_SUITE,
             (document_id.as_str(), content_key_epoch),
             (cid, ep_id),
             &pair.public_key,

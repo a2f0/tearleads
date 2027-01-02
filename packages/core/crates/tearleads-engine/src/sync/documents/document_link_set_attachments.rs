@@ -12,7 +12,7 @@ use tearleads_client::repos::attachments::{
 use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+use tearleads_core::keying::KeyingVerificationCode;
 use zeroize::Zeroizing;
 
 use crate::sync::SyncError;
@@ -248,10 +248,10 @@ impl ProvenKeys {
         let (_, bytes) = download_encrypted_blob_bytes(client, blob_id, None).map_err(not_read)?;
         let actual_hash = hex_lower(&sha256_bytes(&bytes));
         if signed_hash != Some(actual_hash.as_str()) {
-            return Err(SyncError::Keying(KeyingRefusal::verification(
+            return Err(SyncError::refused(
                 KeyingVerificationCode::HashMismatch,
                 format!("the bytes of attachment {blob_id} are not those that its author signed"),
-            )));
+            ));
         }
         open_blob_v2_chunks(crypto, key, organization_id, blob_id, epoch, &bytes, None)
             .map_err(|_| false_key(blob_id))?;
@@ -263,10 +263,10 @@ impl ProvenKeys {
 }
 
 fn false_key(blob_id: &str) -> SyncError {
-    SyncError::Keying(KeyingRefusal::verification(
+    SyncError::refused(
         KeyingVerificationCode::ObjectMismatch,
         format!("the key listed for attachment {blob_id} does not open it"),
-    ))
+    )
 }
 
 /// A file that cannot be read now says nothing about the right to link the document,

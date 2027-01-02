@@ -16,7 +16,7 @@ pub use super::device_state_author::{
     AuthorDeviceStateInput, AuthoredDeviceSpec, AuthoredDeviceStateBundle, DevicePublicKeys,
     DeviceStateSigner, PreviousChainContext, author_user_device_state,
 };
-use super::{canonical_domain_bytes, canonical_obj, canonical_u64, decode_lower_hex, hkdf_32};
+use super::{canonical, canonical_domain_bytes, decode_lower_hex, hkdf_32};
 use crate::sync::SyncError;
 use crate::sync::crypto::{derive_user_device_descriptor_key, derive_user_device_label_key};
 use crate::sync::document_write::random_uuid_v4;
@@ -144,11 +144,11 @@ impl UserDeviceDescriptor {
             Some(os) => CanonicalJson::from(os.as_str()),
             None => CanonicalJson::Null,
         };
-        let obj = canonical_obj(vec![
-            ("os", os_val),
-            ("platform", CanonicalJson::from(self.platform.as_str())),
-            ("version", canonical_u64(1)?),
-        ])?;
+        let obj = canonical! {
+            "os": os_val,
+            "platform": self.platform.as_str(),
+            "version": 1_u32,
+        }?;
         let text = CanonicalJson::Object(obj).to_canonical_string();
         if text.len() > MAX_USER_DEVICE_DESCRIPTOR_BYTES {
             return Err(SyncError::Protocol(format!(
@@ -349,19 +349,19 @@ fn derive_pairing_descriptor_key(
 }
 
 fn pairing_descriptor_aad(device_id: &str) -> Result<Vec<u8>, SyncError> {
-    let payload = canonical_obj(vec![
-        ("deviceId", CanonicalJson::from(device_id)),
-        ("version", canonical_u64(1)?),
-    ])?;
+    let payload = canonical! {
+        "deviceId": device_id,
+        "version": 1_u32,
+    }?;
     canonical_domain_bytes("tearleads.device-pairing.descriptor.aad", payload)
 }
 
 fn device_field_aad(domain: &str, user_id: &str, device_id: &str) -> Result<Vec<u8>, SyncError> {
-    let payload = canonical_obj(vec![
-        ("deviceId", CanonicalJson::from(device_id)),
-        ("userId", CanonicalJson::from(user_id)),
-        ("version", canonical_u64(1)?),
-    ])?;
+    let payload = canonical! {
+        "deviceId": device_id,
+        "userId": user_id,
+        "version": 1_u32,
+    }?;
     canonical_domain_bytes(domain, payload)
 }
 

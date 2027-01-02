@@ -15,7 +15,6 @@ use crate::sync::tests::sync_device_chain_tests::build_device_chain_fixture;
 use crate::test_support::{TestRng, read_from_the_start};
 
 use super::vouching_regression_tests::{lane_for_alice, make_doc_fixture, make_signed_update};
-use crate::sync::WriterKeyMap;
 use crate::sync::attachments::{parse_signer_identity_from_json, resolve_identity_pk};
 use crate::sync::deletions::purge_claim::find_purge_signer_pk;
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
@@ -25,6 +24,7 @@ use crate::sync::keys::content_key_signer_fixture::{ORG, SIGNED_AT};
 use crate::sync::mutations::projection_verify::resolve_signer_pk;
 use crate::sync::runner::executor_authz::build_document_write_authorizations_for_updates;
 use crate::sync::runner::executor_peer_collect::collect_missing_update_signer_users;
+use crate::sync::{SyncError, WriterKeyMap};
 
 #[test]
 fn device_signer_lookup_rejects_mismatched_state_hash_across_all_verifiers() {
@@ -118,6 +118,10 @@ fn root_update_write_header_and_collector_accept_non_device_writer_device_id() {
     )
     .unwrap();
     verify_update_write_header(&legacy_wire, ORG, &signers, &auths).unwrap();
+    let mut changed = legacy_wire.clone();
+    changed.write_header["signedAt"] = json!("2001-01-01T00:00:00.000Z");
+    let refused = verify_update_write_header(&changed, ORG, &signers, &auths).unwrap_err();
+    assert!(matches!(refused, SyncError::Keying(_)), "{refused:?}");
 
     let bogus_dev =
         device_signer_name("11111111-1111-4111-8111-111111111111", &"a".repeat(64)).unwrap();
@@ -142,4 +146,23 @@ fn root_update_write_header_and_collector_accept_non_device_writer_device_id() {
         verify_update_write_header(&bogus_wire, ORG, &signers, &auths_bogus).is_err(),
         "device:<uuid>:<hash> writerDeviceId must not fall back to the root key"
     );
+}
+
+#[test]
+fn a_root_key_held_by_its_fingerprint_signs_a_purge_for_the_root_only() {
+    let (alice, _) = make_doc_fixture(None);
+    let user = alice.author.signer_user_id.as_str();
+    let root_fp = alice.author.signer_key_fingerprint();
+    let held_as = format!("signing-key:{root_fp}");
+    let mut signers = WriterKeyMap::new();
+    let _ = signers.insert(
+        WriterKeyIdentity::new(user, &held_as, &root_fp),
+        alice.author.signer_public_key.clone(),
+    );
+    let device =
+        device_signer_name("11111111-1111-4111-8111-111111111111", &"a".repeat(64)).unwrap();
+    for (signer, is_found) in [(held_as.as_str(), true), ("root", true), (&device, false)] {
+        let key = find_purge_signer_pk(&signers, user, signer, &root_fp);
+        assert_eq!(key.is_some(), is_found, "{signer}");
+    }
 }
