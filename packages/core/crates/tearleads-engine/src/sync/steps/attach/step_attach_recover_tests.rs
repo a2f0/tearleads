@@ -23,23 +23,18 @@ use tearleads_client::repos::checkpoints::{
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_sqlite::NativeSqliteConnection;
-use zeroize::Zeroizing;
 
 use crate::admin::tests::admin_roster_vouching_fixtures::ORIGIN;
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource};
 use crate::test_support::json_resp;
 use crate::test_support::{
-    AttachmentBindingIds, AttachmentTestFixture, TestRng, author_with_keys,
-    build_signed_attachment_summary_json, raw_resp, seed_document_stub,
+    AttachmentBindingIds, AttachmentTestFixture, TestRng, build_signed_attachment_summary_json,
+    raw_resp, seed_document_stub,
 };
 
 use crate::sync::attachments::prepare_blob_encryption;
-use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::hex_lower;
-use crate::sync::keys::crypto_kek::compute_container_kek_material_id;
-use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::attach::step_attach_recover::{
@@ -47,7 +42,9 @@ use crate::sync::steps::attach::step_attach_recover::{
     RecoverDetachedTargetSlot, RecoveredDetachedAttachment,
 };
 use crate::sync::steps::step_http::SyncStepProgress;
-use crate::sync::steps::step_machine_attach_security_tests::{SEC_ENV, sec_deps};
+use crate::sync::steps::step_machine_attach_security_tests::{
+    SEC_ENV, fixture_exec, hydrate_doc_projection, sec_deps,
+};
 use crate::sync::trust::held_people_fixtures::Person;
 
 #[path = "step_attach_recover_replaced_tests.rs"]
@@ -80,55 +77,8 @@ impl RecoveryHarness {
         let mut rng = TestRng(seed);
         let fx = AttachmentTestFixture::new(&mut rng);
         let (doc_mh, ctr_mh) = ("a".repeat(64), "b".repeat(64));
-        let author = author_with_keys(
-            "org-1",
-            "user-test",
-            "dev-test",
-            (fx.dsa_pk.clone(), fx.dsa_sk.clone()),
-        );
-        let mut exec =
-            DefaultSyncLaneExecutor::new(author, CallerUnwrapKeys::default(), "note", 77);
-        exec.register_trusted_signer_key(
-            WriterKeyIdentity::new("user-test", "dev-test", &fx.dsa_fp),
-            fx.dsa_pk.clone(),
-        )
-        .unwrap();
-        let real_kek_id = compute_container_kek_material_id("ctr-1", 1, &fx.container_kek).unwrap();
-        let _ = exec
-            .known_container_keks_mut()
-            .insert("cke-1".to_owned(), Zeroizing::new(fx.container_kek));
-        let _ = exec
-            .known_container_keks_mut()
-            .insert(real_kek_id.clone(), Zeroizing::new(fx.container_kek));
-        let doc_proj = json!({
-            "documentId": "doc-1", "organizationId": "org-1",
-            "documentManifest": {
-                "manifestHash": doc_mh,
-                "state": { "documentId": "doc-1", "organizationId": "org-1", "linkedContainerIds": ["ctr-1"] },
-            },
-            "documentKekTargets": {
-                "documentId": "doc-1", "linkSetManifestHash": doc_mh,
-                "documentKeyTargetHash": "c".repeat(64), "targets": [],
-            },
-            "authorizingContainerPaths": [{
-                "containerId": "ctr-1", "organizationId": "org-1",
-                "path": [{
-                    "manifestHash": ctr_mh,
-                    "state": {
-                        "containerId": "ctr-1", "organizationId": "org-1",
-                        "containerKeyEpochId": real_kek_id,
-                        "containerKeyPublicKey": encode_canonical_base64(&fx.kem_pk),
-                        "parentContainerId": Value::Null, "parentManifestHash": Value::Null,
-                        "directGrants": [{ "subjectType": "user", "subjectId": "user-test", "accessLevel": "write" }],
-                        "referencedPrincipalHeads": [],
-                    },
-                }],
-                "containerKeks": [{
-                    "containerId": "ctr-1", "containerKeyEpoch": 1,
-                    "containerKeyEpochId": real_kek_id, "keyring": Value::Null, "wraps": [],
-                }],
-            }],
-        });
+        let mut exec = fixture_exec(&fx);
+        let doc_proj = hydrate_doc_projection(&mut exec, &fx, "doc-1", &doc_mh, &ctr_mh);
         exec.insert_verified_doc_projection("doc-1".to_owned(), doc_proj);
         Self {
             db,
@@ -189,6 +139,39 @@ impl RecoveryHarness {
     }
 }
 
+/// The recovery of `bytes`, which the slot of the note had as `name`.
+fn recovery_of(
+    name: &str,
+    mime_type: Option<&str>,
+    bytes: &[u8],
+) -> RecoverDetachedAttachmentsStepMachine {
+    let slot = RecoverDetachedTargetSlot {
+        slot_id: "slot-1".to_owned(),
+        name: name.to_owned(),
+        mime_type: mime_type.map(str::to_owned),
+        byte_length: u64::try_from(bytes.len()).unwrap(),
+        content_sha256: hex_lower(&sha256_bytes(bytes)),
+    };
+    RecoverDetachedAttachmentsStepMachine::new("local-1", "doc-1", vec![slot])
+}
+
+/// `bytes` came back from `source`, and are on this device.
+fn assert_recovered(
+    h: &mut RecoveryHarness,
+    res: &RecoverDetachedAttachmentsResult,
+    bytes: &[u8],
+    source: (RecoverDetachedSource, Option<&str>),
+) {
+    let key = format!("blob-local-{}", hex_lower(&sha256_bytes(bytes)));
+    assert_eq!(res.unrecovered_slot_ids, Vec::<String>::new());
+    assert_eq!(res.recovered.len(), 1);
+    let recovered = &res.recovered[0];
+    assert_eq!(recovered.storage_key, key);
+    let from = (recovered.source, recovered.source_blob_id.as_deref());
+    assert_eq!(from, source);
+    assert_eq!(h.blobs.read_blob(&key).unwrap().as_deref(), Some(bytes));
+}
+
 #[test]
 fn recovers_verified_local_blob_without_network_and_enqueues_fresh_reupload() {
     let mut h = RecoveryHarness::new(0x10);
@@ -213,17 +196,7 @@ fn recovers_verified_local_blob_without_network_and_enqueues_fresh_reupload() {
     )
     .unwrap();
 
-    let mut machine = RecoverDetachedAttachmentsStepMachine::new(
-        "local-1",
-        "doc-1",
-        vec![RecoverDetachedTargetSlot {
-            slot_id: "slot-1".to_owned(),
-            name: "notes.txt".to_owned(),
-            mime_type: Some("text/plain".to_owned()),
-            byte_length: u64::try_from(plaintext.len()).unwrap(),
-            content_sha256: sha.clone(),
-        }],
-    );
+    let mut machine = recovery_of("notes.txt", Some("text/plain"), plaintext);
 
     let res = h
         .drive(&mut machine, |req| {
@@ -231,17 +204,11 @@ fn recovers_verified_local_blob_without_network_and_enqueues_fresh_reupload() {
         })
         .unwrap();
 
-    assert_eq!(res.recovered.len(), 1);
-    assert_eq!(res.unrecovered_slot_ids, Vec::<String>::new());
-    assert_eq!(res.recovered[0].source, RecoverDetachedSource::Local);
-    assert_eq!(res.recovered[0].storage_key, format!("blob-local-{sha}"));
-    assert_eq!(res.recovered[0].source_blob_id, None);
-    assert_eq!(
-        h.blobs
-            .read_blob(&format!("blob-local-{sha}"))
-            .unwrap()
-            .as_deref(),
-        Some(plaintext.as_slice())
+    assert_recovered(
+        &mut h,
+        &res,
+        plaintext,
+        (RecoverDetachedSource::Local, None),
     );
 
     let projs = list_attachment_blob_projections(&mut h.db, "local-1").unwrap();
@@ -313,16 +280,10 @@ fn paginates_filters_skips_tampered_oversized_and_substituted_and_recovers_valid
         json!({ "attachments": [over_sum, sub_sum, ok_sum] }),
     );
     let mut seen_urls = Vec::new();
-    let mut machine = RecoverDetachedAttachmentsStepMachine::new(
-        "local-1",
-        "doc-1",
-        vec![RecoverDetachedTargetSlot {
-            slot_id: "slot-1".to_owned(),
-            name: "recovered.bin".to_owned(),
-            mime_type: Some("application/octet-stream".to_owned()),
-            byte_length: u64::try_from(target_plain.len()).unwrap(),
-            content_sha256: target_sha.clone(),
-        }],
+    let mut machine = recovery_of(
+        "recovered.bin",
+        Some("application/octet-stream"),
+        target_plain,
     );
 
     let desc_resp = |bid: &str, len: u64, sha: &str| {
@@ -394,17 +355,8 @@ fn paginates_filters_skips_tampered_oversized_and_substituted_and_recovers_valid
             && inc.object_id.as_deref() == Some(bid_tamp)
     }));
 
-    assert_eq!(res.recovered.len(), 1);
-    assert_eq!(res.unrecovered_slot_ids, Vec::<String>::new());
-    assert_eq!(res.recovered[0].source, RecoverDetachedSource::Remote);
-    assert_eq!(res.recovered[0].source_blob_id.as_deref(), Some(bid_ok));
-    assert_eq!(
-        h.blobs
-            .read_blob(&format!("blob-local-{target_sha}"))
-            .unwrap()
-            .as_deref(),
-        Some(target_plain.as_slice())
-    );
+    let source = (RecoverDetachedSource::Remote, Some(bid_ok));
+    assert_recovered(&mut h, &res, target_plain, source);
     let pending = list_pending_attachments(&mut h.db, "local-1").unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].content_sha256, target_sha);

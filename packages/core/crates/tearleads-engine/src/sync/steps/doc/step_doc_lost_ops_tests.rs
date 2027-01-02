@@ -15,6 +15,7 @@ use crate::crdt::{
     decode_base64, encode_base64, encode_version_vector, export_full_history_snapshot,
     export_updates_since, get_import_blob_metadata, list_version_vector_spans,
 };
+use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::doc::step_doc_fixtures::{lane_in, with_step_deps};
 use crate::sync::tail_settlement::{TailCompactionOutcome, compact_deferred_tail_cas};
 use crate::test_support::{TempTestDir, open_chacha_db, seed_document_stub};
@@ -248,15 +249,19 @@ fn plan_lost_own_ops_relay_handles_simple_interleaved_and_concurrent_server_case
     assert!(merged.contains("alice-lost") && merged.contains("carol-new"));
 }
 
+/// The lane, and the peer that it edits the note as.
+fn lane_and_peer(db: &mut impl StoragePort) -> (DefaultSyncLaneExecutor, u64) {
+    let exec = lane_in("org-1", "documents");
+    let peer = exec.peer_id_for_document(db, "documents", "loc-1").unwrap();
+    (exec, peer)
+}
+
 #[test]
 fn durable_reconcile_marker_persists_across_incomplete_wait_and_partial_relay() {
     let (_dir, mut db) = open_seeded_db("lost-ops-durable", 0x62);
     set_document_reconcile_lost_ops(&mut db, "documents", "loc-1", "doc-1", true).unwrap();
 
-    let mut exec = lane_in("org-1", "documents");
-    let peer = exec
-        .peer_id_for_document(&mut db, "documents", "loc-1")
-        .unwrap();
+    let (mut exec, peer) = lane_and_peer(&mut db);
     let server = new_doc(peer, "seed\n");
     let live = clone_doc(&server);
     append_text(&live, peer, "a2\n");
@@ -316,10 +321,7 @@ fn durable_reconcile_marker_persists_across_incomplete_wait_and_partial_relay() 
 #[test]
 fn persisted_own_peers_survive_compaction_and_peer_salt_rotation_for_relay() {
     let (_dir, mut db) = open_seeded_db("lost-ops-peer-rotation", 0x63);
-    let mut exec = lane_in("org-1", "documents");
-    let peer_a = exec
-        .peer_id_for_document(&mut db, "documents", "loc-1")
-        .unwrap();
+    let (mut exec, peer_a) = lane_and_peer(&mut db);
     let now = "2026-04-01T00:00:00.000Z";
 
     let server = new_doc(777, "seed\n");
@@ -410,10 +412,7 @@ fn read_only_device_with_no_own_ops_clears_reconcile_marker() {
 #[test]
 fn inline_and_fallback_committed_frontier_reconcile_transitions() {
     let (_dir, mut db) = open_seeded_db("lost-ops-frontier", 0x65);
-    let mut exec = lane_in("org-1", "documents");
-    let peer = exec
-        .peer_id_for_document(&mut db, "documents", "loc-1")
-        .unwrap();
+    let (mut exec, peer) = lane_and_peer(&mut db);
     let server = new_doc(peer, "seed\n");
     let live = clone_doc(&server);
     append_text(&live, peer, "lost\n");

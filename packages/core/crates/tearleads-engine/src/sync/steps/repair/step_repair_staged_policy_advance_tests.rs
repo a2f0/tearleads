@@ -22,7 +22,7 @@ use crate::sync::tests::sync_container_test_helpers::{
 };
 use crate::sync::tests::sync_transport_tests::json_resp;
 
-use super::stage_json;
+use super::{abandoned_stage, json_body, stage_json};
 use crate::sync::mutations::carried_rekey_stages_submit::{
     StagedRotationContext, StagedRotationState, submit_staged_rotation_carrying_descendants,
 };
@@ -77,15 +77,9 @@ fn make_rotation_policy_advance_http(
             }
             return resp;
         }
-        let body: Value = if req.body.is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_slice(&req.body).unwrap()
-        };
-        if req.method == HttpMethod::Delete && req.url.contains("/containers/carried-rekey-stages/")
-        {
-            let sid = req.url.rsplit('/').next().unwrap().to_owned();
-            trace.lock().unwrap().deleted_stages.push(sid);
+        let body = json_body(req);
+        if let Some(stage) = abandoned_stage(req) {
+            trace.lock().unwrap().deleted_stages.push(stage);
             return json_resp(204, &Value::Null);
         }
         if req.url.ends_with("/containers/writer-projections/query") {
@@ -319,15 +313,9 @@ fn make_step_policy_advance_http(
             }
             return resp;
         }
-        let body: Value = if req.body.is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_slice(&req.body).unwrap()
-        };
-        if req.method == HttpMethod::Delete && req.url.contains("/containers/carried-rekey-stages/")
-        {
-            let sid = req.url.rsplit('/').next().unwrap().to_owned();
-            trace.lock().unwrap().deleted_stages.push(sid);
+        let body = json_body(req);
+        if let Some(stage) = abandoned_stage(req) {
+            trace.lock().unwrap().deleted_stages.push(stage);
             return json_resp(204, &Value::Null);
         }
         if req.url.ends_with("/containers/writer-projections/query") {

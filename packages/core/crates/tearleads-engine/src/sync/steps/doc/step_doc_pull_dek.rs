@@ -67,8 +67,9 @@ pub(in crate::sync) struct DekRecoveryState {
 }
 
 pub(in crate::sync) enum DekRecoveryNeed {
-    NeedCurrentKekLogs(Box<DekRecoveryState>),
-    NeedHistoricalKekLogs(Box<DekRecoveryState>),
+    /// Older keys of the folders, for the document's current key if `current_dek` is missing and
+    /// for its older ones otherwise.
+    NeedKekLogs(Box<DekRecoveryState>),
     NeedDekLog(Box<DekRecoveryState>),
     Ready {
         page: Box<PullPageContext>,
@@ -146,7 +147,7 @@ pub(in crate::sync) fn begin_dek_recovery<P: StepPorts>(
         kek_log_err: None,
     };
     if state.current_dek.is_none() {
-        return Ok(DekRecoveryNeed::NeedCurrentKekLogs(Box::new(state)));
+        return Ok(DekRecoveryNeed::NeedKekLogs(Box::new(state)));
     }
     finish_inline_dek_check(deps, document_id, current.bundle, state)
 }
@@ -209,7 +210,7 @@ fn finish_inline_dek_check<P: StepPorts>(
         .any(|u| !state.by_epoch.contains_key(&u.content_key_epoch()))
     {
         if !state.hydrated_kek_logs {
-            return Ok(DekRecoveryNeed::NeedHistoricalKekLogs(Box::new(state)));
+            return Ok(DekRecoveryNeed::NeedKekLogs(Box::new(state)));
         }
         return Ok(DekRecoveryNeed::NeedDekLog(Box::new(state)));
     }

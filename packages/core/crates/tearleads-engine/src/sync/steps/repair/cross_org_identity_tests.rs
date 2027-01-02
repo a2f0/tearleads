@@ -226,6 +226,15 @@ fn same_live_executor_isolates_org_evil_and_org_good_and_blocks_cross_org_forger
     );
 }
 
+/// A device that took the false keys of Dana from `ORG_EVIL`, for that organization.
+fn device_with_fake_dana_in_evil_org() -> (Here, Person) {
+    let [_, fake_dana] = two_danas(ORG_EVIL);
+    let mut here = Here::new();
+    let alice = alice_in_org(&here.alice, ORG_EVIL);
+    let _ = verify_rekey_in_org(&mut here, &alice, EVIL_FOLDER, &fake_dana);
+    (here, fake_dana)
+}
+
 /// End-to-end backup & restore:
 /// - Distinct org-observed pins coexist across restore.
 /// - Restoring an old backup containing `ORG_EVIL` Fake Dana onto a device with Real Dana's
@@ -234,13 +243,10 @@ fn same_live_executor_isolates_org_evil_and_org_good_and_blocks_cross_org_forger
 #[test]
 fn backup_restore_isolates_org_observed_pins_and_honors_link_supersession() {
     let [real_dana, fake_dana_good] = two_danas(ORG);
-    let [_, fake_dana_evil] = two_danas(ORG_EVIL);
     let dana_id = real_dana.id().to_owned();
 
     // Device A observed Fake Dana in ORG_EVIL.
-    let mut device_a = Here::new();
-    let alice_evil = alice_in_org(&device_a.alice, ORG_EVIL);
-    let _ = verify_rekey_in_org(&mut device_a, &alice_evil, EVIL_FOLDER, &fake_dana_evil);
+    let (mut device_a, fake_dana_evil) = device_with_fake_dana_in_evil_org();
     let backup_with_evil = PreparedFile::of(&mut device_a.org.storage);
 
     // Device B observed Real Dana in ORG.
@@ -310,14 +316,10 @@ fn backup_restore_isolates_org_observed_pins_and_honors_link_supersession() {
 #[test]
 fn injected_document_manifest_on_container_cannot_select_evil_org_signers() {
     let [real_dana_good, fake_dana_good] = two_danas(ORG);
-    let [_, fake_dana_evil] = two_danas(ORG_EVIL);
     let dana_id = real_dana_good.id().to_owned();
 
-    let mut here = Here::new();
-    let alice_evil = alice_in_org(&here.alice, ORG_EVIL);
-
     // Pin Fake Dana in ORG_EVIL so Fake Dana's signers live in exec.org_user_trust[ORG_EVIL].
-    let _ = verify_rekey_in_org(&mut here, &alice_evil, EVIL_FOLDER, &fake_dana_evil);
+    let (mut here, _) = device_with_fake_dana_in_evil_org();
     let good_shared = here.folder_shared_with(&real_dana_good.actor);
     here.has_verified(&good_shared);
 

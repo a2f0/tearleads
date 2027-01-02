@@ -169,14 +169,17 @@ pub(in crate::sync) fn run_doc_or_attach_step(
     }
 }
 
+/// Bob's device syncs the document, or its files. The server serves `projection` and refuses
+/// what Bob writes. Returns the writes, the reads of the group, and the other reads too.
 fn run_refused_group_removal_pass(
     w: &mut GroupRemovalWorld,
+    (document_id, projection): (&str, &Value),
     via_attach: bool,
 ) -> (Result<(), SyncError>, usize, usize, usize) {
     let (mut refusals, mut group_reads, mut reads) = (0usize, 0usize, 0usize);
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
         if req.url.ends_with("/documents/writer-projections/query") {
-            return encode_document_query_response(&w.note);
+            return encode_document_query_response(projection);
         }
         if req.url.contains("/principals/") {
             group_reads += usize::from(req.url.contains(ADMINS));
@@ -189,7 +192,7 @@ fn run_refused_group_removal_pass(
             } else {
                 reads += 1;
             }
-            return answer_sync(DOCUMENT, &body, None, true);
+            return answer_sync(document_id, &body, None, true);
         }
         if req.url.ends_with("/blobs/stages/multipart") {
             refusals += 1;
@@ -210,7 +213,7 @@ fn run_refused_group_removal_pass(
         &mut w.blobs,
         &mut http,
         LOCAL,
-        DOCUMENT,
+        document_id,
         via_attach,
     );
     drop(http);
@@ -221,8 +224,9 @@ fn run_refused_group_removal_pass(
 fn group_removal_403_refreshes_group_policy_before_folder_rekey() {
     for (via_attach, removed) in [(false, true), (false, false), (true, true), (true, false)] {
         let mut w = warmed_group_removal_world(via_attach, removed);
+        let note = w.note.clone();
         let (res, refusals, group_reads, reads) =
-            run_refused_group_removal_pass(&mut w, via_attach);
+            run_refused_group_removal_pass(&mut w, (DOCUMENT, &note), via_attach);
         assert_eq!(refusals, 1, "via_attach={via_attach} removed={removed}");
         assert!(
             group_reads >= 1,
@@ -403,36 +407,9 @@ fn multi_linked_group_removal_refreshes_groups_for_doc_and_attach() {
             );
         }
         seed_typed_places_from_projection(&mut w.org.storage, "documents", LOCAL, &read_proj);
-        let (mut group_reads, mut reads) = (0usize, 0usize);
-        let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
-            if req.url.ends_with("/documents/writer-projections/query") {
-                return encode_document_query_response(&read_proj);
-            }
-            if req.url.contains("/principals/") {
-                group_reads += usize::from(req.url.contains(ADMINS));
-                return policy_answer(&w.after, req).unwrap();
-            }
-            if req.url.ends_with("/sync") {
-                let body: Value = serde_json::from_slice(&req.body).unwrap();
-                reads += usize::from(!carries_an_edit(&body));
-                return answer_sync(DOC, &body, None, false);
-            }
-            if req.url.ends_with(&format!("/documents/{DOC}/attachments")) {
-                reads += 1;
-                return status_resp(200, &json!({ "attachments": [] }));
-            }
-            status_resp(404, &json!({ "error": "not found" }))
-        });
-        let res = run_doc_or_attach_step(
-            &mut w.lane,
-            &mut w.org.storage,
-            &mut w.blobs,
-            &mut http,
-            LOCAL,
-            DOC,
-            via_attach,
-        );
-        drop(http);
+        let (res, refusals, group_reads, reads) =
+            run_refused_group_removal_pass(&mut w, (DOC, &read_proj), via_attach);
+        assert_eq!(refusals, 0, "via_attach={via_attach} removed={removed}");
         assert!(
             group_reads >= 1,
             "via_attach={via_attach} removed={removed}"

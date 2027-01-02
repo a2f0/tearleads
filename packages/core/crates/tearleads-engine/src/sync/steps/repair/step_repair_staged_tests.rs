@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpMethod, HttpPort, HttpResponse};
+use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse};
 use tearleads_core::canonical::StringSet;
 
 use crate::blobs::PureRustBulkCrypto;
@@ -26,6 +26,7 @@ use crate::sync::mutations::{
     rebase_container_writer_projection,
 };
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
+use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::repair::step_repair::RepairDocumentAncestorsStep;
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
 use crate::sync::steps::step_http::run_step_machine_blocking;
@@ -262,6 +263,45 @@ fn handle_promote_conflict_injection(
     ))
 }
 
+fn json_body(req: &HttpRequest) -> Value {
+    if req.body.is_empty() {
+        return Value::Null;
+    }
+    serde_json::from_slice(&req.body).unwrap()
+}
+
+/// The stage that `req` gives up.
+fn abandoned_stage(req: &HttpRequest) -> Option<String> {
+    let (_, stage) = req.url.split_once("/containers/carried-rekey-stages/")?;
+    (req.method == HttpMethod::Delete).then(|| stage.to_owned())
+}
+
+/// Repairs the folder of `tree` with `step`, against a server that behaves as in `mode`.
+fn run_staged_repair(
+    exec: &mut DefaultSyncLaneExecutor,
+    tree: &mut StagedRepairTree,
+    mode: Mode,
+    mut step: RepairDocumentAncestorsStep,
+) -> (Result<Value, crate::sync::SyncError>, Trace) {
+    let trace = Arc::new(Mutex::new(Trace::default()));
+    let mut http = make_repair_http(tree, mode, Arc::clone(&trace));
+    let mut warmed = StringSet::new();
+    let res = run_step_machine_blocking(
+        exec,
+        &mut SyncLanePorts::new(
+            &mut tree.world.db,
+            &mut authed_mock_client(&mut http, &FixedClock(3_000)),
+            &PureRustBulkCrypto,
+            &mut tree.rng,
+            &mut HeldProjectionCitations::default(),
+        ),
+        NOW,
+        |deps, incoming| step.step(deps, incoming, &mut warmed),
+    );
+    let snapshot = std::mem::take(&mut *trace.lock().unwrap());
+    (res, snapshot)
+}
+
 fn make_repair_http(
     tree: &StagedRepairTree,
     mode: Mode,
@@ -277,14 +317,8 @@ fn make_repair_http(
     let chunk_calls = Arc::new(Mutex::new(0_usize));
     let injected = Arc::new(Mutex::new(false));
     DynamicMockHttp::new(move |req| {
-        let body: Value = if req.body.is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_slice(&req.body).unwrap()
-        };
-        if req.method == HttpMethod::Delete && req.url.contains("/containers/carried-rekey-stages/")
-        {
-            let sid = req.url.rsplit('/').next().unwrap().to_owned();
+        let body = json_body(req);
+        if let Some(sid) = abandoned_stage(req) {
             let mut t = trace.lock().unwrap();
             t.deleted_stages.push(sid.clone());
             t.events.push(format!("delete:{sid}"));
@@ -370,26 +404,8 @@ fn run_repair_with_mode(mode: Mode) -> (Result<Value, crate::sync::SyncError>, T
     let mut tree = build_staged_repair_tree(0x57A6_0001, count);
     let mut exec = lane_of(&tree.world.alice);
     exec.register_user_target(tree.world.alice.target.clone());
-    let trace = Arc::new(Mutex::new(Trace::default()));
-    let mut http = make_repair_http(&tree, mode, Arc::clone(&trace));
-    let clock = FixedClock(3_000);
-    let mut step =
-        RepairDocumentAncestorsStep::of_folder("ctr-child".to_owned(), tree.stale.clone());
-    let mut warmed = StringSet::new();
-    let res = run_step_machine_blocking(
-        &mut exec,
-        &mut SyncLanePorts::new(
-            &mut tree.world.db,
-            &mut authed_mock_client(&mut http, &clock),
-            &PureRustBulkCrypto,
-            &mut tree.rng,
-            &mut HeldProjectionCitations::default(),
-        ),
-        NOW,
-        |deps, incoming| step.step(deps, incoming, &mut warmed),
-    );
-    let snapshot = std::mem::take(&mut *trace.lock().unwrap());
-    (res, snapshot)
+    let step = RepairDocumentAncestorsStep::of_folder("ctr-child".to_owned(), tree.stale.clone());
+    run_staged_repair(&mut exec, &mut tree, mode, step)
 }
 
 #[test]

@@ -56,11 +56,7 @@ pub(in crate::sync) enum PullPhase {
     WarmVerifyClaimAuthors {
         warmup: PeerChainWarmupStep,
     },
-    HydrateKeksForCurrentDek {
-        state: Box<DekRecoveryState>,
-        sub: Box<HydrateContainerKeksStep>,
-    },
-    HydrateKeksForDekLog {
+    HydrateKeks {
         state: Box<DekRecoveryState>,
         sub: Box<HydrateContainerKeksStep>,
     },
@@ -317,12 +313,9 @@ impl DrainPullPagesStep {
                     }
                 }
             }
-            PullPhase::HydrateKeksForCurrentDek { state, sub } => {
-                self.step_hydrate_current_keks(deps, state, sub, incoming)
+            PullPhase::HydrateKeks { state, sub } => {
+                self.step_hydrate_keks(deps, state, sub, incoming)
             }
-            PullPhase::HydrateKeksForDekLog { state, sub } => Ok(self
-                .step_hydrate_log_keks(deps, state, sub, incoming)?
-                .map(SyncStepProgress::NeedHttp)),
             PullPhase::FetchDekLog { state, sub } => {
                 self.step_fetch_dek_log(deps, state, sub, incoming)
             }

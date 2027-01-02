@@ -142,7 +142,7 @@ fn half_finished(world: &mut World) {
     upsert_pending_attachment(&mut world.db, &staged).unwrap();
 }
 
-fn upload_step(world: &World) -> UploadPendingAttachmentsStep {
+fn upload_step(world: &mut World) -> UploadPendingAttachmentsStep {
     UploadPendingAttachmentsStep::new(
         "loc-a".to_owned(),
         "doc-a".to_owned(),
@@ -282,7 +282,7 @@ impl BlobStorePort for UnreadableStore {
 fn an_upload_waits_on_if_its_file_cannot_be_read() {
     let mut world = waiting_replacement(0x58, &merged_note(&[mine("a")]));
     let before = list_pending_attachments(&mut world.db, "loc-a").unwrap();
-    let mut step = upload_step(&world);
+    let mut step = upload_step(&mut world);
     let mut held = HeldProjectionCitations::default();
     let mut unreadable = UnreadableStore;
     let mut deps = sec_deps(
