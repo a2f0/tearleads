@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::base64::encode_canonical_base64;
 use zeroize::Zeroizing;
 
@@ -16,6 +16,7 @@ pub(in crate::sync) use crate::sync::documents::document_stale_heal_parse::{
 };
 use crate::sync::documents::document_sync_wire::DocumentPullFrontier;
 use crate::sync::ids::{DocumentId, ManifestHash, OrganizationId};
+use crate::sync::keys::crypto_dek::derive_document_content_key_commitment;
 use crate::sync::keys::crypto_dek_seal::{
     seal_document_dek_keyring, seal_document_dek_predecessor_bridge,
 };
@@ -64,20 +65,39 @@ impl<'a> StaleDekLogSpec<'a> {
     }
 }
 
-pub(in crate::sync) fn wrap_dek_for_targets<R: RngPort + ?Sized>(
+/// A new DEK for a document, and what it replaces.
+#[derive(Clone, Copy)]
+pub(in crate::sync) struct DekRotation<'a> {
+    pub(in crate::sync) document_id: DocumentId<'a>,
+    pub(in crate::sync) organization_id: OrganizationId<'a>,
+    pub(in crate::sync) link_set_manifest_hash: ManifestHash<'a>,
+    /// The epoch of the DEK that is replaced, and the name that commits to it.
+    pub(in crate::sync) stale_epoch: u32,
+    pub(in crate::sync) stale_commitment: &'a str,
+    /// The DEKs of all epochs so far.
+    pub(in crate::sync) prior_entries: &'a [KeyringEntry],
+    /// The folders that can open the new DEK, and the hash that names them.
+    pub(in crate::sync) targets: &'a [VerifiedDocWrapTarget],
+    pub(in crate::sync) target_hash: &'a str,
+    pub(in crate::sync) collected_keks: &'a StringMap<Zeroizing<[u8; 32]>>,
+    pub(in crate::sync) auth_hashes: &'a [String],
+    pub(in crate::sync) author: &'a ContainerMutationAuthor,
+    pub(in crate::sync) signed_at: &'a str,
+}
+
+/// Wraps the new DEK of a rotation to its folders. Returns the envelopes, and the manifest
+/// hashes of the folders.
+fn wrap_dek_for_targets<R: RngPort + ?Sized>(
     rng: &mut R,
-    document_id: &str,
+    rotation: &DekRotation<'_>,
     next_epoch: u32,
     new_dek: &[u8; 32],
-    verified_targets: &[VerifiedDocWrapTarget],
-    collected_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-    expected_target_hash: &str,
-) -> Result<(Vec<Value>, Vec<String>, String), SyncError> {
-    let mut envelopes = Vec::with_capacity(verified_targets.len());
+) -> Result<(Vec<Value>, Vec<String>), SyncError> {
+    let mut envelopes = Vec::with_capacity(rotation.targets.len());
     let mut opening_hashes = StringSet::new();
-    for target in verified_targets {
+    for target in rotation.targets {
         let public_key = target.public_key.for_wrapping()?;
-        if let Some(kek) = collected_keks.get(&target.key_epoch_id) {
+        if let Some(kek) = rotation.collected_keks.get(&target.key_epoch_id) {
             let pair = derive_container_kek_wrapping_key_pair(&target.id, kek)?;
             if encode_canonical_base64(&pair.public_key) != public_key {
                 return Err(SyncError::Crypto(format!(
@@ -89,7 +109,7 @@ pub(in crate::sync) fn wrap_dek_for_targets<R: RngPort + ?Sized>(
         let env = wrap_document_dek_for_container(
             rng,
             &DocumentDekWrapTarget {
-                document_id,
+                document_id: rotation.document_id.as_str(),
                 content_key_epoch: next_epoch,
                 container_id: &target.id,
                 container_manifest_hash: &target.manifest_hash,
@@ -102,126 +122,112 @@ pub(in crate::sync) fn wrap_dek_for_targets<R: RngPort + ?Sized>(
         let _ = opening_hashes.insert(target.manifest_hash.clone());
         envelopes.push(env);
     }
-    let computed_target_hash =
-        DocumentContentKeyTargetEnvelopeWire::compute_target_hash(&envelopes)?;
-    let target_envelopes = envelopes
-        .iter()
-        .map(DocumentContentKeyTargetEnvelopeWire::to_json)
-        .collect();
-    if computed_target_hash != expected_target_hash {
+    if DocumentContentKeyTargetEnvelopeWire::compute_target_hash(&envelopes)?
+        != rotation.target_hash
+    {
         return Err(SyncError::crypto(
             "document stale-heal targetHash disagrees with documentKekTargets",
         ));
     }
-    Ok((
-        target_envelopes,
-        opening_hashes.into_iter().collect(),
-        computed_target_hash,
-    ))
+    let envelopes = envelopes
+        .iter()
+        .map(DocumentContentKeyTargetEnvelopeWire::to_json);
+    Ok((envelopes.collect(), opening_hashes.into_iter().collect()))
 }
 
-pub(in crate::sync) struct SealHealedBundleSpec<'a> {
-    pub(in crate::sync) document_id: String,
-    pub(in crate::sync) organization_id: &'a str,
-    pub(in crate::sync) link_set_manifest_hash: &'a str,
-    pub(in crate::sync) stale_epoch: u32,
-    pub(in crate::sync) stale_commitment: &'a str,
-    pub(in crate::sync) prior_dek: &'a [u8; 32],
-    pub(in crate::sync) prior_entries: &'a [KeyringEntry],
-    pub(in crate::sync) next_epoch: u32,
-    pub(in crate::sync) next_commitment: String,
-    pub(in crate::sync) new_dek: Zeroizing<[u8; 32]>,
-    pub(in crate::sync) computed_target_hash: String,
-    pub(in crate::sync) target_envelopes: Vec<Value>,
-    pub(in crate::sync) opening_hashes: Vec<String>,
-    pub(in crate::sync) auth_hashes: Vec<String>,
-    pub(in crate::sync) author: &'a ContainerMutationAuthor,
-    pub(in crate::sync) signed_at: &'a str,
-}
-
-pub(in crate::sync) fn seal_and_sign_healed_bundle<
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
->(
+/// Gives a document a new DEK, and seals the earlier ones under it. The author signs the
+/// bundle, which is then checked as a received one would be.
+pub(in crate::sync) fn rotate_document_dek<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     crypto: &C,
     rng: &mut R,
-    spec: SealHealedBundleSpec<'_>,
+    rotation: &DekRotation<'_>,
 ) -> Result<ResolvedStaleHealMaterial, SyncError> {
+    let document_id = rotation.document_id.as_str();
+    let prior = rotation.prior_entries.last();
+    let prior = prior
+        .filter(|entry| entry.epoch == rotation.stale_epoch)
+        .ok_or_else(|| SyncError::crypto("missing prior document DEK"))?;
+    let next_epoch = rotation
+        .stale_epoch
+        .checked_add(1)
+        .ok_or_else(|| SyncError::protocol("document contentKeyEpoch overflow"))?;
+    let mut new_dek = Zeroizing::new([0_u8; 32]);
+    rng.fill_bytes(&mut *new_dek)?;
+    let next_commitment =
+        derive_document_content_key_commitment(document_id, next_epoch, &new_dek)?;
+    let (target_envelopes, opening_hashes) =
+        wrap_dek_for_targets(rng, rotation, next_epoch, &new_dek)?;
     let bridge = seal_document_dek_predecessor_bridge(
         crypto,
         rng,
         &SealBridgeInput {
-            object_id: &spec.document_id,
+            object_id: document_id,
             predecessor: EpochKey {
-                epoch: spec.stale_epoch,
-                name: spec.stale_commitment,
-                key: spec.prior_dek,
+                epoch: rotation.stale_epoch,
+                name: rotation.stale_commitment,
+                key: &prior.key,
             },
             successor: EpochKey {
-                epoch: spec.next_epoch,
-                name: &spec.next_commitment,
-                key: &spec.new_dek,
+                epoch: next_epoch,
+                name: &next_commitment,
+                key: &new_dek,
             },
         },
     )?;
     let (bridge_json, bridge_hash) = bridge.to_json_with_hash()?;
-
     let keyring = seal_document_dek_keyring(
         crypto,
         rng,
-        &spec.document_id,
-        spec.next_epoch,
-        &spec.next_commitment,
-        &spec.new_dek,
-        spec.prior_entries,
+        document_id,
+        next_epoch,
+        &next_commitment,
+        &new_dek,
+        rotation.prior_entries,
     )?;
     let (keyring_json, keyring_hash) = keyring.to_json_with_hash()?;
 
     let signed_bundle = UnsignedDocumentContentKeyBundle {
-        document_id: DocumentId::new(&spec.document_id),
-        organization_id: OrganizationId::new(spec.organization_id),
-        link_set_manifest_hash: ManifestHash::new(spec.link_set_manifest_hash),
-        opening_container_manifest_hashes: &spec.opening_hashes,
-        authorizing_manifest_hashes: &spec.auth_hashes,
-        content_key_epoch: spec.next_epoch,
-        content_key_commitment: &spec.next_commitment,
+        document_id: rotation.document_id,
+        organization_id: rotation.organization_id,
+        link_set_manifest_hash: rotation.link_set_manifest_hash,
+        opening_container_manifest_hashes: &opening_hashes,
+        authorizing_manifest_hashes: rotation.auth_hashes,
+        content_key_epoch: next_epoch,
+        content_key_commitment: &next_commitment,
         predecessor_bridge_hash: Some(&bridge_hash),
         sealed_keyring_hash: Some(&keyring_hash),
-        signer_user_id: &spec.author.signer_user_id,
-        signer_device_id: &spec.author.signer_device_id,
-        signer_key_fingerprint: &spec.author.signer_key_fingerprint(),
-        signed_at: spec.signed_at,
+        signer_user_id: &rotation.author.signer_user_id,
+        signer_device_id: &rotation.author.signer_device_id,
+        signer_key_fingerprint: &rotation.author.signer_key_fingerprint(),
+        signed_at: rotation.signed_at,
     }
-    .sign(rng, &spec.author.signer_secret_key)?;
+    .sign(rng, &rotation.author.signer_secret_key)?;
     let request_bundle = crate::json_obj! {
-        "contentKeyCommitment": &spec.next_commitment,
-        "contentKeyEpoch": spec.next_epoch,
-        "linkSetManifestHash": spec.link_set_manifest_hash,
+        "contentKeyCommitment": &next_commitment,
+        "contentKeyEpoch": next_epoch,
+        "linkSetManifestHash": rotation.link_set_manifest_hash.as_str(),
         "predecessorBridge": bridge_json,
         "sealedKeyring": keyring_json,
         "signedBundle": signed_bundle.signed_bundle,
-        "targetHash": spec.computed_target_hash,
-        "targets": spec.target_envelopes,
+        "targetHash": rotation.target_hash,
+        "targets": target_envelopes,
     };
     let mut response_bundle = request_bundle.clone();
     if let Some(obj) = response_bundle.as_object_mut() {
-        obj.insert(
-            "documentId".to_owned(),
-            Value::String(spec.document_id.clone()),
-        );
+        obj.insert("documentId".to_owned(), document_id.into());
     }
     let bundle_wire = parse_document_content_key_bundle_wire(&response_bundle)?;
     let _ = verify_signed_document_content_key_bundle(
         &bundle_wire,
-        &spec.author.signer_public_key,
-        OrganizationId::new(spec.organization_id),
+        &rotation.author.signer_public_key,
+        rotation.organization_id,
         true,
     )?;
     Ok(ResolvedStaleHealMaterial {
-        document_id: spec.document_id,
-        new_dek: spec.new_dek,
-        content_key_epoch: spec.next_epoch,
-        content_key_commitment: spec.next_commitment,
+        document_id: document_id.to_owned(),
+        new_dek,
+        content_key_epoch: next_epoch,
+        content_key_commitment: next_commitment,
         request_bundle,
         response_bundle,
     })

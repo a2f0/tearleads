@@ -386,8 +386,9 @@ fn remap_containers_batch<S: StoragePort + ?Sized>(
         return Ok(());
     }
     let mut id_cases = Vec::with_capacity(batch.len());
+    let mut in_parts = Vec::with_capacity(batch.len());
     let mut parent_cases = Vec::with_capacity(batch.len());
-    let mut bindings = Vec::with_capacity(batch.len() * 5 + 2);
+    let mut bindings = Vec::with_capacity(batch.len() * 3 + 2);
     for row in batch {
         let next_id = rep_container_ids.get(&row.id).unwrap_or(&row.id);
         let next_parent = match row.parent_id.as_deref() {
@@ -400,6 +401,7 @@ fn remap_containers_batch<S: StoragePort + ?Sized>(
         bindings.push(SqlValue::Text(next_id.clone()));
         let p_parent = bindings.len() + 1;
         bindings.push(SqlValue::Text(next_parent.to_owned()));
+        in_parts.push(format!("?{p_when}"));
         id_cases.push(format!("WHEN ?{p_when} THEN ?{p_id}"));
         parent_cases.push(format!("WHEN ?{p_when} THEN ?{p_parent}"));
     }
@@ -407,12 +409,6 @@ fn remap_containers_batch<S: StoragePort + ?Sized>(
     bindings.push(SqlValue::Text(replacement.organization_id.clone()));
     let p_now = bindings.len() + 1;
     bindings.push(SqlValue::Text(now_iso.to_owned()));
-    let mut in_parts = Vec::with_capacity(batch.len());
-    for row in batch {
-        let p = bindings.len() + 1;
-        bindings.push(SqlValue::Text(row.id.clone()));
-        in_parts.push(format!("?{p}"));
-    }
     exec_sql(
         tx,
         &format!(

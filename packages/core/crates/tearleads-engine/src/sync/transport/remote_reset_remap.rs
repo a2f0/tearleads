@@ -7,6 +7,7 @@ use tearleads_client::binds;
 use tearleads_client::ports::{RngPort, SqlValue, StoragePort, exec_sql};
 use tearleads_client::repos::calendar::delete_document_calendar;
 use tearleads_client::repos::documents::delete_contact_projection;
+use tearleads_client::repos::in_placeholders;
 use tearleads_client::repos::search::delete_document_search_entry;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -56,10 +57,7 @@ pub(in crate::sync) fn find_existing_replacement_container_ids<S: StoragePort + 
         if chunk.is_empty() {
             continue;
         }
-        let placeholders = (1..=chunk.len())
-            .map(|i| format!("?{i}"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let placeholders = in_placeholders(1, chunk.len());
         let bindings = chunk.iter().cloned().map(SqlValue::Text).collect();
         let res = exec_sql(
             tx,
@@ -219,13 +217,15 @@ fn remap_metadata_batch<S: StoragePort + ?Sized>(
         return Ok(());
     }
     let mut case_parts = Vec::with_capacity(batch.len());
-    let mut bindings = Vec::with_capacity(batch.len() * 3 + 3);
+    let mut in_parts = Vec::with_capacity(batch.len());
+    let mut bindings = Vec::with_capacity(batch.len() * 2 + 3);
     for old_id in batch {
         let next_id = replacement_container_ids.get(old_id).unwrap_or(old_id);
         let match_idx = bindings.len() + 1;
         bindings.push(SqlValue::Text(old_id.clone()));
         let target_idx = bindings.len() + 1;
         bindings.push(SqlValue::Text(next_id.clone()));
+        in_parts.push(format!("?{match_idx}"));
         case_parts.push(format!("WHEN ?{match_idx} THEN ?{target_idx}"));
     }
     let case_expr = format!(
@@ -236,12 +236,6 @@ fn remap_metadata_batch<S: StoragePort + ?Sized>(
     bindings.push(SqlValue::Text(now_iso.to_owned()));
     let p_kind = bindings.len() + 1;
     bindings.push(SqlValue::Text(CONTAINER_METADATA_APP_KIND.to_owned()));
-    let mut in_parts = Vec::with_capacity(batch.len());
-    for old_id in batch {
-        let p = bindings.len() + 1;
-        bindings.push(SqlValue::Text(old_id.clone()));
-        in_parts.push(format!("?{p}"));
-    }
     let in_clause = in_parts.join(", ");
     let mut doc_bindings = bindings.clone();
     let p_salt = doc_bindings.len() + 1;
@@ -294,10 +288,7 @@ where
     let mut existing_by_doc_id: StringMap<(String, Option<String>, Option<String>)> =
         StringMap::new();
     for chunk in derived_ids.chunks(200) {
-        let placeholders = (1..=chunk.len())
-            .map(|i| format!("?{i}"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let placeholders = in_placeholders(1, chunk.len());
         let bindings = chunk.iter().cloned().map(SqlValue::Text).collect();
         let res = exec_sql(
             tx,

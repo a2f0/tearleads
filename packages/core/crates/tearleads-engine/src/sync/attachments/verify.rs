@@ -3,15 +3,15 @@
 //! + `blobWriteHeaderVerification.ts` + `blobWriteAuthorizationAnchor.ts`).
 
 use serde_json::Value;
-use tearleads_core::canonical::{ArtifactSigner, StringSet, parse_artifact_signer};
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::document::access::{AttachmentEventInput, verify_attachment_event};
-use tearleads_core::keying::document::header::{WriteHeaderInput, verify_write_header};
 use tearleads_core::keying::{Obligations, read_artifacts};
 
 use super::super::cited_paths::{
     build_authorization_json_for_dependencies, read_dependency_hash_strs,
 };
 use super::super::document_sync_wire::{DocumentWriteAuthorizationEvidence, WriterKeyIdentity};
+use super::super::document_write::WriteHeaderCheck;
 use super::super::ids::{BlobId, DocumentId, ManifestHash, OrganizationId};
 use super::super::{
     SyncError, artifact_from_json, artifact_undefined, hex_lower, verify_obligations,
@@ -315,50 +315,18 @@ fn verify_signed_blob_write_header(
     )?;
     let container_manifest_chains = parse_container_manifest_chains(&doc_auth_json);
     assert_write_header_deps_anchored(&container_manifest_chains, &header_deps, &anchored_targets)?;
-    let blob_auth_json = crate::json_obj! {
-        "blobKekTargets": write_targets.to_evidence_json(),
-    };
-    let evi_json = crate::json_obj! {
-        "expectedAccessManifestHash": &write_targets.claims().blob_access_manifest_hash,
-        "expectedTargetHash": write_targets.blob_key_target_hash(),
-        "expectedObject": crate::json_obj! {
-            "objectKind": "blob",
-            "objectId": input.blob_id,
-            "organizationId": input.organization_id,
-        },
-        "historical": input.document_authorization.historical,
-        "blobAuthorization": blob_auth_json,
-    };
-    let (hdr_art, evi_art, paths_art, undef_art) = (
-        artifact_from_json(input.write_header)?,
-        artifact_from_json(&evi_json)?,
-        artifact_from_json(&doc_auth_json)?,
-        artifact_undefined(),
-    );
-    let mut obligations = Obligations::new();
-    let res = read_artifacts(
-        [
-            (Some(&hdr_art), "header"),
-            (Some(&evi_art), "evidence"),
-            (Some(&paths_art), "blobPaths"),
-            (Some(&undef_art), "undef"),
-        ],
-        |[hdr_v, evi_v, paths_v, undef]| {
-            verify_write_header(
-                &WriteHeaderInput {
-                    header: hdr_v,
-                    writer_public_key: writer_pk,
-                    evidence: evi_v,
-                    paths: [(undef, undef), (paths_v, undef)],
-                },
-                &mut obligations,
-            )
-            .map(|_| ())
-        },
-    )?;
-    verify_obligations(&obligations)?;
-    res?;
-    Ok(())
+    WriteHeaderCheck {
+        header: input.write_header,
+        writer_public_key: writer_pk,
+        object_id: input.blob_id,
+        organization_id: input.organization_id,
+        access_manifest_hash: &write_targets.claims().blob_access_manifest_hash,
+        target_hash: write_targets.blob_key_target_hash(),
+        historical: input.document_authorization.historical,
+        paths: doc_auth_json,
+        blob_targets: Some(write_targets.to_evidence_json()),
+    }
+    .verify()
 }
 
 pub(in crate::sync) fn resolve_identity_pk<'a>(
@@ -368,11 +336,7 @@ pub(in crate::sync) fn resolve_identity_pk<'a>(
     let uid = identity.writer_user_id.as_str();
     let did = identity.writer_device_id.as_str();
     let fp = identity.writer_key_fingerprint.as_str();
-    keys.get(identity)
-        .or_else(|| match parse_artifact_signer(did) {
-            ArtifactSigner::Device { .. } => None,
-            ArtifactSigner::Root => keys.get(&WriterKeyIdentity::new(uid, "root", fp)),
-        })
+    keys.signer_key(uid, did, fp)
         .map(Vec::as_slice)
         .ok_or_else(|| {
             SyncError::Crypto(format!("missing trusted public key for {uid}/{did}/{fp}"))

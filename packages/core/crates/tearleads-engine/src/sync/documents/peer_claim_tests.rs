@@ -27,15 +27,19 @@ use crate::crdt::{
 };
 use crate::sync::document_sync_wire::{DocumentPeerFrontier, WriterKeyIdentity, WriterKeyMap};
 use crate::sync::peer_claim::{
-    RebasePeerClaim, cache_own_device_labels_from_entries, collect_all_missing_peer_claim_authors,
-    ensure_peer_claim_in_doc, format_own_device_label, resolve_all_verified_peer_claims_in_doc,
-    verified_peer_author_for_claim,
+    PeerClaims, RebasePeerClaim, cache_own_device_labels_from_entries, ensure_peer_claim_in_doc,
+    format_own_device_label, read_peer_claims, verified_peer_author_for_claim,
 };
 use crate::sync::peer_rebase::{
     PeerRefusalBounds, PeerRefusalKind, PeerRefusalRecovery, QueuedRangeBounds,
     plan_peer_refusal_recovery_with_claim,
 };
 use crate::test_support::{TestRng, peer_claim_signer as make_signer};
+
+fn claims_of_all_peers(doc: &loro::LoroDoc, document_id: &str, keys: &WriterKeyMap) -> PeerClaims {
+    let peer_ids: Vec<String> = doc.oplog_vv().keys().map(ToString::to_string).collect();
+    read_peer_claims(doc, document_id, &peer_ids, keys)
+}
 
 /// The document that `live` becomes after the server refused the first of `peers`: the
 /// second one has the unsent changes, and `claim`.
@@ -157,7 +161,7 @@ fn tampered_or_deleted_metadata_peer_claim_recovers_from_loro_oplog() {
     );
 
     // Overwritten key: oplog fallback recovers Alice's authentic signed claim!
-    let resolved_after_overwrite = resolve_all_verified_peer_claims_in_doc(&doc_b, doc_id, &keys);
+    let resolved_after_overwrite = claims_of_all_peers(&doc_b, doc_id, &keys).verified;
     let claim = resolved_after_overwrite
         .get(&alice_peer.to_string())
         .expect("oplog fallback must recover overwritten PeerClaim");
@@ -171,9 +175,9 @@ fn tampered_or_deleted_metadata_peer_claim_recovers_from_loro_oplog() {
         .insert(&claim_key, forged_json.as_str())
         .unwrap();
     doc_b.commit();
-    let missing = collect_all_missing_peer_claim_authors(&doc_b, doc_id, &WriterKeyMap::new());
+    let missing = claims_of_all_peers(&doc_b, doc_id, &WriterKeyMap::new()).into_missing_authors();
     assert!(missing.iter().any(|u| u == "user-alice"), "{missing:?}");
-    let after_forged = resolve_all_verified_peer_claims_in_doc(&doc_b, doc_id, &keys);
+    let after_forged = claims_of_all_peers(&doc_b, doc_id, &keys).verified;
     assert_eq!(
         after_forged
             .get(&alice_peer.to_string())
@@ -189,14 +193,14 @@ fn tampered_or_deleted_metadata_peer_claim_recovers_from_loro_oplog() {
         .delete(&claim_key)
         .unwrap();
     doc_b.commit();
-    let resolved_after_delete = resolve_all_verified_peer_claims_in_doc(&doc_b, doc_id, &keys);
+    let resolved_after_delete = claims_of_all_peers(&doc_b, doc_id, &keys).verified;
     assert!(
         resolved_after_delete.contains_key(&alice_peer.to_string()),
         "oplog fallback must recover deleted PeerClaim"
     );
 
     // Cross-document replay must be refused!
-    let cross_doc = resolve_all_verified_peer_claims_in_doc(&doc_b, "doc-other", &keys);
+    let cross_doc = claims_of_all_peers(&doc_b, "doc-other", &keys).verified;
     assert!(
         cross_doc.is_empty(),
         "PeerClaim bound to doc-tamper-1 must never verify on doc-other"
@@ -269,7 +273,7 @@ fn peer_rebase_with_claim_embeds_fresh_peer_claim_without_carrying_refused_claim
         WriterKeyIdentity::new(&alice.user_id, &alice.device_id, &alice.key_fingerprint),
         alice.public_key.clone(),
     );
-    let claims = resolve_all_verified_peer_claims_in_doc(&fork, doc_id, &keys);
+    let claims = claims_of_all_peers(&fork, doc_id, &keys).verified;
     assert!(
         !claims.contains_key(&old_peer.to_string()),
         "cut refused peer's claim must not be carried onto fresh peer"

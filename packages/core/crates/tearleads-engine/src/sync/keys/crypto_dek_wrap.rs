@@ -8,7 +8,7 @@ use zeroize::Zeroizing;
 
 use crate::sync::SyncError;
 use crate::sync::ids::{DocumentId, ManifestHash, OrganizationId};
-use crate::sync::keys::crypto_dek::{DOCUMENT_CONTENT_KEY_WRAP_SUITE, document_dek_wrap_aad};
+use crate::sync::keys::crypto_dek::{DOCUMENT_CONTENT_KEY_WRAP_SUITE, content_key_wrap_aad};
 pub use crate::sync::keys::crypto_wire::{
     compute_document_content_key_target_hash, compute_document_dek_bridge_hash,
     compute_document_dek_keyring_hash, sign_document_content_key_bundle,
@@ -175,7 +175,8 @@ pub fn wrap_document_dek_for_container<R: RngPort + ?Sized>(
 ) -> Result<DocumentContentKeyTargetEnvelopeWire, SyncError> {
     let pk_bytes = decode_canonical_base64(target.container_public_key_b64)
         .ok_or_else(|| SyncError::crypto("invalid base64 containerKeyPublicKey"))?;
-    let aad = document_dek_wrap_aad(
+    let aad = content_key_wrap_aad(
+        DOCUMENT_CONTENT_KEY_WRAP_SUITE,
         (target.document_id, target.content_key_epoch),
         (target.container_id, target.container_key_epoch_id),
         &pk_bytes,

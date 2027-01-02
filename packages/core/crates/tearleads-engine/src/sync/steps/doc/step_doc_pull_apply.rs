@@ -9,6 +9,7 @@ use crate::sync::documents::document_loro_isolation::max_pull_pages_for;
 use crate::sync::documents::document_sync_wire::{
     DocumentPullFrontier, parse_document_sync_response,
 };
+use crate::sync::documents::peer_claim::{credited_ranges, read_peer_claims_in};
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::proj::projections_logs::RecoveredDocumentDeks;
 use crate::sync::runner::executor::projection_org_id;
@@ -358,13 +359,13 @@ impl DrainPullPagesStep {
                 &self.doc_projection,
             ));
             let signers = verify.held.effective_signers_for_org(deps.exec, org_id);
-            let missing =
-                crate::sync::documents::peer_claim::collect_missing_peer_claim_authors_for_credited(
-                    &verify.signed,
-                    &self.document_id,
-                    &verify.credited,
-                    &signers,
-                );
+            let missing = read_peer_claims_in(
+                &mut credited_ranges(&verify.credited),
+                &verify.signed,
+                &self.document_id,
+                &signers,
+            )
+            .into_missing_authors();
             let warmup = PeerChainWarmupStep::for_claim_authors(
                 org_id,
                 missing,

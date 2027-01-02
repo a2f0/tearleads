@@ -4,12 +4,8 @@
 use loro::CommitOptions;
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
-use tearleads_core::canonical::CanonicalJson;
-use tearleads_core::envelope::content_key::wrap_content_key;
-use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::container::access::hash_access_manifest;
-use tearleads_core::keying::container::kek::document_content_key_target_hash;
 use tearleads_core::keying::document::DocumentContentKeyBundle;
 use tearleads_core::keying::document::access::DocumentLinkSetManifestState;
 use tearleads_core::keying::read_artifact;
@@ -18,10 +14,12 @@ use zeroize::Zeroizing;
 
 use super::register_containers::{BuiltContainerPlan, sign_access_event};
 use super::register_policies::RegistrationAuthorContext;
-use super::{canonical_domain_bytes, canonical_obj, canonical_u64};
 use crate::crdt::document_shape::{initialize_document_kind_at, write_structured_fields_at};
 use crate::crdt::{
     create_document, encode_version_vector, export_all_updates, get_import_blob_metadata,
+};
+use crate::sync::crypto_dek_wrap::{
+    DocumentContentKeyTargetEnvelopeWire, DocumentDekWrapTarget, wrap_document_dek_for_container,
 };
 use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
 use crate::sync::crypto_records::{
@@ -30,10 +28,6 @@ use crate::sync::crypto_records::{
 use crate::sync::document_write::{WriteHeaderSignInput, random_uuid_v4, sign_write_header};
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 use crate::{json_arr, json_obj};
-
-const CONTENT_KEY_KEM_WRAP_AAD_DOMAIN: &str = "tearleads.content-key-kem-wrap.aad";
-const DOCUMENT_CONTENT_KEY_WRAP_SUITE: &str =
-    "tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek";
 
 /// Signed & encrypted seeded document ready for provisioning and local persistence.
 #[derive(Debug, Clone)]
@@ -154,8 +148,7 @@ pub(super) fn build_provisioned_document<C: BulkCryptoPort + ?Sized>(
         Ok::<_, tearleads_core::keying::KeyingRefusal>(hex_lower(&hashed.manifest_hash))
     })??;
 
-    let (target_envelope, target_hash) =
-        wrap_document_dek_for_container(rng, doc_id, target, &dek)?;
+    let (target_envelope, target_hash) = wrap_first_document_dek(rng, doc_id, target, &dek)?;
     let signed_bundle = build_signed_content_key_bundle(
         rng,
         ctx,
@@ -214,67 +207,27 @@ pub(super) fn build_provisioned_document<C: BulkCryptoPort + ?Sized>(
 }
 
 #[inline(never)]
-fn wrap_document_dek_for_container(
+fn wrap_first_document_dek(
     rng: &mut dyn RngPort,
     document_id: &str,
-    target_container: &BuiltContainerPlan,
+    container: &BuiltContainerPlan,
     dek: &[u8; 32],
 ) -> Result<(Value, String), SyncError> {
-    let wrap_pair = derive_container_kek_wrapping_key_pair(
-        &target_container.container_id,
-        &target_container.container_kek,
-    )?;
-    let pk_fp = hex_lower(&sha256_bytes(&wrap_pair.public_key));
-    let aad = canonical_domain_bytes(
-        CONTENT_KEY_KEM_WRAP_AAD_DOMAIN,
-        canonical_obj(vec![
-            (
-                "containerId",
-                CanonicalJson::from(target_container.container_id.as_str()),
-            ),
-            (
-                "containerKeyEpochId",
-                CanonicalJson::from(target_container.container_key_epoch_id.as_str()),
-            ),
-            (
-                "containerKeyPublicKeyFingerprint",
-                CanonicalJson::from(pk_fp.as_str()),
-            ),
-            ("contentKeyEpoch", canonical_u64(1)?),
-            ("objectId", CanonicalJson::from(document_id)),
-            (
-                "suite",
-                CanonicalJson::from(DOCUMENT_CONTENT_KEY_WRAP_SUITE),
-            ),
-            ("version", canonical_u64(1)?),
-        ])?,
-    )?;
-    let mut enc_seed = Zeroizing::new([0_u8; 32]);
-    rng.fill_bytes(&mut *enc_seed)?;
-    let wrapped = wrap_content_key(&wrap_pair.public_key, &*enc_seed, dek, &aad)?;
-    let target_envelope = json_obj! {
-        "containerId": &target_container.container_id,
-        "containerManifestHash": &target_container.manifest_hash,
-        "containerKeyEpochId": &target_container.container_key_epoch_id,
-        "containerKeyEpoch": 1,
-        "wrappedKey": encode_canonical_base64(&wrapped.wrapped_key),
-        "wrappingMetadata": json_obj! {
-            "kemCipherText": encode_canonical_base64(&wrapped.kem_ciphertext),
-            "suite": DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-        },
+    let (container_id, kek) = (&container.container_id, &container.container_kek);
+    let pair = derive_container_kek_wrapping_key_pair(container_id, kek)?;
+    let target = DocumentDekWrapTarget {
+        document_id,
+        content_key_epoch: 1,
+        container_id,
+        container_manifest_hash: &container.manifest_hash,
+        container_key_epoch_id: &container.container_key_epoch_id,
+        container_key_epoch: 1,
+        container_public_key_b64: &encode_canonical_base64(&pair.public_key),
     };
-    let target_hash_input = json_arr![json_obj! {
-        "containerId": &target_container.container_id,
-        "containerManifestHash": &target_container.manifest_hash,
-        "containerKeyEpochId": &target_container.container_key_epoch_id,
-        "containerKeyEpoch": 1,
-    }];
-    let target_hash = hex_lower(&read_artifact(
-        Some(&artifact_from_json(&target_hash_input)?),
-        "documentTargets",
-        document_content_key_target_hash,
-    )??);
-    Ok((target_envelope, target_hash))
+    let envelope = wrap_document_dek_for_container(rng, &target, dek)?;
+    let json = envelope.to_json();
+    let target_hash = DocumentContentKeyTargetEnvelopeWire::compute_target_hash(&[envelope])?;
+    Ok((json, target_hash))
 }
 
 struct SignedSeedUpdateInput<'a> {

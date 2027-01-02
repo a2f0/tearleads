@@ -353,7 +353,9 @@ where
 /// `SQLITE_MAX_VARIABLE_NUMBER` (`999`).
 pub(crate) const SQLITE_IN_BATCH_SIZE: usize = 400;
 
-pub(crate) fn in_placeholders(start_index: usize, count: usize) -> String {
+/// `count` placeholders for an `IN` list. The first has the number `start_index`.
+#[must_use]
+pub fn in_placeholders(start_index: usize, count: usize) -> String {
     let mut out = String::with_capacity(count.saturating_mul(4));
     for offset in 0..count {
         if offset > 0 {

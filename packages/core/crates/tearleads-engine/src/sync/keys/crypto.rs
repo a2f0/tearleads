@@ -40,16 +40,28 @@ pub(crate) fn canonical_obj<'a>(
         .map_err(|err| SyncError::Crypto(format!("invalid canonical object: {err}")))
 }
 
+/// Builds a canonical JSON object from `"name": value` pairs, in any order. Wrap a `u64` in
+/// [`canonical_u64`].
+macro_rules! canonical {
+    ($($key:literal: $value:expr),+ $(,)?) => {
+        $crate::sync::crypto::canonical_obj(vec![$((
+            $key,
+            ::tearleads_core::canonical::CanonicalJson::from($value),
+        )),+])
+    };
+}
+pub(crate) use canonical;
+
 /// Encodes a domain-separated canonical JSON envelope `{ domain, payload }` as UTF-8 bytes.
 #[inline(never)]
 pub(crate) fn canonical_domain_bytes(
     domain: &str,
     payload: CanonicalObject<'_>,
 ) -> Result<Vec<u8>, SyncError> {
-    let root = canonical_obj(vec![
-        ("domain", CanonicalJson::from(domain)),
-        ("payload", CanonicalJson::Object(payload)),
-    ])?;
+    let root = canonical! {
+        "domain": domain,
+        "payload": CanonicalJson::Object(payload),
+    }?;
     Ok(CanonicalJson::Object(root)
         .to_canonical_string()
         .into_bytes())
@@ -115,11 +127,11 @@ fn challenge_bytes(
     fingerprint: &str,
 ) -> Result<Vec<u8>, SyncError> {
     assert_auth_context(api_origin, challenge_hex, fingerprint)?;
-    let payload = canonical_obj(vec![
-        ("apiOrigin", CanonicalJson::from(api_origin)),
-        ("challenge", CanonicalJson::from(challenge_hex)),
-        ("fingerprint", CanonicalJson::from(fingerprint)),
-    ])?;
+    let payload = canonical! {
+        "apiOrigin": api_origin,
+        "challenge": challenge_hex,
+        "fingerprint": fingerprint,
+    }?;
     canonical_domain_bytes(domain, payload)
 }
 
@@ -169,11 +181,11 @@ pub fn two_factor_enable_signing_bytes(
     setup_challenge_hex: &str,
 ) -> Result<Vec<u8>, SyncError> {
     assert_auth_context(api_origin, setup_challenge_hex, fingerprint)?;
-    let payload = canonical_obj(vec![
-        ("apiOrigin", CanonicalJson::from(api_origin)),
-        ("fingerprint", CanonicalJson::from(fingerprint)),
-        ("setupChallenge", CanonicalJson::from(setup_challenge_hex)),
-    ])?;
+    let payload = canonical! {
+        "apiOrigin": api_origin,
+        "fingerprint": fingerprint,
+        "setupChallenge": setup_challenge_hex,
+    }?;
     canonical_domain_bytes("tearleads.auth.two-factor-enable.v1", payload)
 }
 
@@ -302,16 +314,13 @@ fn user_keyring_aad(
     key_epoch: u32,
     user_encryption_key_fingerprint: &str,
 ) -> Result<Vec<u8>, SyncError> {
-    let payload = canonical_obj(vec![
-        ("version", canonical_u64(1)?),
-        ("sealingSuite", CanonicalJson::from(USER_KEYRING_SEAL_SUITE)),
-        ("userId", CanonicalJson::from(user_id)),
-        ("keyEpoch", canonical_u64(u64::from(key_epoch))?),
-        (
-            "userEncryptionKeyFingerprint",
-            CanonicalJson::from(user_encryption_key_fingerprint),
-        ),
-    ])?;
+    let payload = canonical! {
+        "version": 1_u32,
+        "sealingSuite": USER_KEYRING_SEAL_SUITE,
+        "userId": user_id,
+        "keyEpoch": key_epoch,
+        "userEncryptionKeyFingerprint": user_encryption_key_fingerprint,
+    }?;
     canonical_domain_bytes("tearleads.user-keyring.aad", payload)
 }
 

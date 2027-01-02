@@ -24,6 +24,7 @@ use crate::sync::documents::document_pull_judge::{
 };
 use crate::sync::documents::document_stale_heal_seal::extract_doc_org_id;
 use crate::sync::documents::document_sync_wire::DocumentPullFrontier;
+use crate::sync::documents::peer_claim::{credited_ranges, read_peer_claims_in};
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::ids::DocumentId;
 use crate::sync::proj::projections_logs::RecoveredDocumentDeks;
@@ -350,13 +351,12 @@ impl VerifyDocumentHistoryStepMachine {
         let signers = scratch
             .held
             .effective_signers_for_org(deps.exec, self.organization_id.as_deref());
-        let verified_claims =
-            crate::sync::documents::peer_claim::resolve_verified_peer_claims_for_credited(
-                &scratch.signed,
-                &self.document_id,
-                &scratch.credited,
-                &signers,
-            );
+        let claims = read_peer_claims_in(
+            &mut credited_ranges(&scratch.credited),
+            &scratch.signed,
+            &self.document_id,
+            &signers,
+        );
         build_verify_history_report(
             deps.storage,
             &VerifyHistoryReportInput {
@@ -366,7 +366,7 @@ impl VerifyDocumentHistoryStepMachine {
                 signed: &scratch.signed,
                 stop_reason: scratch.stop_reason,
                 credited: &scratch.credited,
-                peer_claims: Some(&verified_claims),
+                peer_claims: Some(&claims.verified),
                 local_author: &local_author,
                 served_update_count: scratch.served_update_count,
                 void_update_count: scratch.void_update_count,

@@ -8,7 +8,6 @@ use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpHeader, HttpMethod, HttpPort, RngPort, StoragePort,
 };
 use tearleads_client::repos::device_enrollments::DeviceEnrollmentStatus;
-use tearleads_core::canonical::CanonicalJson;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::keying::device::device_pairing_commitment;
 use tearleads_core::keying::device::pairing::{
@@ -39,8 +38,7 @@ pub use super::device_pairing_types::{
 };
 use super::joined_device::JoinedDevice;
 use super::{
-    canonical_domain_bytes, canonical_obj, canonical_u64, is_lower_hex_of_len, req_str,
-    send_unauthenticated_json,
+    canonical, canonical_domain_bytes, is_lower_hex_of_len, req_str, send_unauthenticated_json,
 };
 use crate::sync::auth::{AuthenticateOptions, authenticate_with_signing_key};
 use crate::sync::device_chain::fetch_and_open_user_device_keys;
@@ -83,21 +81,12 @@ where
         None => None,
     };
 
-    let req_payload = canonical_obj(vec![
-        (
-            "deviceId",
-            CanonicalJson::from(device_keys.device_id.as_str()),
-        ),
-        (
-            "encapsulationPublicKey",
-            CanonicalJson::from(enc_pk_b64.as_str()),
-        ),
-        (
-            "signingPublicKey",
-            CanonicalJson::from(signing_pk_b64.as_str()),
-        ),
-        ("version", canonical_u64(1)?),
-    ])?;
+    let req_payload = canonical! {
+        "deviceId": device_keys.device_id.as_str(),
+        "encapsulationPublicKey": enc_pk_b64.as_str(),
+        "signingPublicKey": signing_pk_b64.as_str(),
+        "version": 1_u32,
+    }?;
     let sign_bytes = canonical_domain_bytes("tearleads.device-pairing.request", req_payload)?;
     let mut hedge = Zeroizing::new([0_u8; 32]);
     rng.fill_bytes(&mut *hedge)?;

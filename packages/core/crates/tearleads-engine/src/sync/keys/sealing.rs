@@ -200,7 +200,7 @@ pub(super) fn open_sealed<C: BulkCryptoPort + ?Sized>(
 }
 
 /// The 32-byte key that was opened, or `refusal` if it has another length.
-pub(super) fn opened_key(
+pub(in crate::sync) fn opened_key(
     opened: &[u8],
     refusal: &'static str,
 ) -> Result<Zeroizing<[u8; 32]>, SyncError> {

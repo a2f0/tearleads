@@ -1,9 +1,8 @@
 //! `WriteHeader` ML-DSA-87 signing and document creation (`POST /documents`)
 //! acknowledgement validation.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tearleads_client::ports::{RngPort, RngRef};
-use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::document::header::{
@@ -19,7 +18,7 @@ use crate::sync::crawl::cited_paths::{
 use crate::sync::documents::document_pull::document_authorization_key;
 use crate::sync::documents::document_pull_settle::VerifiedWriteHeaderMeta;
 use crate::sync::documents::document_sync_wire::{
-    DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence, WriterKeyIdentity,
+    DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence,
 };
 pub(crate) use crate::sync::documents::document_write_http::verify_initial_sync_ack_json;
 pub use crate::sync::documents::document_write_http::{
@@ -199,6 +198,85 @@ fn assert_write_header_binds_update_record(
     Ok(())
 }
 
+/// A signed `WriteHeader`, with what it has to agree with.
+pub(in crate::sync) struct WriteHeaderCheck<'a> {
+    pub(in crate::sync) header: &'a Value,
+    pub(in crate::sync) writer_public_key: &'a [u8],
+    /// The document or the blob that was written.
+    pub(in crate::sync) object_id: &'a str,
+    pub(in crate::sync) organization_id: &'a str,
+    pub(in crate::sync) access_manifest_hash: &'a str,
+    pub(in crate::sync) target_hash: &'a str,
+    pub(in crate::sync) historical: bool,
+    /// The verified paths to the document: the one that was written, or the one with the blob.
+    pub(in crate::sync) paths: Value,
+    /// The verified `blobKekTargets`, if a blob was written.
+    pub(in crate::sync) blob_targets: Option<Value>,
+}
+
+impl WriteHeaderCheck<'_> {
+    /// Checks the signature, and that the writer could write the object.
+    pub(in crate::sync) fn verify(self) -> Result<(), SyncError> {
+        let is_blob = self.blob_targets.is_some();
+        let (header, paths) = (
+            artifact_from_json(self.header)?,
+            artifact_from_json(&self.paths)?,
+        );
+        let mut evidence = Map::new();
+        let (kind, authorization) = match self.blob_targets {
+            Some(targets) => ("blob", crate::json_obj! { "blobKekTargets": targets }),
+            None => ("document", self.paths),
+        };
+        evidence.insert(format!("{kind}Authorization"), authorization);
+        evidence.extend([
+            (
+                "expectedAccessManifestHash".to_owned(),
+                self.access_manifest_hash.into(),
+            ),
+            ("expectedTargetHash".to_owned(), self.target_hash.into()),
+            ("historical".to_owned(), self.historical.into()),
+            (
+                "expectedObject".to_owned(),
+                crate::json_obj! {
+                    "objectKind": kind,
+                    "objectId": self.object_id,
+                    "organizationId": self.organization_id,
+                },
+            ),
+        ]);
+        let evidence = artifact_from_json(&Value::Object(evidence))?;
+        let undefined = artifact_undefined();
+        let mut obligations = Obligations::new();
+        let verified = read_artifacts(
+            [
+                (Some(&header), "header"),
+                (Some(&evidence), "evidence"),
+                (
+                    Some(&paths),
+                    if is_blob {
+                        "blobPaths"
+                    } else {
+                        "documentPaths"
+                    },
+                ),
+                (Some(&undefined), "undef"),
+            ],
+            |[header, evidence, paths, undefined]| {
+                let (none, held) = ((undefined, undefined), (paths, undefined));
+                let input = WriteHeaderInput {
+                    header,
+                    writer_public_key: self.writer_public_key,
+                    evidence,
+                    paths: if is_blob { [none, held] } else { [held, none] },
+                };
+                verify_write_header(&input, &mut obligations).map(|_| ())
+            },
+        )?;
+        verify_obligations(&obligations)?;
+        Ok(verified?)
+    }
+}
+
 pub(in crate::sync) fn verify_update_write_header(
     update: &DocumentSyncUpdateWire,
     organization_id: &str,
@@ -218,15 +296,8 @@ pub(in crate::sync) fn verify_update_write_header(
                 .to_owned(),
         ));
     }
-    let key_id = WriterKeyIdentity::new(writer_user_id, writer_device_id, fp);
     let pk = writer_public_keys
-        .get(&key_id)
-        .or_else(|| match parse_artifact_signer(writer_device_id) {
-            ArtifactSigner::Root => {
-                writer_public_keys.get(&WriterKeyIdentity::new(writer_user_id, "root", fp))
-            }
-            ArtifactSigner::Device { .. } => None,
-        })
+        .signer_key(writer_user_id, writer_device_id, fp)
         .ok_or_else(|| {
             SyncError::Crypto(format!(
                 "missing verified writer public key for user {writer_user_id} device {writer_device_id} fingerprint {fp}"
@@ -243,43 +314,18 @@ pub(in crate::sync) fn verify_update_write_header(
         })?;
     let header_deps = read_dependency_hash_strs(&update.write_header);
     let doc_auth_json = build_authorization_json_for_dependencies(doc_auth, &header_deps, None)?;
-    let hdr_art = artifact_from_json(&update.write_header)?;
-    let doc_auth_art = artifact_from_json(&doc_auth_json)?;
-    let evi_art = artifact_from_json(&crate::json_obj! {
-        "expectedAccessManifestHash": manifest_hash,
-        "expectedTargetHash": target_hash,
-        "expectedObject": crate::json_obj! {
-            "objectKind": "document",
-            "objectId": &update.document_id,
-            "organizationId": organization_id,
-        },
-        "historical": doc_auth.historical,
-        "documentAuthorization": doc_auth_json,
-    })?;
-    let undef_art = artifact_undefined();
-    let mut obligations = Obligations::new();
-    let res = read_artifacts(
-        [
-            (Some(&hdr_art), "header"),
-            (Some(&evi_art), "evidence"),
-            (Some(&doc_auth_art), "documentPaths"),
-            (Some(&undef_art), "undef"),
-        ],
-        |[hdr_v, evi_v, doc_paths_v, undef]| {
-            verify_write_header(
-                &WriteHeaderInput {
-                    header: hdr_v,
-                    writer_public_key: pk,
-                    evidence: evi_v,
-                    paths: [(doc_paths_v, undef), (undef, undef)],
-                },
-                &mut obligations,
-            )
-            .map(|_| ())
-        },
-    )?;
-    verify_obligations(&obligations)?;
-    res?;
+    WriteHeaderCheck {
+        header: &update.write_header,
+        writer_public_key: pk,
+        object_id: &update.document_id,
+        organization_id,
+        access_manifest_hash: manifest_hash,
+        target_hash,
+        historical: doc_auth.historical,
+        paths: doc_auth_json,
+        blob_targets: None,
+    }
+    .verify()?;
     Ok(VerifiedWriteHeaderMeta {
         writer_user_id: writer_user_id.to_owned(),
         writer_device_id: writer_device_id.to_owned(),

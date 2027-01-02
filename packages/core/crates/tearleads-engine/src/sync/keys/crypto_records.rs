@@ -8,7 +8,9 @@ use tearleads_core::hash::hmac_sha256;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use zeroize::Zeroizing;
 
-use crate::sync::keys::crypto::{canonical_domain_bytes, canonical_obj, canonical_u64, hkdf_32};
+use crate::sync::keys::crypto::{
+    canonical, canonical_domain_bytes, canonical_obj, canonical_u64, hkdf_32,
+};
 use crate::sync::keys::crypto_dek::DOCUMENT_CONTENT_RECORD_HKDF_SALT;
 pub use crate::sync::keys::crypto_dek::{
     derive_document_content_key_commitment, derive_document_dek_artifact_seal_key,
@@ -103,25 +105,16 @@ pub fn compute_document_content_record_metadata_hash(
     dependency_vv: &str,
     plaintext_hash: &str,
 ) -> Result<String, SyncError> {
-    let payload = canonical_obj(vec![
-        (
-            "dependencyVersionVector",
-            CanonicalJson::from(dependency_vv),
-        ),
-        ("documentId", CanonicalJson::from(document_id)),
-        (
-            "partialEndVersionVector",
-            CanonicalJson::from(partial_end_vv),
-        ),
-        (
-            "partialStartVersionVector",
-            CanonicalJson::from(partial_start_vv),
-        ),
-        ("plaintextHash", CanonicalJson::from(plaintext_hash)),
-        ("recordKind", CanonicalJson::from("loro_update")),
-        ("updateId", CanonicalJson::from(update_id)),
-        ("version", canonical_u64(1)?),
-    ])?;
+    let payload = canonical! {
+        "dependencyVersionVector": dependency_vv,
+        "documentId": document_id,
+        "partialEndVersionVector": partial_end_vv,
+        "partialStartVersionVector": partial_start_vv,
+        "plaintextHash": plaintext_hash,
+        "recordKind": "loro_update",
+        "updateId": update_id,
+        "version": 1_u32,
+    }?;
     let digest = keying_domain_hash(
         KeyingHashDomain::DocumentContentRecordMetadata,
         &CanonicalJson::Object(payload),
@@ -295,33 +288,18 @@ pub fn encrypt_document_loro_update_with_iv<C: BulkCryptoPort + ?Sized>(
     let ct = crypto.aes_256_gcm_seal(&*rec_key, iv, &aad, plaintext)?;
     let iv_b64 = encode_canonical_base64(iv);
     let ct_b64 = encode_canonical_base64(&ct);
-    let env = canonical_obj(vec![
-        ("ciphertext", CanonicalJson::from(ct_b64.as_str())),
-        (
-            "contentKeyCommitment",
-            CanonicalJson::from(commitment.as_str()),
-        ),
-        (
-            "contentKeyEpoch",
-            canonical_u64(u64::from(meta.content_key_epoch))?,
-        ),
-        ("contentRecordId", CanonicalJson::from(meta.update_id)),
-        (
-            "encryptionSuite",
-            CanonicalJson::from(CONTENT_RECORD_ENCRYPTION_SUITE),
-        ),
-        (
-            "format",
-            CanonicalJson::from(DOCUMENT_ENCRYPTED_LORO_UPDATE_FORMAT),
-        ),
-        ("iv", CanonicalJson::from(iv_b64.as_str())),
-        ("metadataHash", CanonicalJson::from(metadata_hash.as_str())),
-        (
-            "nonceDomainHash",
-            CanonicalJson::from(nonce_domain_hash.as_str()),
-        ),
-        ("version", canonical_u64(1)?),
-    ])?;
+    let env = canonical! {
+        "ciphertext": ct_b64.as_str(),
+        "contentKeyCommitment": commitment.as_str(),
+        "contentKeyEpoch": meta.content_key_epoch,
+        "contentRecordId": meta.update_id,
+        "encryptionSuite": CONTENT_RECORD_ENCRYPTION_SUITE,
+        "format": DOCUMENT_ENCRYPTED_LORO_UPDATE_FORMAT,
+        "iv": iv_b64.as_str(),
+        "metadataHash": metadata_hash.as_str(),
+        "nonceDomainHash": nonce_domain_hash.as_str(),
+        "version": 1_u32,
+    }?;
     let encrypted_data = CanonicalJson::Object(env).to_canonical_string();
     let ciphertext_hash = compute_document_content_record_ciphertext_hash(&encrypted_data);
     Ok(EncryptedDocumentUpdate {
