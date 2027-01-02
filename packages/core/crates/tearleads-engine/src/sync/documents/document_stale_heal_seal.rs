@@ -17,13 +17,14 @@ pub(in crate::sync) use crate::sync::documents::document_stale_heal_parse::{
 use crate::sync::documents::document_sync_wire::DocumentPullFrontier;
 use crate::sync::ids::{DocumentId, ManifestHash, OrganizationId};
 use crate::sync::keys::crypto_dek_seal::{
-    DocumentDekKeyringEntryInput, seal_document_dek_keyring, seal_document_dek_predecessor_bridge,
+    seal_document_dek_keyring, seal_document_dek_predecessor_bridge,
 };
 use crate::sync::keys::crypto_dek_wrap::{
     DocumentContentKeyTargetEnvelopeWire, DocumentDekWrapTarget, UnsignedDocumentContentKeyBundle,
     compute_document_content_key_target_hash, wrap_document_dek_for_container,
 };
 use crate::sync::keys::crypto_kek::derive_container_kek_wrapping_key_pair;
+use crate::sync::keys::epoch_keys::KeyringEntry;
 use crate::sync::mutations::DocumentProjectionWire;
 use crate::sync::mutations::ancestor_repair::repair_document_ancestors_standalone;
 use crate::sync::mutations::author::ContainerMutationAuthor;
@@ -125,7 +126,7 @@ pub(in crate::sync) struct SealHealedBundleSpec<'a> {
     pub(in crate::sync) stale_epoch: u32,
     pub(in crate::sync) stale_commitment: &'a str,
     pub(in crate::sync) prior_dek: &'a [u8; 32],
-    pub(in crate::sync) prior_entries: &'a [DocumentDekKeyringEntryInput],
+    pub(in crate::sync) prior_entries: &'a [KeyringEntry],
     pub(in crate::sync) next_epoch: u32,
     pub(in crate::sync) next_commitment: String,
     pub(in crate::sync) new_dek: Zeroizing<[u8; 32]>,

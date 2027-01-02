@@ -36,6 +36,15 @@ fn hash_wire_artifact(
     Ok(hex_lower(&digest))
 }
 
+/// `json` and the hash that `hash_of` computes of it.
+pub(super) fn with_hash(
+    json: Value,
+    hash_of: fn(&Value) -> Result<String, SyncError>,
+) -> Result<(Value, String), SyncError> {
+    let hash = hash_of(&json)?;
+    Ok((json, hash))
+}
+
 /// Normalizes and ML-DSA-87 signs an unsigned `DocumentContentKeyBundle` wire
 /// JSON object, returning the signed bundle JSON and its canonical 64-hex hash.
 ///

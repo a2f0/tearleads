@@ -15,11 +15,10 @@ pub(in crate::sync) use crate::sync::documents::document_stale_heal_parse::{
 use crate::sync::documents::document_stale_heal_seal::StaleDekLogSpec;
 use crate::sync::ids::DocumentId;
 use crate::sync::keys::crypto_dek::{
-    DocumentDekPredecessorBridgeInput, derive_document_content_key_commitment,
-    open_document_dek_keyring, open_document_dek_predecessor_bridge,
-    unwrap_document_dek_from_parsed_targets,
+    derive_document_content_key_commitment, open_document_dek_keyring,
+    open_document_dek_predecessor_bridge, unwrap_document_dek_from_parsed_targets,
 };
-use crate::sync::keys::crypto_dek_seal::DocumentDekKeyringEntryInput;
+use crate::sync::keys::epoch_keys::{KeyringEntry, SealedBridge};
 use crate::sync::mutations::DocumentProjectionWire;
 use crate::sync::mutations::wraps::{CallerUnwrapKeys, unwrap_container_kek_path_for_mutation};
 use crate::sync::proj::projections_logs_parse::{
@@ -77,7 +76,7 @@ pub(in crate::sync) fn recover_prior_document_deks<S, H, K, C>(
     (document_id, stale_epoch, stale_commitment): (&str, u32, &str),
     stale_bundle: &ParsedStaleContentKeyBundle<'_>,
     collected_keks: &StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<Vec<DocumentDekKeyringEntryInput>, SyncError>
+) -> Result<Vec<KeyringEntry>, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -124,7 +123,7 @@ pub(in crate::sync) fn recover_prior_document_deks_from_log<C: BulkCryptoPort + 
     direct_prior: Option<Zeroizing<[u8; 32]>>,
     parsed_epochs: &[DocumentDekLogEpochWire],
     collected_keks: &StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<Vec<DocumentDekKeyringEntryInput>, SyncError> {
+) -> Result<Vec<KeyringEntry>, SyncError> {
     let (doc_id, stale_epoch, stale_commitment) =
         (spec.document_id, spec.stale_epoch, spec.stale_commitment);
     let document_id = doc_id.as_str();
@@ -168,10 +167,10 @@ pub(in crate::sync) fn recover_prior_document_deks_from_log<C: BulkCryptoPort + 
             ))
         })?;
         let comm = derive_document_content_key_commitment(document_id, ep, &km)?;
-        entries.push(DocumentDekKeyringEntryInput {
-            content_key_epoch: ep,
-            content_key_commitment: comm,
-            key_material: km,
+        entries.push(KeyringEntry {
+            epoch: ep,
+            name: comm,
+            key: km,
         });
     }
     Ok(entries)
@@ -184,12 +183,12 @@ pub(in crate::sync) fn try_recover_inline_dek_history<C: BulkCryptoPort + ?Sized
     stale_commitment: &str,
     inline: ParsedInlineDekHistory<'_>,
     prior_dek: &Zeroizing<[u8; 32]>,
-) -> Result<Option<Vec<DocumentDekKeyringEntryInput>>, SyncError> {
+) -> Result<Option<Vec<KeyringEntry>>, SyncError> {
     if stale_epoch == 1 {
-        return Ok(Some(vec![DocumentDekKeyringEntryInput {
-            content_key_epoch: 1,
-            content_key_commitment: stale_commitment.to_owned(),
-            key_material: prior_dek.clone(),
+        return Ok(Some(vec![KeyringEntry {
+            epoch: 1,
+            name: stale_commitment.to_owned(),
+            key: prior_dek.clone(),
         }]));
     }
     if !inline.has_sealed_keyring {
@@ -201,7 +200,7 @@ pub(in crate::sync) fn try_recover_inline_dek_history<C: BulkCryptoPort + ?Sized
     let sealed = inline
         .keyring_sealed
         .ok_or_else(|| SyncError::crypto("signed contentKeyBundle sealedKeyring missing sealed"))?;
-    let Ok(opened) = open_document_dek_keyring(
+    let Ok(mut entries) = open_document_dek_keyring(
         crypto,
         document_id,
         stale_epoch,
@@ -219,12 +218,10 @@ pub(in crate::sync) fn try_recover_inline_dek_history<C: BulkCryptoPort + ?Sized
     };
     let Ok(br_dek) = open_document_dek_predecessor_bridge(
         crypto,
-        &DocumentDekPredecessorBridgeInput {
-            document_id,
-            predecessor_epoch: stale_epoch - 1,
-            predecessor_commitment: br.predecessor_commitment,
-            successor_epoch: stale_epoch,
-            successor_commitment: stale_commitment,
+        &SealedBridge {
+            object_id: document_id,
+            predecessor: (stale_epoch - 1, br.predecessor_commitment),
+            successor: (stale_epoch, stale_commitment),
             iv_b64: br.iv,
             wrapped_key_b64: br.wrapped_key,
         },
@@ -232,24 +229,13 @@ pub(in crate::sync) fn try_recover_inline_dek_history<C: BulkCryptoPort + ?Sized
     ) else {
         return Ok(None);
     };
-    if opened
-        .last()
-        .is_none_or(|last| *last.key_material != *br_dek)
-    {
+    if entries.last().is_none_or(|last| *last.key != *br_dek) {
         return Ok(None);
     }
-    let mut entries: Vec<DocumentDekKeyringEntryInput> = opened
-        .into_iter()
-        .map(|e| DocumentDekKeyringEntryInput {
-            content_key_epoch: e.content_key_epoch,
-            content_key_commitment: e.content_key_commitment,
-            key_material: e.key_material,
-        })
-        .collect();
-    entries.push(DocumentDekKeyringEntryInput {
-        content_key_epoch: stale_epoch,
-        content_key_commitment: stale_commitment.to_owned(),
-        key_material: prior_dek.clone(),
+    entries.push(KeyringEntry {
+        epoch: stale_epoch,
+        name: stale_commitment.to_owned(),
+        key: prior_dek.clone(),
     });
     Ok(Some(entries))
 }

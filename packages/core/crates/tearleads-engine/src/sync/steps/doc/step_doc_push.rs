@@ -29,7 +29,7 @@ use crate::sync::folders::folder_key_parse::parse_linked_folder_keys_check;
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::ids::{DocumentId, ManifestHash, OrganizationId};
 use crate::sync::keys::crypto_dek::unwrap_document_dek_from_targets;
-use crate::sync::keys::crypto_dek_seal::DocumentDekKeyringEntryInput;
+use crate::sync::keys::epoch_keys::KeyringEntry;
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
 use crate::sync::runner::executor_doc_purge::{read_bundle_epoch, record_sync_failure};
 use crate::sync::steps::doc::step_doc::{
@@ -192,7 +192,7 @@ pub(in crate::sync) fn build_stale_heal_push_request<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     target: &PushDocTarget<'_>,
     state: StaleHealDekFetchState,
-    prior_entries: &[DocumentDekKeyringEntryInput],
+    prior_entries: &[KeyringEntry],
 ) -> Result<(HttpRequest, PendingPushMeta), SyncError> {
     let healed = finish_stale_heal_with_prior_entries(
         deps.crypto,

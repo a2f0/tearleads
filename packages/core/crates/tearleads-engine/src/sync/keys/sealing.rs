@@ -148,48 +148,6 @@ pub(crate) struct SealBridgeInput<'a> {
     pub successor: EpochKey<'a>,
 }
 
-impl SealBridgeInput<'_> {
-    /// Refuses epochs that do not follow each other or that pass `max_epoch`.
-    pub(super) fn check_epochs(
-        &self,
-        max_epoch: u32,
-        refusal: &'static str,
-    ) -> Result<(), SyncError> {
-        let (predecessor, successor) = (self.predecessor.epoch, self.successor.epoch);
-        if are_consecutive_epochs(self.object_id, predecessor, successor) && successor <= max_epoch
-        {
-            return Ok(());
-        }
-        Err(refused(KeyingVerificationCode::InvalidShape, refusal))
-    }
-
-    /// Refuses a key or name that both epochs share, then a name that is not the
-    /// one `name_of` derives from its key.
-    pub(super) fn check_keys(
-        &self,
-        name_of: impl Fn(&str, u32, &[u8; 32]) -> Result<String, SyncError>,
-        reuse_refusal: &'static str,
-        mismatch_refusal: &'static str,
-    ) -> Result<(), SyncError> {
-        let (predecessor, successor) = (&self.predecessor, &self.successor);
-        if *predecessor.key == *successor.key || predecessor.name == successor.name {
-            return Err(refused(
-                KeyingVerificationCode::KeyEpochReuse,
-                reuse_refusal,
-            ));
-        }
-        for EpochKey { epoch, name, key } in [predecessor, successor] {
-            if name_of(self.object_id, *epoch, key)? != *name {
-                return Err(refused(
-                    KeyingVerificationCode::HashMismatch,
-                    mismatch_refusal,
-                ));
-            }
-        }
-        Ok(())
-    }
-}
-
 /// A refusal to seal, with the code that callers match on.
 pub(super) fn refused(code: KeyingVerificationCode, reason: impl Into<String>) -> SyncError {
     SyncError::Keying(KeyingRefusal::verification(code, reason))

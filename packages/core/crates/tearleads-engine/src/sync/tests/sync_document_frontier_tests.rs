@@ -9,19 +9,19 @@ use super::sync_container_query_helpers::{
 };
 use super::sync_container_test_helpers::{
     ContainerCtxBundle, DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client,
-    make_root_plan, status_resp,
+    make_rekey_plan, make_root_plan, status_resp,
 };
 use super::sync_document_stale_heal_keyring_helpers::{
     push_note_with_heal, queue_local_note_update, sync_ok_resp, test_pull_frontier,
 };
+use super::sync_document_stale_heal_tests::make_stale_doc_projection;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::document_push::DocumentPushOutcome;
 use crate::sync::mutations::{
-    ChildContainerCreateInput, ContainerCreatePlan, ContainerRotationPlanInput,
-    MetadataDocumentCreatePlan, build_child_container_create_plan, build_container_rekey_plan,
-    build_metadata_document_create_plan,
+    ChildContainerCreateInput, ContainerCreatePlan, MetadataDocumentCreatePlan,
+    build_child_container_create_plan, build_metadata_document_create_plan,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -36,31 +36,6 @@ struct FrontierFixture {
     doc_v2_mh: String,
 }
 
-fn rekey_once(
-    rng: &mut SplitMixRng,
-    projection: &Value,
-    alice: &UserActor,
-    ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
-) -> crate::sync::mutations::ContainerRotationPlan {
-    let empty_keks = StringMap::new();
-    build_container_rekey_plan(
-        &PureRustBulkCrypto,
-        rng,
-        &ContainerRotationPlanInput {
-            projection,
-            keyring_entries_override: None,
-            author: &alice.author,
-            caller_keys: ctx.caller_keys,
-            user_targets: ctx.user_targets,
-            group_policies: ctx.group_policies,
-            known_keks: &empty_keks,
-            signed_at: ctx.now_iso,
-            checkpoints: &RecipientCheckpoints::none(),
-        },
-    )
-    .unwrap()
-}
-
 fn build_frontier_refresh_fixture(
     rng: &mut SplitMixRng,
     alice: &UserActor,
@@ -73,30 +48,12 @@ fn build_frontier_refresh_fixture(
         build_metadata_document_create_plan(rng, root, &alice.author, ctx.now_iso).unwrap();
     let (root_shared, _) =
         share_container_with_writer(rng, &root.writer_projection, alice, bob, ctx.now_iso);
-    let root_v2 = rekey_once(rng, &root_shared, alice, ctx);
-    let root_v3 = rekey_once(rng, &root_v2.writer_projection, alice, ctx);
+    let root_v2 = make_rekey_plan(rng, &root_shared, ctx, &StringMap::new());
+    let root_v3 = make_rekey_plan(rng, &root_v2.writer_projection, ctx, &StringMap::new());
     let mut stale_ckb = doc_plan.request["contentKeyBundle"].clone();
     stale_ckb["documentId"] = json!(doc_plan.document_id);
 
-    let targets_v2 = json!([{
-        "containerId": "ctr-root",
-        "containerManifestHash": root_v2.head.manifest_hash,
-        "containerKeyEpochId": root_v2.container_key_epoch_id,
-        "containerKeyEpoch": 2,
-    }]);
-    let v2_target_hash = compute_document_content_key_target_hash(&targets_v2).unwrap();
-    let proj_v2 = json!({
-        "documentId": doc_plan.document_id,
-        "documentManifest": doc_plan.manifest_bundle,
-        "authorizingContainerPaths": [root_v2.writer_projection],
-        "linkedContainerPublicPaths": [],
-        "contentKeyBundle": stale_ckb,
-        "documentKekTargets": {
-            "linkSetManifestHash": doc_plan.manifest_hash,
-            "documentKeyTargetHash": v2_target_hash,
-            "targets": targets_v2,
-        },
-    });
+    let (proj_v2, v2_target_hash) = make_stale_doc_projection(&doc_plan, &root_v2, 2, &stale_ckb);
     let (doc_v2_manifest, doc_v2_mh) = sign_document_link_manifest(
         rng,
         &doc_plan,
@@ -289,11 +246,11 @@ fn document_push_heal_refetches_stale_doc_when_ancestor_already_repaired_elsewhe
     .unwrap();
     let doc_plan =
         build_metadata_document_create_plan(&mut rng, &mid, &alice.author, ctx.now_iso).unwrap();
-    let root_v2 = rekey_once(&mut rng, &root.writer_projection, alice, &ctx);
+    let root_v2 = make_rekey_plan(&mut rng, &root.writer_projection, &ctx, &StringMap::new());
     let mut stale_mid_proj = mid.writer_projection.clone();
     stale_mid_proj["path"][0] = root_v2.writer_projection["path"][0].clone();
     stale_mid_proj["containerKeks"][0] = root_v2.writer_projection["containerKeks"][0].clone();
-    let fresh_mid_v2 = rekey_once(&mut rng, &stale_mid_proj, alice, &ctx);
+    let fresh_mid_v2 = make_rekey_plan(&mut rng, &stale_mid_proj, &ctx, &StringMap::new());
 
     let (stale_doc_proj, fresh_doc_proj, fresh_target_hash) =
         build_repaired_elsewhere_doc_projections(&doc_plan, &stale_mid_proj, &fresh_mid_v2);

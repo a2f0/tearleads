@@ -2,22 +2,17 @@
 
 use serde_json::Value;
 use tearleads_client::ports::RngPort;
-use tearleads_core::canonical::CanonicalJson;
 use tearleads_core::envelope::content_key::wrap_content_key;
-use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use zeroize::Zeroizing;
 
+use crate::sync::SyncError;
 use crate::sync::ids::{DocumentId, ManifestHash, OrganizationId};
-use crate::sync::keys::crypto::{canonical_domain_bytes, canonical_obj, canonical_u64};
-use crate::sync::keys::crypto_dek::{
-    CONTENT_KEY_KEM_WRAP_AAD_DOMAIN, DOCUMENT_CONTENT_KEY_WRAP_SUITE,
-};
+use crate::sync::keys::crypto_dek::{DOCUMENT_CONTENT_KEY_WRAP_SUITE, document_dek_wrap_aad};
 pub use crate::sync::keys::crypto_wire::{
     compute_document_content_key_target_hash, compute_document_dek_bridge_hash,
     compute_document_dek_keyring_hash, sign_document_content_key_bundle,
 };
-use crate::sync::{SyncError, hex_lower};
 
 /// One wrapped target envelope in `DocumentContentKeyBundleRequest.targets`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,30 +175,10 @@ pub fn wrap_document_dek_for_container<R: RngPort + ?Sized>(
 ) -> Result<DocumentContentKeyTargetEnvelopeWire, SyncError> {
     let pk_bytes = decode_canonical_base64(target.container_public_key_b64)
         .ok_or_else(|| SyncError::crypto("invalid base64 containerKeyPublicKey"))?;
-    let pk_fp = hex_lower(&sha256_bytes(&pk_bytes));
-    let aad = canonical_domain_bytes(
-        CONTENT_KEY_KEM_WRAP_AAD_DOMAIN,
-        canonical_obj(vec![
-            ("containerId", CanonicalJson::from(target.container_id)),
-            (
-                "containerKeyEpochId",
-                CanonicalJson::from(target.container_key_epoch_id),
-            ),
-            (
-                "containerKeyPublicKeyFingerprint",
-                CanonicalJson::from(pk_fp.as_str()),
-            ),
-            (
-                "contentKeyEpoch",
-                canonical_u64(u64::from(target.content_key_epoch))?,
-            ),
-            ("objectId", CanonicalJson::from(target.document_id)),
-            (
-                "suite",
-                CanonicalJson::from(DOCUMENT_CONTENT_KEY_WRAP_SUITE),
-            ),
-            ("version", canonical_u64(1)?),
-        ])?,
+    let aad = document_dek_wrap_aad(
+        (target.document_id, target.content_key_epoch),
+        (target.container_id, target.container_key_epoch_id),
+        &pk_bytes,
     )?;
     let mut seed = Zeroizing::new([0_u8; 32]);
     rng.fill_bytes(&mut *seed)?;

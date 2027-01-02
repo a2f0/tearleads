@@ -42,10 +42,10 @@ pub use self::folders::folder_key_currency;
 #[cfg(test)]
 pub(crate) use self::keys::crypto_dek_seal;
 pub(crate) use self::keys::crypto_kek_seal;
-pub(crate) use self::keys::sealing;
 pub use self::keys::{
     crypto, crypto_blobs, crypto_dek, crypto_dek_wrap, crypto_kek, crypto_kek_wrap, crypto_records,
 };
+pub(crate) use self::keys::{epoch_keys, sealing};
 pub use self::placements::held_placements;
 pub(crate) use self::proj::projections_verify;
 pub use self::proj::{projections_logs, projections_wire};

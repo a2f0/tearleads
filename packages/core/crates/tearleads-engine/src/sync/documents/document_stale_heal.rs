@@ -202,14 +202,14 @@ pub(in crate::sync) fn finish_stale_heal_with_prior_entries<
     rng: &mut R,
     plan: StaleHealWrapPlan,
     target: &StaleHealTarget<'_>,
-    prior_entries: &[crate::sync::keys::crypto_dek_seal::DocumentDekKeyringEntryInput],
+    prior_entries: &[crate::sync::keys::epoch_keys::KeyringEntry],
     collected_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<ResolvedStaleHealMaterial, SyncError> {
     let document_id = target.document_id.as_str();
     let prior_dek = prior_entries
         .last()
-        .filter(|e| e.content_key_epoch == target.stale_epoch)
-        .map(|e| e.key_material.clone())
+        .filter(|e| e.epoch == target.stale_epoch)
+        .map(|e| e.key.clone())
         .ok_or_else(|| SyncError::crypto("missing prior document DEK for stale heal"))?;
 
     let next_epoch = target
