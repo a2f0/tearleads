@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../appTest";
+import { createRootFolder } from "../newDocument";
 import { switchToWindowedDesktop } from "../windowedDesktop";
 import { openHeaderGetInfo } from "./explorerGetInfo";
 
@@ -56,21 +57,7 @@ const openDocumentIcon: Opener = async (scope) => {
 // System folders such as Contacts keep their icon, so the picker needs a
 // folder of the user's own. Creating one opens it; its row is in its parent.
 async function createFolder(page: Page): Promise<void> {
-  await page.goto("/app/explorer");
-  const create = page.getByRole("button", {
-    name: "Create Child Folder",
-    exact: true,
-  });
-  await expect(create).toBeEnabled({ timeout: 30_000 });
-  await create.click();
-  const dialog = page.getByRole("dialog", { name: "Create Child Folder" });
-  await dialog
-    .getByRole("textbox", { name: "Container name" })
-    .fill(FOLDER_NAME);
-  await dialog.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: `Folder actions: ${FOLDER_NAME}` }),
-  ).toBeVisible({ timeout: 30_000 });
+  await createRootFolder(page, FOLDER_NAME);
   await page.goto("/app/explorer");
 }
 

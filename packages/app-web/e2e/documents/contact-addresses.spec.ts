@@ -1,6 +1,7 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { expect, test } from "../appTest";
 import { measureAttached } from "../domMeasure";
+import { addresses, createContact } from "./contactPage";
 
 test.use({ viewport: { width: 390, height: 844 } });
 
@@ -23,22 +24,6 @@ const WORK = {
   "Country code": "GB",
 };
 type PostalAddress = typeof HOME;
-
-function addresses(page: Page): Locator {
-  return page.getByRole("region", { name: "Addresses", exact: true });
-}
-
-async function createContact(page: Page, name: string): Promise<string> {
-  await page.goto("/app/contacts/new");
-  await page.getByLabel("Nickname", { exact: true }).fill(name);
-  await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(page).toHaveURL(/\/app\/contacts\/contact\/[^/]+$/u);
-  await expect(
-    page.getByRole("button", { name: "Edit", exact: true }),
-  ).toBeVisible();
-  await expect(addresses(page)).toHaveCount(0);
-  return page.url();
-}
 
 async function fillAddress(page: Page, values: PostalAddress): Promise<void> {
   const form = page.getByRole("form", { name: "Address editor" });

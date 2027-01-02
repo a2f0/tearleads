@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
+import { settleAnimations } from "./domMeasure";
 import { SIGNED_IN_APP_URL } from "./signedInServer";
 import { openSignedInWindowedDesktop } from "./windowedDesktop";
 
@@ -66,21 +67,6 @@ const SURFACE: Record<Host, string> = {
   window: ".window-body-content, .window-sidebar-content",
 };
 
-/** Lets a window's or a pane's entrance finish, so boxes are final. */
-async function settle(page: Page): Promise<void> {
-  await page.evaluate(() =>
-    Promise.all(
-      document
-        .getAnimations()
-        .filter(
-          (animation) =>
-            animation.effect?.getComputedTiming().endTime !== Infinity,
-        )
-        .map((animation) => animation.finished.catch(() => undefined)),
-    ),
-  );
-}
-
 /** The view's list frame, once its headings are on screen. */
 async function shownList(
   page: Page,
@@ -98,7 +84,7 @@ async function shownList(
   await expect(frame.locator("thead th").first()).toBeVisible({
     timeout: 60_000,
   });
-  await settle(page);
+  await settleAnimations(page);
   return frame;
 }
 

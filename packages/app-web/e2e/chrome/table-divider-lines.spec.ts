@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "../appTest";
+import { createNote } from "../newDocument";
 
 /*
  * The "Hide table divider lines" feature flag clears the line between one row
@@ -28,14 +29,7 @@ interface Lines {
 
 async function addNote(page: Page): Promise<void> {
   await page.goto("/app/explorer");
-  await page
-    .getByRole("button", { name: "New Document" })
-    .first()
-    .click({ timeout: 30_000 });
-  await page.getByRole("button", { name: "Note", exact: true }).click();
-  await expect(
-    page.getByRole("textbox", { name: "Notes editor" }),
-  ).toBeEditable({ timeout: 30_000 });
+  await createNote(page);
 }
 
 async function measureLines(

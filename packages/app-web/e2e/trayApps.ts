@@ -1,4 +1,5 @@
-import type { Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { appWindow, openWindowedDesktop, visiblePane } from "./windowedDesktop";
 
 // Where the app keeps the user's tray choices (appWindowingConfig).
 const TRAY_STORAGE_KEY = "tearleads.tray.disabled";
@@ -36,4 +37,19 @@ export async function enableTrayApps(
     },
     { enabled: [...ids], key: TRAY_STORAGE_KEY },
   );
+}
+
+/** Settings in a new desktop, opened from the tray at its System tray tab. */
+export async function openSettingsFromTray(page: Page): Promise<Locator> {
+  await openWindowedDesktop(page);
+  await visiblePane(page)
+    .getByRole("list", { name: "System tray" })
+    .getByRole("button", { name: "Switch to iPad / mobile layout" })
+    .click({ button: "right" });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = appWindow(page, "Settings");
+  await expect(
+    settings.getByRole("tab", { name: "System tray" }),
+  ).toHaveAttribute("aria-selected", "true");
+  return settings;
 }

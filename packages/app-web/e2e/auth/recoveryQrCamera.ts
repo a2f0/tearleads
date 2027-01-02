@@ -1,4 +1,5 @@
-import { expect, type Page } from "@playwright/test";
+import { type Browser, expect, type Page } from "@playwright/test";
+import { createFirstIdentity } from "../createFirstIdentity";
 
 const ACKNOWLEDGEMENT = /Type I understand to continue/u;
 
@@ -24,6 +25,40 @@ export async function revealRecoveryPassphrase(page: Page): Promise<string> {
   return page
     .getByRole("textbox", { name: "Passphrase", exact: true })
     .inputValue();
+}
+
+/**
+ * Creates an identity on `page`, then runs `restore` with a phone that has none
+ * yet, the identity's recovery QR image, and its passphrase.
+ */
+export async function withSecondPhone(
+  first: { baseURL: string | undefined; browser: Browser; page: Page },
+  restore: (phone: {
+    page: Page;
+    phrase: string;
+    source: string;
+  }) => Promise<void>,
+): Promise<void> {
+  const { baseURL, browser, page } = first;
+  if (!baseURL)
+    throw new Error("The browser test requires a configured base URL.");
+  await page.setViewportSize({ width: 900, height: 900 });
+  await page.goto("/app/identity-manager/recovery-key");
+  await createFirstIdentity(page);
+  const source = await showRecoveryQr(page);
+  const phrase = await revealRecoveryPassphrase(page);
+
+  const phone = await browser.newContext({
+    baseURL,
+    viewport: { width: 390, height: 844 },
+  });
+  try {
+    const phonePage = await phone.newPage();
+    await phonePage.goto("/app/identity-manager/recovery-key");
+    await restore({ page: phonePage, phrase, source });
+  } finally {
+    await phone.close();
+  }
 }
 
 /**

@@ -1,3 +1,45 @@
+import type { Locator, Page } from "@playwright/test";
+
+/** Where an element is drawn. It fails for one that is not. */
+export async function boxOf(locator: Locator) {
+  const box = await locator.boundingBox();
+  if (!box) {
+    throw new Error("Expected a rendered box.");
+  }
+  return {
+    ...box,
+    bottom: box.y + box.height,
+    left: box.x,
+    right: box.x + box.width,
+    top: box.y,
+  };
+}
+
+/** How far a box's content reaches past its scrollport, in px. */
+export function overflowOf(locator: Locator): Promise<number> {
+  return locator.evaluate((node) => node.scrollHeight - node.clientHeight);
+}
+
+/** Waits for the web fonts: one that loads late would rewrap the text. */
+export async function waitForFonts(page: Page): Promise<void> {
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+}
+
+/** Lets a window's or a pane's entrance finish, so boxes are final. */
+export async function settleAnimations(page: Page): Promise<void> {
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter(
+          (animation) =>
+            animation.effect?.getComputedTiming().endTime !== Infinity,
+        )
+        .map((animation) => animation.finished.catch(() => undefined)),
+    ),
+  );
+}
+
 const ATTACHED_MEASURE_TIMEOUT_MS = 10_000;
 const ATTACHED_MEASURE_INTERVAL_MS = 50;
 
