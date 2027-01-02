@@ -9,8 +9,6 @@ use tearleads_core::keying::document::header::{
     WriteHeader, WriteHeaderInput, verify_write_header,
 };
 use tearleads_core::keying::{Obligations, read_artifact, read_artifacts};
-use tearleads_core::pqc::ml_dsa87_sign;
-use zeroize::Zeroizing;
 
 use crate::sync::crawl::cited_paths::{
     build_authorization_json_for_dependencies, read_dependency_hash_strs,
@@ -24,6 +22,7 @@ pub(crate) use crate::sync::documents::document_write_http::verify_initial_sync_
 pub use crate::sync::documents::document_write_http::{
     DocumentCreateAck, DocumentCreatePlanExpectation, create_document_on_server,
 };
+use crate::sync::keys::crypto::sign_hedged;
 use crate::sync::keys::crypto_records::{
     CONTENT_RECORD_ENCRYPTION_SUITE, compute_document_content_record_ciphertext_hash,
     compute_document_content_record_metadata_hash,
@@ -125,16 +124,8 @@ fn sign_write_header_dyn(
         hdr.assert_nonce_domain_hash()?;
         hdr.signing_bytes()
     })??;
-    let mut sign_rng = Zeroizing::new([0_u8; 32]);
-    rng.fill_bytes(&mut *sign_rng)?;
-    let sig_bytes = ml_dsa87_sign(
-        &signing_bytes,
-        writer_signing_secret_key,
-        &*sign_rng,
-        &[],
-        false,
-    )?;
-    let sig_b64 = encode_canonical_base64(&sig_bytes);
+    let signature = sign_hedged(rng, writer_signing_secret_key, &signing_bytes)?;
+    let sig_b64 = encode_canonical_base64(&signature);
 
     let mut signed_obj = unsigned_json
         .as_object()
@@ -204,10 +195,10 @@ pub(in crate::sync) struct WriteHeaderCheck<'a> {
     pub(in crate::sync) writer_public_key: &'a [u8],
     /// The document or the blob that was written.
     pub(in crate::sync) object_id: &'a str,
+    pub(in crate::sync) historical: bool,
     pub(in crate::sync) organization_id: &'a str,
     pub(in crate::sync) access_manifest_hash: &'a str,
     pub(in crate::sync) target_hash: &'a str,
-    pub(in crate::sync) historical: bool,
     /// The verified paths to the document: the one that was written, or the one with the blob.
     pub(in crate::sync) paths: Value,
     /// The verified `blobKekTargets`, if a blob was written.

@@ -6,10 +6,8 @@ use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::container::access::hash_access_manifest;
-use tearleads_core::keying::document::DocumentContentKeyBundle;
 use tearleads_core::keying::document::access::DocumentLinkSetManifestState;
 use tearleads_core::keying::read_artifact;
-use tearleads_core::pqc::ml_dsa87_sign;
 use zeroize::Zeroizing;
 
 use super::register_containers::{BuiltContainerPlan, sign_access_event};
@@ -19,13 +17,15 @@ use crate::crdt::{
     create_document, encode_version_vector, export_all_updates, get_import_blob_metadata,
 };
 use crate::sync::crypto_dek_wrap::{
-    DocumentContentKeyTargetEnvelopeWire, DocumentDekWrapTarget, wrap_document_dek_for_container,
+    DocumentContentKeyTargetEnvelopeWire, DocumentDekWrapTarget, UnsignedDocumentContentKeyBundle,
+    wrap_document_dek_for_container,
 };
 use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
 use crate::sync::crypto_records::{
     DocumentUpdateRecordMeta, derive_document_content_key_commitment, encrypt_document_loro_update,
 };
 use crate::sync::document_write::{WriteHeaderSignInput, random_uuid_v4, sign_write_header};
+use crate::sync::ids::{DocumentId, ManifestHash, OrganizationId};
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 use crate::{json_arr, json_obj};
 
@@ -309,44 +309,22 @@ fn build_signed_content_key_bundle(
     authorizing_hashes: &[String],
     content_key_commitment: &str,
 ) -> Result<Value, SyncError> {
-    let unsigned = json_obj! {
-        "version": 1,
-        "documentId": document_id,
-        "organizationId": ctx.organization_id,
-        "linkSetManifestHash": link_set_manifest_hash,
-        "openingContainerManifestHashes": opening_hashes,
-        "authorizingManifestHashes": authorizing_hashes,
-        "contentKeyEpoch": 1,
-        "contentKeyCommitment": content_key_commitment,
-        "predecessorBridgeHash": Value::Null,
-        "sealedKeyringHash": Value::Null,
-        "signerUserId": ctx.user_id,
-        "signerDeviceId": ctx.signer_device_id,
-        "signerKeyFingerprint": ctx.signer_key_fingerprint,
-        "signedAt": ctx.signed_at,
+    let bundle = UnsignedDocumentContentKeyBundle {
+        document_id: DocumentId::new(document_id),
+        organization_id: OrganizationId::new(ctx.organization_id),
+        link_set_manifest_hash: ManifestHash::new(link_set_manifest_hash),
+        opening_container_manifest_hashes: opening_hashes,
+        authorizing_manifest_hashes: authorizing_hashes,
+        content_key_epoch: 1,
+        content_key_commitment,
+        predecessor_bridge_hash: None,
+        sealed_keyring_hash: None,
+        signer_user_id: ctx.user_id,
+        signer_device_id: ctx.signer_device_id,
+        signer_key_fingerprint: ctx.signer_key_fingerprint,
+        signed_at: ctx.signed_at,
     };
-    let art = artifact_from_json(&unsigned)?;
-    let signing_bytes = read_artifact(Some(&art), "unsignedContentKeyBundle", |v| {
-        DocumentContentKeyBundle::normalize_unsigned(v)?.signing_bytes()
-    })??;
-    let mut hedge = Zeroizing::new([0_u8; 32]);
-    rng.fill_bytes(&mut *hedge)?;
-    let sig_b64 = encode_canonical_base64(&ml_dsa87_sign(
-        &signing_bytes,
-        ctx.signer_signing_secret_key,
-        &*hedge,
-        &[],
-        false,
-    )?);
-    let mut obj = unsigned
-        .as_object()
-        .cloned()
-        .ok_or_else(|| SyncError::protocol("content key bundle must be object"))?;
-    obj.insert("signature".to_owned(), Value::String(sig_b64));
-    let signed = Value::Object(obj);
-    let signed_art = artifact_from_json(&signed)?;
-    read_artifact(Some(&signed_art), "signedContentKeyBundle", |v| {
-        DocumentContentKeyBundle::normalize_signed(v).map(|_| ())
-    })??;
-    Ok(signed)
+    Ok(bundle
+        .sign(rng, ctx.signer_signing_secret_key)?
+        .signed_bundle)
 }

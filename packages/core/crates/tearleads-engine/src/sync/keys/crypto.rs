@@ -189,6 +189,20 @@ pub fn two_factor_enable_signing_bytes(
     canonical_domain_bytes("tearleads.auth.two-factor-enable.v1", payload)
 }
 
+/// Signs `message` with an ML-DSA-87 secret key, hedged with 32 fresh random bytes.
+///
+/// # Errors
+/// Returns [`SyncError`] if `rng` fails, or if the key is malformed.
+pub(crate) fn sign_hedged<R: RngPort + ?Sized>(
+    rng: &mut R,
+    secret_key: &[u8],
+    message: &[u8],
+) -> Result<Vec<u8>, SyncError> {
+    let mut hedge = Zeroizing::new([0_u8; 32]);
+    rng.fill_bytes(&mut *hedge)?;
+    Ok(ml_dsa87_sign(message, secret_key, &*hedge, &[], false)?)
+}
+
 /// Signs a login challenge with an ML-DSA-87 secret key and returns canonical base64.
 ///
 /// # Errors
@@ -201,10 +215,8 @@ pub fn sign_auth_challenge<R: RngPort + ?Sized>(
     rng: &mut R,
 ) -> Result<String, SyncError> {
     let msg = auth_challenge_signing_bytes(api_origin, challenge_hex, fingerprint)?;
-    let mut hedge = Zeroizing::new([0_u8; 32]);
-    rng.fill_bytes(&mut *hedge)?;
-    let sig = ml_dsa87_sign(&msg, signing_secret_key, &*hedge, &[], false)?;
-    Ok(encode_canonical_base64(&sig))
+    let signature = sign_hedged(rng, signing_secret_key, &msg)?;
+    Ok(encode_canonical_base64(&signature))
 }
 
 /// ML-KEM-1024 encapsulation key pair with zeroized secret key.

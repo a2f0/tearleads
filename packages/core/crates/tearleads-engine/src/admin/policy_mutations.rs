@@ -10,7 +10,7 @@ use tearleads_core::keying::principal::{
     principal_membership_root, principal_projection_root, principal_state_payload_ciphertext_hash,
 };
 use tearleads_core::keying::{JsValue, KeyingResult, read_artifact};
-use tearleads_core::pqc::{ml_dsa87_sign, ml_dsa87_verify};
+use tearleads_core::pqc::ml_dsa87_verify;
 use zeroize::Zeroizing;
 
 #[path = "org/policy_parse.rs"]
@@ -37,6 +37,7 @@ pub use super::policy_types::{
     build_projection_member, encode_organization_authority_descriptor,
     parse_organization_authority_descriptor,
 };
+use crate::sync::crypto::sign_hedged;
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 
 /// Low-level input to [`sign_principal_policy_request`].
@@ -185,9 +186,7 @@ pub fn sign_principal_policy_request<R: RngPort + ?Sized>(
         let st = PrincipalState::normalize(val)?;
         Ok((st.frame(), hex_lower(&st.hash())))
     })??;
-    let mut hedge = Zeroizing::new([0_u8; 32]);
-    rng.fill_bytes(&mut *hedge)?;
-    let sig = ml_dsa87_sign(&frame, signer.signing_secret_key, &*hedge, &[], false)?;
+    let sig = sign_hedged(rng, signer.signing_secret_key, &frame)?;
     if !ml_dsa87_verify(&sig, &frame, signer.signing_public_key, &[]) {
         return Err(SyncError::crypto(
             "principal policy signing keypair mismatch",
