@@ -224,7 +224,7 @@ fn adopted_create_settlement_reconciles_queued_moves_and_requires_owed_move_id()
         upsert_local_intent(
             &mut storage,
             &new_container_move_intent(
-                format!("mv-{cid}"),
+                &format!("mv-{cid}"),
                 cid,
                 queued_target,
                 "drafts".to_owned(),
@@ -364,7 +364,7 @@ fn live_hydration_wakes_non_terminal_parked_creates_and_preserves_intended_slot(
 
     // Hydrated foreign_container_create discards cleanly even with a queued move on itself.
     let mv = new_container_move_intent(
-        "mv-foreign".to_owned(),
+        "mv-foreign",
         "stay-foreign",
         "root-1",
         "parent-1".to_owned(),

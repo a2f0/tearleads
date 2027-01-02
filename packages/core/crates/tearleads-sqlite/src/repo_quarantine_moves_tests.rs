@@ -50,7 +50,7 @@ fn seed_move(
     hold: LocalIntentHold,
 ) {
     let mut rec = new_container_move_intent(
-        format!("mv-{subject}"),
+        &format!("mv-{subject}"),
         subject,
         target,
         source.to_owned(),
@@ -65,7 +65,7 @@ fn seed_move(
 
 fn seed_create(db: &mut NativeSqliteConnection, subject: &str, target: &str, source: Option<&str>) {
     let mut rec = new_container_move_intent(
-        format!("cr-{subject}"),
+        &format!("cr-{subject}"),
         subject,
         target,
         String::new(),
@@ -369,7 +369,7 @@ fn update_unsynced_move_source_preserves_missing_local_container_row() {
     let mut db = open_db();
     for (subject, status, failure_code, expect_changed, expect_source) in cases {
         let mut rec = new_container_move_intent(
-            format!("mv-{subject}"),
+            &format!("mv-{subject}"),
             subject,
             "dest",
             "root".to_owned(),

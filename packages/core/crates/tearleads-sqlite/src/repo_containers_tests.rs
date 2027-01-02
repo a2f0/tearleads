@@ -12,9 +12,9 @@ use tearleads_client::repos::containers::{
 };
 use tearleads_client::repos::intent_ops::delete_local_intent_cas;
 use tearleads_client::repos::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
-    LocalSyncNoticeRecord, MAX_LOCAL_SYNC_NOTICES, list_local_intents_by_lane_status,
-    list_local_sync_notices, record_local_sync_notice, upsert_local_intent,
+    LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, LocalSyncNoticeRecord,
+    MAX_LOCAL_SYNC_NOTICES, list_local_intents_by_lane_status, list_local_sync_notices,
+    record_local_sync_notice, upsert_local_intent,
 };
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, DocumentLaneRevalidation,
@@ -33,19 +33,11 @@ pub(crate) fn sample_container(
     root_lane_member: bool,
 ) -> ContainerRecord {
     ContainerRecord {
-        id: id.to_owned(),
-        organization_id: "org-1".to_owned(),
         parent_id: parent_id.map(str::to_owned),
         metadata_document_id: Some(format!("meta-{id}")),
-        system_slot: None,
         display_name: Some(id.to_owned()),
-        icon: None,
-        effective_access_level: level.to_owned(),
         root_lane_member,
-        local_created_at: "2026-01-01".to_owned(),
-        local_updated_at: "2026-01-01".to_owned(),
-        server_created_at: None,
-        server_updated_at: None,
+        ..ContainerRecord::new(id, "org-1", level, "2026-01-01")
     }
 }
 
@@ -66,19 +58,10 @@ fn containers_tombstones_roots_and_superseded_bindings_enforce_guards() {
     seed_root_and_child_containers(&mut conn);
     // Cross-organization container reassignment must be refused.
     let wrong_org = ContainerRecord {
-        id: "child-1".to_owned(),
-        organization_id: "org-evil".to_owned(),
         parent_id: Some("root-1".to_owned()),
-        metadata_document_id: None,
-        system_slot: None,
         display_name: Some("Hijacked".to_owned()),
-        icon: None,
-        effective_access_level: "admin".to_owned(),
-        root_lane_member: false,
         local_created_at: "2026-01-01".to_owned(),
-        local_updated_at: "2026-01-02".to_owned(),
-        server_created_at: None,
-        server_updated_at: None,
+        ..ContainerRecord::new("child-1", "org-evil", "admin", "2026-01-02")
     };
     assert!(matches!(
         upsert_container(&mut conn, &wrong_org),
@@ -195,26 +178,7 @@ pub(crate) fn sample_pending_intent(
     lane: LocalIntentLane,
     subject: &str,
 ) -> LocalIntentRecord {
-    LocalIntentRecord {
-        id: id.to_owned(),
-        lane,
-        intent_type: lane.as_str().to_owned(),
-        subject_id: subject.to_owned(),
-        local_id: None,
-        target_container_id: "root-1".to_owned(),
-        source_container_id: None,
-        replace_linked_containers: false,
-        remote_container_id: None,
-        remote_metadata_document_id: None,
-        remote_metadata_access_state_hash: None,
-        sync_status: LocalIntentSyncStatus::Pending,
-        hold: LocalIntentHold::None,
-        failure_code: None,
-        last_error: None,
-        last_attempted_at: None,
-        created_at: "2026-01-06".to_owned(),
-        updated_at: "2026-01-06".to_owned(),
-    }
+    LocalIntentRecord::new(id, lane, lane.as_str(), subject, "root-1", "2026-01-06")
 }
 
 #[test]

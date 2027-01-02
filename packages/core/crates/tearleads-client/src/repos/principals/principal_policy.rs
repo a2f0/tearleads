@@ -9,7 +9,8 @@ pub use super::principal_policy_journal::{
     index_principal_policy_bundle_references,
 };
 use super::{
-    RepoError, TableRow, binds, exec_sql, opt_i64, run_in_savepoint, run_sql, table_row, text_binds,
+    RepoError, TableRow, binds, exec_sql, opt_i64, run_in_savepoint, run_sql, table_row,
+    text_binds, upsert,
 };
 
 /// Persisted verified bundle row in `principal_policy_bundles`.
@@ -123,24 +124,11 @@ fn upsert_bundle_row<S: StoragePort + ?Sized>(
     bundle: &PrincipalPolicyBundle,
     is_current: bool,
 ) -> Result<(), RepoError> {
-    run_sql(
+    upsert(
         tx,
-        r#"INSERT INTO "principal_policy_bundles"
-             (principal_type, principal_id, state_hash, is_current,
-              identity_bundle_format, current_state_json, current_payload_json,
-              current_projection_json, current_grants_json,
-              current_member_envelopes_json, previous_states_json, updated_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-           ON CONFLICT (principal_type, principal_id, state_hash) DO UPDATE SET
-             is_current = excluded.is_current,
-             identity_bundle_format = excluded.identity_bundle_format,
-             current_state_json = excluded.current_state_json,
-             current_payload_json = excluded.current_payload_json,
-             current_projection_json = excluded.current_projection_json,
-             current_grants_json = excluded.current_grants_json,
-             current_member_envelopes_json = excluded.current_member_envelopes_json,
-             previous_states_json = excluded.previous_states_json,
-             updated_at = excluded.updated_at"#,
+        PrincipalPolicyBundle::TABLE,
+        PrincipalPolicyBundle::COLUMNS,
+        "principal_type, principal_id, state_hash",
         binds![
             &bundle.principal_type,
             &bundle.principal_id,

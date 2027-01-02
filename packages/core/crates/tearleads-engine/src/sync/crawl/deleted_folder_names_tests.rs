@@ -21,19 +21,11 @@ const NOW: &str = "2026-12-19T12:00:00.000Z";
 
 fn folder(storage: &mut NativeSqliteConnection, id: &str, parent_id: Option<&str>) {
     let folder = ContainerRecord {
-        id: id.to_owned(),
-        organization_id: "org-1".to_owned(),
         parent_id: parent_id.map(str::to_owned),
         metadata_document_id: Some(format!("meta-{id}")),
-        system_slot: None,
         display_name: Some(format!("Name of {id}")),
-        icon: None,
-        effective_access_level: "admin".to_owned(),
         root_lane_member: parent_id.is_none(),
-        local_created_at: NOW.to_owned(),
-        local_updated_at: NOW.to_owned(),
-        server_created_at: None,
-        server_updated_at: None,
+        ..ContainerRecord::new(id, "org-1", "admin", NOW)
     };
     upsert_container(storage, &folder).unwrap();
 }

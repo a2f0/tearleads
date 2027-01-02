@@ -4,9 +4,7 @@
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::document_attribution::LocalUncommittedAuthor;
 use tearleads_client::repos::document_runtime::record_attachment_slots;
-use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, touch_or_upsert_document,
-};
+use tearleads_client::repos::documents::{DocumentRecord, get_document, touch_or_upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
     append_remote_history_updates_idempotent, list_queued_history_updates,
@@ -229,23 +227,9 @@ pub(in crate::sync) fn build_updated_document_row(
     no_deferred: bool,
 ) -> Result<DocumentRecord, RepoError> {
     let mut doc_row = existing.unwrap_or_else(|| DocumentRecord {
-        app_kind: input.app_kind.to_owned(),
-        local_id: input.local_id.to_owned(),
         document_id: Some(response.document_id.clone()),
-        access_epoch: 1,
-        access_state_hash: None,
-        effective_access_level: "read".to_owned(),
-        last_commit_lsn: None,
-        pending_base_version: None,
-        pull_continuation: None,
         peer_salt: input.new_row_salt.map(str::to_owned),
-        committed_version: None,
-        recovery_generation: 0,
-        recovery_document_id: None,
-        snapshot_end_version: String::new(),
-        restored_from_backup: false,
-        sync_failure: DocumentSyncFailure::None,
-        updated_at: input.now_iso.to_owned(),
+        ..DocumentRecord::new(input.app_kind, input.local_id, "read", input.now_iso)
     });
     doc_row.document_id = Some(response.document_id.clone());
     if response.commit_lsn_tracked

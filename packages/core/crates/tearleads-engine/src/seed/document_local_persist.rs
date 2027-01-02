@@ -6,7 +6,7 @@ use tearleads_client::repos::attachments::{
     upsert_pending_attachment,
 };
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
+    DocumentRecord, replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
@@ -95,23 +95,10 @@ pub(super) fn persist_seeded_document_local<S: StoragePort + ?Sized>(
         upsert_document(
             tx,
             &DocumentRecord {
-                app_kind: "documents".to_owned(),
-                local_id: params.local_id.to_owned(),
                 document_id: params.document_id.map(str::to_owned),
-                access_epoch: 1,
-                access_state_hash: None,
-                effective_access_level: "admin".to_owned(),
-                last_commit_lsn: None,
                 pending_base_version: Some(built.version_vector.clone()),
-                pull_continuation: None,
-                peer_salt: None,
-                committed_version: None,
-                recovery_generation: 0,
-                recovery_document_id: None,
                 snapshot_end_version: built.version_vector.clone(),
-                restored_from_backup: false,
-                sync_failure: DocumentSyncFailure::None,
-                updated_at: params.timestamp_iso.to_owned(),
+                ..DocumentRecord::new("documents", params.local_id, "admin", params.timestamp_iso)
             },
         )?;
         let existing_rev =

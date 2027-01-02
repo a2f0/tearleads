@@ -137,7 +137,7 @@ fn held_local_folder_create_can_be_discarded_and_moved_out_of_empty_path() {
             local_id: None,
             source_container_id: None,
             ..new_container_move_intent(
-                "create-1".to_owned(),
+                "create-1",
                 "new-dir",
                 "root",
                 String::new(),

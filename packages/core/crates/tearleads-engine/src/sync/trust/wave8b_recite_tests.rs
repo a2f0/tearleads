@@ -84,19 +84,12 @@ fn seed_wave8b_recite_tree() -> (
         upsert_container(
             &mut db,
             &ContainerRecord {
-                id: cid.clone(),
-                organization_id: ORG_ID.to_owned(),
                 parent_id: prev_cid.clone(),
                 metadata_document_id: Some(format!("meta-{cid}")),
-                system_slot: None,
-                display_name: None,
-                icon: None,
-                effective_access_level: "admin".to_owned(),
                 root_lane_member: prev_cid.is_none(),
-                local_created_at: SEC_ENV.now_iso.to_owned(),
-                local_updated_at: SEC_ENV.now_iso.to_owned(),
                 server_created_at: Some(SEC_ENV.now_iso.to_owned()),
                 server_updated_at: Some(SEC_ENV.now_iso.to_owned()),
+                ..ContainerRecord::new(&cid, ORG_ID, "admin", SEC_ENV.now_iso)
             },
         )
         .unwrap();

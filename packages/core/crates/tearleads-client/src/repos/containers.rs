@@ -48,6 +48,33 @@ pub struct ContainerRecord {
     pub server_updated_at: Option<String>,
 }
 
+impl ContainerRecord {
+    /// The row of a folder that is not on the server yet and has neither a parent nor a name.
+    #[must_use]
+    pub fn new(
+        id: &str,
+        organization_id: &str,
+        effective_access_level: &str,
+        now_iso: &str,
+    ) -> Self {
+        Self {
+            id: id.to_owned(),
+            organization_id: organization_id.to_owned(),
+            parent_id: None,
+            metadata_document_id: None,
+            system_slot: None,
+            display_name: None,
+            icon: None,
+            effective_access_level: effective_access_level.to_owned(),
+            root_lane_member: false,
+            local_created_at: now_iso.to_owned(),
+            local_updated_at: now_iso.to_owned(),
+            server_created_at: None,
+            server_updated_at: None,
+        }
+    }
+}
+
 writable_row! { ContainerRecord in "containers" =>
     id, organization_id, parent_id, metadata_document_id, system_slot, display_name, icon,
     effective_access_level, root_lane_member, local_created_at, local_updated_at,

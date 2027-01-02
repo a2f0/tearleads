@@ -10,13 +10,71 @@ use super::principal_history_types::{
     PrincipalHistoryPrefix, PrincipalHistoryRootDelta, PrincipalHistoryStage,
 };
 use super::{
-    RepoError, TableRow, WritableRow, binds, run_in_savepoint, run_sql, table_row, text_binds,
+    RepoError, TableRow, WritableRow, binds, run_in_savepoint, table_row, text_binds, upsert,
     writable_row,
 };
 
 table_row! { PrincipalHistoryPrefix in "principal_history_prefixes" =>
     scope_id, organization_id, version, identity_bundle_format, head_json, current_json,
     progress, root_hash
+}
+
+/// The Merkle root that a stored prefix or stage keeps in
+/// `principal_history_nodes`.
+struct HeldRoot<'a> {
+    scope_id: &'a str,
+    organization_id: &'a str,
+    root_hash: Option<&'a str>,
+}
+
+impl HeldRoot<'_> {
+    /// Adds `delta` to the references of the root, if there is one.
+    fn count<S: StoragePort + ?Sized>(&self, tx: &mut S, delta: i64) -> Result<(), RepoError> {
+        let Some(hash) = self.root_hash.map(str::to_owned) else {
+            return Ok(());
+        };
+        let deltas = [PrincipalHistoryRootDelta { hash, delta }];
+        apply_root_deltas_in_tx(tx, self.scope_id, self.organization_id, &deltas)
+    }
+}
+
+impl PrincipalHistoryPrefix {
+    fn held_root(&self) -> HeldRoot<'_> {
+        HeldRoot {
+            scope_id: &self.scope_id,
+            organization_id: &self.organization_id,
+            root_hash: self.root_hash.as_deref(),
+        }
+    }
+}
+
+impl PrincipalHistoryStage {
+    fn held_root(&self) -> HeldRoot<'_> {
+        HeldRoot {
+            scope_id: &self.scope_id,
+            organization_id: &self.organization_id,
+            root_hash: self.root_hash.as_deref(),
+        }
+    }
+}
+
+/// Counts the root of a row that was just written, then lets go of the one that
+/// the row held before. The new one comes first, so that a root which stays is
+/// never without a reference.
+fn hand_over_root<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    written: &HeldRoot<'_>,
+    before: Option<&HeldRoot<'_>>,
+) -> Result<(), RepoError> {
+    written.count(tx, 1)?;
+    let Some(before) = before else {
+        return Ok(());
+    };
+    before.count(tx, -1)?;
+    if before.scope_id != written.scope_id || before.organization_id != written.organization_id {
+        let _ = reclaim_nodes_in_tx(tx, before.scope_id, before.organization_id)?;
+    }
+    Ok(())
 }
 
 /// Reads `principal_history_prefixes` for `scope_id`.
@@ -64,20 +122,11 @@ pub fn save_principal_history_prefix<S: StoragePort + ?Sized>(
             }
             _ => prefix.progress.clone(),
         };
-        run_sql(
+        upsert(
             tx,
-            r#"INSERT INTO "principal_history_prefixes"
-                 (scope_id, organization_id, version, identity_bundle_format,
-                  head_json, current_json, progress, root_hash)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-               ON CONFLICT (scope_id) DO UPDATE SET
-                 organization_id = excluded.organization_id,
-                 version = excluded.version,
-                 identity_bundle_format = excluded.identity_bundle_format,
-                 head_json = excluded.head_json,
-                 current_json = excluded.current_json,
-                 progress = excluded.progress,
-                 root_hash = excluded.root_hash"#,
+            PrincipalHistoryPrefix::TABLE,
+            PrincipalHistoryPrefix::COLUMNS,
+            "scope_id",
             binds![
                 &prefix.scope_id,
                 &prefix.organization_id,
@@ -89,33 +138,8 @@ pub fn save_principal_history_prefix<S: StoragePort + ?Sized>(
                 &prefix.root_hash
             ],
         )?;
-        if let Some(new_root) = &prefix.root_hash {
-            apply_root_deltas_in_tx(
-                tx,
-                &prefix.scope_id,
-                &prefix.organization_id,
-                &[PrincipalHistoryRootDelta {
-                    hash: new_root.clone(),
-                    delta: 1,
-                }],
-            )?;
-        }
-        if let Some(prev) = previous {
-            if let Some(old_root) = prev.root_hash {
-                apply_root_deltas_in_tx(
-                    tx,
-                    &prev.scope_id,
-                    &prev.organization_id,
-                    &[PrincipalHistoryRootDelta {
-                        hash: old_root,
-                        delta: -1,
-                    }],
-                )?;
-            }
-            if prev.scope_id != prefix.scope_id || prev.organization_id != prefix.organization_id {
-                let _ = reclaim_nodes_in_tx(tx, &prev.scope_id, &prev.organization_id)?;
-            }
-        }
+        let before = previous.as_ref().map(PrincipalHistoryPrefix::held_root);
+        hand_over_root(tx, &prefix.held_root(), before.as_ref())?;
         let _ = reclaim_completed_stages_for_prefix_in_tx(
             tx,
             &prefix.scope_id,
@@ -163,46 +187,9 @@ pub fn save_principal_history_stage<S: StoragePort + ?Sized>(
                 stage.id
             )));
         }
-        stage.insert(
-            tx,
-            "ON CONFLICT (id) DO UPDATE SET
-                 organization_id = excluded.organization_id,
-                 scope_id = excluded.scope_id,
-                 identity_bundle_format = excluded.identity_bundle_format,
-                 current_json = excluded.current_json,
-                 after_version = excluded.after_version,
-                 complete = excluded.complete,
-                 touched_at = excluded.touched_at,
-                 progress = excluded.progress,
-                 root_hash = excluded.root_hash",
-        )?;
-        if let Some(new_root) = &stage.root_hash {
-            apply_root_deltas_in_tx(
-                tx,
-                &stage.scope_id,
-                &stage.organization_id,
-                &[PrincipalHistoryRootDelta {
-                    hash: new_root.clone(),
-                    delta: 1,
-                }],
-            )?;
-        }
-        if let Some(prev) = previous {
-            if let Some(old_root) = prev.root_hash {
-                apply_root_deltas_in_tx(
-                    tx,
-                    &prev.scope_id,
-                    &prev.organization_id,
-                    &[PrincipalHistoryRootDelta {
-                        hash: old_root,
-                        delta: -1,
-                    }],
-                )?;
-            }
-            if prev.scope_id != stage.scope_id || prev.organization_id != stage.organization_id {
-                let _ = reclaim_nodes_in_tx(tx, &prev.scope_id, &prev.organization_id)?;
-            }
-        }
+        stage.upsert(tx, "id")?;
+        let before = previous.as_ref().map(PrincipalHistoryStage::held_root);
+        hand_over_root(tx, &stage.held_root(), before.as_ref())?;
         let _ = reclaim_excess_stages_for_writer_in_tx(
             tx,
             &stage.scope_id,
