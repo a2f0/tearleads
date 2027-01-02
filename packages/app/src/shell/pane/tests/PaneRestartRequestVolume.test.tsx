@@ -37,6 +37,7 @@ import {
   createTestHostConfig,
   waitForPersistedPaneLocalIdentity,
 } from "../../../../test/helpers/pane/paneTestUtils";
+import { NO_POLICY_READS } from "../../../../test/helpers/pane/policyReadBudget";
 import type { ProxiedApiRequestBudget } from "../../../../test/helpers/proxiedApiRequestBudget";
 import { createWasmPersistedPaneStorage } from "../../../../test/helpers/wasmPersistedPaneStorage";
 import { measureWorkflowRequests } from "../../../../test/helpers/workflowRequestBudget";
@@ -85,9 +86,7 @@ const RESTART_REQUESTS = {
   "GET /organization-memberships": 1,
   "GET /organizations/:organizationId/billing": 1,
   "POST /containers/parent-lanes/query": 1,
-  "GET /principals/organization/:organizationId/policy": 0,
-  "GET /principals/group/:groupId/policy": 0,
-  "GET /principals/history": 0,
+  ...NO_POLICY_READS,
   "POST /containers/writer-projections/query": 0,
   "POST /documents/writer-projections/query": 0,
   "POST /documents/:documentId/sync": 0,
@@ -133,8 +132,7 @@ async function measureRefreshes(pane: HTMLElement, engine: EngineClient) {
     "POST /containers/parent-lanes/query": 1,
     "POST /containers/documents/query": 2,
     "POST /containers/writer-projections/query": 0,
-    "GET /principals/organization/:organizationId/policy": 0,
-    "GET /principals/history": 0,
+    ...NO_POLICY_READS,
   };
   await measureClick(
     "explorer refresh with nothing changed",
@@ -147,7 +145,6 @@ async function measureRefreshes(pane: HTMLElement, engine: EngineClient) {
         "POST /documents/writer-projections/query": 0,
         "POST /documents/:documentId/sync": 0,
         "POST /documents/pulls/query": 0,
-        "GET /principals/group/:groupId/policy": 0,
       },
     },
     () => clickExplorerRefresh(pane),

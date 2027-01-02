@@ -6,7 +6,8 @@ import {
   clickPaneAppMenuItem,
   getPaneStatusText,
   PANE_ASYNC_TEST_TIMEOUT_MS,
-  type renderPane,
+  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+  renderPane,
 } from "../pane/paneTestUtils";
 
 const userIdStatusPattern =
@@ -91,4 +92,23 @@ export async function registerAndWaitForUserId(
   fireEvent.click(closeButton);
 
   return userId;
+}
+
+/** Starts a pane again on the same host, until its status shows `expected`. */
+export async function renderReloadedPane(
+  hostConfig: NonNullable<Parameters<typeof renderPane>[0]>["hostConfig"],
+  expected: string,
+  expectMore?: (statusText: string) => void,
+): Promise<ReturnType<typeof renderPane>> {
+  const view = renderPane({ hostConfig });
+  await waitFor(
+    () => {
+      const statusText = getPaneStatusText(view);
+      expect(statusText).toMatch(/sqlite worker:\s*ready/);
+      expect(statusText).toContain(expected);
+      expectMore?.(statusText);
+    },
+    { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
+  );
+  return view;
 }

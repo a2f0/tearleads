@@ -5,6 +5,7 @@ import {
   openIdentityManagerFromPane,
   openIdentityManagerSection,
   registerAndWaitForUserId,
+  renderReloadedPane,
 } from "../../../../test/helpers/identity/identityPaneTestUtils";
 import { waitForPersistedPaneSession } from "../../../../test/helpers/identity/localIdentityPersistenceTestUtils";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
@@ -126,14 +127,9 @@ test(
     const persistedPublicKey = getPanePublicKey(view);
     view.unmount();
 
-    const reloadedView = renderPane({ hostConfig });
-    await waitFor(
-      () => {
-        const statusText = getPaneStatusText(reloadedView);
-        expect(statusText).toMatch(/sqlite worker:\s*ready/);
-        expect(statusText).toContain(`publicKey: ${persistedPublicKey}`);
-      },
-      { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
+    const reloadedView = await renderReloadedPane(
+      hostConfig,
+      `publicKey: ${persistedPublicKey}`,
     );
 
     fireEvent.contextMenu(reloadedView.getByRole("application"), {
@@ -274,15 +270,9 @@ test(
     }
     expect(view.queryByRole("button", { name: "Logout" })).toBeNull();
     expect(view.queryByRole("button", { name: "Destroy Key Pair" })).toBeNull();
-    expect(
-      within(paneMenu).getByRole("button", { name: "Explorer" }),
-    ).toBeTruthy();
-    expect(
-      within(paneMenu).getByRole("button", { name: "Notes" }),
-    ).toBeTruthy();
-    expect(
-      within(paneMenu).getByRole("button", { name: "System Monitor" }),
-    ).toBeTruthy();
+    for (const name of ["Explorer", "Notes", "System Monitor"]) {
+      expect(within(paneMenu).getByRole("button", { name })).toBeTruthy();
+    }
 
     const identityManagerWindow = await openIdentityManagerFromPane(view);
     const toolbar = within(identityManagerWindow).getByRole("toolbar", {
