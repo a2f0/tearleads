@@ -10,25 +10,24 @@ use tearleads_client::repos::history::{
 use tearleads_client::repos::tombstone_holds::{
     ContainerDocumentTombstoneHold, save_tombstone_hold,
 };
-use tearleads_core::canonical::StringSet;
 
 use crate::crdt::document_shape::DocumentAttachment;
 use crate::crdt::{
     create_document_with_peer_id, decode_base64, empty_version_vector, encode_base64,
     encode_version_vector, export_all_updates, get_import_blob_metadata,
 };
+use crate::editing::local_projection_queries::compute_container_metadata_ready;
 use crate::editing::{
     CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND, DocumentSessionCommitMode,
-    DocumentSessionEdit, DocumentSessionManager, EditingError, LocalProjectionCoordinator,
-    LocalProjectionReconcileReason, OpenDocumentSessionOptions, PendingDownloadObjectKind,
-    PendingDownloadQueueItem, PendingDownloadReason, ProjectionContainerNode,
-    compute_container_metadata_ready, discard_recovery_folder,
-    has_remote_backed_container_membership_growth, list_pending_downloads, list_recovery_folders,
+    DocumentSessionEdit, DocumentSessionManager, EditingError, OpenDocumentSessionOptions,
+    PendingDownloadObjectKind, PendingDownloadQueueItem, PendingDownloadReason,
+    discard_recovery_folder, list_pending_downloads, list_recovery_folders,
     set_container_primary_document,
 };
 use crate::sync::RecordWriter;
 use crate::test_support::{
-    TempTestDir, TestRng, note_projection, open_chacha_db, seed_document_stub, synced_document,
+    TempTestDir, TestRng, local_folder, note_projection, open_chacha_db, seed_document_stub,
+    synced_document,
 };
 
 const WRITER: RecordWriter = RecordWriter {
@@ -46,19 +45,9 @@ fn insert_container(
     upsert_container(
         conn,
         &ContainerRecord {
-            id: id.to_owned(),
-            organization_id: "org-1".to_owned(),
-            parent_id: None,
-            metadata_document_id: None,
-            system_slot: None,
             display_name: Some(name.to_owned()),
-            icon: None,
             effective_access_level: access.to_owned(),
-            root_lane_member: true,
-            local_created_at: "2026-04-01T00:00:00Z".to_owned(),
-            local_updated_at: "2026-04-01T00:00:00Z".to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
+            ..local_folder(id)
         },
     )?;
     Ok(())
@@ -91,7 +80,7 @@ fn seed_unhydrated_shell(
 }
 
 #[test]
-fn local_projection_coordinator_signals_primer_hydrated_filter_and_primary_doc()
+fn a_folder_takes_only_a_document_that_was_read_as_its_primary_one()
 -> Result<(), Box<dyn std::error::Error>> {
     let dir = TempTestDir::new("editing-local-proj");
     let mut conn = open_chacha_db(&dir, "proj.db", 0x32);
@@ -117,93 +106,9 @@ fn local_projection_coordinator_signals_primer_hydrated_filter_and_primary_doc()
     ));
     assert!(compute_container_metadata_ready(Some("m1"), Some("AQ==")));
 
-    let mut coord = LocalProjectionCoordinator::new();
-    let active_sig = coord.set_active_container(Some("c-work".to_owned()));
-    assert_eq!(active_sig.len(), 1);
-    assert_eq!(
-        active_sig.first().map(|s| s.reason),
-        Some(LocalProjectionReconcileReason::ActiveChanged)
-    );
-
-    coord.begin_foreground_activity();
-    let _ = coord.update_runtime(true, Some("org-1".to_owned()), true, 1, None);
-    let hyd_sigs = coord.hydrate_from_storage(&mut conn, false)?;
-    assert!(
-        hyd_sigs
-            .iter()
-            .any(|s| s.reason == LocalProjectionReconcileReason::Hydrated)
-    );
-    assert!(
-        !hyd_sigs
-            .iter()
-            .any(|s| s.reason == LocalProjectionReconcileReason::IdleBackfill)
-    );
-
-    let released = coord.end_foreground_activity();
-    assert!(
-        released
-            .iter()
-            .any(|s| s.reason == LocalProjectionReconcileReason::IdleBackfill)
-    );
-
-    let paused = StringSet::from(["org-1".to_owned()]);
-    assert_eq!(
-        coord.identify_discovered_documents_to_prime(&paused),
-        Vec::new()
-    );
-    let targets = coord.identify_discovered_documents_to_prime(&StringSet::new());
-    assert!(
-        targets
-            .iter()
-            .any(|t| t.local_id == "doc-shell" && t.needs_initial_pull)
-    );
-    assert!(
-        targets
-            .iter()
-            .any(|t| t.local_id == "doc-hyd" && !t.needs_initial_pull)
-    );
-
-    let hyd_only = coord.load_container_delta(&mut conn, "c-work", true)?;
-    assert_eq!(hyd_only.document_summaries.len(), 1);
-    assert_eq!(
-        hyd_only
-            .document_summaries
-            .first()
-            .map(|s| s.local_id.as_str()),
-        Some("doc-hyd")
-    );
-    verify_growth_and_primary_doc(&mut conn, &mut rng)
-}
-
-fn verify_growth_and_primary_doc(
-    conn: &mut tearleads_sqlite::NativeSqliteConnection,
-    rng: &mut TestRng,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let node_local = ProjectionContainerNode {
-        id: "c-new".to_owned(),
-        organization_id: "org-1".to_owned(),
-        parent_id: None,
-        metadata_document_id: None,
-        system_slot: None,
-        name: "Local".to_owned(),
-        icon: None,
-        primary_document_id: None,
-        effective_access_level: "admin".to_owned(),
-        root_lane_member: true,
-        metadata_ready: true,
-    };
-    let mut node_remote = node_local.clone();
-    node_remote.metadata_document_id = Some("meta-1".to_owned());
-    assert!(has_remote_backed_container_membership_growth(
-        &[node_local],
-        &[node_remote],
-        Some("org-1"),
-        None,
-    ));
-
     let updated = set_container_primary_document(
-        conn,
-        rng,
+        &mut conn,
+        &mut rng,
         "c-work",
         Some("srv-hyd"),
         &WRITER,
@@ -212,10 +117,17 @@ fn verify_growth_and_primary_doc(
     assert_eq!(updated.primary_document_id.as_deref(), Some("srv-hyd"));
 
     // Updating primaryDocumentId a second time emits an incremental delta (not full history).
-    let cleared =
-        set_container_primary_document(conn, rng, "c-work", None, &WRITER, "2026-04-01T00:05:01Z")?;
+    let cleared = set_container_primary_document(
+        &mut conn,
+        &mut rng,
+        "c-work",
+        None,
+        &WRITER,
+        "2026-04-01T00:05:01Z",
+    )?;
     assert!(cleared.primary_document_id.is_none());
-    let outbox_rows = list_queued_history_updates(conn, CONTAINER_METADATA_APP_KIND, "c-work")?;
+    let outbox_rows =
+        list_queued_history_updates(&mut conn, CONTAINER_METADATA_APP_KIND, "c-work")?;
     assert_eq!(outbox_rows.len(), 2);
     let second = outbox_rows.last().ok_or("missing second outbox row")?;
     let second_bytes = decode_base64(&second.update_data)?;
@@ -226,8 +138,8 @@ fn verify_growth_and_primary_doc(
     );
     assert!(matches!(
         set_container_primary_document(
-            conn,
-            rng,
+            &mut conn,
+            &mut rng,
             "c-work",
             Some("srv-shell"),
             &WRITER,
@@ -237,8 +149,8 @@ fn verify_growth_and_primary_doc(
     ));
     assert!(matches!(
         set_container_primary_document(
-            conn,
-            rng,
+            &mut conn,
+            &mut rng,
             "c-ro",
             Some("srv-hyd"),
             &WRITER,

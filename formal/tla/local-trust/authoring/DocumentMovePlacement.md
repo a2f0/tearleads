@@ -17,9 +17,9 @@ trashed item reappear in its source folder.
 | `PeerPurge` | A different authorized client purges the document; [`verify_and_commit_document_purge_proof`](../../../../packages/core/crates/tearleads-engine/src/sync/deletions/purge.rs) verifies its terminal signed proof and pins [`record_document_purge_checkpoint`](../../../../packages/core/crates/tearleads-client/src/repos/checkpoints.rs), which [`apply_document_lane_page`](../../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_docs.rs) checks through [`get_document_purge_checkpoint`](../../../../packages/core/crates/tearleads-client/src/repos/checkpoints.rs) |
 | `CapturePage`, `CheckPageSignature` | [`verify_document_writer_projection`](../../../../packages/core/crates/tearleads-engine/src/sync/mutations/projection_verify_doc.rs) verifies the signed link set of each head that a listing makes the device read; the listing's own links and level are never stored |
 | `ApplyPage`, `CheckEpoch` | `apply_document_lane_page` makes a document owe a read if its row names another head than the verified one (`shows_listed_head`), and `settle_document_by_verified_head` stores the folders, epoch, hash and access level of a verified head, unless `document_manifest_is_current` finds a newer one |
-| `StartRead`, `FinishRead`, `CheckReadPlacement` | [`LocalProjectionCoordinator.refresh_persisted_document`](../../../../packages/core/crates/tearleads-engine/src/editing/local_projection.rs) advances `document_revision` on local writes, and `LocalProjectionCoordinator.apply_reconciled` discards stale reads captured at an older revision (`load_container_delta`) |
-| `RefreshReadSummary`, `CheckReadMembership` | [`query_container_document_summaries`](../../../../packages/core/crates/tearleads-engine/src/editing/local_projection_queries.rs) loads container summaries and populates linked container maps only for the returned summaries, both without the links that a tombstone hides ([`shown_links_sql`](../../../../packages/core/crates/tearleads-client/src/repos/tombstone_holds.rs)) |
-| `StablePlacement`, `StableView` | `query_container_document_summaries` and [`LocalProjectionCoordinator.load_container_delta`](../../../../packages/core/crates/tearleads-engine/src/editing/local_projection.rs) expose the chosen local placement throughout replay |
+| `StartRead`, `FinishRead`, `CheckReadPlacement` | [`createEngineLocalProjectionView`](../../../../packages/app/src/stores/device-first/engineLocalProjectionView.ts) reads in one pass at a time, and a change during a pass asks for one more ([`transitionDocumentSummaryDirectory`](../../../../packages/app/src/stores/documents/documentSummaryDirectoryMachine.ts)), so a read from before a move never replaces one from after it |
+| `RefreshReadSummary`, `CheckReadMembership` | [`list_all_documents_core`](../../../../packages/core/crates/tearleads-runtime/src/queries/commands_queries.rs) selects the documents of a folder, by their own place and by their links ([`in_container_sql`](../../../../packages/core/crates/tearleads-runtime/src/documents/document_placements.rs)), inside one [`ReadTransaction`](../../../../packages/core/crates/tearleads-runtime/src/read_transaction.rs). The links leave out those that a tombstone hides ([`shown_links_sql`](../../../../packages/core/crates/tearleads-client/src/repos/tombstone_holds.rs)) |
+| `StablePlacement`, `StableView` | `list_all_documents_core` and [`digest_document_folders`](../../../../packages/core/crates/tearleads-runtime/src/documents/commands_document_digests.rs) read the place that `write_relink_projections` stored, which a replay leaves as it is |
 
 Served evidence is not honest by construction. `signed` holds every link-set
 [head](../../../../docs/glossary/sync.md#head) the document's signers committed.
@@ -65,8 +65,7 @@ The two destinations are distinct, and each replay completes before another
 begins. Read sets abstract membership while `readSummary` models a separately
 loaded preferred placement. Production emits explicit placement metadata for
 creates, identity changes, and structural relinks, including those that keep the
-same preferred container. Reconciliation reads capture a local write revision in
-`load_container_delta`; `apply_reconciled` refuses a delta if a write or runtime
-reset intervened and schedules a fresh local read. This model does not claim
-liveness without network recovery or authority, or model arbitrary later moves
-by other devices.
+same preferred container. The view publishes what each pass read, and a change
+during a pass asks for one more, so the last read starts after the last write.
+This model does not claim liveness without network recovery or authority, or
+model arbitrary later moves by other devices.

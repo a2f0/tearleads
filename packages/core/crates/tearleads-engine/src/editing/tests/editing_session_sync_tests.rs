@@ -1,5 +1,5 @@
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
-use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
+use tearleads_client::repos::containers::upsert_container;
 use tearleads_client::repos::documents::{get_document, get_document_projection, upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
@@ -16,32 +16,7 @@ use crate::editing::{
     EditingError, OpenDocumentSessionOptions,
 };
 use crate::materializer::ProjectionSliceChanges;
-use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
-
-fn seed_container(
-    conn: &mut tearleads_sqlite::NativeSqliteConnection,
-    id: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
-    upsert_container(
-        conn,
-        &ContainerRecord {
-            id: id.to_owned(),
-            organization_id: "org-1".to_owned(),
-            parent_id: None,
-            metadata_document_id: None,
-            system_slot: None,
-            display_name: Some("Workspace".to_owned()),
-            icon: None,
-            effective_access_level: "admin".to_owned(),
-            root_lane_member: true,
-            local_created_at: "2026-04-01T00:00:00Z".to_owned(),
-            local_updated_at: "2026-04-01T00:00:00Z".to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
-        },
-    )?;
-    Ok(())
-}
+use crate::test_support::{TempTestDir, TestRng, local_folder, open_chacha_db};
 
 #[test]
 fn open_session_preserves_sync_columns_merges_remote_pull_and_clears_queue_flag()
@@ -49,7 +24,7 @@ fn open_session_preserves_sync_columns_merges_remote_pull_and_clears_queue_flag(
     let dir = TempTestDir::new("editing-sync-interleave");
     let mut conn = open_chacha_db(&dir, "sync-open.db", 0x15);
     let mut rng = TestRng(23);
-    seed_container(&mut conn, "c-1")?;
+    upsert_container(&mut conn, &local_folder("c-1"))?;
 
     let mut mgr = DocumentSessionManager::new();
     let mut opts = OpenDocumentSessionOptions::new("doc-sync", 111, "2026-04-01T00:00:00Z");
@@ -146,7 +121,7 @@ fn batch_edit_rolls_back_atomically_on_partial_error() -> Result<(), Box<dyn std
     let dir = TempTestDir::new("editing-batch-rollback");
     let mut conn = open_chacha_db(&dir, "batch.db", 0x16);
     let mut rng = TestRng(31);
-    seed_container(&mut conn, "c-1")?;
+    upsert_container(&mut conn, &local_folder("c-1"))?;
 
     let mut mgr = DocumentSessionManager::new();
     let mut opts = OpenDocumentSessionOptions::new("doc-b", 120, "2026-04-01T00:00:00Z");
@@ -228,7 +203,7 @@ fn deferred_birth_and_defer_remote_sync_survive_close_and_reopen()
     let dir = TempTestDir::new("editing-defer-reopen");
     let mut conn = open_chacha_db(&dir, "defer-reopen.db", 0x17);
     let mut rng = TestRng(41);
-    seed_container(&mut conn, "c-1")?;
+    upsert_container(&mut conn, &local_folder("c-1"))?;
 
     let mut mgr = DocumentSessionManager::new();
     let mut opts = OpenDocumentSessionOptions::new("doc-def-reopen", 130, "2026-04-01T00:00:00Z");
@@ -300,7 +275,7 @@ fn sync_refresh_all_isolates_per_session_failures() -> Result<(), Box<dyn std::e
     let dir = TempTestDir::new("editing-refresh-isolate");
     let mut conn = open_chacha_db(&dir, "refresh-iso.db", 0x18);
     let mut rng = TestRng(47);
-    seed_container(&mut conn, "c-1")?;
+    upsert_container(&mut conn, &local_folder("c-1"))?;
 
     let mut mgr = DocumentSessionManager::new();
     for (lid, text) in [("doc-1-bad", "Bad"), ("doc-2-ok", "Ok")] {

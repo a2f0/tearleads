@@ -18,7 +18,7 @@ Its public handle joins three parts in `client-sdk`:
   ([`engineContainerContentsStore.ts`](../../../packages/client-sdk/src/engine-workflows/containers/engineContainerContentsStore.ts)):
   the shared locally durable tree and ordinary container mutation path.
 - **Layer A — [`LocalProjectionView`](../../../packages/client-sdk/src/client/deviceFirst/index.ts)**
-  ([`local_projection.rs`](../../../packages/core/crates/tearleads-engine/src/editing/local_projection.rs),
+  ([`engineLocalProjectionView.ts`](../../../packages/app/src/stores/device-first/engineLocalProjectionView.ts),
   [`explorer.rs`](../../../packages/core/crates/tearleads-viewmodels/src/slices/explorer.rs)):
   the device-first, synchronously-readable view of a domain scope.
 - **Layer B — [`ReconciliationService`](../../../packages/client-sdk/src/client/deviceFirst/index.ts)**
@@ -66,7 +66,7 @@ invariants each seam keeps and the tests that enforce them.
 
 - [Architecture](./device-first/architecture.md)
   - [Design: two layers in `client-sdk`](./device-first/architecture.md#design-two-layers-in-client-sdk)
-  - [Layer A — `LocalProjectionStore`](./device-first/architecture.md#layer-a--localprojectionstore)
+  - [Layer A — `LocalProjectionView`](./device-first/architecture.md#layer-a--localprojectionview)
   - [Layer B — `ReconciliationService`](./device-first/architecture.md#layer-b--reconciliationservice)
   - [Public SDK surface](./device-first/architecture.md#public-sdk-surface)
 - [App consumption and contracts](./device-first/app-consumption.md)

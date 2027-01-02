@@ -54,12 +54,6 @@ pub struct HistoryVersionEntry {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StopOrderMode {
-    RecordedTime,
-    Lamport,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct HeapKey {
     time_or_zero: i64,
     lamport: u32,
@@ -214,19 +208,19 @@ fn link_timeline_dependencies(
     }
 }
 
-fn order_stops_with_mode(
-    doc: &LoroDoc,
-    mode: StopOrderMode,
-) -> Result<Vec<DocumentHistoryStop>, EditingError> {
+/// Enumerates every change in `doc` ordered by recorded timestamp, then
+/// Lamport time, then peer ID, respecting causal dependencies so every prefix
+/// is a valid document version (`orderHistoryStops`).
+///
+/// # Errors
+/// Returns [`EditingError::Crdt`] or [`EditingError::HistoryDependencyCycle`].
+pub fn order_history_stops(doc: &LoroDoc) -> Result<Vec<DocumentHistoryStop>, EditingError> {
     let changes_by_peer = collect_all_changes(doc)?;
     let (mut nodes, declared_deps, peer_index) = build_timeline_graph(changes_by_peer);
     link_timeline_dependencies(&mut nodes, &declared_deps, &peer_index);
 
     let make_key = |node_index: usize, stop: &DocumentHistoryStop| HeapKey {
-        time_or_zero: match mode {
-            StopOrderMode::RecordedTime => stop.timestamp.unwrap_or(0),
-            StopOrderMode::Lamport => 0,
-        },
+        time_or_zero: stop.timestamp.unwrap_or(0),
         lamport: stop.lamport,
         peer_id: stop.peer_id,
         start_counter: stop.start_counter,
@@ -263,27 +257,6 @@ fn order_stops_with_mode(
         return Err(EditingError::HistoryDependencyCycle);
     }
     Ok(ordered)
-}
-
-/// Enumerates every change in `doc` ordered by recorded timestamp, then
-/// Lamport time, then peer ID, respecting causal dependencies so every prefix
-/// is a valid document version (`orderHistoryStops`).
-///
-/// # Errors
-/// Returns [`EditingError::Crdt`] or [`EditingError::HistoryDependencyCycle`].
-pub fn order_history_stops(doc: &LoroDoc) -> Result<Vec<DocumentHistoryStop>, EditingError> {
-    order_stops_with_mode(doc, StopOrderMode::RecordedTime)
-}
-
-/// Enumerates every change in `doc` ordered deterministically by Lamport time,
-/// then peer ID, independent of writer clocks (`orderHistoryStopsByLamport`).
-///
-/// # Errors
-/// Returns [`EditingError::Crdt`] or [`EditingError::HistoryDependencyCycle`].
-pub fn order_history_stops_by_lamport(
-    doc: &LoroDoc,
-) -> Result<Vec<DocumentHistoryStop>, EditingError> {
-    order_stops_with_mode(doc, StopOrderMode::Lamport)
 }
 
 /// Projects the current checked-out state of `doc` into a [`DocumentHistoryView`].

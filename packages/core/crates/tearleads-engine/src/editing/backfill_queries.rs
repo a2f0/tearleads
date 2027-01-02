@@ -35,29 +35,6 @@ const CALENDAR_KINDS_SQL: &str = "'contact', 'birth_certificate', 'credit_card',
 pub(super) const RESOLVED_CONTAINER_NAME_SQL: &str =
     "COALESCE(c.display_name, CASE WHEN c.parent_id IS NULL THEN '/' ELSE 'Untitled' END)";
 
-/// Snapshot of search, calendar, and container index coverage and orphan counts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct IndexBackfillProgress {
-    /// Hydrated indexable documents currently fresh in `document_search_content`.
-    pub search_indexed: usize,
-    /// Total hydrated indexable documents.
-    pub search_total: usize,
-    /// Orphan rows in `document_search_content` no longer backed by an indexable doc.
-    pub search_orphans: usize,
-    /// Hydrated calendar-indexable documents fresh in `document_calendar_index`.
-    pub calendar_indexed: usize,
-    /// Total hydrated calendar-indexable documents.
-    pub calendar_total: usize,
-    /// Orphan rows in `document_calendar_index`.
-    pub calendar_orphans: usize,
-    /// Containers currently fresh in `container_search_content`.
-    pub containers_indexed: usize,
-    /// Total rows in `containers`.
-    pub containers_total: usize,
-    /// Orphan rows in `container_search_content`.
-    pub container_orphans: usize,
-}
-
 pub(super) struct StaleDocumentCandidate {
     pub local_id: String,
     pub document_kind: String,
@@ -172,87 +149,6 @@ fn stale_calendar_sql() -> String {
 #[must_use]
 pub fn is_calendar_indexable_kind(kind: &str) -> bool {
     CALENDAR_INDEXABLE_DOCUMENT_KINDS.contains(&kind)
-}
-
-pub(super) fn read_progress_rows<S: StoragePort + ?Sized>(
-    storage: &mut S,
-) -> Result<IndexBackfillProgress, RepoError> {
-    let search_rows = query_rows(
-        storage,
-        r#"SELECT
-             COUNT(*) AS total_count,
-             COALESCE(SUM(CASE
-               WHEN s.index_version = ?1 AND s.snapshot_end_version = doc.snapshot_end_version
-               THEN 1 ELSE 0 END), 0) AS indexed_count,
-             (SELECT COUNT(*) FROM "document_search_content") - COUNT(s.local_id) AS orphan_count
-           FROM "document_projection" d
-           INNER JOIN "documents" doc
-             ON doc.app_kind = 'documents' AND doc.local_id = d.local_id
-           LEFT JOIN "document_search_content" s
-             ON s.local_id = d.local_id
-           WHERE d.document_kind <> ?2
-             AND NOT (doc.document_id IS NOT NULL AND doc.snapshot_end_version = '')"#,
-        vec![
-            SqlValue::Integer(DOCUMENT_SEARCH_INDEX_VERSION),
-            SqlValue::Text(ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned()),
-        ],
-    )?;
-
-    let cal_rows = query_rows(
-        storage,
-        &format!(
-            r#"SELECT
-                 COUNT(*) AS total_count,
-                 COALESCE(SUM(CASE
-                   WHEN ci.index_version = ?1 AND ci.snapshot_end_version = doc.snapshot_end_version
-                   THEN 1 ELSE 0 END), 0) AS indexed_count,
-                 (SELECT COUNT(*) FROM "document_calendar_index") - COUNT(ci.local_id) AS orphan_count
-               FROM "document_projection" d
-               INNER JOIN "documents" doc
-                 ON doc.app_kind = 'documents' AND doc.local_id = d.local_id
-               LEFT JOIN "document_calendar_index" ci
-                 ON ci.local_id = d.local_id
-               WHERE d.document_kind IN ({CALENDAR_KINDS_SQL})
-                 AND NOT (doc.document_id IS NOT NULL AND doc.snapshot_end_version = '')"#
-        ),
-        vec![SqlValue::Integer(DOCUMENT_CALENDAR_INDEX_VERSION)],
-    )?;
-
-    let ctr_rows = query_rows(
-        storage,
-        &format!(
-            r#"SELECT
-                 COUNT(*) AS total_count,
-                 COALESCE(SUM(CASE
-                   WHEN cs.container_id IS NOT NULL
-                    AND cs.source_name = {RESOLVED_CONTAINER_NAME_SQL}
-                    AND cs.type_text = ?1
-                   THEN 1 ELSE 0 END), 0) AS indexed_count,
-                 (SELECT COUNT(*) FROM "container_search_content") - COUNT(cs.container_id) AS orphan_count
-               FROM "containers" c
-               LEFT JOIN "container_search_content" cs
-                 ON cs.container_id = c.id"#
-        ),
-        vec![SqlValue::Text(CONTAINER_SEARCH_TYPE_TEXT.to_owned())],
-    )?;
-
-    let mut progress = IndexBackfillProgress::default();
-    if let Some(r) = search_rows.first() {
-        progress.search_total = row_usize(r, "total_count");
-        progress.search_indexed = row_usize(r, "indexed_count");
-        progress.search_orphans = row_usize(r, "orphan_count");
-    }
-    if let Some(r) = cal_rows.first() {
-        progress.calendar_total = row_usize(r, "total_count");
-        progress.calendar_indexed = row_usize(r, "indexed_count");
-        progress.calendar_orphans = row_usize(r, "orphan_count");
-    }
-    if let Some(r) = ctr_rows.first() {
-        progress.containers_total = row_usize(r, "total_count");
-        progress.containers_indexed = row_usize(r, "indexed_count");
-        progress.container_orphans = row_usize(r, "orphan_count");
-    }
-    Ok(progress)
 }
 
 pub(super) fn count_remaining_stale_documents<S: StoragePort + ?Sized>(

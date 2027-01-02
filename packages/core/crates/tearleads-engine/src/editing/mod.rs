@@ -1,7 +1,7 @@
 //! Interactive CRDT document editing sessions across all 26 kinds, document
-//! history timeline replay / founding-update inspection / scratch verification
-//! / field & text blame, bounded FTS5/calendar/container lazy backfill, and
-//! device-first local projection coordination.
+//! history timeline replay / founding-update inspection / verification / field
+//! & text blame, bounded FTS5/calendar/container lazy backfill, and local
+//! changes of folders.
 
 /// Bounded incremental FTS5 search, calendar, and container-search lazy backfill.
 pub mod backfill;
@@ -39,21 +39,17 @@ mod history_unit_runs;
 /// Founding-update replay and scratch-state history verification.
 mod history_verify;
 mod local_copies;
-/// Device-first local projection coordinator (`LocalProjectionStore` semantics).
-mod local_projection;
-/// SQLite queries and mutations for container nodes, hydrated summaries, and primary documents.
+/// SQLite queries for folders, and the row readers that these modules share.
 pub(crate) mod local_projection_queries;
 /// Pending content and attachment download queue queries.
 mod pending_downloads;
-/// Reconcile signal latches, foreground pause gate, and remote container growth.
-mod reconcile_signals;
 /// Dormant recovery folder queries and revision-gated explicit discard.
 pub mod recovery_folders;
 /// Stateful in-memory interactive CRDT document session manager (`DocumentSessionManager`).
 pub mod session;
 mod session_manager;
 /// Fine-grained CRDT edit operators over `LoroDoc` across all 26 kinds.
-mod session_ops;
+pub(crate) mod session_ops;
 mod session_ops_validate;
 mod session_persist;
 mod session_refresh;
@@ -66,19 +62,16 @@ mod system_container_lookup;
 
 pub use backfill::{
     CALENDAR_INDEXABLE_DOCUMENT_KINDS, DEFAULT_BACKFILL_BATCH_LIMIT, IndexBackfillBatchResult,
-    IndexBackfillProgress, is_calendar_indexable_kind, read_index_backfill_progress,
-    run_index_backfill_batch, run_index_backfill_batch_with_cursor,
+    is_calendar_indexable_kind, run_index_backfill_batch_with_cursor,
 };
 pub use blame::{
-    CharacterOpId, DeletedRowTombstone, DeletedTextRegion, DocumentAttributionInterval,
-    DocumentBlameRange, DocumentBlameReport, DocumentCharacterBlame, DocumentCharacterBlameSummary,
+    DeletedRowTombstone, DeletedTextRegion, DocumentAttributionInterval, DocumentBlameRange,
+    DocumentBlameReport, DocumentCharacterBlame, DocumentCharacterBlameSummary,
     DocumentContributor, DocumentFieldBlame, DocumentRowBlame, DocumentTextBlameSummary,
     FieldEditor, FieldHistoryEntry, OpIdAttribution, PeerWriterAttribution, RowCellChange,
-    RowHistoryEntry, TextCharBlameSource, compute_document_blame_report, extract_field_editors,
-    extract_text_char_blame_source, inspect_deleted_regions, inspect_deleted_rows,
-    inspect_field_history, inspect_row_history, resolve_op_id_attribution,
-    summarize_document_blame, summarize_document_contributors, summarize_field_blame,
-    summarize_text_blame_from_doc, writer_by_peer_id,
+    RowHistoryEntry, compute_document_blame_report, extract_field_editors, inspect_deleted_regions,
+    inspect_deleted_rows, inspect_field_history, inspect_row_history,
+    summarize_document_contributors, summarize_text_blame_from_doc, writer_by_peer_id,
 };
 pub use cancelled_moves::is_cancelled;
 pub use container_metadata_ops::refresh_container_projection_from_metadata;
@@ -108,7 +101,7 @@ pub use held_documents::{
 };
 pub use history::{
     DocumentHistoryStop, DocumentHistoryViewer, HistoryVersionEntry, order_history_stops,
-    order_history_stops_by_lamport, read_document_history_view,
+    read_document_history_view,
 };
 pub use history_diff::{
     DocumentHistoryAttachmentsChange, DocumentHistoryChange, DocumentHistoryRowChange,
@@ -117,23 +110,11 @@ pub use history_diff::{
 };
 pub use history_verify::{
     CreditedHistoryUpdate, DocumentFoundingUpdate, DocumentHistoryVerifiedRange,
-    HistoryComparisonOutcome, HistoryVerificationVerdict, ScratchHistoryVerification,
-    compare_local_and_signed_docs, credit_document_history_updates,
+    HistoryComparisonOutcome, compare_local_and_signed_docs,
     credit_document_history_updates_with_claims, read_founding_update,
-    read_local_founding_update_from_storage, verify_remote_history_against_local,
-    verify_update_sequence_in_scratch,
+    read_local_founding_update_from_storage,
 };
-pub use local_projection::{
-    DiscoveredDocumentTarget, LocalProjectionCoordinator, LocalProjectionHydrationStatus,
-    LocalProjectionReconcileReason, LocalProjectionReconcileSignal, LocalProjectionSnapshot,
-    ReconcileSignalState, has_remote_backed_container_membership_growth,
-    is_reconcilable_container_node, is_remote_backed_container_node,
-};
-pub use local_projection_queries::{
-    ContainerProjectionDelta, ProjectionContainerNode, ProjectionDocumentSummary,
-    compute_container_metadata_ready, load_container_projection_nodes, load_document_summary,
-    query_container_document_summaries,
-};
+pub use local_projection_queries::ProjectionContainerNode;
 pub use pending_downloads::{
     PendingDownloadObjectKind, PendingDownloadQueueItem, PendingDownloadReason,
     count_pending_downloads, list_pending_downloads,
@@ -141,7 +122,6 @@ pub use pending_downloads::{
 pub use recovery_folders::{RecoveryFolder, discard_recovery_folder, list_recovery_folders};
 pub use session::{DocumentSession, DocumentSessionManager};
 pub use session_manager::ApplySessionEditRequest;
-pub use session_ops::replace_document_attachment;
 pub use session_refresh::persist_attachment_projections_in_tx;
 pub use session_state::{
     DocumentSessionLifecycle, DocumentSessionStateEvent, SessionSearchIndexEvent,

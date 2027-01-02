@@ -1,5 +1,5 @@
 use tearleads_client::ports::{PortError, RngPort};
-use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
+use tearleads_client::repos::containers::upsert_container;
 use tearleads_client::repos::documents::get_document_projection;
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::search::search_documents_hybrid;
@@ -11,7 +11,7 @@ use crate::editing::{
     OpenDocumentSessionOptions, TextSpliceEncoding,
 };
 use crate::projectors::ALL_REGISTERED_DOCUMENT_KINDS;
-use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{TempTestDir, TestRng, local_folder, open_chacha_db};
 
 struct SeqRng(u64);
 
@@ -28,38 +28,13 @@ impl RngPort for SeqRng {
     }
 }
 
-pub(crate) fn seed_container(
-    conn: &mut tearleads_sqlite::NativeSqliteConnection,
-    id: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
-    upsert_container(
-        conn,
-        &ContainerRecord {
-            id: id.to_owned(),
-            organization_id: "org-1".to_owned(),
-            parent_id: None,
-            metadata_document_id: None,
-            system_slot: None,
-            display_name: Some("Workspace".to_owned()),
-            icon: None,
-            effective_access_level: "admin".to_owned(),
-            root_lane_member: true,
-            local_created_at: "2026-04-01T00:00:00Z".to_owned(),
-            local_updated_at: "2026-04-01T00:00:00Z".to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
-        },
-    )?;
-    Ok(())
-}
-
 #[test]
 fn interactive_sessions_cover_all_26_registered_document_kinds()
 -> Result<(), Box<dyn std::error::Error>> {
     let dir = TempTestDir::new("editing-all-26");
     let mut conn = open_chacha_db(&dir, "all26.db", 0x11);
     let mut rng = SeqRng(1);
-    seed_container(&mut conn, "c-root")?;
+    upsert_container(&mut conn, &local_folder("c-root"))?;
 
     let mut mgr = DocumentSessionManager::new();
     assert_eq!(ALL_REGISTERED_DOCUMENT_KINDS.len(), 26);
@@ -137,7 +112,7 @@ fn incremental_text_splices_stage_coalescing_and_validation_issues()
     let dir = TempTestDir::new("editing-splice-coalesce");
     let mut conn = open_chacha_db(&dir, "splice.db", 0x12);
     let mut rng = TestRng(7);
-    seed_container(&mut conn, "c-1")?;
+    upsert_container(&mut conn, &local_folder("c-1"))?;
 
     let mut mgr = DocumentSessionManager::new();
     let mut opts = OpenDocumentSessionOptions::new("doc-card", 42, "2026-04-01T00:00:00Z");
@@ -198,7 +173,13 @@ fn incremental_text_splices_stage_coalescing_and_validation_issues()
     assert_eq!(queued_before.len(), 1);
 
     // Flush writes ONE coalesced queued delta containing both staged edits.
-    let flushed = mgr.flush_session(&mut conn, &mut rng, "doc-card", "2026-04-01T00:00:03Z")?;
+    let flushed = mgr.flush_session_at(
+        &mut conn,
+        &mut rng,
+        "doc-card",
+        "2026-04-01T00:00:03Z",
+        None,
+    )?;
     assert!(!flushed.unsaved_local_edits);
     assert!(flushed.queued_update_id.is_some());
     let queued_after = list_queued_history_updates(&mut conn, DOCUMENTS_APP_KIND, "doc-card")?;
@@ -242,7 +223,7 @@ fn rows_upsert_delete_reorder_and_attachments_add_replace_remove()
     let dir = TempTestDir::new("editing-rows-atts");
     let mut conn = open_chacha_db(&dir, "rows.db", 0x13);
     let mut rng = TestRng(11);
-    seed_container(&mut conn, "c-1")?;
+    upsert_container(&mut conn, &local_folder("c-1"))?;
 
     let mut mgr = DocumentSessionManager::new();
     let mut opts = OpenDocumentSessionOptions::new("doc-todo", 77, "2026-04-01T00:00:00Z");

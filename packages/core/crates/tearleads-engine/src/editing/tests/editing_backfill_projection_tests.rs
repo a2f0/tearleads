@@ -9,14 +9,13 @@ use tearleads_core::canonical::StringMap;
 
 use crate::editing::{
     CALENDAR_INDEXABLE_DOCUMENT_KINDS, DOCUMENTS_APP_KIND, DocumentSessionManager,
-    OpenDocumentSessionOptions, is_calendar_indexable_kind, read_index_backfill_progress,
-    run_index_backfill_batch, run_index_backfill_batch_with_cursor,
+    OpenDocumentSessionOptions, is_calendar_indexable_kind, run_index_backfill_batch_with_cursor,
 };
 use crate::projectors::{
     ALL_REGISTERED_DOCUMENT_KINDS, RawFieldValue, extract_document_calendar_projection,
     project_document_state,
 };
-use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{TempTestDir, TestRng, local_folder, open_chacha_db};
 
 fn insert_container(
     conn: &mut tearleads_sqlite::NativeSqliteConnection,
@@ -27,19 +26,9 @@ fn insert_container(
     upsert_container(
         conn,
         &ContainerRecord {
-            id: id.to_owned(),
-            organization_id: "org-1".to_owned(),
-            parent_id: None,
-            metadata_document_id: None,
-            system_slot: None,
             display_name: Some(name.to_owned()),
-            icon: None,
             effective_access_level: access.to_owned(),
-            root_lane_member: true,
-            local_created_at: "2026-04-01T00:00:00Z".to_owned(),
-            local_updated_at: "2026-04-01T00:00:00Z".to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
+            ..local_folder(id)
         },
     )?;
     Ok(())
@@ -162,21 +151,15 @@ fn incremental_backfill_converges_across_batches_without_reindexing_fresh_rows()
     )?;
     let _ = upsert_container_search_entry(&mut conn, "c-ghost", "Ghost", "ghost")?;
 
-    let before_prog = read_index_backfill_progress(&mut conn)?;
-    assert_eq!(before_prog.search_indexed, 1); // only doc-4 is fresh
-    assert_eq!(before_prog.search_total, 5);
-    assert_eq!(before_prog.search_orphans, 1);
-    assert_eq!(before_prog.container_orphans, 1);
-
     // Run bounded batches of size 2 until converged!
-    let b1 = run_index_backfill_batch(&mut conn, 2)?;
+    let b1 = run_index_backfill_batch_with_cursor(&mut conn, 2, None)?;
     assert_eq!(b1.processed_documents, 2);
     assert_eq!(b1.processed_containers, 2);
     assert_eq!(b1.pruned_document_orphans, 1);
     assert_eq!(b1.pruned_container_orphans, 1);
     assert!(!b1.done);
 
-    let b2 = run_index_backfill_batch(&mut conn, 2)?;
+    let b2 = run_index_backfill_batch_with_cursor(&mut conn, 2, None)?;
     assert_eq!(b2.processed_documents, 2);
     assert_eq!(b2.processed_containers, 1);
     assert!(b2.done);
@@ -184,7 +167,7 @@ fn incremental_backfill_converges_across_batches_without_reindexing_fresh_rows()
     assert_eq!(b2.remaining_containers, 0);
 
     // Converged follow-up pass does ZERO work (never re-indexes fresh rows or 0-item calendar docs!).
-    let b3 = run_index_backfill_batch(&mut conn, 10)?;
+    let b3 = run_index_backfill_batch_with_cursor(&mut conn, 10, None)?;
     assert_eq!(b3.processed_documents, 0);
     assert_eq!(b3.processed_containers, 0);
     assert!(b3.done);

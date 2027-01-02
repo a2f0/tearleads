@@ -181,7 +181,7 @@ has not sent is outside it. So is an update the device has not pulled, which
   compare it with `versionAt(stops.length - 1)` before applying a result to
   an open replay.
 - `ranges`: verified per-upload attribution ranges
-  ([`credit_document_history_updates`](../../../packages/core/crates/tearleads-engine/src/editing/history_verify.rs)),
+  ([`credit_document_history_updates_with_claims`](../../../packages/core/crates/tearleads-engine/src/editing/history_verify.rs)),
   in the shape of
   [edit-attribution](../../sync/advisory-op-spans.md#edit-attribution) ranges
   but built on this device from verified write headers and decrypted

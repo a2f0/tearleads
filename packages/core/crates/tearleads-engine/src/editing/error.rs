@@ -1,6 +1,6 @@
 //! Typed error model for interactive CRDT document editing sessions,
-//! history timeline replay/verification/blame, lazy index backfill, and
-//! device-first local projection coordination.
+//! history timeline replay/verification/blame, lazy index backfill, and local
+//! changes of folders.
 
 use tearleads_client::ports::PortError;
 use tearleads_client::repos::RepoError;

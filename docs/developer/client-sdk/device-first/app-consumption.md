@@ -78,8 +78,9 @@ Already-registered user opens Explorer:
    No network awaited.
 3. `setActiveContainer(id)` tells Layer B to reconcile `id` first, in the
    background. WS/auth/online triggers feed the same queue.
-4. Reconciled deltas `applyReconciled` into the snapshot, and React re-renders
-   the already-visible list with fresh data. No reset, no flash.
+4. The engine stores what it reconciled and reports the change, the view reads
+   it into the snapshot, and React re-renders the already-visible list with
+   fresh data. No reset, no flash.
 
 Freshly-registered user: registration persists the root + metadata locally
 ([`register_persist.rs`](../../../../packages/core/crates/tearleads-engine/src/auth/register_persist.rs)),
@@ -137,10 +138,10 @@ still an operation failure.
 
 | Seam | Invariant | Enforced by |
 | --- | --- | --- |
-| Local document projection | Persisted creations and edits reload affected local views from SQLite without remote reconciliation; reopening a folder refreshes its cache. | [`editing_local_projection_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/editing/tests/editing_local_projection_tests.rs) |
-| Local read completion | Reads superseded by deletion or reconciliation are discarded; ordinary reads publish before a coalesced trailing refresh, so autosaves cannot starve the view. | [`editing_local_projection_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/editing/tests/editing_local_projection_tests.rs) |
+| Local document projection | Persisted creations and edits reload affected local views from SQLite without remote reconciliation; opening a folder reads it. | [`engineLocalProjectionView.test.ts`](../../../../packages/app/src/stores/device-first/engineLocalProjectionView.test.ts) |
+| Local read completion | A view reads in one pass at a time, and shows each pass before the one that a change during it asked for, so an old read never replaces a newer one and autosaves cannot starve the view. | [`engineLocalProjectionView.test.ts`](../../../../packages/app/src/stores/device-first/engineLocalProjectionView.test.ts), [`engineDocumentList.test.ts`](../../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentList.test.ts) |
 | Database replacement | Replacing the adapter or domain resets summary caches and pending reads; an old read cannot publish into the replacement. | [`engineClient.test.ts`](../../../../packages/client-sdk/src/engine/engineClient.test.ts) |
-| Projection notification | Change detection covers links and every summary field. | [`editing_projection_edge_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/editing/tests/editing_projection_edge_tests.rs) |
+| Projection notification | Change detection covers links and every summary field. | [`tests_proto_query_digests.rs`](../../../../packages/core/crates/tearleads-runtime/src/queries/tests_proto_query_digests.rs) |
 | Self-contact bootstrap | Self-key resolution stays local; bootstrap and self-import use canonical Me without adopting or deleting distinct documents. A deferred retry acknowledges dirty identity only after persistence. | [`ContactsProvider.rustEngine.integration.test.tsx`](../../../../packages/app/src/stores/contacts/ContactsProvider.rustEngine.integration.test.tsx), [`DualPaneProvider.selfContactAddresses.test.tsx`](../../../../packages/app/src/shell/pane/tests/DualPaneProvider.selfContactAddresses.test.tsx) |
 | Container mutation queue | Explicit online work is serialized apart from ordinary folder writes; never-synced folder deletion stays local; system-folder probes watch only their slot. | [`sync_containers_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_containers_tests.rs), [`tests_contacts_slot.rs`](../../../../packages/core/crates/tearleads-engine/src/seed/tests/tests_contacts_slot.rs) |
 | System bootstrap | System-folder creation and icon correction go through the local queue. | [`SystemBootstrapProvider.rustEngine.integration.test.tsx`](../../../../packages/app/src/providers/system-bootstrap/SystemBootstrapProvider.rustEngine.integration.test.tsx), [`systemContainerBootstrap.test.ts`](../../../../packages/app/src/providers/system-bootstrap/systemContainerBootstrap.test.ts) |
