@@ -444,6 +444,16 @@ pub(crate) fn find_http_effect(result: &Value) -> Option<(u64, String, String, V
     ))
 }
 
+/// The request that `step` sends, which has to be a POST to `path`. Returns its ID.
+#[track_caller]
+pub(crate) fn expect_post(step: &Value, path: &str) -> u64 {
+    let (request, method, url, _) =
+        find_http_effect(step).unwrap_or_else(|| panic!("no request to {path}: {step}"));
+    assert_eq!(method, "POST", "{url}");
+    assert!(url.ends_with(path), "{url} instead of {path}");
+    request
+}
+
 /// Makes this device know that `user_id` founded `org_id`, as reading its policy does.
 /// A root folder by anyone else is refused, and by nobody known has to wait.
 pub(crate) fn know_founder(host: &NativeCallbackHost, org_id: &str, user_id: &str) {

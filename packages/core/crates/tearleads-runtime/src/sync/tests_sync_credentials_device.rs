@@ -83,11 +83,41 @@ pub(crate) fn removed_install(
     (host, state)
 }
 
+/// A removed install with its server and the root keys of the account.
+fn removed_from_its_account(
+    keys: RootKeys,
+) -> (
+    MockAuthServer,
+    RootKeys,
+    NativeCallbackHost,
+    WasmEngineState,
+) {
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let (host, state) = removed_install(&mut server, &keys);
+    (server, keys, host, state)
+}
+
+/// An install that was live as its stored device changed to `stored`.
+fn live_install_with(stored: &str) -> (NativeCallbackHost, WasmEngineState, RootKeys) {
+    let keys = RootKeys::new();
+    let (host, mut state) = enroll_root(&mut MockAuthServer::new(TEST_USER_ID), &keys);
+    go_live(&host, &mut state);
+    run_sql(
+        &host,
+        &format!("UPDATE \"user_device_enrollments\" SET {stored}"),
+    );
+    assert!(is_live(&state));
+    (host, state, keys)
+}
+
+fn assert_goes_live(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+    go_live(host, state);
+    assert!(is_live(state));
+}
+
 #[test]
 fn a_removed_device_does_not_go_on_with_the_root_key() {
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let keys = RootKeys::new();
-    let (host, mut state) = removed_install(&mut server, &keys);
+    let (_, keys, host, mut state) = removed_from_its_account(RootKeys::new());
 
     let refused = install_root_key(&host, &mut state, &keys).unwrap_err();
     assert!(
@@ -106,15 +136,7 @@ fn live_sync_stops_as_the_root_key_is_offered_for_a_device_that_is_gone() {
         ("status = 'pending'", "[enrollment_required]"),
     ];
     for (stored, tag) in cases {
-        let mut server = MockAuthServer::new(TEST_USER_ID);
-        let keys = RootKeys::new();
-        let (host, mut state) = enroll_root(&mut server, &keys);
-        go_live(&host, &mut state);
-        run_sql(
-            &host,
-            &format!("UPDATE \"user_device_enrollments\" SET {stored}"),
-        );
-        assert!(is_live(&state));
+        let (host, mut state, keys) = live_install_with(stored);
         let refused = send_root_key(&host, &mut state, &keys).unwrap_err();
         assert!(refused.message.starts_with(tag), "{refused:?}");
         assert!(!is_live(&state), "live sync holds no keys");
@@ -127,14 +149,7 @@ fn live_sync_stops_as_the_root_key_is_offered_for_a_device_that_is_gone() {
 fn live_sync_stops_as_it_looks_for_the_keys_of_a_device_that_is_gone() {
     let cases = [("removed", false), ("pending", false), ("unknown", true)];
     for (stored, goes_on) in cases {
-        let mut server = MockAuthServer::new(TEST_USER_ID);
-        let keys = RootKeys::new();
-        let (host, mut state) = enroll_root(&mut server, &keys);
-        go_live(&host, &mut state);
-        run_sql(
-            &host,
-            &format!("UPDATE \"user_device_enrollments\" SET status = '{stored}'"),
-        );
+        let (host, mut state, _) = live_install_with(&format!("status = '{stored}'"));
         refresh_live_executor_enrollment_keys(&host, state.sync.as_mut().unwrap());
         assert_eq!(is_live(&state), goes_on, "{stored}");
     }
@@ -154,9 +169,7 @@ fn live_sync_goes_on_after_the_removal_of_another_users_device() {
 /// The enrollment does not need live sync, which waits until it is finished.
 #[test]
 fn a_removed_install_goes_live_once_its_unanswered_enrollment_is_finished() {
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let keys = RootKeys::new();
-    let (host, mut state) = removed_install(&mut server, &keys);
+    let (mut server, keys, host, mut state) = removed_from_its_account(RootKeys::new());
     let started = start_enroll(&host, &mut state, &keys);
     let (_, put) = advance_to_device_state_put(&host, &mut state, &mut server, started, false);
     let _ = deliver_network_drop(&host, &mut state, put.id);
@@ -170,28 +183,22 @@ fn a_removed_install_goes_live_once_its_unanswered_enrollment_is_finished() {
 
     enroll_device(&host, &mut state, &mut server, &keys);
     assert_eq!(enrollment(&host).status, DeviceEnrollmentStatus::Enrolled);
-    go_live(&host, &mut state);
-    assert!(is_live(&state));
+    assert_goes_live(&host, &mut state);
 }
 
 #[test]
 fn a_removed_install_that_is_enrolled_again_goes_live() {
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let keys = RootKeys::new();
-    let (host, mut state) = removed_install(&mut server, &keys);
+    let (mut server, keys, host, mut state) = removed_from_its_account(RootKeys::new());
     let removed_id = enrollment(&host).device_id;
 
     enroll_device(&host, &mut state, &mut server, &keys);
     assert_ne!(enrollment(&host).device_id, removed_id);
-    go_live(&host, &mut state);
-    assert!(is_live(&state));
+    assert_goes_live(&host, &mut state);
 }
 
 #[test]
 fn a_removed_install_that_is_paired_again_goes_live() {
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let keys = RootKeys::new();
-    let (host, mut state) = removed_install(&mut server, &keys);
+    let (mut server, keys, host, mut state) = removed_from_its_account(RootKeys::new());
     let (approver, mut approver_state) = enroll_root(&mut server, &keys);
 
     let spec = PairingApprovalSpec {
@@ -207,15 +214,12 @@ fn a_removed_install_that_is_paired_again_goes_live() {
         &mut server,
         &spec,
     );
-    go_live(&host, &mut state);
-    assert!(is_live(&state));
+    assert_goes_live(&host, &mut state);
 }
 
 #[test]
 fn a_removed_install_that_is_recovered_with_the_seed_phrase_goes_live() {
-    let keys = phrase_root_keys();
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let (host, mut state) = removed_install(&mut server, &keys);
+    let (mut server, _, host, mut state) = removed_from_its_account(phrase_root_keys());
     let removed_id = enrollment(&host).device_id;
 
     let started = start_recovery(&host, &mut state, false);
@@ -223,8 +227,7 @@ fn a_removed_install_that_is_recovered_with_the_seed_phrase_goes_live() {
     let recovered = &done["lastWorkflowResult"];
     assert_eq!(recovered["data"]["status"], "recovered", "{recovered}");
     assert_ne!(enrollment(&host).device_id, removed_id);
-    go_live(&host, &mut state);
-    assert!(is_live(&state));
+    assert_goes_live(&host, &mut state);
 }
 
 /// The page takes a failed read for "no device" and offers the root key. The engine

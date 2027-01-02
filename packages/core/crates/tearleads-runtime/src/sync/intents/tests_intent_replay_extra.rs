@@ -11,7 +11,9 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use crate::remote::tests_mutations::ROOT_ID;
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, setup_acknowledged_engine, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{deliver_http_json, find_http_effect, sync_step_json};
+use crate::sync::tests_live_sync_fixtures::{
+    deliver_http_json, expect_post, find_http_effect, sync_step_json,
+};
 use crate::test_host::NativeCallbackHost;
 
 pub(crate) fn upsert_synced_ctr(
@@ -75,6 +77,28 @@ pub(crate) fn first_http_body_utf8(status: &Value) -> String {
     String::from_utf8(decode_canonical_base64(b64).unwrap()).unwrap()
 }
 
+/// The listing that `step` has read is only confirmed once the children of its new root were
+/// asked for too.
+fn confirm_after_the_children_of(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    step: &Value,
+    new_root_id: &str,
+) -> Value {
+    assert_eq!(step["rootListingConfirmed"], false);
+    assert_eq!(step["rootRefreshInProgress"], true);
+    let request = expect_post(step, "/containers/parent-lanes/query");
+    let lane = format!("parent:{new_root_id}");
+    let asked = first_http_body_utf8(step);
+    assert!(asked.contains(&lane), "expected {lane} in {asked}");
+
+    let done = deliver_http_json(host, state, request, 200, &empty_parent_page(&lane));
+    assert_eq!(done["rootListingConfirmed"], true);
+    assert_eq!(done["rootListingConfirmedGeneration"], 1);
+    assert_eq!(done["rootRefreshInProgress"], false);
+    done
+}
+
 #[test]
 fn root_refresh_waits_for_child_listing_clears_on_error_and_resets_on_logout() {
     let (host, mut state, _actor) = setup_authed_engine(false);
@@ -134,19 +158,7 @@ fn root_refresh_waits_for_child_listing_clears_on_error_and_resets_on_logout() {
             ]
         }),
     );
-    assert_eq!(s2["rootListingConfirmed"], false);
-    assert_eq!(s2["rootRefreshInProgress"], true);
-    let (req2, _, _, _) = find_http_effect(&s2).expect("newly discovered root child lane crawl");
-    let s3 = deliver_http_json(
-        &host,
-        &mut state,
-        req2,
-        200,
-        &empty_parent_page(&format!("parent:{new_root_id}")),
-    );
-    assert_eq!(s3["rootListingConfirmed"], true);
-    assert_eq!(s3["rootListingConfirmedGeneration"], 1);
-    assert_eq!(s3["rootRefreshInProgress"], false);
+    let s3 = confirm_after_the_children_of(&host, &mut state, &s2, new_root_id);
     if let Some((doc_req, _, _, _)) = find_http_effect(&s3) {
         let _ = deliver_http_json(
             &host,
@@ -223,31 +235,7 @@ fn fresh_device_root_refresh_discovers_root_and_crawls_child_listing() {
             }]
         }),
     );
-    assert_eq!(s2["rootListingConfirmed"], false);
-    assert_eq!(s2["rootRefreshInProgress"], true);
-
-    let (req2, _, url2, _) = find_http_effect(&s2)
-        .unwrap_or_else(|| panic!("expected auto-queued child crawl for fresh root, got: {s2}"));
-    assert!(
-        url2.contains("/containers/parent-lanes/query"),
-        "url={url2}"
-    );
-    let req2_body = first_http_body_utf8(&s2);
-    assert!(
-        req2_body.contains(&format!("parent:{fresh_root}")),
-        "expected parent:{fresh_root} in {req2_body}"
-    );
-
-    let s3 = deliver_http_json(
-        &host,
-        &mut state,
-        req2,
-        200,
-        &empty_parent_page(&format!("parent:{fresh_root}")),
-    );
-    assert_eq!(s3["rootListingConfirmed"], true);
-    assert_eq!(s3["rootListingConfirmedGeneration"], 1);
-    assert_eq!(s3["rootRefreshInProgress"], false);
+    let _ = confirm_after_the_children_of(&host, &mut state, &s2, fresh_root);
 }
 
 #[test]
@@ -461,8 +449,7 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
 
     host.advance_ms(60_000);
     let s3 = sync_step_json(&host, &mut state);
-    let (_, _, url3, _) = find_http_effect(&s3).expect("projection query 3 after recovery");
-    assert!(url3.contains("/containers/writer-projections/query"));
+    let _ = expect_post(&s3, "/containers/writer-projections/query");
 }
 
 #[test]

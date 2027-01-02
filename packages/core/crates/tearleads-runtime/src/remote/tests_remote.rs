@@ -16,6 +16,21 @@ fn setup_sync(authenticated: bool) -> (NativeCallbackHost, WasmEngineState) {
     setup_sync_host("u-1", "d-1", authenticated.then_some("tok-1"))
 }
 
+fn assert_operation_is_required<Req: tearleads_proto::Message>(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    method: &str,
+    request: &Req,
+) {
+    let refused = call_proto_err(host, state, method, request);
+    assert_eq!(refused.code, i32::from(ErrorCode::InvalidArgument));
+    assert!(
+        refused.message.contains("operation"),
+        "expected operation error, got: {}",
+        refused.message
+    );
+}
+
 #[test]
 fn remote_auth_register_works_unauthenticated_and_surfaces_legal_terms() {
     let (host_unauth, mut state_unauth) = setup_sync(false);
@@ -220,17 +235,11 @@ fn remote_org_read_model_denial_and_logout_cancel() {
     );
 
     // Unspecified org workflow operation fails closed with InvalidArgument.
-    let bad_org = call_proto_err(
+    assert_operation_is_required(
         &host,
         &mut state,
         "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow",
         &pb::RemoteOrgWorkflowRequest::default(),
-    );
-    assert_eq!(bad_org.code, i32::from(ErrorCode::InvalidArgument));
-    assert!(
-        bad_org.message.contains("operation"),
-        "expected operation error, got: {}",
-        bad_org.message
     );
 
     // SyncLogout cancels an in-flight remote workflow with a terminal error result.
@@ -249,16 +258,10 @@ fn remote_org_read_model_denial_and_logout_cancel() {
     assert!(!cancelled_wf.ok);
 
     // Container mutation parameter validation rejects unspecified operations.
-    let bad_mut = call_proto_err(
+    assert_operation_is_required(
         &host,
         &mut state,
         "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteContainerMutation",
         &pb::RemoteContainerMutationRequest::default(),
-    );
-    assert_eq!(bad_mut.code, i32::from(ErrorCode::InvalidArgument));
-    assert!(
-        bad_mut.message.contains("operation"),
-        "expected operation error, got: {}",
-        bad_mut.message
     );
 }

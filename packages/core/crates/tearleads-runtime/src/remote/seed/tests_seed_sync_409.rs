@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::device_enrollments::DeviceEnrollmentStatus;
-use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::history::{DocumentHistoryUpdate, list_queued_history_updates};
 use tearleads_engine::auth::device_enrollment::encode_key_epoch_secrets;
 use tearleads_engine::crdt::document_shape::{list_document_rows, read_document_text};
 use tearleads_engine::crdt::{
@@ -68,6 +68,14 @@ pub(super) fn load_doc(host: &NativeCallbackHost, local_id: &str) -> loro::LoroD
     reconstruct_document_from_storage(&mut HostStoragePort::new(host), "documents", local_id, 1)
         .unwrap()
         .doc
+}
+
+/// What `host` has yet to send of a document.
+pub(super) fn queued_updates(
+    host: &NativeCallbackHost,
+    local_id: &str,
+) -> Vec<DocumentHistoryUpdate> {
+    list_queued_history_updates(&mut HostStoragePort::new(host), "documents", local_id).unwrap()
 }
 
 impl TwoSeededDevices {
@@ -220,9 +228,7 @@ fn assert_queued_delta_depends_on_server_and_avoids_peers(
     server_vv: &str,
     dev_a_peers: &BTreeSet<u64>,
 ) {
-    let queued =
-        list_queued_history_updates(&mut HostStoragePort::new(host_b), "documents", note_local)
-            .unwrap();
+    let queued = queued_updates(host_b, note_local);
     assert_eq!(queued.len(), 1);
     let meta = get_import_blob_metadata(&decode_base64(&queued[0].update_data).unwrap()).unwrap();
     assert!(
@@ -326,12 +332,7 @@ fn offline_note_and_row_edits_on_seeded_docs_survive_409_and_push_retry_without_
         .insert(note_doc_id.clone(), 503);
     pump_until_idle(&env.host_b, &mut env.state_b, &mut env.server);
 
-    let queued_after_fail = list_queued_history_updates(
-        &mut HostStoragePort::new(&env.host_b),
-        "documents",
-        &note_local,
-    )
-    .unwrap();
+    let queued_after_fail = queued_updates(&env.host_b, &note_local);
     assert_eq!(queued_after_fail.len(), 1);
     assert!(!queued_after_fail[0].id.starts_with("seed-"));
 

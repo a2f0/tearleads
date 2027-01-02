@@ -192,6 +192,17 @@ fn deliver_unsigned_listing_for_f1(
     );
 }
 
+/// The cancelled move still waits for its check, and the note is shown where it was.
+fn assert_cancelled_move_is_parked(host: &NativeCallbackHost) {
+    let mut storage = HostStoragePort::new(host);
+    let lane = LocalIntentLane::DocumentPlacement;
+    let parked = get_local_intent(&mut storage, lane, MOVE_DOC_ID).unwrap();
+    let parked = parked.expect("cancelled intent must stay parked");
+    assert!(tearleads_engine::editing::is_cancelled(&parked));
+    let links = list_document_container_links(&mut storage, MOVE_DOC_ID).unwrap();
+    assert_eq!(links, [MOVE_F1]);
+}
+
 #[test]
 fn a_check_that_is_refused_does_not_settle_by_what_was_read_before() {
     let (host, mut state) = half_sent_move();
@@ -208,19 +219,7 @@ fn a_check_that_is_refused_does_not_settle_by_what_was_read_before() {
     // Even if an unrelated unsigned folder listing reports different links,
     // it must not mark the cancelled intent reconciled or overwrite local links.
     deliver_unsigned_listing_for_f1(&host, &mut state, &[MOVE_F1, MOVE_F3]);
-    let mut storage = HostStoragePort::new(&host);
-    let parked = get_local_intent(
-        &mut storage,
-        LocalIntentLane::DocumentPlacement,
-        MOVE_DOC_ID,
-    )
-    .unwrap()
-    .expect("cancelled intent must stay parked");
-    assert!(tearleads_engine::editing::is_cancelled(&parked));
-    assert_eq!(
-        list_document_container_links(&mut storage, MOVE_DOC_ID).unwrap(),
-        [MOVE_F1]
-    );
+    assert_cancelled_move_is_parked(&host);
     // It is not taken for checked, so "Cancel" checks it once more.
     cancel_doc_pl(&host, &mut state);
     assert_next_is_a_read(&host, &mut state, HEAD_READ);
@@ -315,21 +314,9 @@ fn a_document_sync_while_a_cancelled_check_is_parked_keeps_local_links_intact() 
         }
     }
     assert!(pulled_head, "expected DocumentSync to read verified head");
-    let mut storage = HostStoragePort::new(&host);
-    let parked = get_local_intent(
-        &mut storage,
-        LocalIntentLane::DocumentPlacement,
-        MOVE_DOC_ID,
-    )
-    .unwrap()
-    .expect("cancelled intent must stay parked");
-    assert!(tearleads_engine::editing::is_cancelled(&parked));
+    assert_cancelled_move_is_parked(&host);
     assert_eq!(
-        list_document_container_links(&mut storage, MOVE_DOC_ID).unwrap(),
-        [MOVE_F1]
-    );
-    assert_eq!(
-        get_document_projection(&mut storage, "doc-pl")
+        get_document_projection(&mut HostStoragePort::new(&host), "doc-pl")
             .unwrap()
             .unwrap()
             .container_id

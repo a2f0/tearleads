@@ -40,12 +40,12 @@ use crate::documents::tests_child_projection_fixtures::{
 };
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::remote::seed::tests_seed_local::{
-    install_blob_key, seed_local_continuity_proto, seed_local_continuity_req,
-    seed_verify_local_proto, seed_verify_local_req,
+    seed_local_continuity_proto, seed_local_continuity_req, seed_verify_local_proto,
+    seed_verify_local_req, setup_seeding_engine,
 };
-use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
+use crate::remote::tests_mutations::ROOT_ID;
 use crate::session_state::WasmEngineState;
-use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
+use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
 use crate::sync::tests_live_sync_fixtures::{
     build_doc_projection_for_container, deliver_http_json, find_http_effect, sync_step_json,
 };
@@ -296,9 +296,7 @@ fn setup_server_with_contacts_and_self_contact(
 
 #[test]
 fn seed_local_continuity_end_to_end_syncs_all_objects_and_attachments_without_404() {
-    let (host, mut state, actor) = setup_authed_engine(true);
-    install_blob_key(&host, &mut state, true);
-    upsert_root(&host, &mut state);
+    let (host, mut state, actor) = setup_seeding_engine();
 
     let signing_sk = &actor.author.signer_secret_key;
     let contacts_slot = derive_contacts_system_slot_v1(signing_sk).unwrap();

@@ -30,10 +30,43 @@ use crate::sync::intents::tests_intent_replay_extra::{
     empty_parent_pages, empty_parent_pages_for_request, upsert_synced_ctr,
 };
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{deliver_http_json, find_http_effect};
+use crate::sync::tests_live_sync_fixtures::{deliver_http_json, expect_post, find_http_effect};
 use crate::sync::tests_owed_reads::seed_read_name;
 use crate::test_host::{NativeCallbackHost, deliver_http_json_proto, find_proto_http};
 use crate::tests_proto_dispatch::ProtoHarness;
+
+/// A signed-in device that has asked for the listing of its root folder. Also returns the
+/// request's ID and body.
+fn asking_device(installs_credentials: bool) -> (NativeCallbackHost, WasmEngineState, u64, Value) {
+    let (host, mut state, _actor) = setup_authed_engine(installs_credentials);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    let asked = ask_for_listing(&host, &mut state);
+    let (request, _, _, body) = find_proto_http(&asked).unwrap();
+    (host, state, request, body)
+}
+
+/// The signed head of the listed folder says that it is an ordinary one.
+fn refute_the_role(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+    save_container_role_claim(&mut HostStoragePort::new(host), FOLDER_ID, None).unwrap();
+    let sync = state.sync.as_mut().unwrap();
+    sync.on_container_name_synced(host, FOLDER_ID, LISTED_NAME, true, host.now_ms());
+}
+
+fn is_listing_confirmed(state: &WasmEngineState) -> bool {
+    let sync = state.sync.as_ref().unwrap();
+    sync.root_listing_refresh.is_confirmed()
+}
+
+/// The role that the folder was listed with holds a create back. Returns whether it still
+/// does once the signed head has refuted that role.
+fn holds_a_create_once_refuted(host: &NativeCallbackHost, state: &mut WasmEngineState) -> bool {
+    let mut storage = HostStoragePort::new(host);
+    let claim = find_container_role_claim(&mut storage, FOLDER_ID).unwrap();
+    assert_eq!(claim.as_deref(), Some(SLOT));
+    seed_held_create(&mut storage);
+    refute_the_role(host, state);
+    is_create_held(&mut storage)
+}
 
 /// The session ended after the listing and before the signed head. The folder's
 /// name had been read earlier, and a later read of it failed, so nothing else
@@ -70,10 +103,9 @@ fn a_claim_from_an_earlier_session_is_looked_into_at_the_next_start() {
     // the server has confirmed the connection.
     let _ = actor.install_creds(&host, &mut state, RUNTIME_SEED);
     assert!(is_create_held(&mut storage));
-    save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
-    let sync = state.sync.as_mut().unwrap();
+    let sync = state.sync.as_ref().unwrap();
     assert!(sync.pending_ack_discovery_recovery);
-    sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, true, host.now_ms());
+    refute_the_role(&host, &mut state);
     assert!(!is_create_held(&mut storage));
 }
 
@@ -82,10 +114,7 @@ fn a_claim_from_an_earlier_session_is_looked_into_at_the_next_start() {
 /// finishes (or fails itself).
 #[test]
 fn a_refresh_still_checks_a_listed_role_while_another_listing_is_refused() {
-    let (host, mut state, _actor) = setup_authed_engine(true);
-    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
-    let asked = ask_for_listing(&host, &mut state);
-    let (request, _, _, _) = find_proto_http(&asked).unwrap();
+    let (host, mut state, request, _) = asking_device(true);
     let listed = deliver_http_json(
         &host,
         &mut state,
@@ -94,18 +123,13 @@ fn a_refresh_still_checks_a_listed_role_while_another_listing_is_refused() {
         &listed_folders(&[(FOLDER_ID, Some(SLOT))]),
     );
     assert_eq!(listed["rootRefreshInProgress"], true, "{listed}");
-    let (request, _, url, _) = find_http_effect(&listed).unwrap();
-    assert!(url.ends_with("/containers/documents/query"), "{url}");
+    let request = expect_post(&listed, "/containers/documents/query");
 
     // Refusing the unrelated document listing must not abandon the refresh:
     // the folder's metadata projection request runs immediately past its backoff.
     let refused = deliver_http_json(&host, &mut state, request, 503, &json!({}));
     assert_eq!(refused["rootRefreshInProgress"], true, "{refused}");
-    let (meta_req, _, meta_url, _) = find_http_effect(&refused).expect("metadata read past 503");
-    assert!(
-        meta_url.ends_with("/containers/writer-projections/query"),
-        "{meta_url}"
-    );
+    let meta_req = expect_post(&refused, "/containers/writer-projections/query");
 
     // If the name read itself fails, the refresh ends unconfirmed and keeps the claim open.
     let meta_failed = deliver_http_json(&host, &mut state, meta_req, 503, &json!({}));
@@ -123,46 +147,21 @@ fn a_refresh_still_checks_a_listed_role_while_another_listing_is_refused() {
     let unchanged = empty_parent_pages(&body);
     let answered = deliver_http_json(&host, &mut state, request, 200, &unchanged);
     assert_eq!(answered["rootRefreshInProgress"], true, "{answered}");
-    save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
-    state.sync.as_mut().unwrap().on_container_name_synced(
-        &host,
-        FOLDER_ID,
-        LISTED_NAME,
-        true,
-        host.now_ms(),
-    );
-    assert!(
-        state
-            .sync
-            .as_ref()
-            .unwrap()
-            .root_listing_refresh
-            .is_confirmed()
-    );
+    refute_the_role(&host, &mut state);
+    assert!(is_listing_confirmed(&state));
 }
 
 /// A folder that was shared by itself is listed among the roots. Once its signed
 /// head refutes the role, the create that the role held back goes on.
 #[test]
 fn a_role_that_was_claimed_among_the_roots_holds_no_create_for_good() {
-    let (host, mut state, _actor) = setup_authed_engine(false);
-    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
-    let asked = ask_for_listing(&host, &mut state);
-    let (request, _, _, _) = find_proto_http(&asked).unwrap();
+    let (host, mut state, request, _) = asking_device(false);
     let mut page = listed_folders(&[(FOLDER_ID, Some(SLOT))]);
     let shared = page["results"][1]["page"]["items"].take();
     page["results"][0]["page"]["items"] = shared;
     page["results"][1]["page"]["items"] = json!([]);
     let _ = deliver_http_json(&host, &mut state, request, 200, &page);
-    let mut storage = HostStoragePort::new(&host);
-    let claim = find_container_role_claim(&mut storage, FOLDER_ID).unwrap();
-    assert_eq!(claim.as_deref(), Some(SLOT));
-    seed_held_create(&mut storage);
-
-    save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
-    let sync = state.sync.as_mut().unwrap();
-    sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, true, host.now_ms());
-    assert!(!is_create_held(&mut storage));
+    assert!(!holds_a_create_once_refuted(&host, &mut state));
 }
 
 /// The first page of a listing is stored even if a later one fails, so the role
@@ -174,10 +173,7 @@ fn a_role_from_a_page_before_a_failed_one_holds_no_create_for_good() {
     for (is_settled_between_pages, has_more_roots) in
         [(false, false), (false, true), (true, false), (true, true)]
     {
-        let (host, mut state, _actor) = setup_authed_engine(false);
-        upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
-        let asked = ask_for_listing(&host, &mut state);
-        let (request, _, _, _) = find_proto_http(&asked).unwrap();
+        let (host, mut state, request, _) = asking_device(false);
         let mut page = listed_folders(&[(FOLDER_ID, Some(SLOT))]);
         page["results"][1]["page"]["hasMore"] = json!(true);
         page["results"][1]["page"]["nextWatermark"] = json!({ "id": FOLDER_ID, "updatedAt": NOW });
@@ -187,20 +183,12 @@ fn a_role_from_a_page_before_a_failed_one_holds_no_create_for_good() {
                 json!({ "id": ROOT_ID, "updatedAt": NOW });
         }
         let more = deliver_http_json(&host, &mut state, request, 200, &page);
-        let (request, _, url, _) = find_http_effect(&more).unwrap();
-        assert!(url.ends_with("/containers/parent-lanes/query"), "{url}");
+        let request = expect_post(&more, "/containers/parent-lanes/query");
         if !is_settled_between_pages {
             let _ = deliver_http_json(&host, &mut state, request, 503, &json!({}));
         }
 
-        let mut storage = HostStoragePort::new(&host);
-        let claim = find_container_role_claim(&mut storage, FOLDER_ID).unwrap();
-        assert_eq!(claim.as_deref(), Some(SLOT));
-        seed_held_create(&mut storage);
-        save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
-        let sync = state.sync.as_mut().unwrap();
-        sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, true, host.now_ms());
-        let is_held = is_create_held(&mut storage);
+        let is_held = holds_a_create_once_refuted(&host, &mut state);
         assert!(
             !is_held,
             "between pages: {is_settled_between_pages}, more roots: {has_more_roots}"
@@ -244,21 +232,15 @@ fn read_listed_root(
 fn a_refresh_waits_for_a_role_that_is_claimed_among_the_roots() {
     let (host, mut state, listed) = read_listed_root(SLOT);
     assert!(listed.root_refresh_in_progress, "{listed:?}");
-    let mut storage = HostStoragePort::new(&host);
-    save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
-    let sync = state.sync.as_mut().unwrap();
-    sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, true, host.now_ms());
-    assert!(sync.root_listing_refresh.is_confirmed());
+    refute_the_role(&host, &mut state);
+    assert!(is_listing_confirmed(&state));
 }
 
 /// A folder that was shared by itself is listed among the roots, under its parent.
 /// It can arrive there once the listing of that parent has ended without it.
 #[test]
 fn a_refresh_waits_for_a_role_that_arrives_after_its_parents_listing() {
-    let (host, mut state, _actor) = setup_authed_engine(false);
-    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
-    let asked = ask_for_listing(&host, &mut state);
-    let (request, _, _, body) = find_proto_http(&asked).unwrap();
+    let (host, mut state, request, body) = asking_device(false);
     let listed = listed_folders(&[(FOLDER_ID, Some(SLOT))]);
     let mut first = empty_parent_pages(&body);
     for result in first["results"].as_array_mut().unwrap() {
@@ -284,11 +266,8 @@ fn a_refresh_waits_for_a_role_that_arrives_after_its_parents_listing() {
     assert!(is_listed, "{status}");
     assert_eq!(status["rootRefreshInProgress"], true, "{status}");
 
-    let mut storage = HostStoragePort::new(&host);
-    save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
-    let sync = state.sync.as_mut().unwrap();
-    sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, true, host.now_ms());
-    assert!(sync.root_listing_refresh.is_confirmed());
+    refute_the_role(&host, &mut state);
+    assert!(is_listing_confirmed(&state));
 }
 
 /// A device can have notes from before its sign-in, and may never be able to read

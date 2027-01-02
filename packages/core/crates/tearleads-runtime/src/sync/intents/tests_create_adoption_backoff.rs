@@ -24,7 +24,8 @@ use crate::sync::intents::tests_intent_replay_extra::{
 };
 use crate::sync::tests_live_sync::{ORG_ID, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, build_doc_projection_fixture, deliver_http_json, find_http_effect, sync_step_json,
+    LiveActor, build_doc_projection_fixture, deliver_http_json, expect_post, find_http_effect,
+    sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -75,8 +76,7 @@ pub(crate) fn drive_two_step_adoption(
             && first_http_body_utf8(&s1).contains(folder_f)
     );
     let s2 = deliver_http_json(host, state, req1, 200, ctr_batch);
-    let (req2, _, url2, _) = find_http_effect(&s2).expect("folder_f metadata doc query");
-    assert!(url2.contains("/documents/writer-projections/query"));
+    let req2 = expect_post(&s2, "/documents/writer-projections/query");
     deliver_http_json(host, state, req2, 200, doc_batch)
 }
 
@@ -334,8 +334,7 @@ fn hydrated_adoption_malformed_200_backs_off_drains_sibling_and_recovers() {
             && first_http_body_utf8(&step_ctr).contains(&folder_f)
     );
     let step_doc = deliver_http_json(&host, &mut state, ctr_req, 200, &ctr_batch);
-    let (doc_req, _, doc_url, _) = find_http_effect(&step_doc).expect("folder_f doc retry");
-    assert!(doc_url.contains("/documents/writer-projections/query"));
+    let doc_req = expect_post(&step_doc, "/documents/writer-projections/query");
     let _ = deliver_http_json(&host, &mut state, doc_req, 200, &doc_batch);
     assert_eq!(
         read_create(&host, &folder_f).sync_status,

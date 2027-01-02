@@ -9,7 +9,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_engine::crdt::document_shape::{
     RawFieldValue, list_document_attachments, list_document_rows, read_raw_structured_fields,
 };
@@ -23,7 +22,7 @@ use crate::auth::tests_remote_auth_parse::sample_open_root_identity;
 use crate::documents::tests_child_projection_fixtures::{
     build_container_fixture, projection_batch,
 };
-use crate::host_bridge::{HostRng, HostStoragePort};
+use crate::host_bridge::HostRng;
 use crate::remote::seed::tests_seed_local::{
     install_blob_key, seed_local_continuity_proto, seed_local_continuity_req,
 };
@@ -36,7 +35,7 @@ use crate::test_host::NativeCallbackHost;
 use super::cases::pack_seed_assets_with_files;
 use super::mock_server::SeedSyncServer;
 use super::pump_until_idle;
-use super::reconcile_409::{RUNTIME_SEED_B, enroll_seed_test_device, load_doc};
+use super::reconcile_409::{RUNTIME_SEED_B, enroll_seed_test_device, load_doc, queued_updates};
 
 pub(super) fn owner_seed_assets(email: &str, include_extra_photo_and_row: bool) -> Value {
     let rows = if include_extra_photo_and_row {
@@ -168,6 +167,18 @@ impl OwnerTwoDeviceHarness {
         );
     }
 
+    /// Both devices show `expected` in the contact of the user.
+    pub(super) fn assert_self_fields(&self, expected: &[(&str, &str)]) {
+        for (label, host) in [("dev_a", &self.host_a), ("dev_b", &self.host_b)] {
+            let fields = read_raw_structured_fields(&load_doc(host, &self.self_local));
+            for (key, value) in expected {
+                let value = RawFieldValue::String((*value).to_owned());
+                let shown = fields.get(key);
+                assert_eq!(shown, Some(&value), "{label} {key}: {fields:?}");
+            }
+        }
+    }
+
     pub(super) fn sync_b_and_pull_a(&mut self) {
         pump_until_idle(&self.host_b, &mut self.state_b, &mut self.server);
         assert!(
@@ -183,16 +194,7 @@ impl OwnerTwoDeviceHarness {
             &self.owner_doc_id,
         );
         pump_until_idle(&self.host_a, &mut self.state_a, &mut self.server);
-        assert_eq!(
-            list_queued_history_updates(
-                &mut HostStoragePort::new(&self.host_b),
-                "documents",
-                &self.self_local
-            )
-            .unwrap()
-            .len(),
-            0
-        );
+        assert_eq!(queued_updates(&self.host_b, &self.self_local).len(), 0);
     }
 }
 
@@ -308,24 +310,17 @@ fn owner_self_contact_bootstrapped_pre_between_and_post_merge_edits_survive_409(
         Some("Al"),
     )]));
     env.sync_b_and_pull_a();
+    env.assert_self_fields(&[
+        ("firstName", "Alex"),
+        ("jobTitle", "Engineer"),
+        ("bio", "Between merges"),
+        ("nickname", "Al"),
+        ("lastName", "Reyes"),
+        ("email", "maya@v2.example"),
+    ]);
 
     for (label, host) in [("dev_a", &env.host_a), ("dev_b", &env.host_b)] {
         let doc = load_doc(host, &env.self_local);
-        let fields = read_raw_structured_fields(&doc);
-        for (k, want) in [
-            ("firstName", "Alex"),
-            ("jobTitle", "Engineer"),
-            ("bio", "Between merges"),
-            ("nickname", "Al"),
-            ("lastName", "Reyes"),
-            ("email", "maya@v2.example"),
-        ] {
-            assert_eq!(
-                fields.get(k),
-                Some(&RawFieldValue::String(want.to_owned())),
-                "{label} field {k} mismatch: {fields:?}"
-            );
-        }
         let rows = list_document_rows(&doc);
         assert!(
             rows.iter().any(|r| r.id == "row-custom-work"
