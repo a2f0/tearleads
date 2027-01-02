@@ -1,0 +1,51 @@
+import { expect, test } from "bun:test";
+import type { ChaosOperation } from "./chaosOperations";
+import { ChaosRunError, replay } from "./chaosRun";
+import { withChaosWorld } from "./chaosWorld";
+
+test("a failing run records by name what it did and what it asked for", async () => {
+  const share: ChaosOperation = {
+    folder: "Aux",
+    kind: "shareWithUser",
+    user: "carol",
+  };
+  const group: ChaosOperation = { group: "Group-1", kind: "createGroup" };
+  const failure = await withChaosWorld(async (world, cleanups) => {
+    world.createGroup = async ({ userId }) => {
+      const other = crypto.randomUUID();
+      throw new Error(`${userId} has no group ${other}, only ${other}`);
+    };
+    return replay(world, cleanups, [
+      share,
+      // Nothing created this note, so the run skips the edit.
+      { device: "bob", document: "note-2", kind: "editDocument", line: "b\n" },
+      group,
+      { kind: "verify" },
+    ]).catch((error: unknown) => error);
+  });
+  if (!(failure instanceof ChaosRunError)) throw failure;
+  const { failure: text, operations, requests } = failure.record;
+  expect(text).toMatch(/^alice has no group (id-\d+), only \1$/);
+  expect(operations).toEqual([share, group]);
+  expect(failure.message).toEndWith(
+    "1. shareWithUser(Aux, carol)\n2. createGroup(Group-1)",
+  );
+  expect(requests[0]).toMatch(/^alice \d+ ms POST \/auth\/register 200$/);
+  expect(requests.some((line) => line.startsWith("carol "))).toBe(true);
+  expect(
+    requests.filter((line) =>
+      /^alice \d+ ms POST \/containers\/Aux\/share 200$/.test(line),
+    ),
+  ).toHaveLength(1);
+  expect(requests.join()).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+}, 120_000);
+
+test("a replay always ends with a look at every device", async () => {
+  const applied = await withChaosWorld((world, cleanups) =>
+    replay(world, cleanups, [{ kind: "newDevice", user: "carol" }]),
+  );
+  expect(applied).toEqual([
+    { kind: "newDevice", user: "carol" },
+    { kind: "verify" },
+  ]);
+}, 120_000);

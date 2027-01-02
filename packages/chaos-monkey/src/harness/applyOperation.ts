@@ -1,0 +1,48 @@
+import { accessHandlers } from "./accessHandlers";
+import type { ChaosOperation } from "./chaosOperations";
+import type { ChaosState } from "./chaosState";
+import { faultHandlers } from "./faultHandlers";
+import { noteHandlers } from "./noteHandlers";
+import type {
+  AnyOperationHandler,
+  OperationHandlers,
+} from "./operationHandler";
+import { sendRestoredEdits } from "./restoredEdits";
+
+const HANDLERS: OperationHandlers = {
+  ...accessHandlers,
+  ...faultHandlers,
+  ...noteHandlers,
+};
+
+function handlerOf({ kind }: ChaosOperation): AnyOperationHandler {
+  return HANDLERS[kind];
+}
+
+/**
+ * Whether `operation` means anything in `state`. A seeded run chooses among the
+ * ones that do. A replay that was cut short skips the rest, such as an edit of a
+ * note that it no longer creates.
+ */
+export function canApply(
+  state: ChaosState,
+  operation: ChaosOperation,
+): boolean {
+  return handlerOf(operation).canApply(state, operation);
+}
+
+/**
+ * Applies `operation`, and then sends every refused edit whose writer may write
+ * again. Returns whether `operation` meant anything in `state`.
+ */
+export async function applyOperation(
+  state: ChaosState,
+  operation: ChaosOperation,
+): Promise<boolean> {
+  if (!canApply(state, operation)) return false;
+  await handlerOf(operation).run(state, operation);
+  for (const document of state.documents.values()) {
+    await sendRestoredEdits(state.world, document);
+  }
+  return true;
+}

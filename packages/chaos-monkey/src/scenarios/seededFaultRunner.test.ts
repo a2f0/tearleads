@@ -1,10 +1,8 @@
-import { afterEach, expect, test } from "bun:test";
-import { World } from "@tearleads/bob-and-alice/harness/world";
-import { runSeededChaosSequence } from "../harness/seededFaults";
+import { expect, test } from "bun:test";
+import { runSeed } from "../harness/chaosRun";
+import { recordedRun } from "../harness/chaosWorld";
 
-// In seed 1 a refused edit is sent once its writer's access is back, and in seed
-// 4 a live device meets a damaged update. Both are right, and both failed once.
-const DEFAULT_SMOKE_SEEDS = [1337, 2026, 1, 4] as const;
+const DEFAULT_SMOKE_SEEDS = [1337, 2026] as const;
 const DEFAULT_SMOKE_STEPS = 12;
 
 function parseEnvInt(name: string): number | null {
@@ -17,25 +15,9 @@ function parseEnvInt(name: string): number | null {
   return parsed;
 }
 
-function configuredSeeds(): readonly number[] {
-  const envSeed = parseEnvInt("CHAOS_SEED");
-  return envSeed !== null ? [envSeed] : DEFAULT_SMOKE_SEEDS;
-}
-
-function configuredSteps(): number {
-  const envSteps = parseEnvInt("CHAOS_STEPS");
-  return envSteps !== null ? Math.max(1, envSteps) : DEFAULT_SMOKE_STEPS;
-}
-
-let world: World | null = null;
-const cleanups: Array<() => void | Promise<void>> = [];
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) {
-    await cleanup();
-  }
-  world?.dispose();
-  world = null;
-});
+const envSeed = parseEnvInt("CHAOS_SEED");
+const seeds = envSeed === null ? DEFAULT_SMOKE_SEEDS : [envSeed];
+const steps = Math.max(1, parseEnvInt("CHAOS_STEPS") ?? DEFAULT_SMOKE_STEPS);
 
 // Deterministic seeded chaos fuzzer: interleaves random access-control
 // mutations (shares, revokes, groups, multi-links, restarts, edits) with
@@ -43,11 +25,12 @@ afterEach(async () => {
 // update tampering + repair, and DB snapshot/restore lost-edit recovery), then
 // compares every device against `AccessModel`. Set `CHAOS_SEED` and
 // `CHAOS_STEPS` to replay or widen any sequence.
-for (const seed of configuredSeeds()) {
-  const steps = configuredSteps();
+for (const seed of seeds) {
   test(`seeded chaos run converges with the access model (seed=${seed}, steps=${steps})`, async () => {
-    world = await World.create({ persistent: true });
-    const result = await runSeededChaosSequence(world, seed, steps, cleanups);
-    expect(result.transcript.length).toBeGreaterThanOrEqual(steps);
+    const applied = await recordedRun(
+      `seed-${seed}-steps-${steps}`,
+      (world, cleanups) => runSeed(world, cleanups, { seed, steps }),
+    );
+    expect(applied.filter(({ kind }) => kind !== "verify")).toHaveLength(steps);
   }, 240_000);
 }

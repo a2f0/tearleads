@@ -45,11 +45,14 @@ function field(value: unknown, key: string): string {
   return found;
 }
 
+/** An incident as `code operation`. */
+export function describeIncident(incident: unknown): string {
+  return `${field(incident, "code")} ${field(incident, "operation")}`;
+}
+
 /** Each security incident a device recorded, as `code operation`. */
 export function incidentCodes(device: Device): string[] {
-  return device.incidents.map(
-    (incident) => `${field(incident, "code")} ${field(incident, "operation")}`,
-  );
+  return device.incidents.map(describeIncident);
 }
 
 /** The refusal codes a device's requests received, in order. */
