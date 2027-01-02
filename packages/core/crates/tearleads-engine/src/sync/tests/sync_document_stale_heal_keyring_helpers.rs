@@ -113,11 +113,8 @@ fn stale_heal_frontier(doc_projection: &Value) -> (String, DocumentPullFrontier)
             .as_str()
             .unwrap_or("stale")
             .to_owned(),
-        local_version_vector: None,
         max_page_updates: Some(64),
-        min_lsn: None,
-        processed_through_update_id: None,
-        pull_cursor: None,
+        ..DocumentPullFrontier::default()
     };
     (document_id, frontier)
 }
@@ -373,11 +370,8 @@ pub(super) fn test_pull_frontier(
         expected_link_set_manifest_hash: manifest_hash.to_owned(),
         content_key_epoch: 1,
         expected_target_hash: target_hash.to_owned(),
-        local_version_vector: None,
         max_page_updates: Some(64),
-        min_lsn: None,
-        processed_through_update_id: None,
-        pull_cursor: None,
+        ..DocumentPullFrontier::default()
     }
 }
 

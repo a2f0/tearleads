@@ -4,6 +4,7 @@
 use serde_json::{Value, json};
 use tearleads_core::keying::base64::encode_canonical_base64;
 
+use crate::sync::tests::fixtures::served_folder::{leaf_bundle, leaf_kek};
 use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor};
 
 use crate::sync::keys::content_key_signer_folder::FIRST_KEY;
@@ -48,12 +49,8 @@ fn org_of(folder: &Value) -> &str {
 }
 
 fn leaf_of(projection: &Value) -> Leaf<'_> {
-    let bundle = projection["path"].as_array().unwrap().last().unwrap();
-    let level = projection["containerKeks"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap();
+    let bundle = leaf_bundle(projection);
+    let level = leaf_kek(projection);
     Leaf {
         container_id: bundle["state"]["containerId"].as_str().unwrap(),
         manifest_hash: bundle["manifestHash"].as_str().unwrap(),

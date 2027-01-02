@@ -7,14 +7,15 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingRefusalKind;
 use tearleads_core::verification::KeyingVerificationCode;
 
+use super::fixtures::served_folder::{accept_change, change_ack};
 use super::sync_container_query_helpers::{
     LinkedDocPairFixture, encode_container_query_response, share_container_at,
     sign_document_link_manifest,
 };
 use super::sync_container_test_helpers::{
     ContainerCtxBundle, ContainerTestDb, ContainerTestEnv, DynamicMockHttp, SplitMixRng, UserActor,
-    ack_from_mutation_request, alice_bob_root, authed_mock_client, make_ctx, make_mid_leaf_plans,
-    make_rekey_plan, next_state_fields_for_event, status_resp,
+    alice_bob_root, authed_mock_client, make_ctx, make_mid_leaf_plans, make_rekey_plan,
+    status_resp,
 };
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
@@ -22,8 +23,8 @@ use crate::sync::SyncError;
 use crate::sync::mutations::stale_levels::StaleLevels;
 use crate::sync::mutations::{
     ContainerShareRecipient, SyncLanePorts, build_metadata_document_create_plan,
-    derive_container_manifest_from_state, projection_with_current_ancestors,
-    rebase_container_writer_projection, share_container, verify_document_writer_projection,
+    projection_with_current_ancestors, rebase_container_writer_projection, share_container,
+    verify_document_writer_projection,
 };
 use crate::test_support::TestRng;
 
@@ -90,32 +91,17 @@ fn handle_repair_http(
     }
     if req.url.ends_with("/containers/ctr-mid/rekey") {
         st.2.push("rekey:ctr-mid".to_owned());
-        let prev_state = st.0["path"].as_array().unwrap().last().unwrap()["state"].clone();
-        let ack = ack_from_mutation_request(&body, Some(&prev_state), None, Some("ctr-root"), None);
-        let next_mid = build_updated_proj_from_req(&st.0, &body, &ack);
-        st.1 = rebase_container_writer_projection(&st.1, &next_mid).unwrap();
-        st.0 = next_mid;
+        let ack = accept_change(&mut st.0, &body);
+        st.1 = rebase_container_writer_projection(&st.1, &st.0).unwrap();
         return json_resp(200, &ack);
     }
     if req.url.ends_with("/containers/ctr-leaf/rekey") {
         st.2.push("rekey:ctr-leaf".to_owned());
-        let prev_state = st.1["path"].as_array().unwrap().last().unwrap()["state"].clone();
-        let ack = ack_from_mutation_request(&body, Some(&prev_state), None, Some("ctr-mid"), None);
-        st.1 = build_updated_proj_from_req(&st.1, &body, &ack);
-        return json_resp(200, &ack);
+        return json_resp(200, &accept_change(&mut st.1, &body));
     }
     if req.url.ends_with("/containers/ctr-leaf/share") {
         st.2.push("share:ctr-leaf".to_owned());
-        let prev_state = st.1["path"].as_array().unwrap().last().unwrap()["state"].clone();
-        let prev_kr = st.1["containerKeks"].as_array().unwrap().last().unwrap()["keyring"].clone();
-        let ack = ack_from_mutation_request(
-            &body,
-            Some(&prev_state),
-            (!prev_kr.is_null()).then_some(&prev_kr),
-            Some("ctr-mid"),
-            None,
-        );
-        return json_resp(200, &ack);
+        return json_resp(200, &change_ack(&body, Some(&st.1)));
     }
     panic!("unexpected request {}", req.url);
 }
@@ -202,75 +188,6 @@ fn verify_inaccessible_ancestor_refusal_and_fallback(
     )
     .unwrap();
     assert_eq!(fallback_proj["containerId"], "ctr-leaf");
-}
-
-/// `prev_proj` after the rekey `req` of its folder, which was answered with `ack`.
-pub(crate) fn build_updated_proj_from_req(prev_proj: &Value, req: &Value, ack: &Value) -> Value {
-    let prev_path = prev_proj["path"].as_array().unwrap();
-    let prev_keks = prev_proj["containerKeks"].as_array().unwrap();
-    let prev_leaf = prev_path.last().unwrap();
-    let prev_state = &prev_leaf["state"];
-    let prev_kek = prev_keks.last().unwrap();
-    let (ev, body) = (&req["event"], &req["body"]);
-    let (grants, principals, users, parent_id, parent_hash, _) =
-        next_state_fields_for_event(body, Some(prev_state));
-    let derived = derive_container_manifest_from_state(&json!({
-        "version": 1,
-        "containerId": prev_state["containerId"],
-        "organizationId": prev_state["organizationId"],
-        "epoch": ack["manifestHead"]["epoch"],
-        "previousManifestHash": prev_leaf["manifestHash"],
-        "eventHash": ack["eventHash"],
-        "parentContainerId": parent_id,
-        "parentManifestHash": parent_hash,
-        "metadataDocumentId": prev_state["metadataDocumentId"],
-        "systemSlot": prev_state["systemSlot"],
-        "containerKeyEpochId": body["containerKeyEpochId"],
-        "containerKeyPublicKey": body["containerKeyPublicKey"],
-        "directGrants": grants,
-        "referencedPrincipalHeads": principals,
-        "referencedUserDeviceHeads": users,
-    }))
-    .unwrap();
-    let next_leaf = json!({
-        "event": { "body": body, "event": ev, "eventHash": ack["eventHash"] },
-        "manifest": derived.manifest,
-        "manifestHash": derived.manifest_hash,
-        "state": derived.state,
-    });
-    let mut hist = vec![prev_leaf.clone()];
-    hist.extend(
-        prev_kek["containerManifestHistory"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .cloned(),
-    );
-    // A share keeps the key, and so its keyring.
-    let keyring = [&req["keyring"], &prev_kek["keyring"]];
-    let keyring = keyring.into_iter().find(|it| !it.is_null());
-    let next_kek = json!({
-        "containerId": prev_state["containerId"],
-        "accessManifestHash": derived.manifest_hash,
-        "containerKeyEpoch": ack["containerKek"]["containerKeyEpoch"],
-        "containerKeyEpochId": ack["containerKek"]["containerKeyEpochId"],
-        "containerManifestHistory": hist,
-        "keyEpoch": req["keyEpoch"],
-        "keyEpochHash": ack["containerKek"]["keyEpochHash"],
-        "keyring": keyring,
-        "keyTargetHash": ack["containerKek"]["keyTargetHash"],
-        "parentContainerKeyEpochId": ack["containerKek"]["parentContainerKeyEpochId"],
-        "recipientTargets": Value::Null,
-        "wraps": req["wraps"],
-    });
-    let mut out = prev_proj.clone();
-    let mut next_path = prev_path[..prev_path.len() - 1].to_vec();
-    next_path.push(next_leaf);
-    let mut next_keks = prev_keks[..prev_keks.len() - 1].to_vec();
-    next_keks.push(next_kek);
-    out["path"] = Value::Array(next_path);
-    out["containerKeks"] = Value::Array(next_keks);
-    out
 }
 
 #[test]

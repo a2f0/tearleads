@@ -15,6 +15,7 @@ use crate::sync::attachments::{
 use crate::sync::documents::served_organization_link_tests::Link;
 use crate::sync::ids::{BlobId, DocumentId};
 use crate::sync::mutations::{ContainerCreatePlan, ContainerMutationAuthor};
+use crate::sync::tests::fixtures::served_folder::leaf_bundle;
 use crate::sync::tests::sync_container_test_helpers::{make_root_plan, status_resp};
 use crate::sync::trust::served_organization_tests::{DOCUMENT, FOLDER, HOME, World};
 use crate::test_support::{AttachmentBindingIds, AttachmentPlace, TestRng, blob_kek_targets_json};
@@ -152,11 +153,7 @@ fn a_link_gives_away_no_key_of_another_documents_attachment() {
 }
 
 fn target_ref_for(container_id: &str, folder: &ContainerCreatePlan) -> BlobContentKeyTargetRef {
-    let manifest_hash = folder.writer_projection["path"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap()["manifestHash"]
+    let manifest_hash = leaf_bundle(&folder.writer_projection)["manifestHash"]
         .as_str()
         .unwrap()
         .to_owned();

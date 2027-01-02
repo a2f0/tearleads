@@ -30,8 +30,7 @@ use super::spec::{
     SeedExternalShare, SeedExternalShareFolder, SeedFolderAccess, SeedNote, load_continuity_assets,
 };
 use super::tests_online_helpers::{
-    apply_container_rekey_http, apply_container_share_http, handle_container_query_http,
-    handle_create_container_with_meta_http,
+    accept_folder_change, handle_container_query_http, handle_create_container_with_meta_http,
 };
 use super::tests_online_resume::{
     doc_create_ack, handle_attachment_upload_http, handle_document_sync_ack,
@@ -98,17 +97,11 @@ fn handle_external_share_http(
             .unwrap()
             .to_owned();
         granted_levels.borrow_mut().push(level);
-        return status_resp(
-            200,
-            &apply_container_share_http(&body, &mut projs.borrow_mut()),
-        );
+        return status_resp(200, &accept_folder_change(&body, &mut projs.borrow_mut()));
     }
     if req.method == HttpMethod::Post && req.url.ends_with("/rekey") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
-        return status_resp(
-            200,
-            &apply_container_rekey_http(&body, &mut projs.borrow_mut()),
-        );
+        return status_resp(200, &accept_folder_change(&body, &mut projs.borrow_mut()));
     }
     if req.method == HttpMethod::Post && req.url.ends_with("/documents") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();

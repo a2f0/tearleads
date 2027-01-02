@@ -6,12 +6,12 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_core::canonical::StringMap;
 
+use super::fixtures::served_folder::accept_change;
 use super::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };
 use super::sync_container_test_helpers::{
-    ContainerCtxBundle, DynamicMockHttp, SplitMixRng, UserActor, ack_from_mutation_request,
-    authed_mock_client, make_root_plan,
+    DynamicMockHttp, SplitMixRng, UserActor, alice_root, authed_mock_client,
 };
 use super::sync_document_stale_heal_keyring_helpers::{
     push_note_with_heal, queue_local_note_update, sync_ok_resp, test_pull_frontier,
@@ -24,7 +24,7 @@ use crate::sync::document_push::DocumentPushOutcome;
 use crate::sync::mutations::{
     ChildContainerCreateInput, ContainerRotationPlanInput, DocumentCreatePlan,
     build_child_container_create_plan, build_container_rekey_plan,
-    build_metadata_document_create_plan, derive_container_manifest_from_state,
+    build_metadata_document_create_plan,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -125,59 +125,6 @@ fn build_doc_proj_for_mid(doc: &DocPlanSnapshot, mid_proj: &Value, mid_key_epoch
     })
 }
 
-fn advance_mid_projection(prev_proj: &Value, req: &Value, ack: &Value) -> Value {
-    let prev_leaf = &prev_proj["path"][1];
-    let prev_st = &prev_leaf["state"];
-    let derived = derive_container_manifest_from_state(&json!({
-        "version": 1,
-        "containerId": prev_st["containerId"],
-        "organizationId": prev_st["organizationId"],
-        "epoch": prev_st["epoch"].as_u64().unwrap() + 1,
-        "previousManifestHash": prev_leaf["manifestHash"],
-        "eventHash": ack["eventHash"],
-        "parentContainerId": prev_st["parentContainerId"],
-        "parentManifestHash": req["body"]["parentManifestHash"],
-        "metadataDocumentId": prev_st["metadataDocumentId"],
-        "systemSlot": prev_st["systemSlot"],
-        "containerKeyEpochId": req["body"]["containerKeyEpochId"],
-        "containerKeyPublicKey": req["body"]["containerKeyPublicKey"],
-        "directGrants": prev_st["directGrants"],
-        "referencedPrincipalHeads": req["body"]["referencedPrincipalHeads"],
-        "referencedUserDeviceHeads": req["body"]["referencedUserDeviceHeads"],
-    }))
-    .unwrap();
-    let mut out = prev_proj.clone();
-    out["path"][1] = json!({
-        "event": { "body": req["body"], "event": req["event"], "eventHash": ack["eventHash"] },
-        "manifest": derived.manifest,
-        "manifestHash": derived.manifest_hash,
-        "state": derived.state,
-    });
-    let mut hist = vec![prev_leaf.clone()];
-    hist.extend(
-        prev_proj["containerKeks"][1]["containerManifestHistory"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .cloned(),
-    );
-    out["containerKeks"][1] = json!({
-        "containerId": prev_st["containerId"],
-        "accessManifestHash": derived.manifest_hash,
-        "containerKeyEpoch": ack["containerKek"]["containerKeyEpoch"],
-        "containerKeyEpochId": ack["containerKek"]["containerKeyEpochId"],
-        "containerManifestHistory": hist,
-        "keyEpoch": req["keyEpoch"],
-        "keyEpochHash": ack["containerKek"]["keyEpochHash"],
-        "keyring": req["keyring"],
-        "keyTargetHash": ack["containerKek"]["keyTargetHash"],
-        "parentContainerKeyEpochId": ack["containerKek"]["parentContainerKeyEpochId"],
-        "recipientTargets": Value::Null,
-        "wraps": req["wraps"],
-    });
-    out
-}
-
 fn build_rekey_and_sync_http(
     stale_mid: Value,
     doc: DocPlanSnapshot,
@@ -192,11 +139,7 @@ fn build_rekey_and_sync_http(
         if req.url.ends_with("/containers/ctr-mid/rekey") {
             *rekey_posts.borrow_mut() += 1;
             let body: Value = serde_json::from_slice(&req.body).unwrap();
-            let prev_proj = live_mid.borrow().clone();
-            let prev_st = &prev_proj["path"][1]["state"];
-            let ack = ack_from_mutation_request(&body, Some(prev_st), None, None, None);
-            *live_mid.borrow_mut() = advance_mid_projection(&prev_proj, &body, &ack);
-            return json_resp(200, &ack);
+            return json_resp(200, &accept_change(&mut live_mid.borrow_mut(), &body));
         }
         if req.url.ends_with("/documents/writer-projections/query") {
             assert_eq!(*rekey_posts.borrow(), 1);
@@ -217,9 +160,7 @@ fn document_push_heal_actually_rekeys_stale_ancestor_refetches_and_heals() {
     let crypto = PureRustBulkCrypto;
     let mut key_rng = TestRng(151);
     let mut rng = SplitMixRng(0xFEED_0000_0000_0009);
-    let alice = UserActor::new(&mut key_rng, "org-1", "alice", "dev-a");
-    let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
-    let bundle = ContainerCtxBundle::alice_only(alice);
+    let (bundle, root) = alice_root(&mut key_rng);
     let (alice, ctx) = (&bundle.alice, bundle.ctx());
     let (stale_mid, doc) = build_stale_mid_and_doc(
         crypto,

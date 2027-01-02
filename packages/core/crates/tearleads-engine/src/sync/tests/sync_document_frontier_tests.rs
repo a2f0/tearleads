@@ -8,7 +8,7 @@ use super::sync_container_query_helpers::{
     sign_document_link_manifest,
 };
 use super::sync_container_test_helpers::{
-    ContainerCtxBundle, DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client,
+    ContainerCtxBundle, DynamicMockHttp, SplitMixRng, UserActor, alice_root, authed_mock_client,
     make_rekey_plan, make_root_plan, status_resp,
 };
 use super::sync_document_stale_heal_keyring_helpers::{
@@ -216,9 +216,7 @@ fn document_push_heal_refetches_stale_doc_when_ancestor_already_repaired_elsewhe
     let crypto = PureRustBulkCrypto;
     let mut key_rng = TestRng(121);
     let mut rng = SplitMixRng(0xCAFE_0000_0000_0004);
-    let alice = UserActor::new(&mut key_rng, "org-1", "alice", "dev-a");
-    let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
-    let bundle = ContainerCtxBundle::alice_only(alice);
+    let (bundle, root) = alice_root(&mut key_rng);
     let (alice, ctx) = (&bundle.alice, bundle.ctx());
     let mut known_keks = StringMap::new();
     let mut held = HeldProjectionCitations::default();

@@ -19,6 +19,7 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::hex_lower;
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
+use crate::sync::tests::fixtures::served_folder::leaf_bundle;
 use crate::sync::tests::sync_container_test_helpers::{UserActor, status_resp};
 use crate::test_support::{FixedClock, TestRng};
 
@@ -26,7 +27,7 @@ use super::roster::RosterProvisioningContext;
 use super::runner::SeedContinuityOnlineReport;
 use super::tests_metadata_recovery::make_policy_snapshot;
 use super::tests_online_helpers::{
-    apply_container_share_http, handle_container_query_http, handle_create_container_with_meta_http,
+    accept_folder_change, handle_container_query_http, handle_create_container_with_meta_http,
 };
 use super::tests_online_resume::{
     doc_create_ack, handle_attachment_upload_http, handle_document_sync_ack,
@@ -345,11 +346,7 @@ pub(super) fn handle_online_seed_http(
     if req.url.ends_with("/documents") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
         let cid = body["body"]["containerId"].as_str().unwrap();
-        let latest_mh = srv.projections.get(cid).unwrap()["path"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap()["manifestHash"]
+        let latest_mh = leaf_bundle(&srv.projections[cid])["manifestHash"]
             .as_str()
             .unwrap();
         assert_eq!(
@@ -367,11 +364,7 @@ pub(super) fn handle_online_seed_http(
 
 fn apply_container_share_mutation(body: &Value, srv: &mut StrictOnlineServer) -> Value {
     let cid = body["event"]["objectId"].as_str().unwrap();
-    let prev_mh = srv.projections.get(cid).unwrap()["path"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap()["manifestHash"]
+    let prev_mh = leaf_bundle(&srv.projections[cid])["manifestHash"]
         .as_str()
         .unwrap();
     assert_eq!(
@@ -379,7 +372,7 @@ fn apply_container_share_mutation(body: &Value, srv: &mut StrictOnlineServer) ->
         Some(prev_mh),
         "share_container signed against stale previousManifestHash"
     );
-    let ack = apply_container_share_http(body, &mut srv.projections);
+    let ack = accept_folder_change(body, &mut srv.projections);
     srv.share_count += 1;
     ack
 }

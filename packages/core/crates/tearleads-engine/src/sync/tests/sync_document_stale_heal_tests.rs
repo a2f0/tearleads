@@ -10,8 +10,8 @@ use tearleads_core::keying::KeyingVerificationCode;
 use super::sync_container_query_helpers::encode_document_query_response;
 use super::sync_container_stale_projection_helpers::assert_refused;
 use super::sync_container_test_helpers::{
-    ContainerCtxBundle, ContainerTestEnv, DynamicMockHttp, SplitMixRng, UserActor,
-    authed_mock_client, make_rekey_plan, make_root_plan, status_resp,
+    ContainerTestEnv, DynamicMockHttp, SplitMixRng, UserActor, alice_root, authed_mock_client,
+    make_rekey_plan, status_resp,
 };
 use super::sync_document_stale_heal_keyring_helpers::{
     CapturedHealedBundle, assert_corrupt_inline_keyring_fails_hard, dek_log_reply,
@@ -43,9 +43,7 @@ fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
     let dir = TempTestDir::new("doc-stale-heal");
     let mut key_rng = TestRng(67);
     let mut rng = SplitMixRng(0xCAFE_BABE_1234_5678);
-    let alice = UserActor::new(&mut key_rng, "org-1", "alice", "dev-a");
-    let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
-    let bundle = ContainerCtxBundle::alice_only(alice);
+    let (bundle, root) = alice_root(&mut key_rng);
     let (alice, ctx) = (&bundle.alice, bundle.ctx());
     let mut known_keks = StringMap::new();
     let mut held = HeldProjectionCitations::default();
@@ -336,11 +334,8 @@ fn push_again_after_409(
         expected_link_set_manifest_hash: doc_plan.manifest_hash.clone(),
         content_key_epoch: 1,
         expected_target_hash: v2_target_hash.to_owned(),
-        local_version_vector: None,
         max_page_updates: Some(64),
-        min_lsn: None,
-        processed_through_update_id: None,
-        pull_cursor: None,
+        ..DocumentPullFrontier::default()
     };
     let mut ports = SyncLanePorts::new(db, &mut c_push, crypto, rng, held);
     push_note_with_heal(
