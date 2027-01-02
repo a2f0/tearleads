@@ -7,9 +7,10 @@ use tearleads_client::repos::document_attribution::{
 };
 use tearleads_engine::editing::DOCUMENTS_APP_KIND;
 use tearleads_proto::engine::v1::{
-    DocumentOpAttribution, InspectDocumentBlameRequest, InspectDocumentBlameResponse,
-    ListDocumentAttributionRequest, ListDocumentAttributionResponse, SaveDocumentRequest,
-    SaveDocumentResponse, UpsertContainerRequest, UpsertContainerResponse,
+    DocumentOpAttribution, GetOrgReadModelRequest, GetOrgReadModelResponse,
+    InspectDocumentBlameRequest, InspectDocumentBlameResponse, ListDocumentAttributionRequest,
+    ListDocumentAttributionResponse, OrgReadModel, SaveDocumentRequest, SaveDocumentResponse,
+    UpsertContainerRequest, UpsertContainerResponse,
 };
 
 use crate::host_bridge::HostStoragePort;
@@ -37,6 +38,22 @@ impl ProtoHarness {
             "tearleads.engine.v1.EngineContainerService/UpsertContainer",
             request,
         )
+    }
+
+    /// What is stored of an organization, as `requester_user_id` may see it.
+    pub(crate) fn org_read_model(
+        &mut self,
+        organization_id: &str,
+        requester_user_id: Option<&str>,
+    ) -> CallResult<OrgReadModel> {
+        let response: GetOrgReadModelResponse = self.call(
+            "tearleads.engine.v1.EngineOrgService/GetOrgReadModel",
+            &GetOrgReadModelRequest {
+                organization_id: organization_id.to_owned(),
+                requester_user_id: requester_user_id.map(str::to_owned),
+            },
+        )?;
+        response.read_model.ok_or_else(|| "no read model".into())
     }
 
     /// Who wrote each span of a document of the documents app.

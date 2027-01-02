@@ -181,24 +181,16 @@ pub(crate) fn seed_create_intent_only(
     now: &str,
 ) -> LocalIntentRecord {
     let rec = LocalIntentRecord {
-        id: format!("intent-{id}"),
-        lane: LocalIntentLane::ContainerCreate,
-        intent_type: "container.create".to_owned(),
-        subject_id: id.to_owned(),
-        local_id: None,
-        target_container_id: parent.to_owned(),
-        source_container_id: None,
-        replace_linked_containers: false,
-        remote_container_id: None,
-        remote_metadata_document_id: None,
-        remote_metadata_access_state_hash: None,
         sync_status: status,
-        hold: LocalIntentHold::None,
         failure_code: failure_code.map(str::to_owned),
         last_error: failure_code.map(|_| "err".to_owned()),
-        last_attempted_at: None,
-        created_at: now.to_owned(),
-        updated_at: now.to_owned(),
+        ..crate::test_host::pending_intent(
+            &format!("intent-{id}"),
+            (LocalIntentLane::ContainerCreate, "container.create"),
+            id,
+            parent,
+            now,
+        )
     };
     upsert_local_intent(storage, &rec).unwrap();
     rec

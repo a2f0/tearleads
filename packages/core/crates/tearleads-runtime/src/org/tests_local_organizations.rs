@@ -81,19 +81,28 @@ fn claim(h: &ProtoHarness, folder_id: &str, slot: Option<&str>) -> TestRes {
     Ok(save_container_role_claim(&mut storage, folder_id, slot)?)
 }
 
-/// Saves a document with the field `name`, as the editor does.
-fn save(h: &mut ProtoHarness, local_id: &str, folder_id: &str, kind: &str, name: &str) -> TestRes {
+/// The editor's request to save a document with the field `name`.
+fn named_document(
+    local_id: &str,
+    (folder_id, org): (&str, &str),
+    kind: &str,
+    name: &str,
+) -> SaveDocumentRequest {
     let mut req = SaveDocumentRequest::default();
     local_id.clone_into(&mut req.local_id);
     req.container_id = Some(folder_id.to_owned());
-    req.organization_id = Some(ORG.to_owned());
+    req.organization_id = Some(org.to_owned());
     req.document_kind = Some(kind.to_owned());
     let value = Some(name.to_owned());
     let _ = req
         .fields
         .insert("name".to_owned(), NullableStringValue { value });
     "local-organizations".clone_into(&mut req.runtime_peer_seed);
-    h.save_document(&req)?;
+    req
+}
+
+fn save(h: &mut ProtoHarness, local_id: &str, folder_id: &str, kind: &str, name: &str) -> TestRes {
+    h.save_document(&named_document(local_id, (folder_id, ORG), kind, name))?;
     Ok(())
 }
 
@@ -400,19 +409,11 @@ fn a_server_named_profile_must_be_an_org_profile_in_that_organization() -> TestR
     let mut cross = device()?;
     root(&cross, "root-2", "org-2", "2026-01-03")?;
     read_model(&cross, ORG, "2026-01-01")?;
-    let mut req = SaveDocumentRequest::default();
-    PROFILE_ID.clone_into(&mut req.local_id);
-    req.container_id = Some("root-2".to_owned());
-    req.organization_id = Some("org-2".to_owned());
-    req.document_kind = Some(ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned());
-    let _ = req.fields.insert(
-        "name".to_owned(),
-        NullableStringValue {
-            value: Some("Spoofed".to_owned()),
-        },
-    );
-    "local-organizations".clone_into(&mut req.runtime_peer_seed);
-    cross.save_document(&req)?;
+    let spoof = |local_id: &str, name: &str| {
+        let folder = ("root-2", "org-2");
+        named_document(local_id, folder, ORGANIZATION_PROFILE_DOCUMENT_KIND, name)
+    };
+    cross.save_document(&spoof(PROFILE_ID, "Spoofed"))?;
     set_remote_id(&cross, PROFILE_ID)?;
 
     let listed = list(&mut cross)?;
@@ -420,19 +421,7 @@ fn a_server_named_profile_must_be_an_org_profile_in_that_organization() -> TestR
     assert_eq!(org_entry.and_then(|(_, n, _)| n.as_deref()), None);
 
     // A document in another org whose local_id matches org-profile:<ORG> cannot spoof ORG either.
-    let mut made_req = SaveDocumentRequest::default();
-    format!("org-profile:{ORG}").clone_into(&mut made_req.local_id);
-    made_req.container_id = Some("root-2".to_owned());
-    made_req.organization_id = Some("org-2".to_owned());
-    made_req.document_kind = Some(ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned());
-    let _ = made_req.fields.insert(
-        "name".to_owned(),
-        NullableStringValue {
-            value: Some("Cross Org Spoof".to_owned()),
-        },
-    );
-    "local-organizations".clone_into(&mut made_req.runtime_peer_seed);
-    cross.save_document(&made_req)?;
+    cross.save_document(&spoof(&format!("org-profile:{ORG}"), "Cross Org Spoof"))?;
     let listed = list(&mut cross)?;
     let org_entry = listed.iter().find(|(id, _, _)| id == ORG);
     assert_eq!(org_entry.and_then(|(_, n, _)| n.as_deref()), None);

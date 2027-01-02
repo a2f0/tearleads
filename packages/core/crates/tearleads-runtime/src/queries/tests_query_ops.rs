@@ -7,10 +7,11 @@ use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::v1::ErrorCode;
 
+use crate::queries::tests_proto_queries::query_rpc;
 use crate::session_state::WasmEngineState;
 use crate::test_host::{
-    NativeCallbackHost, assert_proto_cmd_err_tag, call_proto, get_container_proto, nullable_fields,
-    save_doc_proto_req, save_document_proto, search_documents_proto,
+    NativeCallbackHost, assert_proto_cmd_err_tag, call_proto, call_proto_ok, get_container_proto,
+    nullable_fields, save_doc_proto_req, save_document_proto, search_documents_proto,
     set_container_primary_doc_proto, setup_migrated_host, slice_rev, upsert_container_proto,
     upsert_container_req_proto,
 };
@@ -23,6 +24,62 @@ pub(crate) fn exec_sql(host: &NativeCallbackHost, sql: &str, bindings: Vec<SqlVa
             bindings,
         })
         .unwrap();
+}
+
+/// Calls a method of the query service.
+pub(crate) fn query<Req: tearleads_proto::Message, Resp: tearleads_proto::Message + Default>(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    op: &str,
+    request: &Req,
+) -> Resp {
+    call_proto_ok(host, state, &query_rpc(op), request)
+}
+
+/// The request to store a folder, which is a root if it has no parent.
+pub(super) fn container_req(
+    id: &str,
+    parent_id: Option<&str>,
+    organization_id: &str,
+    display_name: &str,
+) -> pb::UpsertContainerRequest {
+    pb::UpsertContainerRequest {
+        id: id.to_owned(),
+        parent_id: parent_id.map(str::to_owned),
+        organization_id: organization_id.to_owned(),
+        display_name: Some(display_name.to_owned()),
+        ..Default::default()
+    }
+}
+
+/// The request to save a note of "org-1".
+pub(super) fn note_req(
+    local_id: &str,
+    peer_seed: &str,
+    container_id: &str,
+    text: &str,
+) -> pb::SaveDocumentRequest {
+    save_doc_proto_req(
+        local_id,
+        peer_seed,
+        Some(container_id),
+        Some("org-1"),
+        Some("note"),
+        Some(text),
+    )
+}
+
+/// What lies in a folder, in the organization if one is named.
+pub(super) fn folder_scope(
+    container_id: Option<&str>,
+    organization_id: Option<&str>,
+) -> pb::QueryScopeFilter {
+    pb::QueryScopeFilter {
+        kind: pb::QueryScopeKind::Folder.into(),
+        container_id: container_id.map(str::to_owned),
+        organization_id: organization_id.map(str::to_owned),
+        ..Default::default()
+    }
 }
 
 #[test]
@@ -92,20 +149,21 @@ fn identity_account_binding_refuses_forward_and_reverse_equivocation() {
     assert!(none_bound.user_id.is_none());
 
     let set_binding_method = "tearleads.engine.v1.EngineOrgService/SetIdentityAccountBinding";
-    let bound: pb::SetIdentityAccountBindingResponse = call_proto(
-        &host,
-        &mut state,
-        set_binding_method,
-        &pb::SetIdentityAccountBindingRequest {
+    let binding = |user_id: &str,
+                   (signing, encapsulation): (&Vec<u8>, &Vec<u8>),
+                   provenance: pb::IdentityPinProvenance| {
+        pb::SetIdentityAccountBindingRequest {
             identity_trust_domain: "https://api.example".to_owned(),
-            user_id: "user-a".to_owned(),
-            signing_public_key: pk1.clone(),
-            encapsulation_public_key: kem1.clone(),
-            provenance: pb::IdentityPinProvenance::Self_.into(),
+            user_id: user_id.to_owned(),
+            signing_public_key: signing.to_owned(),
+            encapsulation_public_key: encapsulation.to_owned(),
+            provenance: provenance.into(),
             first_seen_at: None,
-        },
-    )
-    .unwrap();
+        }
+    };
+    let own = binding("user-a", (&pk1, &kem1), pb::IdentityPinProvenance::Self_);
+    let bound: pb::SetIdentityAccountBindingResponse =
+        call_proto(&host, &mut state, set_binding_method, &own).unwrap();
     assert_eq!(bound.user_id, "user-a");
     assert_eq!(bound.signing_key_fingerprint, fp1);
 
@@ -113,89 +171,56 @@ fn identity_account_binding_refuses_forward_and_reverse_equivocation() {
         call_proto(&host, &mut state, get_bound_method, &bound_req).unwrap();
     assert_eq!(lookup.user_id.as_deref(), Some("user-a"));
 
-    assert_proto_cmd_err_tag(
-        &host,
-        &mut state,
-        set_binding_method,
-        &pb::SetIdentityAccountBindingRequest {
-            identity_trust_domain: "https://api.example".to_owned(),
-            user_id: "user-b".to_owned(),
-            signing_public_key: pk1,
-            encapsulation_public_key: kem1,
-            provenance: pb::IdentityPinProvenance::Observed.into(),
-            first_seen_at: None,
-        },
-        ErrorCode::InvalidArgument,
-        "equivocation_detected",
-    );
-    assert_proto_cmd_err_tag(
-        &host,
-        &mut state,
-        set_binding_method,
-        &pb::SetIdentityAccountBindingRequest {
-            identity_trust_domain: "https://api.example".to_owned(),
-            user_id: "user-a".to_owned(),
-            signing_public_key: pk2,
-            encapsulation_public_key: kem2,
-            provenance: pb::IdentityPinProvenance::Observed.into(),
-            first_seen_at: None,
-        },
-        ErrorCode::InvalidArgument,
-        "equivocation_detected",
-    );
+    for (user_id, keys) in [("user-b", (&pk1, &kem1)), ("user-a", (&pk2, &kem2))] {
+        assert_proto_cmd_err_tag(
+            &host,
+            &mut state,
+            set_binding_method,
+            &binding(user_id, keys, pb::IdentityPinProvenance::Observed),
+            ErrorCode::InvalidArgument,
+            "equivocation_detected",
+        );
+    }
 }
 
 fn seed_enriched_search_fixture(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     upsert_container_proto(host, state, "ctr-root", "org-1", Some("Root"));
     for req in [
         pb::UpsertContainerRequest {
-            id: "ctr-trash".to_owned(),
-            parent_id: Some("ctr-root".to_owned()),
-            organization_id: "org-1".to_owned(),
-            display_name: Some("Trash".to_owned()),
             system_slot: Some("trash".to_owned()),
-            ..Default::default()
+            ..container_req("ctr-trash", Some("ctr-root"), "org-1", "Trash")
         },
         pb::UpsertContainerRequest {
-            id: "ctr-synced".to_owned(),
-            parent_id: Some("ctr-root".to_owned()),
-            organization_id: "org-1".to_owned(),
-            display_name: Some("Synced".to_owned()),
             server_created_at: Some("2026-04-01T00:00:00.000Z".to_owned()),
-            ..Default::default()
+            ..container_req("ctr-synced", Some("ctr-root"), "org-1", "Synced")
         },
     ] {
         upsert_container_req_proto(host, state, &req);
     }
 
-    let mut note1 = save_doc_proto_req(
+    let mut note1 = note_req(
         "doc-note-1",
         "seed-1",
-        Some("ctr-root"),
-        Some("org-1"),
-        Some("note"),
-        Some("Alpha Quantum search overview"),
+        "ctr-root",
+        "Alpha Quantum search overview",
     );
     note1.document_id = Some("srv-note-1".to_owned());
     note1.icon = Some("file-text".to_owned());
     note1.fields = nullable_fields(&[("title", "Alpha Architecture Note")]);
-    let mut trashed = save_doc_proto_req(
+    let mut trashed = note_req(
         "doc-trashed",
         "seed-1",
-        Some("ctr-trash"),
-        Some("org-1"),
-        Some("note"),
-        Some("Zeta Quantum hidden when trash excluded"),
+        "ctr-trash",
+        "Zeta Quantum hidden when trash excluded",
     );
     trashed.fields = nullable_fields(&[("title", "Quantum Trashed Note")]);
     for req in [&note1, &trashed] {
         let _ = save_document_proto(host, state, req);
     }
 
-    let before_primary = get_container_proto(host, state, "ctr-root").unwrap();
     assert_eq!(
-        before_primary.sync_state,
-        i32::from(pb::ContainerSyncState::LocalOnly)
+        sync_state_of(host, state, "ctr-root"),
+        pb::ContainerSyncState::LocalOnly
     );
     let _ = set_container_primary_doc_proto(host, state, "ctr-root", Some("srv-note-1"), "seed-1");
     exec_sql(
@@ -212,6 +237,15 @@ fn seed_enriched_search_fixture(host: &NativeCallbackHost, state: &mut WasmEngin
     );
 }
 
+fn sync_state_of(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    container_id: &str,
+) -> pb::ContainerSyncState {
+    let container = get_container_proto(host, state, container_id).unwrap();
+    container.sync_state()
+}
+
 #[test]
 fn enriched_containers_documents_and_structured_search() {
     let (host, mut state) = setup_migrated_host();
@@ -219,15 +253,10 @@ fn enriched_containers_documents_and_structured_search() {
 
     let root_ctr = get_container_proto(&host, &mut state, "ctr-root").unwrap();
     assert_eq!(root_ctr.primary_document_id.as_deref(), Some("srv-note-1"));
+    assert_eq!(root_ctr.sync_state(), pb::ContainerSyncState::LocalOnly);
     assert_eq!(
-        root_ctr.sync_state,
-        i32::from(pb::ContainerSyncState::LocalOnly)
-    );
-    assert_eq!(
-        get_container_proto(&host, &mut state, "ctr-synced")
-            .unwrap()
-            .sync_state,
-        i32::from(pb::ContainerSyncState::Synced)
+        sync_state_of(&host, &mut state, "ctr-synced"),
+        pb::ContainerSyncState::Synced
     );
     let _: pb::RenameContainerResponse = call_proto(
         &host,
@@ -242,40 +271,36 @@ fn enriched_containers_documents_and_structured_search() {
     )
     .unwrap();
     assert_eq!(
-        get_container_proto(&host, &mut state, "ctr-synced")
-            .unwrap()
-            .sync_state,
-        i32::from(pb::ContainerSyncState::Pending)
+        sync_state_of(&host, &mut state, "ctr-synced"),
+        pb::ContainerSyncState::Pending
     );
 
-    let summary: pb::LoadDocumentSummaryResponse = call_proto(
+    let summary: pb::LoadDocumentSummaryResponse = query(
         &host,
         &mut state,
-        "tearleads.engine.v1.EngineQueryService/LoadDocumentSummary",
+        "LoadDocumentSummary",
         &pb::LoadDocumentSummaryRequest {
             local_id: "doc-note-1".to_owned(),
             require_hydrated: false,
         },
-    )
-    .unwrap();
+    );
     let doc = summary.document.unwrap();
     assert_eq!(doc.container_id.as_deref(), Some("ctr-root"));
     assert_eq!(doc.icon.as_deref(), Some("file-text"));
     assert_eq!(doc.effective_access_level.as_deref(), Some("admin"));
     assert_eq!(doc.avatar.as_ref().unwrap().storage_key, "blob-av-1");
 
-    let all_docs: pb::ListAllDocumentsResponse = call_proto(
+    let all_docs: pb::ListAllDocumentsResponse = query(
         &host,
         &mut state,
-        "tearleads.engine.v1.EngineQueryService/ListAllDocuments",
+        "ListAllDocuments",
         &pb::ListAllDocumentsRequest {
             document_kind: Some("note".to_owned()),
             sort: pb::ListAllDocumentsSort::TitleAsc.into(),
             limit: Some(10),
             ..Default::default()
         },
-    )
-    .unwrap();
+    );
     assert_eq!(all_docs.total_count, 2);
     assert_eq!(all_docs.documents[0].local_id, "doc-note-1");
 

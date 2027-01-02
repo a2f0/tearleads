@@ -166,6 +166,60 @@ pub(super) fn reopen_with_org(
     state
 }
 
+/// Removes the phone from the laptop, whose read of the organization's policy is
+/// answered with what no retry would change: the removal stands, the
+/// organization keeps its key, and nothing is scheduled.
+#[track_caller]
+pub(super) fn remove_and_refuse_policy_for_good(status: u16, body: &Value) -> Install {
+    let (keys, mut server, mut laptop, phone_id) = two_devices();
+    let started = start_removal_with_org(&mut laptop, &keys, &phone_id);
+    let (_, req, _) = advance_to_principal_policy_get(&mut laptop, &mut server, started);
+    let done = deliver_json(&laptop.host, &mut laptop.state, req.id, status, body);
+    let res = &done["lastWorkflowResult"];
+    assert_eq!(res["ok"], true, "{done}");
+    assert_eq!(res["data"]["personalOrgRotated"], false, "{res}");
+    assert_eq!(held_epochs(&laptop), 2);
+    assert_eq!(
+        waiting_at_ms(&laptop),
+        None,
+        "a final refusal should not arm infinite background retries"
+    );
+    laptop
+}
+
+/// A laptop that has removed the phone without naming an organization, and its ID.
+#[track_caller]
+pub(super) fn laptop_at_epoch_two() -> (Install, String) {
+    let (keys, mut server, mut laptop, phone_id) = two_devices();
+    let device_id = laptop.row().device_id;
+    let started = laptop.start_removal(&keys, &phone_id);
+    let done = drive_workflow(&laptop.host, &mut laptop.state, &mut server, started);
+    assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
+    assert_eq!(held_epochs(&laptop), 2);
+    (laptop, device_id)
+}
+
+/// The same, where nothing says that the organization's key is still to change.
+#[track_caller]
+pub(super) fn laptop_at_epoch_two_without_marker() -> (Install, String) {
+    let (laptop, device_id) = laptop_at_epoch_two();
+    let mut storage = HostStoragePort::new(&laptop.host);
+    clear_pending_personal_org_rotation(&mut storage, ORIGIN, TEST_USER_ID, 2).unwrap();
+    (laptop, device_id)
+}
+
+/// The client asks for the user's device chain, with which a rotation starts.
+#[track_caller]
+pub(super) fn assert_reads_device_chain(url: &str) {
+    assert!(url.contains("/auth/device-states/"), "{url}");
+}
+
+/// The client asks for the folders of its roots.
+#[track_caller]
+pub(super) fn assert_crawls_roots(url: &str) {
+    assert!(url.contains("/containers/parent-lanes/query"), "{url}");
+}
+
 #[test]
 fn remove_device_commits_removal_evicts_caches_and_arms_retry_on_503() {
     let (keys, mut server, mut laptop, phone_id) = two_devices();
@@ -229,11 +283,7 @@ fn remove_device_commits_removal_evicts_caches_and_arms_retry_on_503() {
     laptop.host.advance_ms(FIRST_WAIT_MS);
     let stepped = sync_step_json(&laptop.host, &mut laptop.state);
     let retry_req = pending(&stepped).expect("expected retry HTTP request");
-    assert!(
-        retry_req.url.contains("/auth/device-states/"),
-        "{}",
-        retry_req.url
-    );
+    assert_reads_device_chain(&retry_req.url);
     let after_chain = answer_request(
         &laptop.host,
         &mut laptop.state,
@@ -272,11 +322,7 @@ fn remove_device_commits_removal_when_going_offline_or_stalling_mid_rotation() {
     let back_online = set_online(&mut laptop, true);
     let retry_req =
         find_send_http_effect(&back_online).expect("expected immediate retry on reconnect");
-    assert!(
-        retry_req.url.contains("/auth/device-states/"),
-        "{}",
-        retry_req.url
-    );
+    assert_reads_device_chain(&retry_req.url);
 
     // Stalling mid-rotation expires after REMOVAL_ROTATION_TIMEOUT_MS and arms retry.
     let second_phone = Install::enroll(&mut server, &keys);
@@ -342,25 +388,7 @@ fn unanswered_removal_drop_arms_background_followup_without_restart() {
 
 #[test]
 fn permanent_403_refusal_during_inline_rotation_commits_removal_without_retry() {
-    let (keys, mut server, mut laptop, phone_id) = two_devices();
-    let started = start_removal_with_org(&mut laptop, &keys, &phone_id);
-    let (_, req, _) = advance_to_principal_policy_get(&mut laptop, &mut server, started);
-    let refused = deliver_json(
-        &laptop.host,
-        &mut laptop.state,
-        req.id,
-        403,
-        &json!({ "error": "forbidden" }),
-    );
-    let res = &refused["lastWorkflowResult"];
-    assert_eq!(res["ok"], true, "{refused}");
-    assert_eq!(res["data"]["personalOrgRotated"], false, "{res}");
-    assert_eq!(held_epochs(&laptop), 2);
-    assert_eq!(
-        waiting_at_ms(&laptop),
-        None,
-        "403 refusal should not arm infinite background retries"
-    );
+    let _ = remove_and_refuse_policy_for_good(403, &json!({ "error": "forbidden" }));
 }
 
 #[test]
@@ -411,23 +439,12 @@ fn fresh_runtime_skips_at_epoch_one_and_triggers_when_marker_exists() {
     let acked2 = acknowledge_ws_proto(&host, &mut state);
     let req =
         find_send_http_effect(&acked2).expect("expected automatic background follow-up for marker");
-    assert!(req.url.contains("/auth/device-states/"), "{}", req.url);
+    assert_reads_device_chain(&req.url);
 }
 
 #[test]
 fn newer_epoch_without_marker_waits_for_quiet_caps_at_ten_seconds_and_skips_recheck() {
-    let (keys, mut server, mut laptop, phone_id) = two_devices();
-    let device_id = laptop.row().device_id;
-
-    // Remove phone without org_id so laptop holds epoch 2, then clear the marker.
-    let started = laptop.start_removal(&keys, &phone_id);
-    let done = drive_workflow(&laptop.host, &mut laptop.state, &mut server, started);
-    assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
-    assert_eq!(held_epochs(&laptop), 2);
-    {
-        let mut storage = HostStoragePort::new(&laptop.host);
-        clear_pending_personal_org_rotation(&mut storage, ORIGIN, TEST_USER_ID, 2).unwrap();
-    }
+    let (mut laptop, device_id) = laptop_at_epoch_two_without_marker();
 
     // Reopen at epoch 2 with no marker: ack triggers background memberships refresh,
     // so the routine stale-key check must wait for quiet (capped at MAX_QUIET_WAIT_MS).
@@ -448,11 +465,7 @@ fn newer_epoch_without_marker_waits_for_quiet_caps_at_ten_seconds_and_skips_rech
     // Answering memberships moves to the queued root crawl (still busy -> still waiting).
     let still_busy = deliver_memberships(&mut laptop, bg_req.request_id);
     let crawl_req = pending(&still_busy).expect("expected startup root crawl");
-    assert!(
-        crawl_req.url.contains("/containers/parent-lanes/query"),
-        "{}",
-        crawl_req.url
-    );
+    assert_crawls_roots(&crawl_req.url);
 
     // Once the root crawl finishes and sync goes quiet, the stale-key check starts.
     let quiet = deliver_json(
@@ -463,11 +476,7 @@ fn newer_epoch_without_marker_waits_for_quiet_caps_at_ten_seconds_and_skips_rech
         &json!({ "results": [{ "laneId": "root", "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null } }] }),
     );
     let check_req = pending(&quiet).expect("expected stale-key check once sync goes quiet");
-    assert!(
-        check_req.url.contains("/auth/device-states/"),
-        "{}",
-        check_req.url
-    );
+    assert_reads_device_chain(&check_req.url);
 
     // Advancing MAX_QUIET_WAIT_MS (10s) while busy preempts the next queued crawl.
     laptop.state = reopen_with_org(&laptop.host, &device_id);

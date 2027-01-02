@@ -13,17 +13,18 @@ use tearleads_proto::engine::v1::{
     CloseDocumentSessionRequest, CloseDocumentSessionResponse, DocumentAttachmentCopy,
     DocumentAttachmentEditInput, DocumentAttachmentInfo, DocumentSessionAction,
     DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionWriteAccess,
-    InspectDocumentHistoryRequest, InspectDocumentHistoryResponse, NullableStringValue,
-    OpenDocumentSessionRequest, OpenDocumentSessionResponse, PatchFieldsSessionEdit,
-    ReadBlobRequest, ReadBlobResponse, RemoveAttachmentsSessionEdit, ReplaceAttachmentSessionEdit,
-    SaveDocumentRequest, SetFieldSessionEdit, SetIconSessionEdit, SetTextSessionEdit,
-    SpliceTextSessionEdit, TextSpliceEncoding, UpsertRowSessionEdit,
-    apply_document_session_edit_request, document_session_edit,
+    InspectDocumentHistoryRequest, InspectDocumentHistoryResponse, OpenDocumentSessionRequest,
+    OpenDocumentSessionResponse, PatchFieldsSessionEdit, ReadBlobRequest, ReadBlobResponse,
+    RemoveAttachmentsSessionEdit, ReplaceAttachmentSessionEdit, SaveDocumentRequest,
+    SetFieldSessionEdit, SetIconSessionEdit, SetTextSessionEdit, SpliceTextSessionEdit,
+    TextSpliceEncoding, UpsertRowSessionEdit, apply_document_session_edit_request,
+    document_session_edit,
 };
 use tearleads_proto::v1::ErrorCode;
 
 use crate::containers::tests_proto_containers::{TestRes, boot_root, create_child};
 use crate::documents::tests_proto_documents::doc_rpc;
+use crate::test_host::nullable_fields;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 pub(crate) fn sess_rpc(op: &str) -> String {
@@ -189,19 +190,7 @@ fn proto_sessions_open_edit_stage_flush_and_close() -> TestRes {
 }
 
 fn build_sample_batch_edit() -> DocumentSessionEdit {
-    let mut patch = HashMap::new();
-    patch.insert(
-        "firstName".to_owned(),
-        NullableStringValue {
-            value: Some("Grace".to_owned()),
-        },
-    );
-    patch.insert(
-        "lastName".to_owned(),
-        NullableStringValue {
-            value: Some("Hopper".to_owned()),
-        },
-    );
+    let patch = nullable_fields(&[("firstName", "Grace"), ("lastName", "Hopper")]);
     let mut row_fields = HashMap::new();
     row_fields.insert("k".to_owned(), "v".to_owned());
     DocumentSessionEdit {
