@@ -266,7 +266,7 @@ fn a_new_contact_waits_for_the_real_folder_and_then_moves_there() {
             user_id: None,
             now_iso: LATER,
         };
-        ensure_system_container(&mut db, &mut rng, &input).unwrap()
+        ensure_system_container(&mut db, &mut rng, &input, None).unwrap()
     };
     assert!(!ensure("sys_v1_other").documents_moved);
     let made = ensure(ROLE);

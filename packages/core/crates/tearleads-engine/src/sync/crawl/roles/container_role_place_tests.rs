@@ -78,6 +78,7 @@ fn a_name_given_here_does_not_prove_the_first_listing() {
             peer_salt: None,
             new_row_salt: None,
         },
+        None,
         NOW,
     )
     .unwrap();

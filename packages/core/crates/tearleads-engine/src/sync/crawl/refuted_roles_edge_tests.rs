@@ -220,6 +220,7 @@ fn ensure_system_container_does_not_release_into_unverified_remote_folder() {
             user_id: None,
             now_iso: LATER,
         },
+        None,
     )
     .unwrap();
     assert!(

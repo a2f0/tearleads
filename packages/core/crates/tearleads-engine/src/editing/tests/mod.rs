@@ -13,3 +13,4 @@ pub(crate) mod editing_session_base_version_tests;
 pub(crate) mod editing_session_guards_tests;
 pub(crate) mod editing_session_sync_tests;
 pub(crate) mod editing_sessions_tests;
+mod session_fixture;

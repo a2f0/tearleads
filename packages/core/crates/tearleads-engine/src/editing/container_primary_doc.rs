@@ -1,13 +1,17 @@
-//! Container primary-document mutation (`setContainerPrimaryDocumentOperation.ts`).
+//! Renames a folder, and sets its icon and its primary document.
 
+use loro::{LoroMap, LoroValue, ValueOrContainer};
 use tearleads_client::ports::{RngPort, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::tombstone_holds::shown_links_sql;
 
+use crate::crdt::EngineCrdtError;
 use crate::sync::RecordWriter;
+use crate::sync::peer_claim::PeerClaimSigner;
 
 use super::container_metadata_ops::{
-    MetadataEditSpec, edit_container_metadata, writable_container,
+    MetadataEditSpec, edit_container_metadata, existing_container, require_writable,
+    writable_container,
 };
 use super::error::EditingError;
 use super::local_projection_queries::{ProjectionContainerNode, query_rows};
@@ -44,7 +48,10 @@ fn is_hydrated_linked_document<S: StoragePort + ?Sized>(
     Ok(!rows.is_empty())
 }
 
-/// Renames a container in its encrypted `container-metadata` CRDT document.
+/// Renames a non-root container by editing its encrypted `container-metadata`
+/// CRDT document, updating `containers.display_name`, refreshing FTS5 search,
+/// and queuing a metadata outbox update. With `claim_signer`, the writer's first
+/// change carries an ML-DSA-87 `PeerClaim`.
 ///
 /// # Errors
 /// Returns [`EditingError`] if container is missing, root, read-only, or name is empty.
@@ -54,42 +61,58 @@ pub fn rename_container<S: StoragePort + ?Sized>(
     container_id: &str,
     name: &str,
     writer: &RecordWriter,
+    claim_signer: Option<&PeerClaimSigner>,
     now_iso: &str,
 ) -> Result<ProjectionContainerNode, EditingError> {
-    super::container_metadata_ops::rename_container_inner(
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(EditingError::InvalidInput(
+            "container name must be non-empty".to_owned(),
+        ));
+    }
+    let container = existing_container(storage, container_id)?;
+    if container.parent_id.is_none() {
+        return Err(EditingError::InvalidInput(format!(
+            "cannot rename root container '{container_id}'"
+        )));
+    }
+    require_writable(&container)?;
+    let current_display = container.display_name.clone();
+    let mut mutate = |map: &LoroMap| -> Result<bool, EditingError> {
+        let current = match map.get("name") {
+            Some(ValueOrContainer::Value(LoroValue::String(s))) => Some((*s).clone()),
+            _ => None,
+        };
+        if current.as_deref() == Some(trimmed) && current_display.as_deref() == Some(trimmed) {
+            return Ok(false);
+        }
+        map.insert("name", trimmed).map_err(EngineCrdtError::from)?;
+        Ok(true)
+    };
+    edit_container_metadata(
         storage,
         rng,
-        container_id,
-        name,
-        writer,
-        None,
-        now_iso,
+        &MetadataEditSpec {
+            container: &container,
+            writer,
+            claim_signer,
+            now_iso,
+            savepoint_name: "rename_container",
+            sync_projection_fields: true,
+        },
+        &mut mutate,
     )
 }
 
-/// Like [`rename_container`], embedding an ML-DSA-87 `PeerClaim` when
-/// `claim_signer` is provided.
-///
-/// # Errors
-/// As for [`rename_container`].
-pub fn rename_container_with_signer<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    rng: &mut dyn RngPort,
-    container_id: &str,
-    name: &str,
-    writer: &RecordWriter,
-    claim_signer: Option<&crate::sync::peer_claim::PeerClaimSigner>,
-    now_iso: &str,
-) -> Result<ProjectionContainerNode, EditingError> {
-    super::container_metadata_ops::rename_container_inner(
-        storage,
-        rng,
-        container_id,
-        name,
-        writer,
-        claim_signer,
-        now_iso,
-    )
+/// Writes `value` at `key`, or removes what is there if there is no value.
+fn set_or_remove(map: &LoroMap, key: &str, value: Option<&str>) -> Result<(), EditingError> {
+    match value {
+        Some(value) => map.insert(key, value),
+        None if map.get(key).is_some() => map.delete(key),
+        None => Ok(()),
+    }
+    .map_err(EngineCrdtError::from)?;
+    Ok(())
 }
 
 /// Sets or clears a container's icon slug in its encrypted `container-metadata`
@@ -103,33 +126,15 @@ pub fn set_container_icon<S: StoragePort + ?Sized>(
     container_id: &str,
     icon: Option<&str>,
     writer: &RecordWriter,
-    now_iso: &str,
-) -> Result<ProjectionContainerNode, EditingError> {
-    set_container_icon_with_signer(storage, rng, container_id, icon, writer, None, now_iso)
-}
-
-/// Like [`set_container_icon`], embedding an ML-DSA-87 `PeerClaim` when
-/// `claim_signer` is provided.
-///
-/// # Errors
-/// As for [`set_container_icon`].
-pub fn set_container_icon_with_signer<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    rng: &mut dyn RngPort,
-    container_id: &str,
-    icon: Option<&str>,
-    writer: &RecordWriter,
-    claim_signer: Option<&crate::sync::peer_claim::PeerClaimSigner>,
+    claim_signer: Option<&PeerClaimSigner>,
     now_iso: &str,
 ) -> Result<ProjectionContainerNode, EditingError> {
     let container = writable_container(storage, container_id)?;
     let normalized = super::session_types::normalize_icon_id(icon);
     let current_icon = container.icon.clone();
-    let mut mutate = |map: &loro::LoroMap| -> Result<bool, EditingError> {
+    let mut mutate = |map: &LoroMap| -> Result<bool, EditingError> {
         let current = match map.get("icon") {
-            Some(loro::ValueOrContainer::Value(loro::LoroValue::String(s)))
-                if !s.trim().is_empty() =>
-            {
+            Some(ValueOrContainer::Value(LoroValue::String(s))) if !s.trim().is_empty() => {
                 Some((*s).clone())
             }
             _ => None,
@@ -137,18 +142,7 @@ pub fn set_container_icon_with_signer<S: StoragePort + ?Sized>(
         if current == normalized && current_icon == normalized {
             return Ok(false);
         }
-        match &normalized {
-            Some(slug) => {
-                map.insert("icon", slug.as_str())
-                    .map_err(crate::crdt::EngineCrdtError::from)?;
-            }
-            None => {
-                if map.get("icon").is_some() {
-                    map.delete("icon")
-                        .map_err(crate::crdt::EngineCrdtError::from)?;
-                }
-            }
-        }
+        set_or_remove(map, "icon", normalized.as_deref())?;
         Ok(true)
     };
     edit_container_metadata(
@@ -181,31 +175,7 @@ pub fn set_container_primary_document<S: StoragePort + ?Sized>(
     container_id: &str,
     document_id: Option<&str>,
     writer: &RecordWriter,
-    now_iso: &str,
-) -> Result<ProjectionContainerNode, EditingError> {
-    set_container_primary_document_with_signer(
-        storage,
-        rng,
-        container_id,
-        document_id,
-        writer,
-        None,
-        now_iso,
-    )
-}
-
-/// Like [`set_container_primary_document`], embedding an ML-DSA-87 `PeerClaim`
-/// when `claim_signer` is provided.
-///
-/// # Errors
-/// As for [`set_container_primary_document`].
-pub fn set_container_primary_document_with_signer<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    rng: &mut dyn RngPort,
-    container_id: &str,
-    document_id: Option<&str>,
-    writer: &RecordWriter,
-    claim_signer: Option<&crate::sync::peer_claim::PeerClaimSigner>,
+    claim_signer: Option<&PeerClaimSigner>,
     now_iso: &str,
 ) -> Result<ProjectionContainerNode, EditingError> {
     let container = writable_container(storage, container_id)?;
@@ -218,19 +188,12 @@ pub fn set_container_primary_document_with_signer<S: StoragePort + ?Sized>(
         });
     }
 
-    let mut mutate = |map: &loro::LoroMap| -> Result<bool, EditingError> {
-        match document_id {
-            Some(doc_id) if !doc_id.is_empty() => {
-                map.insert("primaryDocumentId", doc_id)
-                    .map_err(crate::crdt::EngineCrdtError::from)?;
-            }
-            _ => {
-                if map.get("primaryDocumentId").is_some() {
-                    map.delete("primaryDocumentId")
-                        .map_err(crate::crdt::EngineCrdtError::from)?;
-                }
-            }
-        }
+    let mut mutate = |map: &LoroMap| -> Result<bool, EditingError> {
+        set_or_remove(
+            map,
+            "primaryDocumentId",
+            document_id.filter(|id| !id.is_empty()),
+        )?;
         Ok(true)
     };
     edit_container_metadata(

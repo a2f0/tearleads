@@ -2,50 +2,29 @@
 //! organizations that `list_recovery_folders` covers.
 
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
-use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
+use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{
     DocumentRecord, replace_document_container_links, upsert_document,
 };
-use tearleads_client::repos::history::{
-    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
-    append_history_updates, save_history_checkpoint_cas,
-};
+use tearleads_client::repos::history::{append_history_updates, save_history_checkpoint_cas};
 
+use super::session_fixture::{
+    EditingDevice, TestResult, checkpoint, note_in, pulled_update, set_text,
+};
 use crate::crdt::{
-    create_document_with_peer_id, encode_base64, encode_version_vector, export_all_updates,
-    export_updates_since,
+    create_document_with_peer_id, encode_version_vector, export_all_updates, export_updates_since,
 };
 use crate::editing::local_projection_queries::container_node_from_record;
 use crate::editing::{
-    CONTAINER_METADATA_APP_KIND, DocumentSessionManager, OpenDocumentSessionOptions,
-    list_recovery_folders, set_container_primary_document,
+    CONTAINER_METADATA_APP_KIND, OpenDocumentSessionOptions, list_recovery_folders,
+    set_container_primary_document,
 };
 use crate::sync::RecordWriter;
-use crate::test_support::{TempTestDir, TestRng, local_folder, open_chacha_db, synced_document};
-
-fn insert_container(
-    conn: &mut tearleads_sqlite::NativeSqliteConnection,
-    id: &str,
-    org: &str,
-    name: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
-    upsert_container(
-        conn,
-        &ContainerRecord {
-            organization_id: org.to_owned(),
-            metadata_document_id: Some(format!("meta-{id}")),
-            display_name: Some(name.to_owned()),
-            server_created_at: Some("2026-04-01T00:00:00Z".to_owned()),
-            server_updated_at: Some("2026-04-01T00:00:00Z".to_owned()),
-            ..local_folder(id)
-        },
-    )?;
-    Ok(())
-}
+use crate::test_support::{TempTestDir, open_chacha_db, seed_container, synced_document};
 
 fn seed_metadata_checkpoint_and_tail(
     conn: &mut tearleads_sqlite::NativeSqliteConnection,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> TestResult {
     let meta = create_document_with_peer_id(801)?;
     meta.get_map("container").insert("name", "Tail Name")?;
     meta.commit();
@@ -71,67 +50,59 @@ fn seed_metadata_checkpoint_and_tail(
     )?;
     let _ = save_history_checkpoint_cas(
         conn,
-        &DocumentHistoryCheckpoint {
-            app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
-            local_id: "c-tail".to_owned(),
-            snapshot: encode_base64(&cp_bytes),
-            end_version_vector: cp_vv,
-            revision: "rev-0".to_owned(),
-            updated_at: "2026-04-01T00:00:00Z".to_owned(),
-        },
+        &checkpoint(
+            CONTAINER_METADATA_APP_KIND,
+            "c-tail",
+            &cp_bytes,
+            &cp_vv,
+            "rev-0",
+        ),
         None,
     )?;
     append_history_updates(
         conn,
-        &[DocumentHistoryUpdate {
-            id: "remote:meta-tail-1".to_owned(),
-            app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
-            local_id: "c-tail".to_owned(),
-            update_data: encode_base64(&tail_delta),
-            created_at: "2026-04-01T00:00:01Z".to_owned(),
-            state: HistoryUpdateState::SettledTail {
-                origin: SettledTailOrigin::Remote,
-                rekey_count: 0,
-            },
-        }],
+        &[pulled_update(
+            CONTAINER_METADATA_APP_KIND,
+            "c-tail",
+            "remote:meta-tail-1",
+            &tail_delta,
+            "2026-04-01T00:00:01Z",
+        )],
     )?;
     Ok(())
 }
 
 #[test]
-fn metadata_tail_rows_preserved_by_primary_doc_container_load_and_recovery()
--> Result<(), Box<dyn std::error::Error>> {
-    let dir = TempTestDir::new("editing-meta-tail");
-    let mut conn = open_chacha_db(&dir, "meta-tail.db", 0x41);
-    let mut rng = TestRng(51);
-    insert_container(&mut conn, "c-tail", "org-1", "Initial")?;
-
-    let mut mgr = DocumentSessionManager::new();
+fn metadata_tail_rows_preserved_by_primary_doc_container_load_and_recovery() -> TestResult {
+    let mut dev = EditingDevice::new("editing-meta-tail", 51, &[])?;
+    seed_container(&mut dev.conn, "c-tail", "org-1", None, true);
     for (lid, srv_id) in [("doc-1", "srv-1"), ("doc-2", "srv-2")] {
-        let mut opts = OpenDocumentSessionOptions::new(lid, 610, "2026-04-01T00:00:00Z");
+        let mut opts = note_in("c-tail", lid, 610, &format!("Doc {lid}"));
         opts.document_id = Some(srv_id.to_owned());
-        opts.container_id = Some("c-tail".to_owned());
-        opts.create_if_missing = true;
-        opts.initial_text = Some(format!("Doc {lid}"));
-        let _ = mgr.open_session(&mut conn, &mut rng, &opts)?;
-        replace_document_container_links(&mut conn, srv_id, &["c-tail"], "2026-04-01T00:00:00Z")?;
+        let _ = dev.open(&opts)?;
+        replace_document_container_links(
+            &mut dev.conn,
+            srv_id,
+            &["c-tail"],
+            "2026-04-01T00:00:00Z",
+        )?;
     }
-    seed_metadata_checkpoint_and_tail(&mut conn)?;
+    seed_metadata_checkpoint_and_tail(&mut dev.conn)?;
 
     // 1. The node has the primary document from the settled tail.
-    let record = get_container(&mut conn, "c-tail")?.ok_or("missing container")?;
-    let node = container_node_from_record(&mut conn, &record)?;
+    let record = get_container(&mut dev.conn, "c-tail")?.ok_or("missing container")?;
+    let node = container_node_from_record(&mut dev.conn, &record)?;
     assert_eq!(node.primary_document_id.as_deref(), Some("srv-1"));
     assert!(node.metadata_ready);
-    insert_container(&mut conn, "c-unread", "org-1", "Unread")?;
-    let unread = get_container(&mut conn, "c-unread")?.ok_or("missing container")?;
-    assert!(!container_node_from_record(&mut conn, &unread)?.metadata_ready);
+    seed_container(&mut dev.conn, "c-unread", "org-1", None, true);
+    let unread = get_container(&mut dev.conn, "c-unread")?.ok_or("missing container")?;
+    assert!(!container_node_from_record(&mut dev.conn, &unread)?.metadata_ready);
 
     // 2. set_container_primary_document with SAME peer_id (801) reconstructs tail,
     // preserves "icon", advances past peer 801's counter, and wins LWW with "srv-2"!
     let updated = set_container_primary_document(
-        &mut conn,
-        &mut rng,
+        &mut dev.conn,
+        &mut dev.rng,
         "c-tail",
         Some("srv-2"),
         &RecordWriter {
@@ -139,17 +110,18 @@ fn metadata_tail_rows_preserved_by_primary_doc_container_load_and_recovery()
             peer_salt: None,
             new_row_salt: None,
         },
+        None,
         "2026-04-01T00:05:00Z",
     )?;
     assert_eq!(updated.primary_document_id.as_deref(), Some("srv-2"));
 
     // 3. Move c-tail to dormant_container_metadata (and append one more tail update
     // renaming it to "Recovered Via Tail") and confirm list_recovery_folders reads tail!
-    let _ = conn.exec(&SqlQuery {
+    let _ = dev.conn.exec(&SqlQuery {
         sql: r#"DELETE FROM "containers" WHERE id = 'c-tail'"#.to_owned(),
         bindings: Vec::new(),
     })?;
-    let _ = conn.exec(&SqlQuery {
+    let _ = dev.conn.exec(&SqlQuery {
         sql:
             r#"INSERT INTO "dormant_container_metadata" (container_id, organization_id, retained_at)
                 VALUES ('c-tail', 'org-1', '2026-04-01T00:06:00Z')"#
@@ -157,7 +129,7 @@ fn metadata_tail_rows_preserved_by_primary_doc_container_load_and_recovery()
         bindings: Vec::new(),
     })?;
     let reconstructed = crate::sync::tail_settlement::reconstruct_document_from_storage(
-        &mut conn,
+        &mut dev.conn,
         CONTAINER_METADATA_APP_KIND,
         "c-tail",
         802,
@@ -170,20 +142,16 @@ fn metadata_tail_rows_preserved_by_primary_doc_container_load_and_recovery()
     reconstructed.doc.commit();
     let rename_delta = export_updates_since(&reconstructed.doc, Some(&pre_rename_vv))?;
     append_history_updates(
-        &mut conn,
-        &[DocumentHistoryUpdate {
-            id: "remote:meta-tail-2".to_owned(),
-            app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
-            local_id: "c-tail".to_owned(),
-            update_data: encode_base64(&rename_delta),
-            created_at: "2026-04-01T00:06:01Z".to_owned(),
-            state: HistoryUpdateState::SettledTail {
-                origin: SettledTailOrigin::Remote,
-                rekey_count: 0,
-            },
-        }],
+        &mut dev.conn,
+        &[pulled_update(
+            CONTAINER_METADATA_APP_KIND,
+            "c-tail",
+            "remote:meta-tail-2",
+            &rename_delta,
+            "2026-04-01T00:06:01Z",
+        )],
     )?;
-    let recovered = list_recovery_folders(&mut conn, Some("org-1"), None)?;
+    let recovered = list_recovery_folders(&mut dev.conn, Some("org-1"), None)?;
     let rf = recovered.first().ok_or("missing recovery folder")?;
     assert_eq!(rf.name, "Recovered Via Tail");
     assert_eq!(rf.icon.as_deref(), Some("lucide:star"));
@@ -192,8 +160,7 @@ fn metadata_tail_rows_preserved_by_primary_doc_container_load_and_recovery()
 }
 
 #[test]
-fn list_recovery_folders_scopes_by_active_accessible_and_detached_orgs()
--> Result<(), Box<dyn std::error::Error>> {
+fn list_recovery_folders_scopes_by_active_accessible_and_detached_orgs() -> TestResult {
     let dir = TempTestDir::new("editing-recovery-scope");
     let mut conn = open_chacha_db(&dir, "rec-scope.db", 0x42);
 
@@ -241,41 +208,28 @@ fn list_recovery_folders_scopes_by_active_accessible_and_detached_orgs()
 }
 
 #[test]
-fn reopen_existing_session_ignores_caller_container_override()
--> Result<(), Box<dyn std::error::Error>> {
-    let dir = TempTestDir::new("editing-reopen-placement");
-    let mut conn = open_chacha_db(&dir, "placement.db", 0x43);
-    let mut rng = TestRng(53);
-    insert_container(&mut conn, "c-orig", "org-1", "Original")?;
-    insert_container(&mut conn, "c-other", "org-1", "Other")?;
-
-    let mut mgr = DocumentSessionManager::new();
-    let mut create_opts = OpenDocumentSessionOptions::new("doc-place", 620, "2026-04-01T00:00:00Z");
-    create_opts.container_id = Some("c-orig".to_owned());
-    create_opts.create_if_missing = true;
-    create_opts.initial_text = Some("Stored in c-orig".to_owned());
-    let _ = mgr.open_session(&mut conn, &mut rng, &create_opts)?;
-    assert!(mgr.close_session("doc-place"));
+fn reopen_existing_session_ignores_caller_container_override() -> TestResult {
+    let mut dev = EditingDevice::new("editing-reopen-placement", 53, &[])?;
+    seed_container(&mut dev.conn, "c-orig", "org-1", None, true);
+    seed_container(&mut dev.conn, "c-other", "org-1", None, true);
+    let _ = dev.open(&note_in("c-orig", "doc-place", 620, "Stored in c-orig"))?;
+    assert!(dev.mgr.close_session("doc-place"));
 
     let mut reopen_opts = OpenDocumentSessionOptions::new("doc-place", 620, "2026-04-01T00:01:00Z");
     reopen_opts.container_id = Some("c-other".to_owned());
     reopen_opts.create_if_missing = false;
-    let reopened = mgr.open_session(&mut conn, &mut rng, &reopen_opts)?;
+    let reopened = dev.open(&reopen_opts)?;
     assert_eq!(reopened.container_id.as_deref(), Some("c-orig"));
 
-    let edited = mgr.apply_edit(
-        &mut conn,
-        &mut rng,
+    let edited = dev.save(
         "doc-place",
-        &crate::editing::DocumentSessionEdit::SetText {
-            text: "Updated still in c-orig".to_owned(),
-        },
-        crate::editing::DocumentSessionCommitMode::Immediate,
+        &set_text("Updated still in c-orig"),
         "2026-04-01T00:02:00Z",
     )?;
     assert_eq!(edited.container_id.as_deref(), Some("c-orig"));
-    let proj = tearleads_client::repos::documents::get_document_projection(&mut conn, "doc-place")?
-        .ok_or("missing projection")?;
+    let proj =
+        tearleads_client::repos::documents::get_document_projection(&mut dev.conn, "doc-place")?
+            .ok_or("missing projection")?;
     assert_eq!(proj.container_id.as_deref(), Some("c-orig"));
     Ok(())
 }

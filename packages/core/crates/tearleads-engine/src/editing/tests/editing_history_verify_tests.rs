@@ -1,5 +1,6 @@
 use loro::ExportMode;
 
+use super::session_fixture::TestResult;
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::crdt::{
     create_document_with_peer_id, encode_version_vector_counters, export_full_history_snapshot,
@@ -11,12 +12,11 @@ use crate::editing::{
 };
 
 #[test]
-fn credit_history_updates_handles_overlaps_gaps_and_numeric_peer_ordering()
--> Result<(), Box<dyn std::error::Error>> {
+fn credit_history_updates_handles_overlaps_gaps_and_numeric_peer_ordering() -> TestResult {
     let mk = |id: &str,
               start: &[(&str, i32)],
               end: &[(&str, i32)]|
-     -> Result<CreditedHistoryUpdate, Box<dyn std::error::Error>> {
+     -> TestResult<CreditedHistoryUpdate> {
         let s_map: tearleads_core::canonical::StringMap<i32> =
             start.iter().map(|&(k, v)| (k.to_owned(), v)).collect();
         let e_map: tearleads_core::canonical::StringMap<i32> =
@@ -90,7 +90,7 @@ fn credit_history_updates_handles_overlaps_gaps_and_numeric_peer_ordering()
 }
 
 #[test]
-fn detached_snapshot_and_canonical_history_comparison() -> Result<(), Box<dyn std::error::Error>> {
+fn detached_snapshot_and_canonical_history_comparison() -> TestResult {
     // Detached snapshot viewer opens empty and non-empty snapshots cleanly.
     let empty_viewer = DocumentHistoryViewer::open_from_snapshot_bytes(&[])?;
     assert_eq!(empty_viewer.stops(), []);
