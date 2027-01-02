@@ -10,9 +10,8 @@ use tearleads_core::canonical::StringMap;
 
 use super::*;
 use crate::admin::policy_history::PolicyHistoryReadStep;
-use crate::backup::pipeline::{export_local_backup, restore_local_backup};
-use crate::backup::{BackupSourceMetadata, ExportLocalBackupOptions, RestoreLocalBackupOptions};
-use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
+use crate::backup::tests::backup_file_fixture::{RESTORE, back_up, restore};
+use crate::blobs::MemoryBlobStore;
 use crate::sync::principal_sync::{
     PrincipalPolicySyncOutcome, PrincipalPolicySyncRequest, sync_principal_policy,
 };
@@ -74,39 +73,9 @@ fn a_backup_of_a_forged_state_gives_nobody_a_key() {
     for group in [ADMIN_GRP, MEMBER_GRP] {
         let mut install = Install::with_the_forgery_stored("group-authority-page-backup", group);
         let mut blobs = MemoryBlobStore::new();
-        let backup = export_local_backup(
-            &mut install.db,
-            &mut blobs,
-            &PureRustBulkCrypto,
-            &mut TestRng(13),
-            &ExportLocalBackupOptions {
-                password: None,
-                kdf_iterations: None,
-                include_blobs: false,
-                created_at: NOW_ISO,
-                source: BackupSourceMetadata {
-                    database_id: None,
-                    signing_fingerprint: None,
-                    user_agent: None,
-                },
-            },
-        )
-        .unwrap();
+        let backup = back_up(&mut install.db, &mut blobs);
         install.db = open_chacha_db(&install.dir, "restored.db", 0x23);
-        let _ = restore_local_backup(
-            &mut install.db,
-            &mut blobs,
-            &PureRustBulkCrypto,
-            &mut TestRng(14),
-            &FixedClock(1_775_100_000_000),
-            &backup.bytes,
-            &RestoreLocalBackupOptions {
-                password: None,
-                trust_domain: None,
-                now_iso: NOW_ISO,
-            },
-        )
-        .unwrap();
+        let _ = restore(&mut install.db, &mut blobs, &backup, &RESTORE).unwrap();
         install.restart();
         assert_eq!(install.checkpoint(group), None);
         let read = install.load_for_the_sync(group);
