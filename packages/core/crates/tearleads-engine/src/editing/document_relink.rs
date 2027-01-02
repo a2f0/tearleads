@@ -396,6 +396,11 @@ pub fn relink_document<S: StoragePort + ?Sized>(
         placed.organization_id().map(str::to_owned),
         is_synced,
     )?;
+    if let Some(target) = input.target_container_id.filter(|id| !id.is_empty())
+        && !target_records.contains_key(target)
+    {
+        return Err(EditingError::ContainerNotFound(target.to_owned()));
+    }
     let seen = StringSet::from_iter(target_records.keys().cloned());
     let primary_container_id =
         resolve_relink_primary(input.target_container_id, existing_primary, &seen)?;

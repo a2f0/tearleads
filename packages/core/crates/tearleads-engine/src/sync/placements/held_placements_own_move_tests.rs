@@ -228,6 +228,19 @@ fn a_note_moves_between_folders_while_it_is_in_one_that_the_user_cannot_see() {
     assert_eq!(device.links(&note), [OTHER, THIRD]);
 }
 
+/// Then it is back in the folders it had, and the one that the user can see shows it first.
+#[test]
+fn a_move_that_is_taken_back_does_not_lead_to_a_folder_that_the_user_cannot_see() {
+    let (mut device, note) = in_unseen_other();
+    for folders in [[Some(HOME), Some(THIRD)], [None, Some(THIRD)]] {
+        let moved = relink(&mut device, &note, folders, &[]);
+        assert_eq!(moved.primary_container_id, THIRD);
+        let back = relink(&mut device, &note, [None, None], &[]);
+        assert_eq!(back.primary_container_id, HOME);
+        assert_eq!(device.shown(&note), shown(&[OTHER, HOME], Some(HOME)));
+    }
+}
+
 /// Otherwise the user would lose sight of it, or put it where nobody here knows who reads it.
 #[test]
 fn a_note_stays_in_a_folder_that_the_user_can_see_and_goes_to_no_unknown_one() {
@@ -236,6 +249,7 @@ fn a_note_stays_in_a_folder_that_the_user_can_see_and_goes_to_no_unknown_one() {
         ([Some(HOME), None], &[][..], OTHER),
         ([None, None], &["ctr-unknown"], "ctr-unknown"),
         ([Some(HOME), Some("ctr-unknown")], &[], "ctr-unknown"),
+        ([None, Some(OTHER)], &[], OTHER),
     ] {
         let refused = try_relink(&mut device, &note, folders, added);
         let Err(EditingError::ContainerNotFound(folder)) = refused else {

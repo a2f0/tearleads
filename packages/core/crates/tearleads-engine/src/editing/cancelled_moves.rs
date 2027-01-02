@@ -33,8 +33,9 @@ use super::EditingError;
 use super::document_relink::RelinkDocumentResult;
 use super::document_relink_intent::{
     DocumentPlacementIntentWrite, ParkedPlacementState, RelinkProjectionInput,
-    classify_parked_placement_state, fallback_primary_container, is_replayable_placement_intent,
-    load_placed_document, write_document_placement_intent, write_relink_projections,
+    classify_parked_placement_state, fallback_primary_container, first_known_folder,
+    is_replayable_placement_intent, load_placed_document, write_document_placement_intent,
+    write_relink_projections,
 };
 
 /// Whether the user has cancelled this move, so that only a read is left to do.
@@ -186,11 +187,8 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
             inner_err = Some(err);
             return Err(RepoError::InvalidInput(msg));
         }
-        let primary = fallback_primary_container(
-            prev.source_container_id.as_deref(),
-            existing_primary,
-            &restored,
-        );
+        let source = prev.source_container_id.as_deref();
+        let primary = first_known_folder(tx, source, existing_primary, &restored)?;
         let relink = RelinkProjectionInput {
             local_id: &result.local_id,
             server_doc_id: Some(&server_doc_id),
