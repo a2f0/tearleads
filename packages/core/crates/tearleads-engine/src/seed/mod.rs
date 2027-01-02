@@ -56,6 +56,8 @@ mod refusals_recovery;
 mod refusals_remote;
 #[path = "refusals/refusals_remote_helpers.rs"]
 mod refusals_remote_helpers;
+#[path = "refusals/refusals_writer.rs"]
+mod refusals_writer;
 mod resilience;
 #[path = "roster/roster_admins.rs"]
 mod roster_admins;
@@ -110,6 +112,7 @@ mod verify_local_folders;
 mod verify_online;
 #[path = "verify/verify_owner.rs"]
 mod verify_owner;
+mod writes;
 
 #[cfg(test)]
 #[path = "tests/tests_builder.rs"]

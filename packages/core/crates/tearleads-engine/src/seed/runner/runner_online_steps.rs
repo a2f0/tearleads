@@ -9,10 +9,7 @@ use crate::sync::mutations::{GroupPrincipalPolicyRef, PortTypes};
 
 use super::SeedError;
 use super::container_metadata::ensure_trash_container_online;
-use super::deterministic::{derive_stable_document_id, seed_local_id};
-use super::documents::{
-    SeedDocument, continuity_groups, resolve_seed_document_for_account, trash_seed_documents,
-};
+use super::documents::{SeedDocument, continuity_groups, trash_seed_documents};
 use super::roster::{
     MemberRegistrar, RosterProvisioningContext, RosterSeedReport,
     provision_roster_groups_with_remat,
@@ -24,7 +21,7 @@ use super::roster_admins::{
 use super::roster_profiles::seed_roster_profiles_online;
 use super::roster_rematerialize::RosterRematContext;
 use super::runner_online::{OnlineAccountResolver, OnlineSeedCtx, SeedContinuityOnlineReport};
-use super::runner_online_docs::seed_one_document_online;
+use super::runner_online_docs::seed_account_document_online;
 use super::spec::SeedAssetSource;
 
 pub(super) fn seed_trash_documents_online<P: PortTypes, B, A>(
@@ -58,20 +55,7 @@ where
             trash_docs.len(),
             doc_spec.key
         ));
-        let local_id = seed_local_id(
-            ctx.exec.input.signing_private_key,
-            ctx.exec.input.root_id,
-            &ctx.assets.dataset_sha256,
-            &doc_spec.key,
-        )?;
-        let doc_id = derive_stable_document_id(&local_id);
-        let resolved_doc = resolve_seed_document_for_account(
-            doc_spec,
-            &doc_id,
-            resolver.reference_date,
-            resolver.resolve_assignee,
-        )?;
-        seed_one_document_online(ctx, &local_id, &resolved_doc, &trash_id, report)?;
+        let _ = seed_account_document_online(ctx, doc_spec, &trash_id, resolver, report)?;
     }
     Ok(())
 }
@@ -213,28 +197,9 @@ where
         } else {
             ctx.exec.input.root_id
         };
-        let local_id = seed_local_id(
-            ctx.exec.input.signing_private_key,
-            ctx.exec.input.root_id,
-            &ctx.assets.dataset_sha256,
-            &doc_spec.key,
-        )?;
-        let doc_id = derive_stable_document_id(&local_id);
-        let resolved_doc = resolve_seed_document_for_account(
-            doc_spec,
-            &doc_id,
-            resolver.reference_date,
-            resolver.resolve_assignee,
-        )?;
-        let purged_before = report.documents_skipped_purged;
-        seed_one_document_online(ctx, &local_id, &resolved_doc, container_id, report)?;
-        if report.documents_skipped_purged == purged_before
-            && let Some(ref sym_id) = doc_spec.id
-        {
-            report
-                .seeded_document_ids_by_symbolic_id
-                .insert(sym_id.clone(), doc_id);
-        }
+        let document_id =
+            seed_account_document_online(ctx, doc_spec, container_id, resolver, report)?;
+        report.remember(doc_spec, document_id);
     }
     Ok(())
 }
