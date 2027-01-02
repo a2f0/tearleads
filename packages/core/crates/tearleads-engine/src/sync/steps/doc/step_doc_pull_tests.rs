@@ -102,6 +102,18 @@ fn a_batch_asks_for_the_other_documents_too() {
     assert_eq!(items[1]["documentId"], "doc-2");
 }
 
+#[test]
+fn a_read_asks_for_the_version_of_the_server_only_when_told_to() {
+    let (mut db, mut lane) = (empty_db(), lane_in("org-1", KIND));
+    for (mut step, asked) in [
+        (read_of_doc_1(), Value::Null),
+        (read_of_doc_1().with_committed_frontier(), json!(true)),
+    ] {
+        let request = first_request(&mut step, &mut lane, &mut db).unwrap();
+        assert_eq!(json_of(&request)["includeCommittedFrontier"], asked);
+    }
+}
+
 fn frontier() -> DocumentPullFrontier {
     DocumentPullFrontier {
         document_id: "doc-1".to_owned(),

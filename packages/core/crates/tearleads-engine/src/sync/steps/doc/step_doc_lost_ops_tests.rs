@@ -440,7 +440,7 @@ fn inline_and_fallback_committed_frontier_reconcile_transitions() {
     });
 
     // 1) Fallback path: when `pulled_server_vv` is `None`, launches one
-    //    `fetch_committed_frontier` pull (NOT raw full-history replay).
+    //    `with_committed_frontier` pull (NOT raw full-history replay).
     set_document_reconcile_lost_ops(&mut db, "documents", "loc-1", "doc-1", true).unwrap();
     let mut fallback = DocumentSyncStepMachine::new("documents", "loc-1", "doc-1");
     fallback.doc_projection = Some(writable_proj.clone());
