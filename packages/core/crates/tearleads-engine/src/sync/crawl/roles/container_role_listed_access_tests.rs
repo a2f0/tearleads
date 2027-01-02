@@ -6,21 +6,20 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::listed_places::{find_listed_access, find_signed_access};
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::StringMap;
+use tearleads_sqlite::NativeSqliteConnection;
 
-use super::super::container_roles_tests::{
-    NOW, folder, list_page, list_under, listed, open_db, read_name,
-};
+use super::super::container_roles_tests::{NOW, folder, list_under, open_db, read_name};
 use super::super::{
     VerifiedAccessProjectionRef, accept_held_name, confirm_signed_container,
     confirm_signed_container_path_access, confirm_signed_projection_access,
     parse_signed_container_state,
 };
-use super::container_role_listed_place_tests::{NAME, open_signed_db, owes_read};
+use super::container_role_listed_place_tests::{
+    NAME, is_news, listed_with, open_signed_db, owes_read,
+};
 use crate::editing::CONTAINER_METADATA_APP_KIND;
 use crate::sync::crawl::container_path_access::VerifiedContainerPathSlice;
-use crate::sync::crawl::containers_membership::needs_full_root_fallback_for_ids_item;
-use crate::sync::crawl::containers_types::ContainerParentIdItemWire;
 use crate::sync::crawl::listing_reads::settle_listed_document_read;
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 
@@ -95,20 +94,32 @@ pub(super) fn group_policy(group_id: &str, members: &[&str]) -> StringMap<GroupP
     map
 }
 
+/// Gives alice the role that the signed `projection` gives, with these groups.
+pub(super) fn confirm_access(
+    db: &mut NativeSqliteConnection,
+    projection: &Value,
+    groups: &StringMap<GroupPrincipalPolicyRef>,
+) {
+    let projection = VerifiedAccessProjectionRef::from_verified(projection);
+    let _ = confirm_signed_projection_access(db, projection, "alice", groups, None, NOW).unwrap();
+}
+
+/// The same for the path to a folder that is shared with no group.
+pub(super) fn confirm_path(db: &mut NativeSqliteConnection, path: &[Value]) {
+    let (path, groups) = (
+        VerifiedContainerPathSlice::from_verified(path),
+        StringMap::new(),
+    );
+    let _ = confirm_signed_container_path_access(db, path, "alice", &groups, NOW).unwrap();
+}
+
 #[test]
 fn a_listing_cannot_downgrade_or_inflate_verified_folder_access_level() {
     let mut db = open_signed_db();
     let no_groups = StringMap::new();
     let root_bundle = signed_path_bundle("root", None, &[("alice", "read")], &[]);
     let write_bundle = signed_path_bundle("folder", Some("root"), &[("alice", "write")], &[]);
-    let _ = confirm_signed_container_path_access(
-        &mut db,
-        VerifiedContainerPathSlice::from_verified(&[root_bundle.clone(), write_bundle.clone()]),
-        "alice",
-        &no_groups,
-        NOW,
-    )
-    .unwrap();
+    confirm_path(&mut db, &[root_bundle.clone(), write_bundle.clone()]);
     assert_eq!(folder(&mut db).effective_access_level, "write");
     assert_eq!(
         find_signed_access(&mut db, "folder").unwrap(),
@@ -118,9 +129,7 @@ fn a_listing_cannot_downgrade_or_inflate_verified_folder_access_level() {
     // Dishonest listing downgrading to "read" or inflating to "admin" is refused
     // and owes a signed-head read.
     for fake in ["read", "admin"] {
-        let mut item = listed(None, NAME);
-        fake.clone_into(&mut item.effective_access_level);
-        let asked = list_under(&mut db, "root", item);
+        let asked = list_under(&mut db, "root", listed_with(fake));
         assert_eq!(asked, [("folder".to_owned(), NAME.to_owned())], "{fake}");
         assert_eq!(folder(&mut db).effective_access_level, "write", "{fake}");
         assert_eq!(find_listed_access(&mut db, "folder").unwrap(), Some(fake));
@@ -189,34 +198,16 @@ fn current_group_membership_governs_verified_folder_access() {
         &[("grp-1", "write")],
     );
     let proj = json!({ "path": [root_bundle, group_bundle] });
-    let _ = confirm_signed_projection_access(
-        &mut db,
-        VerifiedAccessProjectionRef::from_verified(&proj),
-        "alice",
-        &group_policy("grp-1", &["alice"]),
-        None,
-        NOW,
-    )
-    .unwrap();
+    confirm_access(&mut db, &proj, &group_policy("grp-1", &["alice"]));
     assert_eq!(folder(&mut db).effective_access_level, "write");
-    let _ = confirm_signed_projection_access(
-        &mut db,
-        VerifiedAccessProjectionRef::from_verified(&proj),
-        "alice",
-        &group_policy("grp-1", &[]),
-        None,
-        NOW,
-    )
-    .unwrap();
+    confirm_access(&mut db, &proj, &group_policy("grp-1", &[]));
     assert_eq!(folder(&mut db).effective_access_level, "read");
 }
 
 #[test]
 fn unloaded_or_stale_group_policy_is_not_persisted_as_verified_lower_access() {
     let mut db = open_signed_db();
-    let mut item = listed(None, NAME);
-    "write".clone_into(&mut item.effective_access_level);
-    let _ = list_under(&mut db, "root", item);
+    let _ = list_under(&mut db, "root", listed_with("write"));
     assert_eq!(folder(&mut db).effective_access_level, "write");
 
     let root_bundle = signed_path_bundle("root", None, &[("alice", "read")], &[]);
@@ -232,29 +223,13 @@ fn unloaded_or_stale_group_policy_is_not_persisted_as_verified_lower_access() {
     let proj = json!({ "path": [root_bundle, group_bundle, child_bundle] });
 
     // Without grp-unread's policy loaded, folder and its descendants must not be saved as "read".
-    let _ = confirm_signed_projection_access(
-        &mut db,
-        VerifiedAccessProjectionRef::from_verified(&proj),
-        "alice",
-        &StringMap::new(),
-        None,
-        NOW,
-    )
-    .unwrap();
+    confirm_access(&mut db, &proj, &StringMap::new());
     assert_eq!(find_signed_access(&mut db, "folder").unwrap(), None);
     assert_eq!(folder(&mut db).effective_access_level, "write");
 
     // A stale cached policy (v1 when the folder cites v2) must also be skipped.
     let stale = group_policy("grp-unread", &[]);
-    let _ = confirm_signed_projection_access(
-        &mut db,
-        VerifiedAccessProjectionRef::from_verified(&proj),
-        "alice",
-        &stale,
-        None,
-        NOW,
-    )
-    .unwrap();
+    confirm_access(&mut db, &proj, &stale);
     assert_eq!(find_signed_access(&mut db, "folder").unwrap(), None);
     assert_eq!(folder(&mut db).effective_access_level, "write");
 
@@ -263,15 +238,7 @@ fn unloaded_or_stale_group_policy_is_not_persisted_as_verified_lower_access() {
     let pol = current.get_mut("grp-unread").unwrap();
     pol.version = 2;
     pol.state_hash = "g".repeat(64);
-    let _ = confirm_signed_projection_access(
-        &mut db,
-        VerifiedAccessProjectionRef::from_verified(&proj),
-        "alice",
-        &current,
-        None,
-        NOW,
-    )
-    .unwrap();
+    confirm_access(&mut db, &proj, &current);
     assert_eq!(find_signed_access(&mut db, "folder").unwrap(), Some("read"));
     assert_eq!(folder(&mut db).effective_access_level, "read");
 }
@@ -279,9 +246,7 @@ fn unloaded_or_stale_group_policy_is_not_persisted_as_verified_lower_access() {
 #[test]
 fn ids_sweep_fallback_and_cold_start_correction_verify_listed_access() {
     let mut db = open_db();
-    let mut cold = listed(None, NAME);
-    "read".clone_into(&mut cold.effective_access_level);
-    let _ = list_under(&mut db, "root", cold);
+    let _ = list_under(&mut db, "root", listed_with("read"));
     assert_eq!(folder(&mut db).effective_access_level, "read");
     read_name(&mut db, NAME);
 
@@ -294,37 +259,11 @@ fn ids_sweep_fallback_and_cold_start_correction_verify_listed_access() {
         NOW,
     )
     .unwrap();
-    let _ = confirm_signed_container_path_access(
-        &mut db,
-        VerifiedContainerPathSlice::from_verified(&[root_bundle, write_bundle]),
-        "alice",
-        &StringMap::new(),
-        NOW,
-    )
-    .unwrap();
+    confirm_path(&mut db, &[root_bundle, write_bundle]);
     assert_eq!(folder(&mut db).effective_access_level, "write");
 
     // idsOnly sweep only requests fallback on an unseen access discrepancy or withdrawal.
-    let mut is_news = |level: &str| {
-        let item = ContainerParentIdItemWire {
-            id: "folder".to_owned(),
-            organization_id: "org-1".to_owned(),
-            parent_id: Some("root".to_owned()),
-            effective_access_level: level.to_owned(),
-            system_slot: None,
-        };
-        let fallback = needs_full_root_fallback_for_ids_item(
-            &mut db,
-            &item,
-            &StringSet::new(),
-            &StringMap::new(),
-        )
-        .unwrap();
-        let mut wire = listed(None, NAME);
-        level.clone_into(&mut wire.effective_access_level);
-        let _ = list_page(&mut db, "root", wire, true);
-        fallback
-    };
+    let mut is_news = |level: &str| is_news(&mut db, "root", level);
     assert!(!is_news("write"));
     assert!(is_news("read"));
     assert!(!is_news("read"));

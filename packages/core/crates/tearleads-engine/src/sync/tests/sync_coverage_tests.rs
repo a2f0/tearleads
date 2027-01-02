@@ -168,51 +168,26 @@ fn fetch_key_log_pages_refuses_non_increasing_empty_has_more_multi_keyring_and_e
 #[test]
 fn document_lane_wire_rejects_non_positive_epoch_and_negative_update_count() {
     let clock = FixedClock(1_765_000_000_000);
-    let zero_epoch_item = test_lane_page_resp(
-        "docs:ctr-1",
-        &json!([{
-            "id": "doc-1", "currentAccessEpoch": 0,
-            "currentAccessStateHash": "a".repeat(64), "effectiveAccessLevel": "read",
-            "linkedContainerIds": ["ctr-1"], "updateCount": 0,
-            "createdAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-04-01T00:00:00Z",
-        }]),
-        &json!([]),
-    );
-    let neg_count_head = json!({
-        "results": [{
-            "laneId": "docs:ctr-1",
-            "page": {
-                "items": [],
-                "heads": [{
-                    "id": "doc-1", "currentAccessEpoch": 1,
-                    "currentAccessStateHash": "a".repeat(64), "updateCount": -1,
-                }],
-                "tombstones": [], "hasMore": false, "nextWatermark": null,
-            },
-        }],
-    });
-    let mut http = ScriptedHttp::new(vec![
-        json_resp(200, &zero_epoch_item),
-        json_resp(200, &neg_count_head),
-    ]);
-    let mut client = authed_client(&mut http, &clock);
-
-    assert!(matches!(
-        query_container_document_lanes(
-            &mut client,
-            &[document_lane("docs:ctr-1", "ctr-1", false)],
-            None,
-        ),
-        Err(SyncError::Protocol(_))
-    ));
-    assert!(matches!(
-        query_container_document_lanes(
-            &mut client,
-            &[document_lane("docs:ctr-1", "ctr-1", true)],
-            None,
-        ),
-        Err(SyncError::Protocol(_))
-    ));
+    for (epoch, update_count, why) in [
+        (0, 0, "missing positive integer currentAccessEpoch"),
+        (1, -1, "missing non-negative integer updateCount"),
+    ] {
+        let page = test_lane_page_resp(
+            "docs:ctr-1",
+            &json!([{
+                "id": "doc-1", "currentAccessEpoch": epoch,
+                "currentAccessStateHash": "a".repeat(64), "effectiveAccessLevel": "read",
+                "linkedContainerIds": ["ctr-1"], "updateCount": update_count,
+                "createdAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-04-01T00:00:00Z",
+            }]),
+            &json!([]),
+        );
+        let mut http = ScriptedHttp::new(vec![json_resp(200, &page)]);
+        let mut client = authed_client(&mut http, &clock);
+        let lanes = [document_lane("docs:ctr-1", "ctr-1")];
+        let refused = query_container_document_lanes(&mut client, &lanes).unwrap_err();
+        assert!(refused.to_string().contains(why), "{refused}");
+    }
 }
 
 #[test]
