@@ -13,7 +13,7 @@ use crate::ports::StoragePort;
 
 use super::{
     RepoError, TableRow, binds, exec_changed, exec_sql, req_i64, req_name, run_in_savepoint,
-    run_sql, table_row, text_binds,
+    run_sql, table_row, text_binds, upsert,
 };
 
 tearleads_core::closed_names! {
@@ -259,25 +259,13 @@ fn write_enrollment_row<S: StoragePort + ?Sized>(
     tx: &mut S,
     persisted: &UserDeviceEnrollment,
 ) -> Result<(), RepoError> {
-    run_sql(
+    upsert(
         tx,
-        r#"INSERT INTO "user_device_enrollments"
-             (identity_trust_domain, user_id, status, device_id,
-              signing_public_key, signing_private_key,
-              encapsulation_public_key, encapsulation_secret_key,
-              key_epoch_secrets, chain_version, chain_state_hash, updated_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-           ON CONFLICT (identity_trust_domain, user_id) DO UPDATE SET
-             status = excluded.status,
-             device_id = excluded.device_id,
-             signing_public_key = excluded.signing_public_key,
-             signing_private_key = excluded.signing_private_key,
-             encapsulation_public_key = excluded.encapsulation_public_key,
-             encapsulation_secret_key = excluded.encapsulation_secret_key,
-             key_epoch_secrets = excluded.key_epoch_secrets,
-             chain_version = excluded.chain_version,
-             chain_state_hash = excluded.chain_state_hash,
-             updated_at = excluded.updated_at"#,
+        "user_device_enrollments",
+        "identity_trust_domain, user_id, status, device_id, signing_public_key, \
+         signing_private_key, encapsulation_public_key, encapsulation_secret_key, \
+         key_epoch_secrets, chain_version, chain_state_hash, updated_at",
+        "identity_trust_domain, user_id",
         binds![
             &persisted.identity_trust_domain,
             &persisted.user_id,

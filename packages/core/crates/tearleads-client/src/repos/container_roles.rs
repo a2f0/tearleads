@@ -10,9 +10,9 @@ use super::documents::get_document;
 use super::refuted_container_roles::{is_slot_seeking_signed_owner, record_refuted_listed_role};
 use super::{
     RepoError, binds, exec_sql, query_all, req_text, row_exists, run_in_savepoint, run_sql,
-    text_binds,
+    text_binds, upsert,
 };
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::StoragePort;
 
 /// What a folder's verified signed head says about its identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,22 +64,20 @@ pub fn save_container_role_claim<S: StoragePort + ?Sized>(
     container_id: &str,
     system_slot: Option<&str>,
 ) -> Result<(), RepoError> {
-    let id = SqlValue::Text(container_id.to_owned());
-    let _ = match system_slot {
-        Some(slot) => exec_sql(
+    match system_slot {
+        Some(slot) => upsert(
             storage,
-            r#"INSERT INTO "container_role_claims" (container_id, system_slot)
-               VALUES (?1, ?2)
-               ON CONFLICT (container_id) DO UPDATE SET system_slot = excluded.system_slot"#,
-            binds![id, slot],
-        )?,
-        None => exec_sql(
+            "container_role_claims",
+            "container_id, system_slot",
+            "container_id",
+            text_binds(&[container_id, slot]),
+        ),
+        None => run_sql(
             storage,
             r#"DELETE FROM "container_role_claims" WHERE container_id = ?1"#,
-            vec![id],
-        )?,
-    };
-    Ok(())
+            text_binds(&[container_id]),
+        ),
+    }
 }
 
 /// Reads the unproven role of one folder, if a listing claimed any.

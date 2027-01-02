@@ -35,12 +35,7 @@ pub fn retain_dormant_container_metadata<S: StoragePort + ?Sized>(
     }
     run_in_savepoint(storage, "retain_dormant_meta", |tx| {
         for row in rows {
-            row.insert(
-                tx,
-                "ON CONFLICT (container_id) DO UPDATE SET
-                     organization_id = excluded.organization_id,
-                     retained_at = excluded.retained_at",
-            )?;
+            row.upsert(tx, "container_id")?;
         }
         Ok(())
     })

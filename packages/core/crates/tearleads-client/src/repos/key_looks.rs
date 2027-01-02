@@ -2,7 +2,7 @@
 
 use crate::ports::StoragePort;
 
-use super::{RepoError, TableRow, binds, run_sql, table_row, text_binds};
+use super::{RepoError, TableRow, binds, table_row, text_binds, upsert};
 
 /// The last finished look at the member keys of one organization.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,11 +19,9 @@ pub struct OrganizationKeyLook {
     pub refused_times: i64,
 }
 
-table_row! { OrganizationKeyLook in TABLE =>
+table_row! { OrganizationKeyLook in "organization_key_looks" =>
     looked_at_ms, feed_cursor, reasons_json, refusals_json, refused_times
 }
-
-const TABLE: &str = "organization_key_looks";
 
 /// Reads the last finished look of `user_id` at `organization_id`.
 ///
@@ -51,27 +49,20 @@ pub fn save_organization_key_look<S: StoragePort + ?Sized>(
     user_id: &str,
     look: &OrganizationKeyLook,
 ) -> Result<(), RepoError> {
-    let bindings = binds![
-        organization_id,
-        user_id,
-        look.looked_at_ms,
-        &look.feed_cursor,
-        &look.reasons_json,
-        &look.refusals_json,
-        look.refused_times
-    ];
-    run_sql(
+    upsert(
         storage,
-        r#"INSERT INTO "organization_key_looks"
-             (organization_id, user_id, looked_at_ms, feed_cursor, reasons_json,
-              refusals_json, refused_times)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-           ON CONFLICT (organization_id, user_id) DO UPDATE SET
-             looked_at_ms = excluded.looked_at_ms,
-             feed_cursor = excluded.feed_cursor,
-             reasons_json = excluded.reasons_json,
-             refusals_json = excluded.refusals_json,
-             refused_times = excluded.refused_times"#,
-        bindings,
+        OrganizationKeyLook::TABLE,
+        "organization_id, user_id, looked_at_ms, feed_cursor, reasons_json, refusals_json, \
+         refused_times",
+        "organization_id, user_id",
+        binds![
+            organization_id,
+            user_id,
+            look.looked_at_ms,
+            &look.feed_cursor,
+            &look.reasons_json,
+            &look.refusals_json,
+            look.refused_times
+        ],
     )
 }

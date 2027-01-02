@@ -7,7 +7,7 @@ use crate::ports::StoragePort;
 
 use super::{
     RepoError, TableRow, binds, exec_sql, in_batches, req_i64, req_text, run_in_savepoint, run_sql,
-    table_row, text_binds,
+    table_row, text_binds, upsert,
 };
 
 /// Maximum number of retained verified manifest bundles before LRU eviction.
@@ -226,20 +226,11 @@ pub fn write_verified_manifest_bundles_with_cap<S: StoragePort + ?Sized>(
                     if existing_opt.is_none() {
                         inserted_any = true;
                     }
-                    run_sql(
+                    upsert(
                         tx,
-                        r#"INSERT INTO "verified_access_manifest_bundles"
-                             (manifest_hash, organization_id, object_kind, object_id,
-                              epoch, bundle_json, bundle_digest, verified_at)
-                           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                           ON CONFLICT (manifest_hash) DO UPDATE SET
-                             organization_id = excluded.organization_id,
-                             object_kind = excluded.object_kind,
-                             object_id = excluded.object_id,
-                             epoch = excluded.epoch,
-                             bundle_json = excluded.bundle_json,
-                             bundle_digest = excluded.bundle_digest,
-                             verified_at = excluded.verified_at"#,
+                        VerifiedAccessManifestBundle::TABLE,
+                        VerifiedAccessManifestBundle::COLUMNS,
+                        "manifest_hash",
                         binds![
                             &bundle.manifest_hash,
                             &bundle.organization_id,

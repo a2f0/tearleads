@@ -14,8 +14,8 @@ pub use super::intent_create_ops::{
     wake_hydrated_parked_container_creates_on_startup,
 };
 use super::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
-    LocalSyncNoticeRecord, SELECT_INTENT_COLS, decode_local_intent, record_local_sync_notice,
+    INTENT_COLUMNS, LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
+    LocalSyncNoticeRecord, decode_local_intent, record_local_sync_notice,
 };
 use super::search::delete_container_search_entry;
 use super::{
@@ -77,7 +77,7 @@ pub fn get_local_intent<S: StoragePort + ?Sized>(
     query_first(
         storage,
         &format!(
-            r#"SELECT {SELECT_INTENT_COLS} FROM "local_intents"
+            r#"SELECT {INTENT_COLUMNS} FROM "local_intents"
                WHERE lane = ?1 AND subject_id = ?2 LIMIT 1"#
         ),
         text_binds(&[lane.as_str(), subject_id]),

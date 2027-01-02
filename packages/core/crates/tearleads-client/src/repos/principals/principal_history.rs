@@ -23,7 +23,14 @@ pub use super::principal_history_types::{
     PrincipalHistoryRootDelta, PrincipalHistoryStage,
 };
 pub use super::principal_key_archive::clear_principal_policy_caches;
-use super::{RepoError, binds, exec_sql, in_batches, req_i64, req_text, run_in_savepoint, run_sql};
+use super::{
+    RepoError, TableRow, WritableRow, exec_sql, in_batches, req_text, run_in_savepoint,
+    writable_row,
+};
+
+writable_row! { PrincipalHistoryEntry in "principal_history_entries" =>
+    scope_id, organization_id, leaf_hash, identity_bundle_format, entry_json
+}
 
 /// Batch-upserts `principal_history_entries` (deduplicating repeated `leaf_hash`, last wins).
 ///
@@ -42,23 +49,7 @@ pub fn write_principal_history_entries<S: StoragePort + ?Sized>(
     }
     run_in_savepoint(storage, "write_history_entries", |tx| {
         for entry in deduped.values() {
-            run_sql(
-                tx,
-                r#"INSERT INTO "principal_history_entries"
-                     (scope_id, organization_id, leaf_hash, identity_bundle_format, entry_json)
-                   VALUES (?1, ?2, ?3, ?4, ?5)
-                   ON CONFLICT (scope_id, leaf_hash) DO UPDATE SET
-                     organization_id = excluded.organization_id,
-                     identity_bundle_format = excluded.identity_bundle_format,
-                     entry_json = excluded.entry_json"#,
-                binds![
-                    &entry.scope_id,
-                    &entry.organization_id,
-                    &entry.leaf_hash,
-                    entry.identity_bundle_format,
-                    &entry.entry_json
-                ],
-            )?;
+            entry.upsert(tx, "scope_id, leaf_hash")?;
         }
         Ok(())
     })
@@ -76,30 +67,11 @@ pub fn read_principal_history_entries<S: StoragePort + ?Sized>(
     if leaf_hashes.is_empty() {
         return Ok(StringMap::new());
     }
-    let table = "principal_history_entries";
     let mut out = StringMap::new();
     for (ph, bindings) in in_batches(&[scope_id], leaf_hashes) {
-        let res = exec_sql(
-            storage,
-            &format!(
-                r#"SELECT scope_id, organization_id, leaf_hash, identity_bundle_format, entry_json
-                   FROM "principal_history_entries"
-                   WHERE scope_id = ?1 AND leaf_hash IN ({ph})"#
-            ),
-            bindings,
-        )?;
-        for row in &res.rows {
-            let leaf_hash = req_text(row, table, "leaf_hash")?;
-            out.insert(
-                leaf_hash.clone(),
-                PrincipalHistoryEntry {
-                    scope_id: req_text(row, table, "scope_id")?,
-                    organization_id: req_text(row, table, "organization_id")?,
-                    leaf_hash,
-                    identity_bundle_format: req_i64(row, table, "identity_bundle_format")?,
-                    entry_json: req_text(row, table, "entry_json")?,
-                },
-            );
+        let clauses = format!("WHERE scope_id = ?1 AND leaf_hash IN ({ph})");
+        for entry in PrincipalHistoryEntry::all(storage, &clauses, bindings)? {
+            out.insert(entry.leaf_hash.clone(), entry);
         }
     }
     Ok(out)

@@ -27,6 +27,11 @@ pub struct VerifiedSessionRoot {
     pub system_slot: Option<String>,
 }
 
+writable_row! { VerifiedSessionRoot in "verified_session_roots" =>
+    organization_id, container_id, create_signer_user_id, root_container_id,
+    root_create_signer_user_id, parent_id, system_slot
+}
+
 /// Upserts a `verified_session_roots` binding.
 ///
 /// # Errors
@@ -35,28 +40,7 @@ pub fn upsert_verified_session_root<S: StoragePort + ?Sized>(
     storage: &mut S,
     root: &VerifiedSessionRoot,
 ) -> Result<(), RepoError> {
-    run_sql(
-        storage,
-        r#"INSERT INTO "verified_session_roots" (
-             organization_id, container_id, create_signer_user_id,
-             root_container_id, root_create_signer_user_id, parent_id, system_slot
-           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-           ON CONFLICT (organization_id, container_id) DO UPDATE SET
-             create_signer_user_id = excluded.create_signer_user_id,
-             root_container_id = excluded.root_container_id,
-             root_create_signer_user_id = excluded.root_create_signer_user_id,
-             parent_id = excluded.parent_id,
-             system_slot = excluded.system_slot"#,
-        binds![
-            &root.organization_id,
-            &root.container_id,
-            &root.create_signer_user_id,
-            &root.root_container_id,
-            &root.root_create_signer_user_id,
-            &root.parent_id,
-            &root.system_slot
-        ],
-    )
+    root.upsert(storage, "organization_id, container_id")
 }
 
 /// The folder ids of the verified roots of `organization_id`, the first one verified
@@ -153,15 +137,7 @@ pub fn upsert_personal_root_proof<S: StoragePort + ?Sized>(
     storage: &mut S,
     proof: &PersonalRootProof,
 ) -> Result<(), RepoError> {
-    proof.insert(
-        storage,
-        "ON CONFLICT (organization_id, container_id) DO UPDATE SET
-             signer_user_id = excluded.signer_user_id,
-             signer_key_fingerprint = excluded.signer_key_fingerprint,
-             event_json = excluded.event_json,
-             body_json = excluded.body_json,
-             updated_at = excluded.updated_at",
-    )
+    proof.upsert(storage, "organization_id, container_id")
 }
 
 /// Inserts a signed personal-root proof only when no row already exists for

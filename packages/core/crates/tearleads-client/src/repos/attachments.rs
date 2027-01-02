@@ -6,8 +6,9 @@ use crate::ports::StoragePort;
 use super::typed_places::keep_typed_places_for_attachment;
 use super::unused_files::write_row_naming_file;
 use super::{
-    RepoError, RowReader, TableRow, WritableRow, binds, exec_changed, exec_sql, opt_i64, opt_text,
-    query_all, req_text, row_exists, run_in_savepoint, text_binds, writable_row,
+    RepoError, RowReader, TableRow, WritableRow, binds, exec_changed, exec_sql, insert_sql,
+    opt_i64, opt_text, overwrite_clause, query_all, req_text, row_exists, run_in_savepoint,
+    text_binds, upsert_sql, writable_row,
 };
 
 /// Multipart stage parameters attached to a staged pending attachment upload
@@ -72,6 +73,10 @@ pub struct PendingAttachmentRecord {
 mod given_up;
 pub use given_up::{forget_started_uploads, give_up_pending_attachment};
 
+const PENDING_COLUMNS: &str = "local_id, slot_id, name, mime_type, storage_key, byte_length, \
+    content_sha256, created_at, requeued, upload_blob_id, upload_content_key, upload_iv, \
+    upload_content_key_epoch, upload_part_size, upload_plaintext_sha256, upload_stage_id";
+
 /// Upserts a `document_pending_attachments` row keyed by `(local_id, slot_id)`, and
 /// keeps its file from being deleted as unused.
 ///
@@ -98,25 +103,12 @@ pub fn upsert_pending_attachment<S: StoragePort + ?Sized>(
     write_row_naming_file(
         storage,
         &record.storage_key,
-        r#"INSERT INTO "document_pending_attachments" (
-             local_id, slot_id, name, mime_type, storage_key, byte_length, content_sha256,
-             created_at, requeued, upload_blob_id, upload_content_key, upload_iv,
-             upload_content_key_epoch, upload_part_size, upload_plaintext_sha256, upload_stage_id
-           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
-           ON CONFLICT (local_id, slot_id) DO UPDATE SET
-             name = excluded.name,
-             mime_type = excluded.mime_type,
-             storage_key = excluded.storage_key,
-             byte_length = excluded.byte_length,
-             content_sha256 = excluded.content_sha256,
-             requeued = excluded.requeued,
-             upload_blob_id = excluded.upload_blob_id,
-             upload_content_key = excluded.upload_content_key,
-             upload_iv = excluded.upload_iv,
-             upload_content_key_epoch = excluded.upload_content_key_epoch,
-             upload_part_size = excluded.upload_part_size,
-             upload_plaintext_sha256 = excluded.upload_plaintext_sha256,
-             upload_stage_id = excluded.upload_stage_id"#,
+        &insert_sql(
+            "INSERT",
+            "document_pending_attachments",
+            PENDING_COLUMNS,
+            &overwrite_clause(PENDING_COLUMNS, "local_id, slot_id", "created_at"),
+        ),
         binds![
             &record.local_id,
             &record.slot_id,
@@ -214,11 +206,10 @@ pub fn list_pending_attachments<S: StoragePort + ?Sized>(
 ) -> Result<Vec<PendingAttachmentRecord>, RepoError> {
     query_all(
         storage,
-        r#"SELECT local_id, slot_id, name, mime_type, storage_key, byte_length, content_sha256,
-                  created_at, requeued, upload_blob_id, upload_content_key, upload_iv,
-                  upload_content_key_epoch, upload_part_size, upload_plaintext_sha256, upload_stage_id
-           FROM "document_pending_attachments"
-           WHERE local_id = ?1 ORDER BY created_at ASC, slot_id ASC"#,
+        &format!(
+            r#"SELECT {PENDING_COLUMNS} FROM "document_pending_attachments"
+               WHERE local_id = ?1 ORDER BY created_at ASC, slot_id ASC"#
+        ),
         text_binds(&[local_id]),
         |row| {
             let mut r = RowReader::new(row, "document_pending_attachments");
@@ -279,16 +270,10 @@ pub fn upsert_attachment_blob_projection<S: StoragePort + ?Sized>(
     write_row_naming_file(
         storage,
         &record.storage_key,
-        &AttachmentBlobProjectionRecord::insert_sql(
-            "INSERT",
-            "ON CONFLICT (local_id, slot_id) DO UPDATE SET
-             blob_id = excluded.blob_id,
-             storage_key = excluded.storage_key,
-             mime_type = excluded.mime_type,
-             byte_length = excluded.byte_length,
-             content_sha256 = excluded.content_sha256,
-             updated_at = excluded.updated_at,
-             detached_at = excluded.detached_at",
+        &upsert_sql(
+            AttachmentBlobProjectionRecord::TABLE,
+            AttachmentBlobProjectionRecord::COLUMNS,
+            "local_id, slot_id",
         ),
         record.bindings(),
     )
