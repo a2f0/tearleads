@@ -81,7 +81,7 @@ pub(super) fn verify_state(
     )?;
     let absent = absent();
     read_artifacts(
-        artifacts.map(|(artifact, field)| (Some(artifact.unwrap_or(&absent)), field)),
+        artifacts.map(|(artifact, field)| (artifact.or(Some(&absent)), field)),
         |[key_epoch, wraps, user_recipient_keys, evidence]| {
             let verified = kek::verify_container_kek_state(&ContainerKekStateInput {
                 key_epoch,

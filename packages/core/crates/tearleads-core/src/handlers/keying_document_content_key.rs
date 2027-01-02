@@ -106,17 +106,6 @@ pub(super) fn normalize_bundle(
     .map(respond)
 }
 
-pub(super) fn bundle_hash(
-    request: &proto::DocumentContentKeyBundleHashRequest,
-) -> Result<proto::DocumentContentKeyBundleHashResponse, CoreError> {
-    read_artifact(
-        request.bundle.as_ref(),
-        "bundle",
-        document::document_content_key_bundle_hash,
-    )
-    .map(respond)
-}
-
 pub(super) fn bundle_signing_input(
     request: &proto::DocumentContentKeyBundleSigningInputRequest,
 ) -> Result<proto::DocumentContentKeyBundleSigningInputResponse, CoreError> {
@@ -193,17 +182,6 @@ pub(super) fn normalize_keyring(
     .map(respond)
 }
 
-pub(super) fn keyring_hash(
-    request: &proto::DocumentContentKeyKeyringHashRequest,
-) -> Result<proto::DocumentContentKeyKeyringHashResponse, CoreError> {
-    read_artifact(
-        request.keyring.as_ref(),
-        "keyring",
-        document::document_content_key_keyring_hash,
-    )
-    .map(respond)
-}
-
 pub(super) fn check_sealed_keyring_length(
     request: &proto::CheckSealedDocumentContentKeyKeyringLengthRequest,
 ) -> Result<proto::CheckSealedDocumentContentKeyKeyringLengthResponse, CoreError> {
@@ -271,17 +249,6 @@ pub(super) fn normalize_bridge(
         bridge.guard()?;
         Ok(bridge_view(&bridge))
     })
-    .map(respond)
-}
-
-pub(super) fn bridge_hash(
-    request: &proto::DocumentContentKeyPredecessorBridgeHashRequest,
-) -> Result<proto::DocumentContentKeyPredecessorBridgeHashResponse, CoreError> {
-    read_artifact(
-        request.bridge.as_ref(),
-        "bridge",
-        document::document_content_key_predecessor_bridge_hash,
-    )
     .map(respond)
 }
 

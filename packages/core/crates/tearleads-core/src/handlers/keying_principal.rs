@@ -9,6 +9,7 @@ use tearleads_proto::v1::{self as proto, PrincipalKeyingServiceHandler};
 
 use crate::CoreError;
 use crate::handlers::answer::{respond, respond_owing};
+use crate::handlers::methods::methods;
 use crate::handlers::request::{invalid, judge_artifact};
 use crate::keying::principal::{
     self, CollectionCarry, PrincipalCollectionKind, PrincipalState, RootStep,
@@ -42,16 +43,29 @@ fn collection_kind(kind: i32) -> Result<PrincipalCollectionKind, CoreError> {
 impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
     type Error = CoreError;
 
-    fn principal_history_index_leaf(
-        &self,
-        request: proto::PrincipalHistoryIndexLeafRequest,
-    ) -> Result<proto::PrincipalHistoryIndexLeafResponse, Self::Error> {
-        read_artifact(
-            request.state.as_ref(),
-            "state",
-            principal::history_index_leaf,
-        )
-        .map(respond)
+    methods! {
+        principal_history_index_leaf(PrincipalHistoryIndexLeafRequest { state })
+            -> PrincipalHistoryIndexLeafResponse = principal::history_index_leaf;
+        organization_replacement_frame(OrganizationReplacementFrameRequest { payload })
+            -> OrganizationReplacementFrameResponse = principal::organization_replacement_frame;
+        organization_leave_request_frame(OrganizationLeaveRequestFrameRequest { payload })
+            -> OrganizationLeaveRequestFrameResponse = principal::organization_leave_request_frame;
+        normalize_principal_policy_chain_entry(NormalizePrincipalPolicyChainEntryRequest)
+            -> NormalizePrincipalPolicyChainEntryResponse = policy::normalize_chain_entry;
+        verify_principal_policy_chain(VerifyPrincipalPolicyChainRequest)
+            -> VerifyPrincipalPolicyChainResponse = policy::verify_chain;
+        verify_principal_policy_history_page(VerifyPrincipalPolicyHistoryPageRequest)
+            -> VerifyPrincipalPolicyHistoryPageResponse = history::verify_page;
+        append_principal_history_index(AppendPrincipalHistoryIndexRequest)
+            -> AppendPrincipalHistoryIndexResponse = history_index::append_index;
+        resolve_principal_history_index_proof(ResolvePrincipalHistoryIndexProofRequest)
+            -> ResolvePrincipalHistoryIndexProofResponse = history_index::resolve_proof;
+        verify_principal_policy_current(VerifyPrincipalPolicyCurrentRequest)
+            -> VerifyPrincipalPolicyCurrentResponse = policy::verify_current;
+        verify_principal_policy_bundle_history(VerifyPrincipalPolicyBundleHistoryRequest)
+            -> VerifyPrincipalPolicyBundleHistoryResponse = history_index::verify_bundle;
+        verify_principal_policy_history_references(VerifyPrincipalPolicyHistoryReferencesRequest)
+            -> VerifyPrincipalPolicyHistoryReferencesResponse = history::verify_references;
     }
 
     fn normalize_principal_state(
@@ -152,18 +166,6 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
         })
     }
 
-    fn organization_replacement_frame(
-        &self,
-        request: proto::OrganizationReplacementFrameRequest,
-    ) -> Result<proto::OrganizationReplacementFrameResponse, Self::Error> {
-        read_artifact(
-            request.payload.as_ref(),
-            "payload",
-            principal::organization_replacement_frame,
-        )
-        .map(respond)
-    }
-
     fn verify_organization_replacement(
         &self,
         request: proto::VerifyOrganizationReplacementRequest,
@@ -176,74 +178,6 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
             answer.map(|()| proto::OrganizationReplacementVerified {}),
             obligations,
         ))
-    }
-
-    fn organization_leave_request_frame(
-        &self,
-        request: proto::OrganizationLeaveRequestFrameRequest,
-    ) -> Result<proto::OrganizationLeaveRequestFrameResponse, Self::Error> {
-        read_artifact(
-            request.payload.as_ref(),
-            "payload",
-            principal::organization_leave_request_frame,
-        )
-        .map(respond)
-    }
-
-    fn normalize_principal_policy_chain_entry(
-        &self,
-        request: proto::NormalizePrincipalPolicyChainEntryRequest,
-    ) -> Result<proto::NormalizePrincipalPolicyChainEntryResponse, Self::Error> {
-        policy::normalize_chain_entry(&request)
-    }
-
-    fn verify_principal_policy_chain(
-        &self,
-        request: proto::VerifyPrincipalPolicyChainRequest,
-    ) -> Result<proto::VerifyPrincipalPolicyChainResponse, Self::Error> {
-        policy::verify_chain(&request)
-    }
-
-    fn verify_principal_policy_history_page(
-        &self,
-        request: proto::VerifyPrincipalPolicyHistoryPageRequest,
-    ) -> Result<proto::VerifyPrincipalPolicyHistoryPageResponse, Self::Error> {
-        history::verify_page(&request)
-    }
-
-    fn append_principal_history_index(
-        &self,
-        request: proto::AppendPrincipalHistoryIndexRequest,
-    ) -> Result<proto::AppendPrincipalHistoryIndexResponse, Self::Error> {
-        history_index::append_index(&request)
-    }
-
-    fn resolve_principal_history_index_proof(
-        &self,
-        request: proto::ResolvePrincipalHistoryIndexProofRequest,
-    ) -> Result<proto::ResolvePrincipalHistoryIndexProofResponse, Self::Error> {
-        history_index::resolve_proof(&request)
-    }
-
-    fn verify_principal_policy_current(
-        &self,
-        request: proto::VerifyPrincipalPolicyCurrentRequest,
-    ) -> Result<proto::VerifyPrincipalPolicyCurrentResponse, Self::Error> {
-        policy::verify_current(&request)
-    }
-
-    fn verify_principal_policy_bundle_history(
-        &self,
-        request: proto::VerifyPrincipalPolicyBundleHistoryRequest,
-    ) -> Result<proto::VerifyPrincipalPolicyBundleHistoryResponse, Self::Error> {
-        history_index::verify_bundle(&request)
-    }
-
-    fn verify_principal_policy_history_references(
-        &self,
-        request: proto::VerifyPrincipalPolicyHistoryReferencesRequest,
-    ) -> Result<proto::VerifyPrincipalPolicyHistoryReferencesResponse, Self::Error> {
-        history::verify_references(&request)
     }
 
     fn resolve_principal_policy_references(
