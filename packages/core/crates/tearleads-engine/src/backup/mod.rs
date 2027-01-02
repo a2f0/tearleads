@@ -17,6 +17,8 @@ mod decoder_chunks;
 mod decoder_stream;
 mod device_tables;
 mod gzip;
+#[cfg(test)]
+mod incident_recording_tests;
 mod own_definitions;
 /// End-to-end streaming `export_local_backup_to_sink` and
 /// `restore_local_backup_from_source` orchestrators (with slice wrappers).

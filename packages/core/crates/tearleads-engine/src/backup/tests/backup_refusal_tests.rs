@@ -5,11 +5,6 @@ use tearleads_client::repos::attachments::{PendingAttachmentRecord, upsert_pendi
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
-use tearleads_client::repos::incidents::{
-    SecurityIncidentWrite, append_security_incident, list_security_incidents,
-};
-use tearleads_client::schema::ensure_full_database_schema;
-use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::backup::codec::{BackupEncodeInput, encode_backup_archive};
@@ -355,75 +350,50 @@ fn restore_rolls_back_overwritten_and_new_blobs_when_sqlite_restore_fails() {
     assert_eq!(blobs.read_blob("att/brand-new").unwrap(), None);
 }
 
-fn incident_at(time: &str, occurrence_count: i64) -> SecurityIncidentWrite {
-    let evidence = [("hash".to_owned(), "a".repeat(64))];
-    SecurityIncidentWrite {
-        trust_domain: Some("https://api.test".to_owned()),
-        code: "object_mismatch".to_owned(),
-        operation: "backup.restore".to_owned(),
-        object_kind: "document".to_owned(),
-        object_id: Some("doc-1".to_owned()),
-        organization_id: Some("org-1".to_owned()),
-        evidence_hashes: StringMap::from_pairs(evidence),
-        detected_at: time.to_owned(),
-        last_detected_at: time.to_owned(),
-        occurrence_count,
-    }
-}
-
 #[test]
 fn security_incident_occurrence_count_clamps_at_max_safe_integer() {
+    use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
+
     let dir = TempTestDir::new("incident-clamp");
     let mut conn = open_chacha_db(&dir, "db.db", 0x71);
+    let mut evidence = tearleads_core::canonical::StringMap::new();
+    evidence.insert("hash".to_owned(), "a".repeat(64));
     let near_max = 9_007_199_254_740_990_i64;
-    let first = incident_at("2026-06-01T00:00:00.000Z", near_max);
-    let first = append_security_incident(&mut conn, &first)
-        .unwrap()
-        .unwrap();
+    let first = append_security_incident(
+        &mut conn,
+        &SecurityIncidentWrite {
+            trust_domain: Some("https://api.test".to_owned()),
+            code: "object_mismatch".to_owned(),
+            operation: "backup.restore".to_owned(),
+            object_kind: "document".to_owned(),
+            object_id: Some("doc-clamp".to_owned()),
+            organization_id: Some("org-1".to_owned()),
+            evidence_hashes: evidence.clone(),
+            detected_at: "2026-06-01T00:00:00.000Z".to_owned(),
+            last_detected_at: "2026-06-01T00:00:00.000Z".to_owned(),
+            occurrence_count: near_max,
+        },
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(first.occurrence_count, near_max);
 
-    let again = incident_at("2026-06-02T00:00:00.000Z", 50);
-    let clamped = append_security_incident(&mut conn, &again)
-        .unwrap()
-        .unwrap();
-    assert_eq!(clamped.occurrence_count, 9_007_199_254_740_991_i64);
-}
-
-#[test]
-fn recording_an_incident_tells_how_it_went() {
-    let mut incident = incident_at("2026-06-01T00:00:00.000Z", 1);
-    let mut full = NativeSqliteConnection::open_memory().unwrap();
-    let failed = IncidentRecordingOutcome::of_recording(&mut full, &incident);
-    assert!(
-        matches!(failed, IncidentRecordingOutcome::Failed(_)),
-        "no table"
-    );
-
-    ensure_full_database_schema(&mut full, 1_775_044_800_000).unwrap();
-    let recorded = IncidentRecordingOutcome::of_recording(&mut full, &incident);
-    let stored = list_security_incidents(&mut full, 10).unwrap();
-    assert_eq!(
-        recorded,
-        IncidentRecordingOutcome::Recorded {
-            incident_id: stored[0].id.clone(),
-        }
-    );
-
-    // The device keeps the newest 1,000.
-    let newer = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
-        INSERT INTO security_incidents (id, trust_domain, code, operation, object_kind, object_id,
-            organization_id, evidence_hashes, detected_at, last_detected_at, occurrence_count)
-        SELECT 'newer-' || i, trust_domain, code, operation, object_kind, object_id,
-            organization_id, evidence_hashes, '2026-07-01', '2026-07-01', 1
-        FROM n, security_incidents";
-    full.exec(&SqlQuery {
-        sql: newer.to_owned(),
-        bindings: Vec::new(),
-    })
+    let clamped = append_security_incident(
+        &mut conn,
+        &SecurityIncidentWrite {
+            trust_domain: Some("https://api.test".to_owned()),
+            code: "object_mismatch".to_owned(),
+            operation: "backup.restore".to_owned(),
+            object_kind: "document".to_owned(),
+            object_id: Some("doc-clamp".to_owned()),
+            organization_id: Some("org-1".to_owned()),
+            evidence_hashes: evidence,
+            detected_at: "2026-06-02T00:00:00.000Z".to_owned(),
+            last_detected_at: "2026-06-02T00:00:00.000Z".to_owned(),
+            occurrence_count: 50,
+        },
+    )
+    .unwrap()
     .unwrap();
-    incident.object_id = Some("doc-older".to_owned());
-    assert_eq!(
-        IncidentRecordingOutcome::of_recording(&mut full, &incident),
-        IncidentRecordingOutcome::NotRetained
-    );
+    assert_eq!(clamped.occurrence_count, 9_007_199_254_740_991_i64);
 }
