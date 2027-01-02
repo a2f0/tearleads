@@ -10,7 +10,6 @@
     "packages/app/src/mini-apps/explorer/shared": 253,
     "packages/app/src/mini-apps/org-manager": 181,
     "packages/app/src/stores/document-history": 122,
-    "packages/bob-and-alice/src/harness": 190,
     "packages/client-sdk/src/engine-workflows/org": 132,
     "packages/client-sdk/src/sqlite/engine-worker": 184,
     "packages/client-sdk/src/sqlite/engine-worker/dispatch": 155,

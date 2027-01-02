@@ -1,6 +1,8 @@
 import { db } from "@tearleads/api-shared/postgres";
 import { organizationBilling } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
+import type { createRealtimeGateway } from "./realtime/realtimeGateway";
+import type { WebSocketTicketIdentity } from "./realtime/wsIdentity";
 import { runOrganizationPurgeMaintenance } from "./services/billing/organizationPurge";
 import { getDefaultApiServiceRuntime } from "./services/runtime";
 
@@ -17,12 +19,40 @@ export {
 } from "./middleware/session";
 export { authorizeContainerAccessWithWorkflow } from "./realtime/containerInterestAccess";
 export { createRealtimeGateway } from "./realtime/realtimeGateway";
+export { resolveWebSocketUpgrade } from "./realtime/websocketUpgrade";
 export { createWebSocketTicketConsumer } from "./realtime/wsTicket";
 export { createRouteApp, routeApp } from "./routeApp";
 export { readOrganizationMembershipsRevision } from "./services/organizations/memberships";
 export { readOrganizationReadModelCursor } from "./services/organizations/orgManager";
 export { getDefaultApiServiceRuntime } from "./services/runtime";
 export { db };
+
+/**
+ * A test server's socket handlers, and the sockets they hold open. `gateway`
+ * is read at each event, so a test can replace the gateway while it serves.
+ */
+export function serveRealtimeSocketsForTest(
+  gateway: () => ReturnType<typeof createRealtimeGateway>,
+) {
+  const openSockets = new Set<Bun.ServerWebSocket<WebSocketTicketIdentity>>();
+  const websocket: Bun.WebSocketHandler<WebSocketTicketIdentity> = {
+    get maxPayloadLength() {
+      return gateway().websocket.maxPayloadLength;
+    },
+    open(ws) {
+      openSockets.add(ws);
+      gateway().websocket.open(ws);
+    },
+    message(ws, message) {
+      return gateway().websocket.message(ws, message);
+    },
+    close(ws) {
+      openSockets.delete(ws);
+      gateway().websocket.close(ws);
+    },
+  };
+  return { openSockets, websocket };
+}
 
 /**
  * Lapses an organization's billing past its retention window and runs the

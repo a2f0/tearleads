@@ -1,19 +1,17 @@
 import { Database } from "bun:sqlite";
 import { fileURLToPath } from "node:url";
+import { createEngineWasmHost } from "@tearleads/core/engine-wasm";
 import {
-  createEngineWasmHost,
-  type EngineWasmBlobStore,
-  type EngineWasmSqliteDatabase,
-} from "@tearleads/core/engine-wasm";
-import { readEngineWasm } from "@tearleads/test-utils";
+  createBunSqliteAdapter,
+  createMemoryEngineBlobStore,
+  readEngineWasm,
+} from "@tearleads/test-utils";
 import {
   type DeviceBacking,
   type DeviceSql,
   DeviceStorageClosedError,
   type DeviceStorageIdentity,
 } from "./engineDeviceTypes";
-
-type SqliteBinding = string | number | bigint | Uint8Array | null;
 
 const ENGINE_WASM_PATH = fileURLToPath(
   import.meta.resolve("@tearleads/core/pkg/engine/tearleads_engine_wasm.wasm"),
@@ -26,66 +24,6 @@ async function loadEngineWasmModule(): Promise<WebAssembly.Module> {
     cachedWasmModule = new WebAssembly.Module(readEngineWasm(ENGINE_WASM_PATH));
   }
   return cachedWasmModule;
-}
-
-function toSqliteBindings(
-  bind?: ReadonlyArray<unknown>,
-): ReadonlyArray<SqliteBinding> {
-  if (!bind) return [];
-  return bind.map((value) => {
-    if (
-      value === null ||
-      typeof value === "string" ||
-      typeof value === "number" ||
-      typeof value === "bigint" ||
-      value instanceof Uint8Array
-    ) {
-      return value;
-    }
-    if (typeof value === "boolean") {
-      return value ? 1 : 0;
-    }
-    return value === undefined ? null : String(value);
-  });
-}
-
-function createBunSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
-  const counts = { last: 0, total: 0 };
-  return {
-    changes: (total) => (total ? counts.total : counts.last),
-    exec(sql, options) {
-      const statement = db.query(sql);
-      const bindings = toSqliteBindings(options?.bind);
-      if (statement.columnNames.length === 0) {
-        counts.last = Number(statement.run(...bindings).changes);
-        counts.total += counts.last;
-        return;
-      }
-      counts.last = 0;
-      options?.columnNames?.push(...statement.columnNames);
-      const outputRows = options?.resultRows;
-      if (!outputRows) return;
-      for (const tuple of statement.values(...bindings)) {
-        if (Array.isArray(tuple)) {
-          outputRows.push(tuple);
-        }
-      }
-    },
-  };
-}
-
-function createMemoryEngineBlobStore(
-  blobs: Map<string, Uint8Array>,
-): EngineWasmBlobStore {
-  return {
-    deleteBlob: (key) => {
-      blobs.delete(key);
-    },
-    readBlob: (key) => blobs.get(key) ?? null,
-    writeBlob: (key, bytes) => {
-      blobs.set(key, bytes.slice());
-    },
-  };
 }
 
 function createBunDeviceSql(open: () => Database): DeviceSql {

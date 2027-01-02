@@ -10,10 +10,24 @@ import { openLinkedTeamAndHandoffDocument } from "../scenarioSetup.testUtils";
 
 const VOIDED = "Documents: sync update voided";
 
+/**
+ * How many updates a device voided because their contents disagree with the
+ * span they declare. An update that it cannot decrypt does not count, so a
+ * forgery that is broken in another way does not pass for a false span.
+ */
 export function voidReports(device: {
-  readonly errors: readonly { readonly message: unknown }[];
+  readonly errors: readonly {
+    readonly cause: unknown;
+    readonly message: unknown;
+  }[];
 }): number {
-  return device.errors.filter(({ message }) => message === VOIDED).length;
+  return device.errors.filter(
+    ({ cause, message }) =>
+      message === VOIDED &&
+      typeof cause === "object" &&
+      cause !== null &&
+      Reflect.get(cause, "stage") === "loro_metadata",
+  ).length;
 }
 
 function overclaimSpan({

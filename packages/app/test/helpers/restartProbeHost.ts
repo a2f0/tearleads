@@ -6,11 +6,11 @@ import {
 } from "@tearleads/core/engine-wasm";
 import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import { readEngineWasm } from "@tearleads/test-utils";
 import {
   createBunSqliteAdapter,
   createMemoryEngineBlobStore,
-} from "./wasmTestEngine";
+  readEngineWasm,
+} from "@tearleads/test-utils";
 
 export const RESTART_PROBE_CONTAINER_ID =
   "55555555-5555-4555-8555-555555555555";
