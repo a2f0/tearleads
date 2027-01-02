@@ -4,31 +4,19 @@
 use tearleads_client::ports::{ClockPort, HttpPort};
 
 pub(crate) use super::org_create::parse::parse_pending_blob_deletions_page;
-use super::wire::push_query_param;
+use super::wire::{org_path, push_query_param};
+use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::{SyncError, validate_path_segment};
 
-/// Lifecycle status of a pending blob deletion entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PendingBlobDeletionStatus {
-    /// Dereferenced orphan waiting out its grace period (`"grace-period"`).
-    GracePeriod,
-    /// Eligible for pruning (`"eligible"`).
-    Eligible,
-    /// Pruned metadata awaiting physical object deletion (`"deletion-pending"`).
-    DeletionPending,
-}
-
-impl PendingBlobDeletionStatus {
-    /// Parses wire status string.
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "grace-period" => Some(Self::GracePeriod),
-            "eligible" => Some(Self::Eligible),
-            "deletion-pending" => Some(Self::DeletionPending),
-            _ => None,
-        }
+tearleads_core::closed_names! {
+    /// Lifecycle status of a pending blob deletion entry.
+    PendingBlobDeletionStatus {
+        /// Dereferenced orphan waiting out its grace period.
+        GracePeriod => "grace-period",
+        /// Eligible for pruning.
+        Eligible => "eligible",
+        /// Pruned metadata awaiting physical object deletion.
+        DeletionPending => "deletion-pending",
     }
 }
 
@@ -79,9 +67,8 @@ fn fetch_organization_pending_blob_deletions<H: HttpPort + ?Sized, K: ClockPort 
     suffix: &str,
     query: &PendingBlobDeletionsQuery,
 ) -> Result<PendingBlobDeletionsPage, SyncError> {
-    validate_path_segment(organization_id, "organizationId")?;
+    let mut path = org_path(organization_id, "/blobs/pending-deletion")? + suffix;
     validate_pending_blob_deletions_query(query)?;
-    let mut path = format!("/organizations/{organization_id}/blobs/pending-deletion{suffix}");
     if let Some(cursor) = query.cursor.as_deref() {
         push_query_param(&mut path, "cursor", cursor);
     }

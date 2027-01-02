@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::sync::{MAX_SAFE_JS_INTEGER, SyncError};
+use crate::sync::{MAX_SAFE_JS_INTEGER, SyncError, validate_path_segment};
 
 /// Percent-encodes a URL query component (RFC 3986 unreserved characters pass through).
 pub(crate) fn encode_query_component(raw: &str) -> String {
@@ -31,6 +31,12 @@ pub(crate) fn push_query_param(url: &mut String, key: &str, value: &str) {
     url.push_str(key);
     url.push('=');
     url.push_str(&encode_query_component(value));
+}
+
+/// The path of `route` of an organization, such as `/billing`.
+pub(crate) fn org_path(organization_id: &str, route: &str) -> Result<String, SyncError> {
+    validate_path_segment(organization_id, "organizationId")?;
+    Ok(format!("/organizations/{organization_id}{route}"))
 }
 
 /// Who signed a policy's `state`: the user, their device and the fingerprint of its key.
@@ -160,6 +166,30 @@ pub(crate) fn opt_non_empty_str(
     }
 }
 
+/// Reads a field that holds one of the names that `parse` knows.
+pub(crate) fn req_name<T>(
+    obj: &Map<String, Value>,
+    key: &str,
+    ctx: &str,
+    parse: fn(&str) -> Option<T>,
+) -> Result<T, SyncError> {
+    let text = req_str(obj, key, ctx)?;
+    parse(&text).ok_or_else(|| field_err(ctx, key, &format!("has an unknown value '{text}'")))
+}
+
+/// Reads a field that may hold one of the names that `parse` knows.
+pub(crate) fn opt_name<T>(
+    obj: &Map<String, Value>,
+    key: &str,
+    ctx: &str,
+    parse: fn(&str) -> Option<T>,
+) -> Result<Option<T>, SyncError> {
+    match obj.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(_) => req_name(obj, key, ctx, parse).map(Some),
+    }
+}
+
 #[inline(never)]
 pub(crate) fn req_bool(obj: &Map<String, Value>, key: &str, ctx: &str) -> Result<bool, SyncError> {
     req_field(obj, key, ctx)?
@@ -225,6 +255,16 @@ pub(crate) fn req_array<'a>(
         .as_array()
         .map(Vec::as_slice)
         .ok_or_else(|| field_err(ctx, key, "must be an array"))
+}
+
+/// Reads a list, each item of which `parse` reads.
+pub(crate) fn req_list<T>(
+    obj: &Map<String, Value>,
+    key: &str,
+    ctx: &str,
+    parse: impl FnMut(&Value) -> Result<T, SyncError>,
+) -> Result<Vec<T>, SyncError> {
+    req_array(obj, key, ctx)?.iter().map(parse).collect()
 }
 
 /// Reads the field `key` of an object. The last argument names the object in errors.

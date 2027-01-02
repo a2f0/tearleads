@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::HttpMethod;
 
 use super::admin_policy_tests::TestIdentityKeys;
-use super::test_admin_client;
+use super::{TEST_API_ORIGIN, test_admin_client};
 #[cfg(feature = "billing")]
 use crate::admin::org_billing::{
     NativeSubscriptionStore, OrganizationBillingStatus, OrganizationBillingSubscriptionSource,
@@ -33,6 +33,22 @@ const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const USER_ID: &str = "22222222-2222-4222-8222-222222222222";
 const MEMBERS_GRP: &str = "33333333-3333-4333-8333-333333333333";
 const NOW_ISO: &str = "2026-04-01T12:00:00.000Z";
+
+/// The requests that were sent, one on each line: its method and path.
+fn sent(http: &ScriptedHttp) -> String {
+    let line = |method: &HttpMethod, url: &str| {
+        let path = url.strip_prefix(TEST_API_ORIGIN).unwrap();
+        format!(
+            "{method:?} {}
+",
+            path.replace(ORG_ID, "ORG").replace(USER_ID, "USER")
+        )
+    };
+    http.seen
+        .iter()
+        .map(|request| line(&request.method, &request.url))
+        .collect()
+}
 
 fn sample_roster_user(two_factor: bool) -> Value {
     json!({
@@ -125,8 +141,18 @@ fn profile_roster_two_factor_memberships_and_signed_leave_requests() {
     // Memberships & syncPaused toggle + signed leave requests.
     assert_memberships_and_leave_requests(&mut client, &mut rng, &user);
     drop(client);
-    assert!(http.seen[2].url.ends_with("/two-factor"));
-    assert_eq!(http.seen[6].method, HttpMethod::Delete);
+    assert_eq!(
+        sent(&http),
+        "\
+Put /organizations/ORG/profile
+Put /organizations/ORG/roster/USER
+Put /organizations/ORG/roster/USER/two-factor
+Get /organization-memberships
+Put /organization-memberships/ORG
+Put /organization-memberships/ORG/leave-request
+Delete /organization-memberships/ORG/leave-request
+"
+    );
 }
 
 fn assert_memberships_and_leave_requests(
@@ -312,11 +338,95 @@ fn billing_all_eleven_endpoints_validation_and_view_projection() {
     assert_eq!(opts[0].tier_id, SyncBillingTierId::Team5);
     assert_stripe_mutations_and_views(&mut client, &billing, &trial);
     drop(client);
-    assert!(
-        http.seen[6]
-            .url
-            .ends_with("/billing/native/test_store/claim")
+    assert_eq!(
+        sent(&http),
+        "\
+Get /organizations/ORG/billing
+Get /organizations/ORG/billing/history
+Get /organizations/ORG/billing/management-url
+Get /organizations/ORG/billing/native/eligibility?store=app_store
+Get /organizations/ORG/billing/native/eligibility?store=play_store
+Post /organizations/ORG/billing/trial
+Post /organizations/ORG/billing/native/test_store/claim
+Get /organizations/ORG/billing/stripe/options
+Post /organizations/ORG/billing/stripe/checkout
+Post /organizations/ORG/billing/stripe/checkout-session
+Post /organizations/ORG/billing/stripe/cancel
+Post /organizations/ORG/billing/stripe/plan
+Post /organizations/ORG/billing/stripe/plan
+Get /organizations/ORG/billing
+"
     );
+}
+
+/// Answers of the server in which one field holds a name that no one knows.
+#[cfg(feature = "billing")]
+#[test]
+fn billing_answers_with_an_unknown_name_are_refused() {
+    type Ask = fn(&mut SyncHttpClient<'_, ScriptedHttp, FixedClock>) -> Option<SyncError>;
+    let billing: Ask = |client| get_organization_billing(client, ORG_ID).err();
+    let history: Ask = |client| get_organization_billing_history(client, ORG_ID).err();
+    let eligibility: Ask = |client| {
+        check_native_purchase_eligibility(client, ORG_ID, NativeSubscriptionStore::AppStore).err()
+    };
+    let options: Ask = |client| get_stripe_checkout_options(client, ORG_ID).err();
+    let plan: Ask = |client| change_stripe_plan(client, ORG_ID, "price_team_10", 5).err();
+    let clock = FixedClock(1_765_000_000_000);
+    let answers = scripted_billing_responses();
+    for (ask, answer, field) in [
+        (billing, 0, "/status"),
+        (billing, 0, "/provider"),
+        (billing, 0, "/subscriptionSource"),
+        (history, 1, "/entries/0/category"),
+        (history, 1, "/entries/0/provider"),
+        (history, 1, "/entries/0/outcome"),
+        (history, 1, "/entries/0/environment"),
+        (eligibility, 4, "/reason"),
+        (options, 7, "/options/0/tierId"),
+        (plan, 11, "/change"),
+    ] {
+        let good: Value = serde_json::from_slice(&answers[answer].body).unwrap();
+        let mut bad = good.clone();
+        *bad.pointer_mut(field).unwrap() = json!("other");
+        let mut http = ScriptedHttp::new(vec![json_resp(200, &good), json_resp(200, &bad)]);
+        let mut client = test_admin_client(&mut http, &clock, USER_ID, "tok-gb");
+        assert!(ask(&mut client).is_none(), "{field}");
+        assert!(
+            matches!(ask(&mut client), Some(SyncError::Protocol(_))),
+            "{field}"
+        );
+    }
+
+    let mut unnamed = sample_billing_json("active", 5, true);
+    unnamed["assignedUserIds"] = json!([""]);
+    let mut http = ScriptedHttp::new(vec![json_resp(200, &unnamed)]);
+    let mut client = test_admin_client(&mut http, &clock, USER_ID, "tok-gb");
+    assert!(matches!(billing(&mut client), Some(SyncError::Protocol(_))));
+}
+
+#[cfg(feature = "billing")]
+#[test]
+fn an_id_that_would_change_the_path_is_refused_before_a_request() {
+    let clock = FixedClock(1_765_000_000_000);
+    let mut http = ScriptedHttp::new(Vec::new());
+    let mut client = test_admin_client(&mut http, &clock, USER_ID, "tok-gb");
+    for id in ["", "..", "a/b", "a?b"] {
+        assert!(get_organization_billing(&mut client, id).is_err(), "{id}");
+        assert!(start_organization_trial(&mut client, id).is_err(), "{id}");
+        assert!(
+            update_organization_profile(&mut client, id, None).is_err(),
+            "{id}"
+        );
+        for (organization_id, user_id) in [(id, USER_ID), (ORG_ID, id)] {
+            assert!(
+                set_organization_roster_two_factor(&mut client, organization_id, user_id, true)
+                    .is_err(),
+                "{id}"
+            );
+        }
+    }
+    drop(client);
+    assert!(http.seen.is_empty());
 }
 
 #[cfg(feature = "billing")]

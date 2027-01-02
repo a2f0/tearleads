@@ -11,7 +11,9 @@ pub use super::document_attribution_reducer::{
     compare_peer_id_numeric, reduce_verified_attribution_spans,
     reduce_verified_attribution_spans_with_baseline, sort_attribution_spans,
 };
-use super::{RepoError, RowReader, binds, exec_sql, row_exists, run_in_savepoint, text_binds};
+use super::{
+    RepoError, RowReader, binds, exec_sql, req_name, row_exists, run_in_savepoint, text_binds,
+};
 
 const SELECT_ATTRIBUTION_SQL: &str = r#"SELECT peer_id, start_counter, end_counter, update_id,
     receive_order, writer_user_id, writer_device_id, writer_key_fingerprint,
@@ -52,25 +54,19 @@ fn decode_attribution_row(row: &SqlRow) -> Result<VerifiedAttributionSpan, RepoE
     let author_user_id = r.opt_text("author_user_id").unwrap_or_default();
     let author_device_id = r.opt_text("author_device_id").unwrap_or_default();
     let author_key_fingerprint = r.opt_text("author_key_fingerprint").unwrap_or_default();
-    let raw_authority = r.req_text("authority_kind");
     let signed_at = r.req_text("signed_at");
     let server_created_at = r.req_text("server_created_at");
-    let transparency = TransparencyProofCoords {
-        log_id: r.opt_text("transparency_log_id"),
-        tree_size: r.opt_i64("transparency_tree_size"),
-        leaf_index: r.opt_i64("transparency_leaf_index"),
-    };
+    let transparency = TransparencyProofCoords::read(&mut r);
     let start_counter = r.take_or(|| decode_counter_i32(raw_start, "start_counter"), 0);
     let end_counter = r.take_or(|| decode_counter_i32(raw_end, "end_counter"), 0);
     let authority_kind = r.take_or(
         || {
-            AttributionAuthorityKind::parse(&raw_authority).ok_or_else(|| {
-                RepoError::corrupt_row(
-                    "document_verified_attribution",
-                    "authority_kind",
-                    format!("unknown authority_kind '{raw_authority}'"),
-                )
-            })
+            req_name(
+                row,
+                "document_verified_attribution",
+                "authority_kind",
+                AttributionAuthorityKind::parse,
+            )
         },
         AttributionAuthorityKind::Direct,
     );

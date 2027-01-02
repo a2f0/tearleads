@@ -367,6 +367,18 @@ pub(crate) fn opt_text(
     }
 }
 
+/// Extracts one of the names that `parse` knows.
+pub(crate) fn req_name<T>(
+    row: &SqlRow,
+    table: &'static str,
+    column: &'static str,
+    parse: fn(&str) -> Option<T>,
+) -> Result<T, RepoError> {
+    let text = req_text(row, table, column)?;
+    parse(&text)
+        .ok_or_else(|| RepoError::corrupt_row(table, column, format!("unknown value {text:?}")))
+}
+
 #[inline(never)]
 pub(crate) fn req_i64(
     row: &SqlRow,

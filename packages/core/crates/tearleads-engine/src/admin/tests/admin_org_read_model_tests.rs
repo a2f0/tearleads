@@ -6,7 +6,7 @@ use tearleads_client::repos::org_read_model::{
     OrgPresentationProjection, has_org_presentation_denial,
 };
 
-use super::test_admin_client;
+use super::{TEST_API_ORIGIN, test_admin_client};
 use crate::admin::org_read_model::{
     OrgReadModelPageWire, OrgReadModelReconcileOutcome, apply_committed_read_model_delta,
     load_org_read_model_snapshot, reconcile_organization_read_model,
@@ -364,6 +364,28 @@ fn read_model_cursor_invalid_retries_snapshot_and_denial_purges() {
 }
 
 #[test]
+fn read_model_pages_with_an_unknown_status_or_role_are_refused() {
+    let page = read_model_snapshot_page("cur-1", None);
+    OrgReadModelPageWire::from_wire(&page)
+        .parse(ORG_ID)
+        .unwrap();
+    for field in [
+        "/lanes/directory/users/0/status",
+        "/lanes/groupMemberships/groups/0/members/0/role",
+    ] {
+        let mut bad = page.clone();
+        *bad.pointer_mut(field).unwrap() = json!("other");
+        assert!(
+            matches!(
+                OrgReadModelPageWire::from_wire(&bad).parse(ORG_ID),
+                Err(SyncError::Protocol(_))
+            ),
+            "{field}"
+        );
+    }
+}
+
+#[test]
 fn org_data_usage_sync_and_pending_blob_deletions() {
     let dir = TempTestDir::new("admin-usage");
     let mut db = open_chacha_db(&dir, "usage.db", 13);
@@ -377,6 +399,12 @@ fn org_data_usage_sync_and_pending_blob_deletions() {
     ));
 
     let usage = sample_usage_json(ORG_ID);
+    for (category, refusal) in [("other", "unknown"), ("containerMetadata", "duplicate")] {
+        let mut bad = usage.clone();
+        bad["documents"]["breakdown"][1]["category"] = json!(category);
+        let err = parse_organization_data_usage(&bad).unwrap_err();
+        assert!(err.to_string().contains(refusal), "{err}");
+    }
     let pending_page = json!({
         "blobs": [{
             "blobId": "blob-1",
@@ -425,10 +453,11 @@ fn org_data_usage_sync_and_pending_blob_deletions() {
         OrgDataUsageSyncOutcome::AccessDenied
     );
     drop(client);
-    assert!(
-        http.seen[1]
-            .url
-            .contains("/blobs/pending-deletion?cursor=blob-0&limit=25")
+    let organization = format!("{TEST_API_ORIGIN}/organizations/{ORG_ID}");
+    assert_eq!(http.seen[0].url, format!("{organization}/data-usage"));
+    assert_eq!(
+        http.seen[1].url,
+        format!("{organization}/blobs/pending-deletion?cursor=blob-0&limit=25")
     );
     assert!(
         load_local_organization_data_usage(&mut db, ORG_ID, USER_ID)

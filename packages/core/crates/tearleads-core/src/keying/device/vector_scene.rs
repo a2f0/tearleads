@@ -12,8 +12,8 @@ use std::sync::OnceLock;
 
 use crate::canonical::{CanonicalJson, parse_canonical_json};
 use crate::keying::base64::decode_canonical_base64;
-use crate::keying::vectors::Arguments;
-use crate::keying::{JsValue, KeyingResult, Obligations};
+use crate::keying::vectors::{Arguments, replay};
+use crate::keying::{Draft, JsValue, KeyingResult, Obligations};
 use crate::pqc::ml_dsa87_verify;
 
 const SCENE: &str = include_str!("../vectors/device/scene.jsonl");
@@ -75,10 +75,21 @@ fn spell_out_quoted(names: &HashMap<String, String>, text: &str, quote: &str) ->
 
 /// A vector file's text with every name of the scene spelled out: in its
 /// arguments, which are JSON, and in its answers, which are JSON in a string.
-pub(super) fn spell_out(file: &str) -> String {
+fn spell_out(file: &str) -> String {
     let names = names();
     let arguments = spell_out_quoted(&names, file, "\"");
     spell_out_quoted(&names, &arguments, "\\\"")
+}
+
+/// Replays a vector file that spells the scene by name. More than `count`
+/// vectors must run, so that a file that was emptied does not pass.
+pub(super) fn replay_scene(
+    count: usize,
+    file: &str,
+    run: impl for<'t> Fn(&str, Arguments<'t>) -> KeyingResult<Draft<'t>>,
+) {
+    let ran = replay(&spell_out(file), run);
+    assert!(ran > count, "{ran} vectors ran");
 }
 
 /// The canonical JSON of what the scene holds at `path`, such as

@@ -239,23 +239,13 @@ pub struct SeedFolderFile {
     pub additions: Vec<SeedFileAddition>,
 }
 
-/// Access level granted to a group on a Continuity folder (`SeedFolderAccess`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SeedFolderAccess {
-    /// Read-only access (`"read"`).
-    Read,
-    /// Read-write access (`"write"`).
-    Write,
-}
-
-impl SeedFolderAccess {
-    /// Canonical wire access string (`"read"` or `"write"`).
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Read => "read",
-            Self::Write => "write",
-        }
+tearleads_core::closed_names! {
+    /// Access level granted to a group on a Continuity folder (`SeedFolderAccess`).
+    SeedFolderAccess {
+        /// Read-only access.
+        Read => "read",
+        /// Read-write access.
+        Write => "write",
     }
 }
 

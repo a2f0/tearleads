@@ -5,9 +5,9 @@ use super::chain::{ChainMode, ChainRun, RootIdentity};
 use super::state::UserDeviceState;
 use super::transition::transition_mismatch;
 use super::vector_chain::{progress_draft, trusted_chain, trusted_state};
-use super::vector_scene::{bytes_of, count_or_zero, settle, spell_out};
+use super::vector_scene::{bytes_of, count_or_zero, replay_scene, settle};
 use crate::encode_lower_hex;
-use crate::keying::vectors::{Arguments, replay};
+use crate::keying::vectors::Arguments;
 use crate::keying::{Draft, JsValue, KeyingResult, Obligations};
 
 pub(super) fn normalized_signed(state: JsValue<'_>) -> KeyingResult<Draft<'_>> {
@@ -21,8 +21,9 @@ pub(super) fn normalized_signed(state: JsValue<'_>) -> KeyingResult<Draft<'_>> {
 
 #[test]
 fn states_normalize_and_hash_as_the_typescript_did() {
-    let ran = replay(
-        &spell_out(include_str!("../vectors/device/state.jsonl")),
+    replay_scene(
+        650,
+        include_str!("../vectors/device/state.jsonl"),
         |operation, args| {
             let state = args.value("state");
             match operation {
@@ -37,7 +38,6 @@ fn states_normalize_and_hash_as_the_typescript_did() {
             }
         },
     );
-    assert!(ran > 650, "{ran} vectors ran");
 }
 
 /// The pinned identity a vector spells: its user id and root keys.
@@ -130,27 +130,27 @@ fn chain_operation<'t>(operation: &str, args: Arguments<'t>) -> KeyingResult<Dra
 
 #[test]
 fn a_state_follows_a_chain_as_the_typescript_decided() {
-    let ran = replay(
-        &spell_out(include_str!("../vectors/device/transition.jsonl")),
+    replay_scene(
+        80,
+        include_str!("../vectors/device/transition.jsonl"),
         chain_operation,
     );
-    assert!(ran > 80, "{ran} vectors ran");
 }
 
 #[test]
 fn a_link_extends_a_chain_as_the_typescript_decided() {
-    let ran = replay(
-        &spell_out(include_str!("../vectors/device/advance.jsonl")),
+    replay_scene(
+        190,
+        include_str!("../vectors/device/advance.jsonl"),
         chain_operation,
     );
-    assert!(ran > 190, "{ran} vectors ran");
 }
 
 #[test]
 fn a_chain_verifies_as_the_typescript_decided() {
-    let ran = replay(
-        &spell_out(include_str!("../vectors/device/chain.jsonl")),
+    replay_scene(
+        20,
+        include_str!("../vectors/device/chain.jsonl"),
         chain_operation,
     );
-    assert!(ran > 20, "{ran} vectors ran");
 }

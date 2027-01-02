@@ -8,33 +8,13 @@ use super::{
     query_all, req_text, row_exists, run_in_savepoint, run_sql, table_row, text_binds,
 };
 
-/// Window kind stored in `document_loro_windows.kind`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum LoroWindowKind {
-    /// Active document read window (takes ownership of the scope row).
-    Read,
-    /// History inspection window (only updates its own `window_id`, never clobbers `Read`).
-    History,
-}
-
-impl LoroWindowKind {
-    /// Canonical SQL string representation.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Read => "read",
-            Self::History => "history",
-        }
-    }
-
-    /// Parses SQL string (`"read"` | `"history"`).
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "read" => Some(Self::Read),
-            "history" => Some(Self::History),
-            _ => None,
-        }
+tearleads_core::closed_names! {
+    /// Window kind stored in `document_loro_windows.kind`.
+    LoroWindowKind {
+        /// Active document read window (takes ownership of the scope row).
+        Read => "read",
+        /// History inspection window (only updates its own `window_id`, never clobbers `Read`).
+        History => "history",
     }
 }
 

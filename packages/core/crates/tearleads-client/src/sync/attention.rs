@@ -1,33 +1,22 @@
 //! Closed user-facing sync attention categories and refusal codes.
 
-/// Closed 5-category attention taxonomy for UI and persistence rollups.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SyncAttentionCategory {
-    /// Temporary external prerequisite that auto-recovers.
-    Waiting,
-    /// Permission revoked, parent detached, or remotely purged.
-    AccessLost,
-    /// Hard structural, size, or epoch bound reached.
-    LimitExceeded,
-    /// Conflict exhaustion, verification refusal, or server rejection.
-    SyncProblem,
-    /// Informational lifecycle state.
-    Lifecycle,
+tearleads_core::closed_names! {
+    /// Closed 5-category attention taxonomy for UI and persistence rollups.
+    SyncAttentionCategory {
+        /// Temporary external prerequisite that auto-recovers.
+        Waiting => "waiting",
+        /// Permission revoked, parent detached, or remotely purged.
+        AccessLost => "access-lost",
+        /// Hard structural, size, or epoch bound reached.
+        LimitExceeded => "limit-exceeded",
+        /// Conflict exhaustion, verification refusal, or server rejection.
+        SyncProblem => "sync-problem",
+        /// Informational lifecycle state.
+        Lifecycle => "lifecycle",
+    }
 }
 
 impl SyncAttentionCategory {
-    /// Canonical wire/UI string spelling.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Waiting => "waiting",
-            Self::AccessLost => "access-lost",
-            Self::LimitExceeded => "limit-exceeded",
-            Self::SyncProblem => "sync-problem",
-            Self::Lifecycle => "lifecycle",
-        }
-    }
-
     /// Precedence rank when rolling up multiple refusals (lower rank wins).
     #[must_use]
     pub const fn priority(self) -> u32 {
@@ -41,151 +30,75 @@ impl SyncAttentionCategory {
     }
 }
 
-/// Closed 30-code sync refusal taxonomy shared across SDK, persistence, and UI.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SyncRefusalCode {
-    /// Waiting for parent container listing.
-    AwaitingParentListing,
-    /// System container slot already claimed.
-    SlotTaken,
-    /// Parent container is not synced yet.
-    ParentNotSynced,
-    /// The move of a folder above was refused. Never stored: it is derived when
-    /// pending writes are listed, so it ends with the move.
-    FolderMoveRefused,
-    /// Organization billing is paused (HTTP 402).
-    #[cfg(feature = "billing")]
-    BillingPaused,
-    /// Organization requires two-factor authentication (HTTP 403).
-    TwoFactorRequired,
-    /// Write permission denied.
-    WriteAccessDenied,
-    /// Move permission denied.
-    MoveAccessDenied,
-    /// Local parent container missing.
-    MissingLocalContainer,
-    /// Move partially applied across containers.
-    MovePartiallyApplied,
-    /// Remote organization/document was purged.
-    RemotelyPurged,
-    /// Sync request payload exceeded limit.
-    RequestTooLarge,
-    /// Container nesting path exceeded depth limit.
-    PathTooDeep,
-    /// Folder move would create a container hierarchy cycle.
-    ContainerCycle,
-    /// Carried container rekey limit reached.
-    CarriedRekeyLimitReached,
-    /// Target container deleted.
-    DestinationDeleted,
-    /// Key epoch ceiling reached.
-    KeyEpochLimit,
-    /// Conflict rekey attempts exhausted.
-    RekeyAttemptsExhausted,
-    /// Terminal peer ownership refusal.
-    PeerOwnershipTerminal,
-    /// Inaccessible intermediate ancestor repair refusal.
-    AncestorRepairInaccessible,
-    /// Server/client revalidation refused.
-    RevalidationRefused,
-    /// Incoming update failed verification and was quarantined.
-    IncomingUpdateQuarantined,
-    /// Foreign container create conflict.
-    ForeignContainerCreate,
-    /// Foreign document create conflict.
-    ForeignDocumentCreate,
-    /// Folder lost the system role it was chosen by.
-    FolderRoleRefuted,
-    /// Folder's verified signed path differs from where unsent work was written.
-    FolderPlaceChanged,
-    /// Attachment upload failed.
-    AttachmentUploadFailed,
-    /// Committed attachment blob's encrypted bytes are missing from object storage.
-    BlobBytesMissing,
-    /// Uncoded HTTP 404 from remote server.
-    RemoteNotFoundUncoded,
-    /// Generic server rejection fallback.
-    ServerRejected,
+tearleads_core::closed_names! {
+    /// Closed 30-code sync refusal taxonomy shared across SDK, persistence, and UI.
+    SyncRefusalCode {
+        /// Waiting for parent container listing.
+        AwaitingParentListing => "awaiting_parent_listing",
+        /// System container slot already claimed.
+        SlotTaken => "slot_taken",
+        /// Parent container is not synced yet.
+        ParentNotSynced => "parent_not_synced",
+        /// The move of a folder above was refused. Never stored: it is derived when
+        /// pending writes are listed, so it ends with the move.
+        FolderMoveRefused => "folder_move_refused",
+        /// Organization billing is paused (HTTP 402).
+        #[cfg(feature = "billing")]
+        BillingPaused => "billing_paused",
+        /// Organization requires two-factor authentication (HTTP 403).
+        TwoFactorRequired => "two_factor_required",
+        /// Write permission denied.
+        WriteAccessDenied => "write_access_denied",
+        /// Move permission denied.
+        MoveAccessDenied => "move_access_denied",
+        /// Local parent container missing.
+        MissingLocalContainer => "missing_local_container",
+        /// Move partially applied across containers.
+        MovePartiallyApplied => "move_partially_applied",
+        /// Remote organization/document was purged.
+        RemotelyPurged => "remotely_purged",
+        /// Sync request payload exceeded limit.
+        RequestTooLarge => "request_too_large",
+        /// Container nesting path exceeded depth limit.
+        PathTooDeep => "path_too_deep",
+        /// Folder move would create a container hierarchy cycle.
+        ContainerCycle => "container_cycle",
+        /// Carried container rekey limit reached.
+        CarriedRekeyLimitReached => "carried_rekey_limit_reached",
+        /// Target container deleted.
+        DestinationDeleted => "destination_deleted",
+        /// Key epoch ceiling reached.
+        KeyEpochLimit => "key_epoch_limit",
+        /// Conflict rekey attempts exhausted.
+        RekeyAttemptsExhausted => "rekey_attempts_exhausted",
+        /// Terminal peer ownership refusal.
+        PeerOwnershipTerminal => "peer_ownership_terminal",
+        /// Inaccessible intermediate ancestor repair refusal.
+        AncestorRepairInaccessible => "ancestor_repair_inaccessible",
+        /// Server/client revalidation refused.
+        RevalidationRefused => "revalidation_refused",
+        /// Incoming update failed verification and was quarantined.
+        IncomingUpdateQuarantined => "incoming_update_quarantined",
+        /// Foreign container create conflict.
+        ForeignContainerCreate => "foreign_container_create",
+        /// Foreign document create conflict.
+        ForeignDocumentCreate => "foreign_document_create",
+        /// Folder lost the system role it was chosen by.
+        FolderRoleRefuted => "folder_role_refuted",
+        /// Folder's verified signed path differs from where unsent work was written.
+        FolderPlaceChanged => "folder_place_changed",
+        /// Attachment upload failed.
+        AttachmentUploadFailed => "attachment_upload_failed",
+        /// Committed attachment blob's encrypted bytes are missing from object storage.
+        BlobBytesMissing => "blob_bytes_missing",
+        /// Uncoded HTTP 404 from remote server.
+        RemoteNotFoundUncoded => "remote_not_found_uncoded",
+        /// Generic server rejection fallback.
+        ServerRejected => "server_rejected",
+    }
 }
 
 impl SyncRefusalCode {
-    /// Parses a wire/storage refusal code string.
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "awaiting_parent_listing" => Some(Self::AwaitingParentListing),
-            "slot_taken" => Some(Self::SlotTaken),
-            "parent_not_synced" => Some(Self::ParentNotSynced),
-            "folder_move_refused" => Some(Self::FolderMoveRefused),
-            #[cfg(feature = "billing")]
-            "billing_paused" => Some(Self::BillingPaused),
-            "two_factor_required" => Some(Self::TwoFactorRequired),
-            "write_access_denied" => Some(Self::WriteAccessDenied),
-            "move_access_denied" => Some(Self::MoveAccessDenied),
-            "missing_local_container" => Some(Self::MissingLocalContainer),
-            "move_partially_applied" => Some(Self::MovePartiallyApplied),
-            "remotely_purged" => Some(Self::RemotelyPurged),
-            "request_too_large" => Some(Self::RequestTooLarge),
-            "path_too_deep" => Some(Self::PathTooDeep),
-            "container_cycle" => Some(Self::ContainerCycle),
-            "carried_rekey_limit_reached" => Some(Self::CarriedRekeyLimitReached),
-            "destination_deleted" => Some(Self::DestinationDeleted),
-            "key_epoch_limit" => Some(Self::KeyEpochLimit),
-            "rekey_attempts_exhausted" => Some(Self::RekeyAttemptsExhausted),
-            "peer_ownership_terminal" => Some(Self::PeerOwnershipTerminal),
-            "ancestor_repair_inaccessible" => Some(Self::AncestorRepairInaccessible),
-            "revalidation_refused" => Some(Self::RevalidationRefused),
-            "incoming_update_quarantined" => Some(Self::IncomingUpdateQuarantined),
-            "foreign_container_create" => Some(Self::ForeignContainerCreate),
-            "foreign_document_create" => Some(Self::ForeignDocumentCreate),
-            "folder_role_refuted" => Some(Self::FolderRoleRefuted),
-            "folder_place_changed" => Some(Self::FolderPlaceChanged),
-            "attachment_upload_failed" => Some(Self::AttachmentUploadFailed),
-            "blob_bytes_missing" => Some(Self::BlobBytesMissing),
-            "remote_not_found_uncoded" => Some(Self::RemoteNotFoundUncoded),
-            "server_rejected" => Some(Self::ServerRejected),
-            _ => None,
-        }
-    }
-
-    /// Canonical wire string spelling.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::AwaitingParentListing => "awaiting_parent_listing",
-            Self::SlotTaken => "slot_taken",
-            Self::ParentNotSynced => "parent_not_synced",
-            Self::FolderMoveRefused => "folder_move_refused",
-            #[cfg(feature = "billing")]
-            Self::BillingPaused => "billing_paused",
-            Self::TwoFactorRequired => "two_factor_required",
-            Self::WriteAccessDenied => "write_access_denied",
-            Self::MoveAccessDenied => "move_access_denied",
-            Self::MissingLocalContainer => "missing_local_container",
-            Self::MovePartiallyApplied => "move_partially_applied",
-            Self::RemotelyPurged => "remotely_purged",
-            Self::RequestTooLarge => "request_too_large",
-            Self::PathTooDeep => "path_too_deep",
-            Self::ContainerCycle => "container_cycle",
-            Self::CarriedRekeyLimitReached => "carried_rekey_limit_reached",
-            Self::DestinationDeleted => "destination_deleted",
-            Self::KeyEpochLimit => "key_epoch_limit",
-            Self::RekeyAttemptsExhausted => "rekey_attempts_exhausted",
-            Self::PeerOwnershipTerminal => "peer_ownership_terminal",
-            Self::AncestorRepairInaccessible => "ancestor_repair_inaccessible",
-            Self::RevalidationRefused => "revalidation_refused",
-            Self::IncomingUpdateQuarantined => "incoming_update_quarantined",
-            Self::ForeignContainerCreate => "foreign_container_create",
-            Self::ForeignDocumentCreate => "foreign_document_create",
-            Self::FolderRoleRefuted => "folder_role_refuted",
-            Self::FolderPlaceChanged => "folder_place_changed",
-            Self::AttachmentUploadFailed => "attachment_upload_failed",
-            Self::BlobBytesMissing => "blob_bytes_missing",
-            Self::RemoteNotFoundUncoded => "remote_not_found_uncoded",
-            Self::ServerRejected => "server_rejected",
-        }
-    }
-
     /// Maps this refusal code to its headline [`SyncAttentionCategory`].
     #[must_use]
     pub const fn category(self) -> SyncAttentionCategory {

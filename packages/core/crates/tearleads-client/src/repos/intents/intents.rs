@@ -7,7 +7,7 @@ pub use super::local_sync_notices::{
     list_local_sync_notices, record_local_sync_notice,
 };
 use super::{
-    RepoError, binds, exec_changed, exec_sql, opt_text, query_all, req_i64, req_text, run_sql,
+    RepoError, binds, exec_changed, exec_sql, opt_text, query_all, req_i64, req_name, run_sql,
     text_binds,
 };
 
@@ -20,79 +20,31 @@ pub const CANCELLED_HOLD_KIND: &str = "cancelled";
 /// `local_intents.hold_kind` marker for a refused folder move woken for one retry.
 pub const WOKEN_REFUSED_MOVE_HOLD_KIND: &str = "woken_refused_move";
 
-/// Closed lane identifiers for `local_intents`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum LocalIntentLane {
-    /// `container.create` lane.
-    ContainerCreate,
-    /// `container.move` lane.
-    ContainerMove,
-    /// `document.placement` lane.
-    DocumentPlacement,
-}
-
-impl LocalIntentLane {
-    /// Canonical SQL lane string.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::ContainerCreate => "container.create",
-            Self::ContainerMove => "container.move",
-            Self::DocumentPlacement => "document.placement",
-        }
-    }
-
-    /// Parses canonical SQL lane string.
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "container.create" => Some(Self::ContainerCreate),
-            "container.move" => Some(Self::ContainerMove),
-            "document.placement" => Some(Self::DocumentPlacement),
-            _ => None,
-        }
+tearleads_core::closed_names! {
+    /// Closed lane identifiers for `local_intents`.
+    LocalIntentLane {
+        /// `container.create` lane.
+        ContainerCreate => "container.create",
+        /// `container.move` lane.
+        ContainerMove => "container.move",
+        /// `document.placement` lane.
+        DocumentPlacement => "document.placement",
     }
 }
 
-/// Closed sync status values for `local_intents`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum LocalIntentSyncStatus {
-    /// Queued for sync replay.
-    Pending,
-    /// Accepted remotely and awaiting final settlement/reconciliation.
-    Synced,
-    /// Held/blocked by a structural conflict or policy refusal.
-    Blocked,
-    /// Permanently denied by server authorization.
-    Denied,
-    /// Target container or parent became unavailable remotely.
-    Unavailable,
-}
-
-impl LocalIntentSyncStatus {
-    /// Canonical SQL `sync_status` string.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Pending => "pending",
-            Self::Synced => "synced",
-            Self::Blocked => "blocked",
-            Self::Denied => "denied",
-            Self::Unavailable => "unavailable",
-        }
-    }
-
-    /// Parses canonical SQL `sync_status` string.
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "pending" => Some(Self::Pending),
-            "synced" => Some(Self::Synced),
-            "blocked" => Some(Self::Blocked),
-            "denied" => Some(Self::Denied),
-            "unavailable" => Some(Self::Unavailable),
-            _ => None,
-        }
+tearleads_core::closed_names! {
+    /// Closed sync status values for `local_intents`.
+    LocalIntentSyncStatus {
+        /// Queued for sync replay.
+        Pending => "pending",
+        /// Accepted remotely and awaiting final settlement/reconciliation.
+        Synced => "synced",
+        /// Held/blocked by a structural conflict or policy refusal.
+        Blocked => "blocked",
+        /// Permanently denied by server authorization.
+        Denied => "denied",
+        /// Target container or parent became unavailable remotely.
+        Unavailable => "unavailable",
     }
 }
 
@@ -154,18 +106,13 @@ pub struct LocalIntentRecord {
 }
 
 pub(super) fn decode_local_intent(row: &SqlRow) -> Result<LocalIntentRecord, RepoError> {
-    let raw_lane = req_text(row, "local_intents", "lane")?;
-    let lane = LocalIntentLane::parse(&raw_lane).ok_or_else(|| {
-        RepoError::corrupt_row("local_intents", "lane", format!("unknown lane {raw_lane}"))
-    })?;
-    let raw_status = req_text(row, "local_intents", "sync_status")?;
-    let sync_status = LocalIntentSyncStatus::parse(&raw_status).ok_or_else(|| {
-        RepoError::corrupt_row(
-            "local_intents",
-            "sync_status",
-            format!("unknown sync_status {raw_status}"),
-        )
-    })?;
+    let lane = req_name(row, "local_intents", "lane", LocalIntentLane::parse)?;
+    let sync_status = req_name(
+        row,
+        "local_intents",
+        "sync_status",
+        LocalIntentSyncStatus::parse,
+    )?;
     let hold = match (
         opt_text(row, "local_intents", "hold_kind")?,
         opt_text(row, "local_intents", "hold_since")?,

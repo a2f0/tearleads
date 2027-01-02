@@ -9,15 +9,14 @@ use crate::admin::org_grants::{OrganizationMembership, OrganizationRosterUser};
 use crate::admin::org_leave::{OrganizationLeaveMembersHead, OrganizationLeaveRequest};
 use crate::admin::org_replacement::OrganizationReplacementAuthorization;
 use crate::admin::org_usage::{
-    ALL_DOCUMENT_USAGE_CATEGORIES, OrganizationBlobDataUsage, OrganizationDataUsage,
-    OrganizationDocumentDataUsage, OrganizationDocumentUsageCategory,
-    OrganizationDocumentUsageCategoryBreakdown,
+    OrganizationBlobDataUsage, OrganizationDataUsage, OrganizationDocumentDataUsage,
+    OrganizationDocumentUsageCategory, OrganizationDocumentUsageCategoryBreakdown,
 };
 use crate::admin::pending_blobs::{
     PendingBlobDeletion, PendingBlobDeletionStatus, PendingBlobDeletionsPage,
 };
 use crate::admin::wire::{
-    opt_str, req_array, req_bool, req_non_empty_str, req_obj, req_str, req_u64,
+    opt_str, req_array, req_bool, req_list, req_name, req_non_empty_str, req_obj, req_str, req_u64,
 };
 use crate::sync::{SyncError, is_sha256_hex};
 
@@ -138,34 +137,31 @@ pub fn parse_organization_data_usage(value: &Value) -> Result<OrganizationDataUs
         "org_data_usage.documents",
     )?;
     let breakdown_arr = req_array(docs_obj, "breakdown", "org_data_usage.documents")?;
-    if breakdown_arr.len() != ALL_DOCUMENT_USAGE_CATEGORIES.len() {
+    if breakdown_arr.len() != OrganizationDocumentUsageCategory::ALL.len() {
         return Err(SyncError::Protocol(format!(
             "org_data_usage breakdown must have {} entries",
-            ALL_DOCUMENT_USAGE_CATEGORIES.len()
+            OrganizationDocumentUsageCategory::ALL.len()
         )));
     }
-    let mut seen = [false; 4];
-    let mut breakdown = Vec::with_capacity(breakdown_arr.len());
+    let mut breakdown: Vec<OrganizationDocumentUsageCategoryBreakdown> =
+        Vec::with_capacity(breakdown_arr.len());
     let mut sum_bytes = 0_u128;
     let mut sum_docs = 0_u128;
     let mut sum_updates = 0_u128;
     for item in breakdown_arr {
         let entry = req_obj(item, "org_data_usage.breakdown")?;
-        let raw_cat = req_str(entry, "category", "org_data_usage.breakdown")?;
-        let category = OrganizationDocumentUsageCategory::parse(&raw_cat).ok_or_else(|| {
-            SyncError::Protocol(format!("unknown document usage category '{raw_cat}'"))
-        })?;
-        let Some(slot) = seen.get_mut(category as usize) else {
+        let category = req_name(
+            entry,
+            "category",
+            "org_data_usage.breakdown",
+            OrganizationDocumentUsageCategory::parse,
+        )?;
+        if breakdown.iter().any(|known| known.category == category) {
             return Err(SyncError::Protocol(format!(
-                "unknown document usage category '{raw_cat}'"
-            )));
-        };
-        if *slot {
-            return Err(SyncError::Protocol(format!(
-                "duplicate document usage category '{raw_cat}'"
+                "duplicate document usage category '{}'",
+                category.as_str()
             )));
         }
-        *slot = true;
         let byte_length = req_u64(entry, "byteLength", "org_data_usage.breakdown")?;
         let document_count = req_u64(entry, "documentCount", "org_data_usage.breakdown")?;
         let update_count = req_u64(entry, "updateCount", "org_data_usage.breakdown")?;
@@ -215,28 +211,20 @@ pub(crate) fn parse_pending_blob_deletions_page(
 ) -> Result<PendingBlobDeletionsPage, SyncError> {
     let ctx = "pending_blob_deletions";
     let root = req_obj(value, ctx)?;
-    let arr = req_array(root, "blobs", ctx)?;
-    let mut blobs = Vec::with_capacity(arr.len());
-    for item in arr {
+    let blobs = req_list(root, "blobs", ctx, |item| {
         let obj = req_obj(item, "pending_blob_deletions.item")?;
-        let raw_status = req_str(obj, "status", ctx)?;
-        let status = PendingBlobDeletionStatus::parse(&raw_status).ok_or_else(|| {
-            SyncError::Protocol(format!(
-                "invalid pending blob deletion status '{raw_status}'"
-            ))
-        })?;
-        blobs.push(PendingBlobDeletion {
+        Ok(PendingBlobDeletion {
             blob_id: req_non_empty_str(obj, "blobId", ctx)?,
             organization_id: req_non_empty_str(obj, "organizationId", ctx)?,
             byte_length: req_u64(obj, "byteLength", ctx)?,
-            status,
+            status: req_name(obj, "status", ctx, PendingBlobDeletionStatus::parse)?,
             dereferenced_at: opt_str(obj, "dereferencedAt", ctx)?,
             eligible_after: opt_str(obj, "eligibleAfter", ctx)?,
             reclaim_attempted_at: opt_str(obj, "reclaimAttemptedAt", ctx)?,
             pruned_at: opt_str(obj, "prunedAt", ctx)?,
             object_delete_attempted_at: opt_str(obj, "objectDeleteAttemptedAt", ctx)?,
-        });
-    }
+        })
+    })?;
     let next_after_id = opt_str(root, "nextAfterId", ctx)?;
     Ok(PendingBlobDeletionsPage {
         blobs,

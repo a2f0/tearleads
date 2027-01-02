@@ -6,7 +6,7 @@ use crate::ports::{SqlRow, StoragePort};
 
 use super::row_reader::RowReader;
 use super::{
-    RepoError, binds, exec_changed, exec_sql, query_all, query_first, req_i64, req_text,
+    RepoError, binds, exec_changed, exec_sql, query_all, query_first, req_i64, req_name, req_text,
     row_exists, text_binds,
 };
 
@@ -33,41 +33,17 @@ pub fn blob_thumbnail_storage_keys(storage_key: &str) -> [String; 2] {
     ]
 }
 
-/// Whether a source's thumbnails were drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BlobThumbnailStatus {
-    /// Every size was written.
-    Ready,
-    /// The renderer refused the source or transient retries were exhausted;
-    /// not tried again until the renderer version bumps or the cache clears.
-    Unrenderable,
-    /// A transient failure occurred; eligible for retry after `next_retry_at_ms`
-    /// until `attempt_count` reaches [`MAX_THUMBNAIL_RETRY_ATTEMPTS`].
-    Retryable,
-}
-
-impl BlobThumbnailStatus {
-    /// The stored `status` value.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Ready => "ready",
-            Self::Unrenderable => "unrenderable",
-            Self::Retryable => "retryable",
-        }
-    }
-
-    fn parse(value: &str) -> Result<Self, RepoError> {
-        match value {
-            "ready" => Ok(Self::Ready),
-            "unrenderable" => Ok(Self::Unrenderable),
-            "retryable" => Ok(Self::Retryable),
-            other => Err(RepoError::corrupt_row(
-                TABLE,
-                "status",
-                format!("unknown thumbnail status {other:?}"),
-            )),
-        }
+tearleads_core::closed_names! {
+    /// Whether a source's thumbnails were drawn.
+    BlobThumbnailStatus {
+        /// Every size was written.
+        Ready => "ready",
+        /// The renderer refused the source or transient retries were exhausted;
+        /// not tried again until the renderer version bumps or the cache clears.
+        Unrenderable => "unrenderable",
+        /// A transient failure occurred; eligible for retry after `next_retry_at_ms`
+        /// until `attempt_count` reaches [`MAX_THUMBNAIL_RETRY_ATTEMPTS`].
+        Retryable => "retryable",
     }
 }
 
@@ -239,9 +215,8 @@ pub fn get_blob_thumbnail<S: StoragePort + ?Sized>(
         |row| {
             let mut r = RowReader::new(row, TABLE);
             let storage_key = r.req_text("storage_key");
-            let status_text = r.req_text("status");
             let status = r.take_or(
-                || BlobThumbnailStatus::parse(&status_text),
+                || req_name(row, TABLE, "status", BlobThumbnailStatus::parse),
                 BlobThumbnailStatus::Ready,
             );
             let mime_type = r.opt_text("mime_type");
