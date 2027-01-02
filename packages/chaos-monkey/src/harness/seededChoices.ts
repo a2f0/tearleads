@@ -8,6 +8,7 @@ import {
   offlineDevices,
   placesOf,
 } from "./chaosState";
+import { filesOf } from "./fileHandlers";
 import { foldersIn } from "./purgeHandlers";
 
 /** Deterministic 32-bit PRNG (Mulberry32) so any seed replays identically. */
@@ -29,6 +30,7 @@ interface Choice {
 /** One moment of a seeded run: what there is, and how to pick from it. */
 interface Turn {
   readonly state: ChaosState;
+  readonly step: number;
   /** How many steps the run takes after this one. */
   readonly left: number;
   readonly pick: <Item>(items: readonly Item[]) => Item;
@@ -39,6 +41,7 @@ interface Turn {
 const MAX_FOLDERS = 4;
 const MAX_GROUPS = 2;
 const MAX_DOCUMENTS = 3;
+const MAX_FILES = 2;
 
 /** One of `operations` that can be done now, or no choice at all. */
 function oneOf(
@@ -137,6 +140,40 @@ function purgeChoices(turn: Turn): readonly Choice[] {
         folder,
         kind: "purgeFolder",
       })),
+    ),
+  ];
+}
+
+function fileChoices(turn: Turn): readonly Choice[] {
+  const { line, state, step } = turn;
+  const documents = [...state.documents.keys()];
+  const places = pairs(labels(turn), documents, (device, document) => ({
+    device,
+    document,
+  }));
+  return [
+    ...oneOf(
+      turn,
+      3,
+      places
+        .filter(({ document }) => filesOf(state, document).length < MAX_FILES)
+        .map((place) => ({
+          ...place,
+          file: `file-${step}`,
+          kind: "attachFile",
+          line: line(place.device, "file"),
+        })),
+    ),
+    ...oneOf(
+      turn,
+      1,
+      places.flatMap((place) =>
+        filesOf(state, place.document).map((file) => ({
+          ...place,
+          file,
+          kind: "detachFile" as const,
+        })),
+      ),
     ),
   ];
 }
@@ -366,6 +403,7 @@ export function createSeededChooser(
         return picked;
       },
       state,
+      step,
     };
     const away = offlineDevices(state);
     if (away.length > left) {
@@ -373,6 +411,7 @@ export function createSeededChooser(
     }
     const choices = [
       ...noteChoices(turn),
+      ...fileChoices(turn),
       ...purgeChoices(turn),
       ...shareChoices(turn),
       ...groupChoices(turn),

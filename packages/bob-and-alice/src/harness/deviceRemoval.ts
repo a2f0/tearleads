@@ -1,12 +1,16 @@
 import { expect } from "bun:test";
 import { bytesToBase64 } from "@tearleads/encoding";
+import type { KnownContent } from "./accessModel";
 import type { Device } from "./device";
 import { localDocumentText, readText } from "./documentReads";
 import { assertNoLeak } from "./expectations";
 import { trace } from "./trace";
 import { until } from "./until";
 import type { SharedDocument, User, World } from "./world";
+import { expectNoFileLeak } from "./worldAttachments";
 import type { RemovedDevice } from "./worldTypes";
+
+const NOTHING: KnownContent = { files: [], texts: [] };
 
 /** What `device` is called in its user's signed list, as it says offline too. */
 function enrolledDeviceId(device: Device): string {
@@ -44,15 +48,17 @@ export async function removeDevice(
 ): Promise<void> {
   trace("removeDevice");
   const index = user.devices.indexOf(device);
-  if (index < 0) throw new Error("Device does not belong to this user");
+  if (index < 0 || !user.devices.includes(by)) {
+    throw new Error("Device does not belong to this user");
+  }
   const known = new Set(user.devices.flatMap(userKeys));
   const outcome = await by.sdk.devices.remove(enrolledDeviceId(device));
   if (outcome.status !== "removed") {
     throw by.failure(`could not remove ${device.label}: ${outcome.status}`);
   }
-  const textsBefore = world.model.allTextsVisibleWithoutAccess(user.userId);
+  const knownBefore = world.model.allVisibleWithoutAccess(user.userId);
   user.devices.splice(index, 1);
-  user.removedDevices.push({ device, textsBefore });
+  user.removedDevices.push({ device, knownBefore });
   if (by !== device) {
     await by.idle();
     const hasNewKey = userKeys(by).some((key) => !known.has(key));
@@ -76,7 +82,7 @@ export async function removeDevice(
 export async function expectStaysRemoved(
   world: World,
   documents: readonly SharedDocument[],
-  { device, textsBefore }: RemovedDevice,
+  { device, knownBefore }: RemovedDevice,
 ): Promise<void> {
   expect({
     device: device.label,
@@ -88,7 +94,8 @@ export async function expectStaysRemoved(
     await readText(device, world.documentRef(document)).catch(() => null);
     const text = await localDocumentText(device, documentId);
     trace(`${device.label} removed read=${text}`);
-    const mayHave = textsBefore.get(documentId) ?? [];
-    assertNoLeak(world, document, device, text, mayHave);
+    const { files, texts } = knownBefore.get(documentId) ?? NOTHING;
+    assertNoLeak(world, document, device, text, texts);
+    await expectNoFileLeak(device, document, files);
   }
 }
