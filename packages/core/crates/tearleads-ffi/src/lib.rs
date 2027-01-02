@@ -234,6 +234,7 @@ mod tests {
             "tearleads.core.v1.HashService/Sha256StreamFinalize",
             "tearleads.core.v1.UserDeviceStateService/FormatDevicePairingToken",
             "tearleads.client.v1.ClientSyncService/ClassifySyncRefusal",
+            "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionServerEventsConnection",
         ] {
             let code = page_refusal(excluded, &());
             assert_eq!(code, i32::from(ErrorCode::Unimplemented), "{excluded}");
