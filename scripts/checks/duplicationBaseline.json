@@ -67,7 +67,7 @@
     "packages/core/crates/tearleads-runtime/src": 182,
     "packages/core/crates/tearleads-runtime/src/auth": 227,
     "packages/core/crates/tearleads-runtime/src/containers": 317,
-    "packages/core/crates/tearleads-runtime/src/documents": 260,
+    "packages/core/crates/tearleads-runtime/src/documents": 254,
     "packages/core/crates/tearleads-runtime/src/org": 268,
     "packages/core/crates/tearleads-runtime/src/org/groups": 168,
     "packages/core/crates/tearleads-runtime/src/queries": 170,
