@@ -1,24 +1,21 @@
-import { afterEach, expect, test } from "bun:test";
-import type { Tearleads } from "@tearleads/client-sdk";
+import { expect, test } from "bun:test";
 import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
-import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, waitFor } from "@testing-library/react";
 import { createDeferred } from "../../../../test/helpers/deferred";
+import { engineWith } from "../../../../test/helpers/engine/engineWith";
 import { installIdentityDataTestStorage } from "../../../../test/helpers/identity/identityDataTestStorage";
+import { createIdentityManagerHostConfig } from "../../../../test/helpers/identity/identityManagerTestRuntime";
 import {
-  cleanupIdentityManagerTestEnvironment,
-  createIdentityManagerHostConfig,
-  IdentityManagerTestRuntime,
-  TestWebSocket,
-} from "../../../../test/helpers/identity/identityManagerTestRuntime";
-import "../../../../test/helpers/msw/server";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
+  isolateIdentityRuntime,
+  renderInIdentityRuntime,
+} from "../../../../test/helpers/identity/renderInIdentityRuntime";
 import { PANE_ASYNC_TEST_TIMEOUT_MS } from "../../../../test/helpers/pane/paneTestUtils";
 import { DESTROY_KEY_PACKAGE_CONFIRMATION_PHRASE } from "../../../components/shared/DestroyKeyPackageConfirmationDialog";
 import { useDatabase } from "../../../providers/db/DatabaseProvider";
 import { sqliteDbNameForSigningFingerprint } from "../../../providers/db/sqliteDbName";
 import { IdentityManager } from "../IdentityManager";
 
-afterEach(cleanupIdentityManagerTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+const restores = isolateIdentityRuntime();
 
 function DatabaseStatusProbe({
   onStatus,
@@ -31,126 +28,73 @@ function DatabaseStatusProbe({
 }
 
 async function renderDestruction(failure: "sqlite" | "blobs") {
-  const originalWebSocket = globalThis.WebSocket;
   const host = createIdentityManagerHostConfig();
-  const baseCreateEngineClient = host.createEngineClient;
-  const baseDeleteEngineDatabase = host.deleteEngineDatabase;
-  if (!baseCreateEngineClient || !baseDeleteEngineDatabase) {
+  const { createEngineClient, deleteEngineDatabase } = host;
+  if (!createEngineClient || !deleteEngineDatabase) {
     throw new Error("Missing test engine factory");
   }
   const gate = createDeferred();
   let deleteCalls = 0;
   let opfs: ReturnType<typeof installIdentityDataTestStorage> | null = null;
   let fingerprint = "";
-  const dbStatusRef: { current: string } = { current: "idle" };
+  let dbStatus = "idle";
   const hostConfig = host.withOverrides({
     createEngineClient: async (options) => {
-      const client = await baseCreateEngineClient(options);
-      const origDelete = client.deleteDatabase;
-      return {
-        ...client,
-        close: () => client.close(),
+      const client = await createEngineClient(options);
+      return engineWith(client, {
         deleteDatabase: async () => {
           deleteCalls += 1;
           await gate.promise;
           if (failure === "sqlite") {
             throw new Error("Planned worker delete failure");
           }
-          await origDelete?.();
+          await client.deleteDatabase?.();
           opfs?.databases.delete(
             sqliteDbNameForSigningFingerprint(fingerprint).slice(1),
           );
         },
-        dispatch: (cmd) => client.dispatch(cmd),
-        getRevisions: () => client.getRevisions(),
-        getSnapshot: (slice, params) => client.getSnapshot(slice, params),
-        ...(client.onHttpMetric
-          ? {
-              onHttpMetric: (listener) =>
-                client.onHttpMetric?.(listener) ?? (() => {}),
-            }
-          : {}),
-        onSyncError: (listener) => client.onSyncError(listener),
-        onSyncStatus: (listener) => client.onSyncStatus(listener),
-        ...(client.onSyncTrace
-          ? {
-              onSyncTrace: (listener) =>
-                client.onSyncTrace?.(listener) ?? (() => {}),
-            }
-          : {}),
-        refreshSlice: (slice, params) => client.refreshSlice(slice, params),
-        subscribe: (slice, listener, params) =>
-          client.subscribe(slice, listener, params),
-        ...(client.terminateNow
-          ? { terminateNow: () => client.terminateNow?.() }
-          : {}),
-      };
+      });
     },
     deleteEngineDatabase: async (options) => {
-      await baseDeleteEngineDatabase(options);
+      await deleteEngineDatabase(options);
       opfs?.databases.delete(options.dbName.slice(1));
     },
   });
-  const sdkRef: { current: Tearleads | null } = { current: null };
-  let view: ReturnType<typeof render> | null = null;
-  const dispose = () => {
-    gate.resolve();
-    view?.unmount();
-    opfs?.restore();
-    Reflect.set(globalThis, "WebSocket", originalWebSocket);
-  };
-  try {
-    Reflect.set(globalThis, "WebSocket", TestWebSocket);
-    view = render(
-      <IdentityManagerTestRuntime
-        hostConfig={hostConfig}
-        onTearleadsReady={(sdk) => {
-          sdkRef.current = sdk;
+  const { tearleads: sdk, view } = await renderInIdentityRuntime(
+    <>
+      <DatabaseStatusProbe
+        onStatus={(status) => {
+          dbStatus = status;
         }}
-      >
-        <DatabaseStatusProbe
-          onStatus={(status) => {
-            dbStatusRef.current = status;
-          }}
-        />
-        <IdentityManager />
-      </IdentityManagerTestRuntime>,
-    );
-    await waitFor(() => {
-      expect(sdkRef.current).not.toBeNull();
+      />
+      <IdentityManager />
+    </>,
+    { hostConfig },
+  );
+  await act(async () => {
+    await sdk.identity.setKeyPairs({
+      encapsulationKeyPair: null,
+      signingKeyPair: generateSigningSeedAndKeyPair(),
     });
-    const sdk = sdkRef.current;
-    if (!sdk) {
-      throw new Error("Missing SDK");
-    }
-    await act(async () => {
-      await sdk.identity.setKeyPairs({
-        encapsulationKeyPair: null,
-        signingKeyPair: generateSigningSeedAndKeyPair(),
-      });
-    });
-    await waitFor(() => {
-      expect(dbStatusRef.current).toBe("ready");
-    });
-    fingerprint = sdk.identity.signingFingerprint ?? "";
-    opfs = installIdentityDataTestStorage([fingerprint, "b".repeat(64)]);
-    if (failure === "blobs") {
-      opfs.failNextRemoval("blobs");
-    }
-    return {
-      view,
-      sdk,
-      opfs,
-      fingerprint,
-      gate,
-      getDbStatus: () => dbStatusRef.current,
-      getDeleteCalls: () => deleteCalls,
-      dispose,
-    };
-  } catch (error) {
-    dispose();
-    throw error;
+  });
+  await waitFor(() => {
+    expect(dbStatus).toBe("ready");
+  });
+  fingerprint = sdk.identity.signingFingerprint ?? "";
+  opfs = installIdentityDataTestStorage([fingerprint, "b".repeat(64)]);
+  restores.push(opfs.restore);
+  if (failure === "blobs") {
+    opfs.failNextRemoval("blobs");
   }
+  return {
+    view,
+    sdk,
+    opfs,
+    fingerprint,
+    gate,
+    getDbStatus: () => dbStatus,
+    getDeleteCalls: () => deleteCalls,
+  };
 }
 
 for (const failure of ["sqlite", "blobs"] as const) {
@@ -190,39 +134,40 @@ for (const failure of ["sqlite", "blobs"] as const) {
         expect(sdk.identity.signingFingerprint).toBeNull();
         expect(opfs.blobs.has(fingerprint)).toBe(true);
         expect(fixture.getDeleteCalls()).toBe(1);
+      } finally {
+        // Before anything is taken down, or the deletion would run without the
+        // fake storage.
         await act(async () => {
           gate.resolve();
         });
-        await waitFor(() => {
-          expect(view.getByRole("alert").textContent).toContain(
-            "Retry to complete deletion",
-          );
-        });
-        expect(view.getByRole("alert").textContent).toContain(
-          "reloading can restore the saved identity",
-        );
-        expect(
-          view
-            .getByLabelText(/Type Confirm delete to continue/u)
-            .getAttribute("aria-describedby"),
-        ).toContain(view.getByRole("alert").id);
-        expect(opfs.blobs.has(fingerprint)).toBe(true);
-        fireEvent.click(
-          view.getByRole("button", { name: "Destroy Key Package" }),
-        );
-        await waitFor(() => {
-          expect(view.queryByRole("dialog")).toBeNull();
-        });
-        expect(opfs.databases).toEqual(
-          new Set([`app-identity-${"b".repeat(64)}.db`]),
-        );
-        expect(opfs.blobs).toEqual(new Set(["b".repeat(64)]));
-        expect(sdk.identity.signingFingerprint).toBeNull();
-        expect(fixture.getDbStatus()).toBe("idle");
-        expect(view.getByText("No key pair")).toBeTruthy();
-      } finally {
-        fixture.dispose();
       }
+      await waitFor(() => {
+        expect(view.getByRole("alert").textContent).toContain(
+          "Retry to complete deletion",
+        );
+      });
+      expect(view.getByRole("alert").textContent).toContain(
+        "reloading can restore the saved identity",
+      );
+      expect(
+        view
+          .getByLabelText(/Type Confirm delete to continue/u)
+          .getAttribute("aria-describedby"),
+      ).toContain(view.getByRole("alert").id);
+      expect(opfs.blobs.has(fingerprint)).toBe(true);
+      fireEvent.click(
+        view.getByRole("button", { name: "Destroy Key Package" }),
+      );
+      await waitFor(() => {
+        expect(view.queryByRole("dialog")).toBeNull();
+      });
+      expect(opfs.databases).toEqual(
+        new Set([`app-identity-${"b".repeat(64)}.db`]),
+      );
+      expect(opfs.blobs).toEqual(new Set(["b".repeat(64)]));
+      expect(sdk.identity.signingFingerprint).toBeNull();
+      expect(fixture.getDbStatus()).toBe("idle");
+      expect(view.getByText("No key pair")).toBeTruthy();
     },
     PANE_ASYNC_TEST_TIMEOUT_MS,
   );

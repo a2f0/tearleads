@@ -66,6 +66,32 @@ test("a run reads as generating until it settles, and a refused call renders not
   expect(latest().generatingKey).toBe(false);
 });
 
+test.each([
+  [
+    "closes the previous identity's database before the keys change",
+    true,
+    "a",
+    ["close", "keys"],
+  ],
+  ["has no database to close for a first identity", true, null, ["keys"]],
+  ["leaves the database to the SDK without an engine", false, "a", ["keys"]],
+])("a new identity %s", async (_, engineBacked, previous, expected) => {
+  const steps: string[] = [];
+  const tearleads = tearleadsStub();
+  Object.assign(tearleads.identity, {
+    setKeyPairs: async () => steps.push("keys"),
+    signingFingerprint: previous,
+  });
+  const { generateKey } = renderGenerateKeyAction({
+    clearDatabase: () => steps.push("close"),
+    skipLegacyDatabaseBootstrap: engineBacked,
+    tearleads,
+  });
+
+  expect(await generateKey()).toBe(true);
+  expect(steps).toEqual(expected);
+});
+
 // #3360: an automatic generation that fails is not retried until reload, so a
 // refusal behind another tab's transaction must not end it.
 test("a root bootstrap refused as busy runs again and the identity is created", async () => {

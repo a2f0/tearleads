@@ -18,7 +18,6 @@ import {
   act,
   fireEvent,
   type RenderResult,
-  render,
   waitFor,
   within,
 } from "@testing-library/react";
@@ -34,10 +33,10 @@ import { useIdentity } from "../../../src/providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../../../src/providers/local-keyring/LocalKeyringLockProvider";
 import {
   createIdentityManagerHostConfig,
-  IdentityManagerTestRuntime,
   seedAuthenticatedIdentity,
   TestWebSocket,
 } from "./identityManagerTestRuntime";
+import { renderInIdentityRuntime } from "./renderInIdentityRuntime";
 
 export const BASE_ACCOUNT_DELETION_STATUS: AccountDeletionStatus = {
   blockingSharedOrganizations: [],
@@ -256,7 +255,6 @@ export async function renderToggleableDeleteAccountRuntime(options: {
       : {}),
     ...options.hostOverrides,
   });
-  const tearleadsRef: { current: Tearleads | null } = { current: null };
   const identityRef: { current: ReturnType<typeof useIdentity> | null } = {
     current: null,
   };
@@ -268,13 +266,8 @@ export async function renderToggleableDeleteAccountRuntime(options: {
     ...installWorkflowSpies(options.workflows),
   ];
 
-  const view = render(
-    <IdentityManagerTestRuntime
-      hostConfig={hostConfig}
-      onTearleadsReady={(sdk) => {
-        tearleadsRef.current = sdk;
-      }}
-    >
+  const { tearleads, view } = await renderInIdentityRuntime(
+    <>
       <DeleteAccountRuntimeProbes
         onIdentity={(next) => {
           identityRef.current = next;
@@ -284,17 +277,14 @@ export async function renderToggleableDeleteAccountRuntime(options: {
         }}
       />
       <ToggleableIdentityManager extraWindow={options.extraWindow ?? false} />
-    </IdentityManagerTestRuntime>,
+    </>,
+    { hostConfig },
   );
-
-  await waitFor(() => {
-    expect(tearleadsRef.current).toBeTruthy();
-    if (options.browserManagedKeyring) {
+  if (options.browserManagedKeyring) {
+    await waitFor(() => {
       expect(lockRef.current?.canManagePinCode).toBe(true);
-    }
-  }, options.waitOptions);
-  const tearleads = tearleadsRef.current;
-  if (!tearleads) throw new Error("Expected Tearleads SDK to be ready.");
+    }, options.waitOptions);
+  }
   spies.push(
     spyOn(tearleads, "requestWebSocketTicket").mockResolvedValue(null),
   );
@@ -401,7 +391,6 @@ export async function renderDeleteAccountHarness(
         : {}),
     });
 
-  const tearleadsRef: { current: Tearleads | null } = { current: null };
   const generateKeyRef: { current: (() => Promise<boolean>) | null } = {
     current: null,
   };
@@ -417,13 +406,8 @@ export async function renderDeleteAccountHarness(
     </WindowMenuProvider>
   );
 
-  const view = render(
-    <IdentityManagerTestRuntime
-      hostConfig={hostConfig}
-      onTearleadsReady={(sdk) => {
-        tearleadsRef.current = sdk;
-      }}
-    >
+  const { tearleads, view } = await renderInIdentityRuntime(
+    <>
       <IdentityStateProbe
         onUpdate={(next) => {
           generateKeyRef.current = next.generateKey;
@@ -436,17 +420,9 @@ export async function renderDeleteAccountHarness(
       ) : (
         inner
       )}
-    </IdentityManagerTestRuntime>,
+    </>,
+    { hostConfig },
   );
-
-  await waitFor(() => {
-    expect(tearleadsRef.current).toBeTruthy();
-  });
-
-  const tearleads = tearleadsRef.current;
-  if (!tearleads) {
-    throw new Error("Expected Tearleads SDK to be ready.");
-  }
 
   const listSessionsSpy = spyOn(
     engineWorkflows,
@@ -461,16 +437,9 @@ export async function renderDeleteAccountHarness(
   if (options.authenticated !== false) {
     if (options.persistIdentity) {
       await act(async () => {
-        const created = await generateKeyRef.current?.();
-        expect(created).toBe(true);
-        tearleads.session.setContext({
-          authToken: "test-auth-token",
-          containerId: "container-1",
-          isAuthenticated: true,
-          organizationId: "org-personal-1",
-          userId: "user-1",
-        });
+        expect(await generateKeyRef.current?.()).toBe(true);
       });
+      authenticateDeleteAccountSession(tearleads);
     } else {
       await seedAuthenticatedIdentity(tearleads);
     }

@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { Tearleads } from "@tearleads/client-sdk";
 import {
   generateKemSeedAndKeyPair,
@@ -9,20 +9,14 @@ import {
   act,
   fireEvent,
   type RenderResult,
-  render,
   waitFor,
 } from "@testing-library/react";
+import { recordClipboardWrites } from "../../../../test/helpers/clipboard";
+import { createIdentityManagerHostConfig } from "../../../../test/helpers/identity/identityManagerTestRuntime";
 import {
-  createIdentityManagerHostConfig,
-  IdentityManagerTestRuntime,
-  TestWebSocket,
-} from "../../../../test/helpers/identity/identityManagerTestRuntime";
-import {
-  cleanupRecoveryKeyTestEnvironment,
-  installClipboardWriteMock,
-} from "../../../../test/helpers/identity/recoveryKeyTestKit";
-import "../../../../test/helpers/msw/server";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
+  isolateIdentityRuntime,
+  renderInIdentityRuntime,
+} from "../../../../test/helpers/identity/renderInIdentityRuntime";
 import { saveDeveloperMode } from "../../../providers/developer-mode/DeveloperModeProvider";
 import { IdentityManager } from "../IdentityManager";
 
@@ -38,12 +32,7 @@ const DEVELOPER_ROWS = [
   "Container ID",
 ] as const;
 
-const originalWebSocket = globalThis.WebSocket;
-
-afterEach(async () => {
-  Reflect.set(globalThis, "WebSocket", originalWebSocket);
-  await cleanupRecoveryKeyTestEnvironment();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+const restores = isolateIdentityRuntime();
 
 /** Signs in with real local keys and opens the General tab. */
 async function renderSignedInGeneralTab(): Promise<{
@@ -51,25 +40,9 @@ async function renderSignedInGeneralTab(): Promise<{
   tearleads: Tearleads;
   view: RenderResult;
 }> {
-  Reflect.set(globalThis, "WebSocket", TestWebSocket);
-  const tearleadsRef: { current: Tearleads | null } = { current: null };
-  const onTearleadsReady = (sdk: Tearleads) => {
-    tearleadsRef.current = sdk;
-  };
-  const view = render(
-    <IdentityManagerTestRuntime
-      hostConfig={TEST_HOST_CONFIG}
-      onTearleadsReady={onTearleadsReady}
-    />,
-  );
-  await waitFor(() => {
-    expect(tearleadsRef.current).toBeTruthy();
+  const { tearleads, view } = await renderInIdentityRuntime(null, {
+    hostConfig: TEST_HOST_CONFIG,
   });
-  const tearleads = tearleadsRef.current;
-  if (!tearleads) {
-    throw new Error("Expected Tearleads SDK to be available after render.");
-  }
-
   spyOn(tearleads, "requestWebSocketTicket").mockResolvedValue(null);
   tearleads.session.listSessions = async () => [];
   const signingKeyPair = generateSigningSeedAndKeyPair();
@@ -91,20 +64,13 @@ async function renderSignedInGeneralTab(): Promise<{
     });
   });
 
-  view.rerender(
-    <IdentityManagerTestRuntime
-      hostConfig={TEST_HOST_CONFIG}
-      onTearleadsReady={onTearleadsReady}
-    >
-      <IdentityManager />
-    </IdentityManagerTestRuntime>,
-  );
+  view.rerender(<IdentityManager />);
   fireEvent.click(view.getByRole("button", { name: "General" }));
   return { signingFingerprint, tearleads, view };
 }
 
 test("general tab copies the identity link in one click and hides raw identifiers", async () => {
-  const clipboardWrites = installClipboardWriteMock();
+  const clipboardWrites = recordClipboardWrites(restores);
   const { tearleads, view } = await renderSignedInGeneralTab();
   const expectedLink = await tearleads.userIdentities.createLink(APP_URL);
 
@@ -133,7 +99,7 @@ test("general tab copies the identity link in one click and hides raw identifier
 
 test("developer mode reveals and copies the user ID and signing key", async () => {
   saveDeveloperMode("enabled");
-  const clipboardWrites = installClipboardWriteMock();
+  const clipboardWrites = recordClipboardWrites(restores);
   const { signingFingerprint, view } = await renderSignedInGeneralTab();
 
   await waitFor(() => {
@@ -156,15 +122,9 @@ test("developer mode reveals and copies the user ID and signing key", async () =
 });
 
 test("general tab explains the identity link while signed out", async () => {
-  Reflect.set(globalThis, "WebSocket", TestWebSocket);
-  const view = render(
-    <IdentityManagerTestRuntime
-      hostConfig={TEST_HOST_CONFIG}
-      onTearleadsReady={() => {}}
-    >
-      <IdentityManager />
-    </IdentityManagerTestRuntime>,
-  );
+  const { view } = await renderInIdentityRuntime(<IdentityManager />, {
+    hostConfig: TEST_HOST_CONFIG,
+  });
   fireEvent.click(await view.findByRole("button", { name: "General" }));
 
   expect(

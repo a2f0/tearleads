@@ -2,7 +2,15 @@ interface IdentityTransitionTraceLogger {
   readonly log: (message: string) => void;
 }
 
-export type IdentityTransitionKind = "import" | "switch";
+type IdentityTransitionKind = "import" | "switch";
+
+/** One change of the active identity, as its log lines name it. */
+export interface TracedIdentityTransition {
+  /** Counts the changes in this boot, and tells them apart. */
+  readonly generationId: number;
+  readonly kind: IdentityTransitionKind;
+  readonly tearleads: IdentityTransitionTraceLogger;
+}
 
 type IdentityTransitionPhase =
   | "database-ready"
@@ -26,23 +34,24 @@ export const IDENTITY_TRANSITION_TRACE_FRAGMENT =
   "identity transition generation=\\d+ kind=(?:import|switch) " +
   "(?:phase=(?:database-ready|database-wait-started|rollback-database-ready|rollback-started|runtime-prepared|session-persisted|started|target-loaded)|result=succeeded|result=failed rollback=(?:failed|not-needed|succeeded|superseded|unavailable))";
 
-function prefix(generation: number, kind: IdentityTransitionKind): string {
-  return `identity transition generation=${generation} kind=${kind}`;
+function logIdentityTransition(
+  { generationId, kind, tearleads }: TracedIdentityTransition,
+  event: string,
+): void {
+  tearleads.log(
+    `identity transition generation=${generationId} kind=${kind} ${event}`,
+  );
 }
 
 export function logIdentityTransitionPhase(
-  logger: IdentityTransitionTraceLogger,
-  generation: number,
-  kind: IdentityTransitionKind,
+  transition: TracedIdentityTransition,
   phase: IdentityTransitionPhase,
 ): void {
-  logger.log(`${prefix(generation, kind)} phase=${phase}`);
+  logIdentityTransition(transition, `phase=${phase}`);
 }
 
 export function logIdentityTransitionResult(
-  logger: IdentityTransitionTraceLogger,
-  generation: number,
-  kind: IdentityTransitionKind,
+  transition: TracedIdentityTransition,
   result:
     | { readonly status: "succeeded" }
     | {
@@ -50,9 +59,10 @@ export function logIdentityTransitionResult(
         readonly status: "failed";
       },
 ): void {
-  logger.log(
+  logIdentityTransition(
+    transition,
     result.status === "succeeded"
-      ? `${prefix(generation, kind)} result=succeeded`
-      : `${prefix(generation, kind)} result=failed rollback=${result.rollback}`,
+      ? "result=succeeded"
+      : `result=failed rollback=${result.rollback}`,
   );
 }

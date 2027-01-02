@@ -6,8 +6,12 @@ import { testEngineIdentityKeys } from "../engine/testEngineIdentityKeys";
 type ActionsInput = Parameters<typeof useDevicePairingAndRecoveryActions>[0];
 type IdleInput = Pick<
   ActionsInput,
+  | "clearDatabase"
   | "generationIdRef"
   | "generationInFlight"
+  | "localPersistence"
+  | "onIdentitiesChanged"
+  | "persistSessionBeforeIdentityTransition"
   | "setTransitionInFlight"
   | "transitionInFlightRef"
 >;
@@ -21,8 +25,12 @@ export function renderPairingAndRecoveryActions(
     Partial<IdleInput>,
 ) {
   const idle: IdleInput = {
+    clearDatabase: () => undefined,
     generationIdRef: { current: 1 },
     generationInFlight: { current: false },
+    localPersistence: null,
+    onIdentitiesChanged: () => undefined,
+    persistSessionBeforeIdentityTransition: async () => undefined,
     setTransitionInFlight: () => undefined,
     transitionInFlightRef: { current: false },
   };

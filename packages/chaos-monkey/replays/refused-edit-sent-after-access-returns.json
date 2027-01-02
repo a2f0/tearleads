@@ -1,0 +1,32 @@
+{
+  "failure": "bob: shows \"step-4-rev-2-bob-edit\\nstep-7-rev-3-bob-refused-edit\\n\" instead of \"step-4-rev-2-bob-edit\\n\" after a pull of 328 ms",
+  "operations": [
+    {
+      "device": "bob",
+      "document": "note-1",
+      "kind": "editDocument",
+      "line": "step-4-rev-2-bob-edit\n"
+    },
+    {
+      "document": "note-1",
+      "folder": "Aux",
+      "kind": "linkDocument"
+    },
+    {
+      "folder": "Shared",
+      "user": "bob",
+      "kind": "revokeUser"
+    },
+    {
+      "device": "bob",
+      "document": "note-1",
+      "kind": "editDocument",
+      "line": "step-7-rev-3-bob-refused-edit\n"
+    },
+    {
+      "folder": "Aux",
+      "user": "bob",
+      "kind": "shareWithUser"
+    }
+  ]
+}

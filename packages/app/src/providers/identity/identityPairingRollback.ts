@@ -1,11 +1,7 @@
 import type { IdentityKeyPackage, Tearleads } from "@tearleads/client-sdk";
 import type { MutableRefObject } from "react";
-import type { useTearleads } from "../sdk/TearleadsProvider";
 import { prepareForIdentityTransition } from "./identityRuntimeTransition";
-import type {
-  LocalIdentityRepository,
-  LocalIdentitySummary,
-} from "./localIdentityRegistry";
+import type { IdentitySwitchDependencies } from "./localIdentityTransition";
 
 export interface PreviousPairingIdentity {
   readonly keyPackage: IdentityKeyPackage;
@@ -22,19 +18,19 @@ function assertGenerationCurrent(
   }
 }
 
-export async function capturePreviousIdentity(input: {
-  readonly generationId: number;
-  readonly generationIdRef: MutableRefObject<number>;
-  readonly localPersistence: LocalIdentityRepository | null | undefined;
-  readonly onIdentitiesChanged:
-    | ((identities: readonly LocalIdentitySummary[]) => void)
-    | undefined;
-  readonly persistSessionBeforeIdentityTransition:
-    | (() => Promise<void>)
-    | undefined;
-  readonly previousSigningFingerprint: string;
-  readonly tearleads: ReturnType<typeof useTearleads>;
-}): Promise<PreviousPairingIdentity> {
+export async function capturePreviousIdentity(
+  input: Pick<
+    IdentitySwitchDependencies,
+    | "generationIdRef"
+    | "localPersistence"
+    | "onIdentitiesChanged"
+    | "persistSessionBeforeIdentityTransition"
+    | "tearleads"
+  > & {
+    readonly generationId: number;
+    readonly previousSigningFingerprint: string;
+  },
+): Promise<PreviousPairingIdentity> {
   const keyPackage = await input.tearleads.identity.exportKeyPackage();
   assertGenerationCurrent(input.generationIdRef, input.generationId);
   if (keyPackage.signingFingerprint !== input.previousSigningFingerprint) {
@@ -42,13 +38,13 @@ export async function capturePreviousIdentity(input: {
       "Current identity fingerprint does not match its key package.",
     );
   }
-  await input.persistSessionBeforeIdentityTransition?.();
+  await input.persistSessionBeforeIdentityTransition();
   assertGenerationCurrent(input.generationIdRef, input.generationId);
   const session = { ...input.tearleads.session.snapshot };
   if (input.localPersistence) {
     const identities = await input.localPersistence.upsert(keyPackage);
     assertGenerationCurrent(input.generationIdRef, input.generationId);
-    input.onIdentitiesChanged?.(identities);
+    input.onIdentitiesChanged(identities);
   }
   return {
     keyPackage,
@@ -57,42 +53,36 @@ export async function capturePreviousIdentity(input: {
   };
 }
 
-export async function clearPreviousIdentity(input: {
-  readonly clearDatabase: (() => void) | undefined;
-  readonly tearleads: ReturnType<typeof useTearleads>;
-}): Promise<void> {
+export async function clearPreviousIdentity(
+  input: Pick<IdentitySwitchDependencies, "clearDatabase" | "tearleads">,
+): Promise<void> {
   prepareForIdentityTransition(input.tearleads);
-  input.clearDatabase?.();
+  input.clearDatabase();
   await input.tearleads.identity.setKeyPairs({
     encapsulationKeyPair: null,
     signingKeyPair: null,
   });
 }
 
-export async function rollbackPreviousIdentity(input: {
-  readonly clearDatabase: (() => void) | undefined;
-  readonly ensureIdentityDatabaseReady: (
-    signingFingerprint: string,
-  ) => Promise<void>;
-  readonly generationId: number;
-  readonly generationIdRef: MutableRefObject<number>;
-  readonly localPersistence: LocalIdentityRepository | null | undefined;
-  readonly onIdentitiesChanged:
-    | ((identities: readonly LocalIdentitySummary[]) => void)
-    | undefined;
-  readonly previous: PreviousPairingIdentity;
-  readonly tearleads: ReturnType<typeof useTearleads>;
-}): Promise<void> {
+export async function rollbackPreviousIdentity(
+  input: Pick<
+    IdentitySwitchDependencies,
+    | "clearDatabase"
+    | "ensureIdentityDatabaseReady"
+    | "generationIdRef"
+    | "localPersistence"
+    | "onIdentitiesChanged"
+    | "tearleads"
+  > & {
+    readonly generationId: number;
+    readonly previous: PreviousPairingIdentity;
+  },
+): Promise<void> {
   if (input.generationIdRef.current !== input.generationId) {
     return;
   }
   try {
-    prepareForIdentityTransition(input.tearleads);
-    input.clearDatabase?.();
-    await input.tearleads.identity.setKeyPairs({
-      encapsulationKeyPair: null,
-      signingKeyPair: null,
-    });
+    await clearPreviousIdentity(input);
     assertGenerationCurrent(input.generationIdRef, input.generationId);
     const restored = await input.tearleads.identity.importKeyPackage(
       input.previous.keyPackage,
@@ -111,7 +101,7 @@ export async function rollbackPreviousIdentity(input: {
         input.previous.signingFingerprint,
       );
       assertGenerationCurrent(input.generationIdRef, input.generationId);
-      input.onIdentitiesChanged?.(identities);
+      input.onIdentitiesChanged(identities);
     }
     input.tearleads.session.setContext(input.previous.session);
   } catch (rollbackError: unknown) {

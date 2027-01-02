@@ -96,12 +96,14 @@ per-device transport responses to withhold document updates or substitute
 captured pre-revocation writer-projection items while preserving wire-schema
 validity.
 
-[`src/harness/seededFaults.ts`](src/harness/seededFaults.ts) and
-[`src/harness/seededFaultActions.ts`](src/harness/seededFaultActions.ts) run
-deterministic PRNG-driven sequences interleaving access-control mutations,
-edits, restarts, and recoverable faults against `AccessModel`. Three outcomes are
-right although no single step asks for them, so the runner expects them, and
-only them:
+[`src/harness/chaosRun.ts`](src/harness/chaosRun.ts) runs sequences of
+access-control mutations, edits, restarts, and recoverable faults against
+`AccessModel`. Each step is a
+[`ChaosOperation`](src/harness/chaosOperations.ts): plain data that names users,
+devices, folders, groups, and notes, never ids. In a seeded run
+[`src/harness/seededChoices.ts`](src/harness/seededChoices.ts) chooses the steps;
+in a replay they come from a file. Three outcomes are right although no single
+step asks for them, so the runner expects them, and only them:
 
 - [`src/harness/restoredEdits.ts`](src/harness/restoredEdits.ts): a device keeps
   a refused edit and sends it once its writer may write again. The note must then
@@ -114,6 +116,28 @@ only them:
   history answers `202`, and a reader comes back a limited number of times.
 
 A seed replays the same choices, not the same background timing.
+
+### When a run fails
+
+A failing run saves its steps and the order of every device's requests in
+`failures/`, which Git ignores, and prints the full path. With that path, run it
+again, or cut it down to the steps that it needs:
+
+```sh
+CHAOS_REPLAY=<path> bun run --cwd packages/chaos-monkey replay
+CHAOS_REPLAY=<path> bun run --cwd packages/chaos-monkey shrink
+```
+
+`shrink` leaves steps out for as long as the run still fails in the same way,
+and saves the result in `failures/` as `<name>-small.json`, without the
+requests. It tries each candidate three times, because timing can hide a
+failure (`CHAOS_ATTEMPTS`), and stops looking after ten minutes
+(`CHAOS_MINUTES`).
+
+Fix what the run found, and move the small record to [`replays/`](replays)
+under a name that says what it shows. Every test run repeats all of
+`replays/`, and fails if a step no longer applies. The request order is there
+to be read and compared: a replay does not enforce it.
 
 ## Scenarios
 
@@ -137,6 +161,7 @@ A seed replays the same choices, not the same background timing.
 | `splitView` | Per-device update omission corrupts no local plaintext, records no false incident, and converges on CRDT merge once honest serving resumes. Per-device pre-revocation manifest replay is caught with `rollback` by a checkpointed device (refusing to write to the rolled-back grant and recovering without a restart once honest); an uncheckpointed fresh install cannot detect replay by design, corrupts nothing, and converges once honest. |
 | `staleLinkAfterRevoke` | Linking (or unlinking/moving) an unedited document — with or without active attachments — after a revocation rotated its folder's KEK heals the stale content-key bundle (`epoch 1 -> 2`) cleanly during `document.link` with zero security incidents, shares both text and attachments into the newly linked folder, and excludes the revoked user from post-heal edits. |
 | `seededFaultRunner` | Deterministic seeded fuzzer interleaving random shares, revokes, groups, links, edits, restarts, and recoverable faults (KV wipe, cursor HMAC rotation, hub restart, update tampering + repair, lost-edit DB restore) against `AccessModel`. |
+| `replays` | Every committed record in `replays/` still ends with every device showing what the access model says: a refused edit that is sent once its writer has access again, and a live device that meets an update while it is damaged. |
 
 ## Running
 
