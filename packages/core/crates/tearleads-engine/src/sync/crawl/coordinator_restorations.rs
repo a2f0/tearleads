@@ -19,6 +19,7 @@ use crate::sync::coordinator_lanes::{SyncLaneKind, SyncLaneScheduler};
 use crate::sync::crawl::containers_types::ParentLaneCrawlOutcome;
 use crate::sync::realtime::RealtimeEffects;
 use crate::sync::transport::coordinator_types::SyncEngineDeps;
+use crate::sync::transport::http_preparation::MIN_PREPARATION_PAUSE_MS;
 use crate::sync::transport::lane_ports::PortTypes;
 
 impl SyncLaneScheduler {
@@ -36,12 +37,13 @@ impl SyncLaneScheduler {
     }
 
     /// The pause after a failure that followed `failures` others: the one that the server
-    /// asked for, or else the general one, doubled for each of them.
+    /// asked for, or else the general one, doubled for each of them. A server that asks for
+    /// none gets a short one, so that it cannot make the device ask without end.
     #[must_use]
     pub fn pause_ms(&self, failures: u32, asked_ms: Option<u64>) -> u64 {
         let (base_ms, max_ms) = self.backoff_bounds();
         asked_ms
-            .unwrap_or(base_ms)
+            .map_or(base_ms, |ms| ms.max(MIN_PREPARATION_PAUSE_MS))
             .saturating_mul(1_u64 << failures.min(8))
             .min(max_ms)
     }

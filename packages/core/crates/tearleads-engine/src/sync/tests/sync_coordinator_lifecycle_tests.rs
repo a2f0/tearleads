@@ -436,15 +436,18 @@ fn clear_reconnect_backoff_allows_immediate_reconnect_attempt() {
 fn a_lane_waits_as_long_as_a_preparing_server_asks() {
     use crate::sync::coordinator_lanes::SyncLaneKind;
 
-    let preparing = || SyncError::preparation_exhausted(1, None, Some(250));
-    let unavailable = || SyncError::http_status(503, None, "no".to_owned(), None, None);
+    let preparing = |asked_ms| SyncError::preparation_exhausted(1, None, Some(asked_ms));
+    let unavailable = SyncError::http_status(503, None, "no".to_owned(), None, None);
     let preparing_pauses = [
         250, 500, 1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000,
     ];
     let general_pauses = [2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000];
     for (error, pauses) in [
-        (&preparing as &dyn Fn() -> SyncError, &preparing_pauses[..]),
-        (&unavailable, &general_pauses[..]),
+        (preparing(250), &preparing_pauses[..]),
+        // No pause at all would make the device ask without end.
+        (preparing(0), &preparing_pauses[..]),
+        (preparing(10_000), &[10_000, 20_000, 40_000, 60_000, 60_000]),
+        (unavailable, &general_pauses[..]),
     ] {
         let mut engine = notes_engine("user-test", "dev-1");
         let lanes = engine.scheduler_mut();
@@ -452,7 +455,7 @@ fn a_lane_waits_as_long_as_a_preparing_server_asks() {
         let mut now_ms = 1_000;
         for pause_ms in pauses {
             let lane = engine.scheduler_mut().admit_next(now_ms).unwrap();
-            engine.settle_failed_lane(&lane.key, lane.token, now_ms, &error());
+            engine.settle_failed_lane(&lane.key, lane.token, now_ms, &error);
             let next_ms = engine.scheduler_mut().next_wakeup_ms().unwrap();
             assert_eq!(next_ms - now_ms, *pause_ms);
             now_ms = next_ms;

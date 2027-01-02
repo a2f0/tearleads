@@ -100,11 +100,11 @@ the same wire contract; there is no capability negotiation.
 
 A background sync lane, such as the one that replays queued changes, does not
 loop. It settles after a 202 and runs again after the pause that the answer asks
-for, or else after 250 ms. The pause doubles with every failure in a row, up to
-the 60 seconds of any other one. A move of a folder or a note lets other changes
-go first meanwhile, and the write queue shows how its last try ended. It stores
-a refusal only once its pause has grown to 2 seconds, the first pause after any
-other failure.
+for, but never in less than 250 ms. The pause doubles with every failure in a
+row, up to the 60 seconds of any other one. A move of a folder or a note lets
+other changes go first meanwhile, and the write queue shows how its last try
+ended. It stores a refusal only once its pause has grown to 2 seconds, the first
+pause after any other failure.
 
 ## Deadlines and unknown outcomes
 
