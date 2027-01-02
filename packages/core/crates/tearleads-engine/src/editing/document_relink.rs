@@ -224,6 +224,21 @@ fn validate_relink_targets<S: StoragePort + ?Sized>(
     Ok((expected_org, target_records))
 }
 
+/// The folder among the `known` ones that shows the document first: `target`, if there is one.
+fn resolve_known_primary(
+    target: Option<&str>,
+    existing_primary: Option<&str>,
+    known: &StringMap<ContainerRecord>,
+) -> Result<String, EditingError> {
+    if let Some(target) = target.filter(|id| !id.is_empty())
+        && !known.contains_key(target)
+    {
+        return Err(EditingError::ContainerNotFound(target.to_owned()));
+    }
+    let known = StringSet::from_iter(known.keys().cloned());
+    resolve_relink_primary(target, existing_primary, &known)
+}
+
 struct RelinkIntentWrite<'a> {
     local_id: &'a str,
     server_doc_id: &'a str,
@@ -396,14 +411,8 @@ pub fn relink_document<S: StoragePort + ?Sized>(
         placed.organization_id().map(str::to_owned),
         is_synced,
     )?;
-    if let Some(target) = input.target_container_id.filter(|id| !id.is_empty())
-        && !target_records.contains_key(target)
-    {
-        return Err(EditingError::ContainerNotFound(target.to_owned()));
-    }
-    let seen = StringSet::from_iter(target_records.keys().cloned());
     let primary_container_id =
-        resolve_relink_primary(input.target_container_id, existing_primary, &seen)?;
+        resolve_known_primary(input.target_container_id, existing_primary, &target_records)?;
 
     let links_changed = !to_link.is_empty() || !to_unlink.is_empty();
     let primary_changed = existing_primary != Some(primary_container_id.as_str());
