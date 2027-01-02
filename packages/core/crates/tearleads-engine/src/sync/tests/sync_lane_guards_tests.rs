@@ -7,8 +7,8 @@ use tearleads_client::repos::containers::{
 };
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::intents::{
-    LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
-    list_local_intents_by_lane_status, upsert_local_intent,
+    LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, list_local_intents_by_lane_status,
+    upsert_local_intent,
 };
 
 use super::sync_document_voids_tests::{

@@ -462,4 +462,6 @@ pub(crate) fn req_bool(
 }
 
 #[cfg(test)]
+mod fresh_rows_tests;
+#[cfg(test)]
 mod savepoint_tests;

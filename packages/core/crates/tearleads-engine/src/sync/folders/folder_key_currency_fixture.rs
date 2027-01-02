@@ -4,8 +4,8 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::documents::{
-    DocumentProjectionRecord, DocumentRecord,
-    replace_document_container_links, upsert_document, upsert_document_projection,
+    DocumentProjectionRecord, DocumentRecord, replace_document_container_links, upsert_document,
+    upsert_document_projection,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,

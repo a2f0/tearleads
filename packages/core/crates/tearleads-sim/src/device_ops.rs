@@ -4,8 +4,7 @@
 use tearleads_client::repos::attachments::{PendingAttachmentRecord, upsert_pending_attachment};
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::documents::{
-    DocumentRecord, get_document, replace_document_container_links,
-    upsert_document,
+    DocumentRecord, get_document, replace_document_container_links, upsert_document,
 };
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::blobs::BlobStorePort;

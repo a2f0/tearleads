@@ -5,8 +5,7 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_client::repos::documents::{
-    DocumentProjectionRecord, DocumentRecord, upsert_document,
-    upsert_document_projection,
+    DocumentProjectionRecord, DocumentRecord, upsert_document, upsert_document_projection,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,

@@ -16,8 +16,7 @@ use tearleads_client::repos::containers::{
     ContainerRecord, get_personal_root_proof, list_verified_organization_roots, upsert_container,
 };
 use tearleads_client::repos::documents::{
-    DocumentProjectionRecord, DocumentRecord, find_document_by_server_id,
-    upsert_document,
+    DocumentProjectionRecord, DocumentRecord, find_document_by_server_id, upsert_document,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,

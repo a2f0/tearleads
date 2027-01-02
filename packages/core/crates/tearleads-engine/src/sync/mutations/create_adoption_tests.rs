@@ -267,8 +267,7 @@ pub(crate) fn seed_local_pending_create(
 ) {
     use tearleads_client::repos::containers::upsert_container;
     use tearleads_client::repos::intents::{
-        LocalIntentLane, LocalIntentRecord,
-        upsert_local_intent,
+        LocalIntentLane, LocalIntentRecord, upsert_local_intent,
     };
     let mut rec = sample_container(None);
     rec.id = id.to_owned();
