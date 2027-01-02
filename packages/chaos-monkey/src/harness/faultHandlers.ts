@@ -1,5 +1,5 @@
 import { seeNote } from "./actors";
-import { findDevice, named, namedDevice } from "./chaosState";
+import { findDevice, isOffline, named, namedDevice } from "./chaosState";
 import { editNote } from "./editNote";
 import type { OperationHandlers } from "./operationHandler";
 import {
@@ -26,7 +26,10 @@ export const faultHandlers: OperationHandlers<
       corruptAndRepairUpdate(state, named(state.documents, document)),
   },
   dropRealtimeHub: {
-    canApply: (state, { device }) => findDevice(state, device) !== null,
+    canApply(state, { device: label }) {
+      const device = findDevice(state, label)?.device;
+      return device !== undefined && !isOffline(device);
+    },
     run(state, operation) {
       const { device, user } = namedDevice(state, operation.device);
       return dropRealtimeHubUnder(device, state.world.root(user).id);

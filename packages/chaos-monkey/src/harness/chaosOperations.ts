@@ -12,6 +12,8 @@ const OPERATION_FIELDS = {
   createGroup: ["group"],
   dropRealtimeHub: ["device"],
   editDocument: ["device", "document", "line"],
+  goOffline: ["device"],
+  goOnline: ["device"],
   linkDocument: ["actor", "document", "folder"],
   moveFolder: ["actor", "folder", "parent"],
   newDevice: ["user"],

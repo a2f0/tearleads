@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "./device";
-import { openAsHeld, readText } from "./documentReads";
+import { openAsHeld, readDocument, readText } from "./documentReads";
 import { expectAccess } from "./expectations";
 import { primary, type SharedDocument, World } from "./world";
 
@@ -149,3 +149,19 @@ test("a reader comes back while the server prepares, but not for ever", async ()
   );
   expect(never()).toBeGreaterThan(2);
 }, 90_000);
+
+test("a device that is away may be behind, but shows nothing it never had", async () => {
+  const { alice, bobDevice, note, world } = await sharedNote();
+  const isAway = (device: Device) => device === bobDevice;
+  bobDevice.setOnline(false);
+  await world.editDocument(alice, note, "newer\n");
+  await expectAccess(world, note, isAway);
+  // Nobody else may be behind, and it may not either once it is back.
+  await expect(
+    expectAccess(world, note, (device) => device !== bobDevice),
+  ).rejects.toThrow("bob");
+
+  const store = await readDocument(bobDevice, world.documentRef(note));
+  await store?.setText("seed\nunknown\n");
+  await expect(expectAccess(world, note, isAway)).rejects.toThrow("bob");
+}, 60_000);

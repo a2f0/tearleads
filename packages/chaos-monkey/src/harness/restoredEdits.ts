@@ -9,8 +9,9 @@ import type {
   SharedDocument,
   World,
 } from "@tearleads/bob-and-alice/harness/world";
+import { isOffline } from "./chaosState";
 
-/** Whether some device still keeps an edit of `document` that was refused. */
+/** Whether some device still keeps an edit of `document` that nobody else has. */
 export function hasWaitingEdit(
   world: World,
   { documentId }: SharedDocument,
@@ -24,7 +25,8 @@ export function hasWaitingEdit(
 
 /**
  * A refused edit waits on its device and is sent once its writer may write
- * again. Lets every device whose user may do so now send what it kept, checks
+ * again, and one made offline once the device returns. Lets every device that is
+ * online, and whose user may write now, send what it kept, checks
  * that the note gained exactly those lines, and records the text as the edit it
  * has become, which every other device must then show. Returns whether there was
  * anything to send.
@@ -39,7 +41,9 @@ export async function sendRestoredEdits(
     .filter(({ userId }) => world.model.canWrite(userId, documentId))
     .flatMap(({ devices }) => devices)
     .filter(
-      (device) => world.refusedEdits.on(device, documentId).texts.size > 0,
+      (device) =>
+        !isOffline(device) &&
+        world.refusedEdits.on(device, documentId).texts.size > 0,
     );
   const [writer] = restored;
   if (!writer) return false;
