@@ -49,7 +49,7 @@ fn recovering_install(seed: u64) -> AddingInstall {
     }
 }
 
-/// The install that founded the account on `server`, and its stored device.
+/// An install enrolled with the root keys on `server`, and its stored device.
 fn enrolled_install(mut server: MockAuthServer) -> (AddingInstall, UserDeviceEnrollment) {
     let (host, state) = enroll_root(&mut server, &phrase_root_keys());
     let enrolled = read_enrollment(&host).unwrap();
