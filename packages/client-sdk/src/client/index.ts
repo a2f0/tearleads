@@ -276,11 +276,10 @@ export type {
   RecoverWithSeedPhraseOutcome,
   RemoveUserDeviceOutcome,
   RenameUserDeviceOutcome,
-  StartDevicePairingOptions,
   StartDevicePairingOutcome,
   StartedDevicePairing,
+  UpdateUserDeviceDescriptorOutcome,
   UserDeviceSummary,
-  UserDevices,
 } from "./session/installDevice";
 export { PurgedOrganizationRecoveryBillingRequiredError } from "./session/sessionRecoveryErrors";
 export type {
@@ -293,7 +292,6 @@ export type {
   UserSession,
 } from "./session/sessionTypes";
 export {
-  type TwoFactor,
   type TwoFactorAnswer,
   TwoFactorRequestError,
   type TwoFactorSetup,

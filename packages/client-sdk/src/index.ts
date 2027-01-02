@@ -1,4 +1,4 @@
-// Thin typed worker/native facade over the Rust client engine (`@tearleads/core`).
+// Thin worker/native facade over the Rust client engine (`@tearleads/core`).
 export {
   AccountDeletedError,
   type ApiRequestCounts,
@@ -236,7 +236,7 @@ export {
   type SessionSnapshot,
   type SessionTwoFactorCode,
   type SetLinkedContainerIdsForDocument,
-  type StartDevicePairingOptions,
+  type StartDevicePairingOutcome,
   type StartedDevicePairing,
   SyncBillingGate,
   type SyncPurchaseResult,
@@ -248,14 +248,13 @@ export {
   type ThumbnailBackfillPhase,
   type ThumbnailBackfillRunContext,
   Thumbnails,
-  type TwoFactor,
   type TwoFactorAnswer,
   TwoFactorRequestError,
   type TwoFactorSetup,
   type TwoFactorStatus,
   UnverifiedUserIdentityError,
+  type UpdateUserDeviceDescriptorOutcome,
   type UserDeviceSummary,
-  type UserDevices,
   type UserIdentities,
   type UserSession,
   WRAPPED_LOCAL_SECRET_FORMAT,

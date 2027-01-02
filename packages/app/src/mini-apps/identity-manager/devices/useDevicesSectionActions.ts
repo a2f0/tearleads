@@ -11,6 +11,7 @@ import {
 } from "@tearleads/client-sdk/engine-workflows";
 import { type Dispatch, useCallback, useEffect, useEffectEvent } from "react";
 import { descriptorFromDraft } from "../../../components/identity/device-descriptor/deviceDescriptorText";
+import { requireEngineClient } from "../../../providers/engine/requireEngineClient";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useIsIdentityEngineOpening } from "../../../providers/engine/useIsIdentityEngineOpening";
 import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
@@ -106,17 +107,15 @@ function formatRefusedRemoval(
 async function commitRenameMutation(
   tearleads: Tearleads,
   mutation: Extract<BusyDevicesMutation, { readonly status: "renaming" }>,
-  engineClient: EngineClient | null,
+  engineClient: EngineClient,
 ): Promise<CommitOutcome> {
   const nextLabel = mutation.draft.trim() || null;
-  const outcome = engineClient
-    ? await renameEngineDevice(
-        engineClient,
-        tearleads,
-        mutation.deviceId,
-        nextLabel,
-      )
-    : await tearleads.devices.rename(mutation.deviceId, nextLabel);
+  const outcome = await renameEngineDevice(
+    engineClient,
+    tearleads,
+    mutation.deviceId,
+    nextLabel,
+  );
   return outcome.status === "renamed"
     ? { message: "Device renamed", refresh: true, status: "done" }
     : formatRefusedDeviceOutcome(outcome, "Could not rename device");
@@ -128,20 +127,15 @@ async function commitDescriptorMutation(
     BusyDevicesMutation,
     { readonly status: "saving-descriptor" }
   >,
-  engineClient: EngineClient | null,
+  engineClient: EngineClient,
 ): Promise<CommitOutcome> {
   const nextDescriptor = descriptorFromDraft(mutation.draft);
-  const outcome = engineClient
-    ? await updateEngineDeviceDescriptor(
-        engineClient,
-        tearleads,
-        mutation.deviceId,
-        nextDescriptor,
-      )
-    : await tearleads.devices.updateDescriptor(
-        mutation.deviceId,
-        nextDescriptor,
-      );
+  const outcome = await updateEngineDeviceDescriptor(
+    engineClient,
+    tearleads,
+    mutation.deviceId,
+    nextDescriptor,
+  );
   return outcome.status === "updated"
     ? { message: "Device platform updated", refresh: true, status: "done" }
     : formatRefusedDeviceOutcome(outcome, "Could not update device");
@@ -150,7 +144,7 @@ async function commitDescriptorMutation(
 async function commitMutation(
   tearleads: Tearleads,
   mutation: BusyDevicesMutation,
-  engineClient: EngineClient | null,
+  engineClient: EngineClient,
 ): Promise<CommitOutcome> {
   switch (mutation.status) {
     case "renaming":
@@ -158,13 +152,11 @@ async function commitMutation(
     case "saving-descriptor":
       return commitDescriptorMutation(tearleads, mutation, engineClient);
     case "removing": {
-      const outcome = engineClient
-        ? await removeEngineDevice(
-            engineClient,
-            tearleads,
-            mutation.device.deviceId,
-          )
-        : await tearleads.devices.remove(mutation.device.deviceId);
+      const outcome = await removeEngineDevice(
+        engineClient,
+        tearleads,
+        mutation.device.deviceId,
+      );
       if (outcome.status === "removed") {
         // Removing this install signs it out; there is no list to read.
         return {
@@ -209,9 +201,11 @@ export function useDevicesSectionActions(
       // failed.
       if (engineOpening) return;
       try {
-        const devices = engineClient
-          ? await listEngineDevices(engineClient, tearleads, apiBaseUrl)
-          : await tearleads.devices.list();
+        const devices = await listEngineDevices(
+          requireEngineClient(engineClient),
+          tearleads,
+          apiBaseUrl,
+        );
         if (tearleads.domainScope !== scope) return;
         dispatch({ devices, request, type: "loaded" });
       } catch (loadError: unknown) {
@@ -241,7 +235,11 @@ export function useDevicesSectionActions(
       const current = () => isCurrent() && tearleads.domainScope === scope;
       const { request } = pending;
       try {
-        const outcome = await commitMutation(tearleads, pending, engineClient);
+        const outcome = await commitMutation(
+          tearleads,
+          pending,
+          requireEngineClient(engineClient),
+        );
         if (!current()) return;
         const error = outcome.status === "done" ? null : outcome.error;
         if (outcome.status === "done") log(outcome.message);

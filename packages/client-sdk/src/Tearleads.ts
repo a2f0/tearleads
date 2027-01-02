@@ -17,9 +17,7 @@ import type { Events } from "./client/runtime/events";
 import type { Network } from "./client/runtime/network";
 import type { SyncBillingGate } from "./client/runtime/syncBillingGate";
 import type { SecurityIncidents } from "./client/securityIncidents";
-import type { UserDevices } from "./client/session/installDevice";
 import type { Session } from "./client/session/sessionTypes";
-import type { TwoFactor } from "./client/twoFactor";
 import type { DomainScope } from "./data/shared/domainScope";
 import type { Runtime } from "./workflows/shared/shellRuntimeTypes";
 
@@ -31,7 +29,6 @@ export interface Tearleads {
   readonly containerContents: ContainerContents;
   readonly database: Database;
   readonly deviceFirst: DeviceFirst;
-  readonly devices: UserDevices;
   readonly domainScope: DomainScope;
   readonly documents: Documents;
   readonly events: Events;
@@ -47,7 +44,6 @@ export interface Tearleads {
   ) => () => void;
   readonly syncBillingGate: SyncBillingGate;
   readonly thumbnails: Thumbnails;
-  readonly twoFactor: TwoFactor;
   readonly userIdentities: UserIdentities;
   /** What the host says this install is; null if it cannot. Never rejects. */
   detectDeviceDescriptor?(): Promise<UserDeviceDescriptor | null>;

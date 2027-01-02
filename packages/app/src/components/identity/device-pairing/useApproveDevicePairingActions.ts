@@ -7,10 +7,10 @@ import {
   approveEngineDevicePairing,
   formatShortDisplayId,
   inspectEngineDevicePairing,
-  isEnginePairingCandidate,
 } from "@tearleads/client-sdk/engine-workflows";
 import { parseDevicePairingToken } from "@tearleads/crypto";
 import { type Dispatch, useCallback } from "react";
+import { requireEngineClient } from "../../../providers/engine/requireEngineClient";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import {
@@ -66,9 +66,10 @@ export function useApproveDevicePairingActions(
       const request = Symbol("inspect-pairing");
       dispatch({ request, type: "inspect" });
       try {
-        const outcome = engineClient
-          ? await inspectEngineDevicePairing(engineClient, token)
-          : await tearleads.devices.inspectPairing(token);
+        const outcome = await inspectEngineDevicePairing(
+          requireEngineClient(engineClient),
+          token,
+        );
         if (outcome.status === "ready") {
           dispatch({
             candidate: outcome.candidate,
@@ -93,7 +94,7 @@ export function useApproveDevicePairingActions(
         });
       }
     },
-    [dispatch, engineClient, tearleads],
+    [dispatch, engineClient],
   );
 
   const runApprove = useCallback(
@@ -116,13 +117,11 @@ export function useApproveDevicePairingActions(
               candidate,
               approveOptions,
             )
-          : isEnginePairingCandidate(candidate)
-            ? {
-                reason:
-                  "The local engine closed after inspecting this pairing code. Scan the code again.",
-                status: "unavailable",
-              }
-            : await tearleads.devices.approvePairing(candidate, approveOptions);
+          : {
+              reason:
+                "The local engine closed after inspecting this pairing code. Scan the code again.",
+              status: "unavailable",
+            };
         if (outcome.status === "approved") {
           const { descriptorError, deviceId } = outcome;
           dispatch({ descriptorError, deviceId, request, type: "approved" });

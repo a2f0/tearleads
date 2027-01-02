@@ -20,13 +20,10 @@ function makeCandidate(
   return {
     commitmentHex: "c".repeat(64),
     deviceId,
-    encapsulationPublicKey: "encap",
     expiresAt: new Date(Date.now() + 180_000).toISOString(),
     pairingId: "a".repeat(32),
-    pairingNonceHex: "b".repeat(32),
     reportedDescriptor: { os: "iOS 18", platform: "ios" },
     sasCode,
-    signingPublicKey: "sign",
   };
 }
 

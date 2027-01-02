@@ -67,8 +67,8 @@
       "bytes": 31736
     },
     "packages/client-sdk/src/index.ts": {
-      "lines": 518,
-      "bytes": 16324
+      "lines": 517,
+      "bytes": 16322
     },
     "packages/crypto/src/index.ts": {
       "lines": 543,
