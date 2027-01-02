@@ -12,6 +12,8 @@ mod report;
 mod verify;
 
 #[cfg(test)]
+mod export_bundle_tests;
+#[cfg(test)]
 mod export_test_fixture;
 #[cfg(test)]
 mod export_tests;

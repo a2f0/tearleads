@@ -5,14 +5,14 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
 use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::KeyingVerificationCode;
-use tearleads_core::provenance::{MAX_PROVENANCE_UPDATES, serialize_provenance_bundle};
+use tearleads_core::provenance::serialize_provenance_bundle;
 use tearleads_core::transparency::{
     TransparencyTrustManifest, parse_transparency_trust_manifest,
     serialize_transparency_trust_manifest,
 };
 
 use super::export_bundle::{
-    BuildExportBundleInput, ExportWork, build_provenance_bundle_for_export,
+    BuildExportBundleInput, ExportWork, add_pulled_updates, build_provenance_bundle_for_export,
     collect_peer_claim_authors_from_updates, ingest_dek_log_page, record_signed_content_key_bundle,
 };
 use super::export_http::{
@@ -23,7 +23,7 @@ use super::export_http::{
 };
 use super::export_leaves::{CollectLeavesInput, queue_required_leaves_for_export};
 use super::export_policy::advance_policy_history_step;
-use super::export_read::{cite_user, list, required, text};
+use super::export_read::{list, required, text};
 use super::report::verify_provenance_report_to_json;
 use super::verify::verify_provenance_bundle_offline;
 use crate::sync::ids::DocumentId;
@@ -155,18 +155,7 @@ impl ExportProvenanceBundleStepMachine {
             }
         }
         if let Some(updates) = list(resp, "updates") {
-            if work.raw_updates.len().saturating_add(updates.len()) > MAX_PROVENANCE_UPDATES {
-                return Err(SyncError::protocol(
-                    "document exceeds maximum update count for .tlproof export",
-                ));
-            }
-            for header in updates
-                .iter()
-                .filter_map(|update| update.get("writeHeader"))
-            {
-                cite_user(&mut work.proj.cited_user_ids, header, "writerUserId");
-            }
-            work.raw_updates.extend_from_slice(updates);
+            add_pulled_updates(&mut work, updates)?;
         }
         let page = resp.get("pullPage").unwrap_or(&Value::Null);
         if page.get("hasMore").and_then(Value::as_bool) == Some(true) {

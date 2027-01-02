@@ -10,7 +10,8 @@ use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::keying::document::peer_claim::parse_signed_document_peer_claim;
 use tearleads_core::provenance::{
-    ProvenanceBundle, ProvenancePrincipalPolicy, ProvenanceUpdateEntry, ProvenanceUserIdentity,
+    MAX_PROVENANCE_UPDATES, ProvenanceBundle, ProvenancePrincipalPolicy, ProvenanceUpdateEntry,
+    ProvenanceUserIdentity,
 };
 use tearleads_core::transparency::{
     LogProofBundle, SignedTransparencyCheckpoint, TransparencyInclusionProofEntry,
@@ -193,6 +194,26 @@ pub(super) fn record_signed_content_key_bundle(
     cite_user(cited_user_ids, signed, "signerUserId");
     let canonical = canonical_json_of_value(signed)?;
     let _ = out.entry(epoch).or_insert(canonical);
+    Ok(())
+}
+
+/// Keeps the updates of one page until all are there, and notes who wrote them.
+pub(super) fn add_pulled_updates(
+    work: &mut ExportWork,
+    updates: &[Value],
+) -> Result<(), SyncError> {
+    if work.raw_updates.len().saturating_add(updates.len()) > MAX_PROVENANCE_UPDATES {
+        return Err(SyncError::protocol(
+            "document exceeds maximum update count for .tlproof export",
+        ));
+    }
+    for header in updates
+        .iter()
+        .filter_map(|update| update.get("writeHeader"))
+    {
+        cite_user(&mut work.proj.cited_user_ids, header, "writerUserId");
+    }
+    work.raw_updates.extend_from_slice(updates);
     Ok(())
 }
 
