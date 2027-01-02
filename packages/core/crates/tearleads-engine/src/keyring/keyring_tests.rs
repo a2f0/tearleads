@@ -13,8 +13,8 @@ use crate::keyring::{
     KeyringError, LocalKeyring, MemoryKeyringManifestStore, MemoryWrappingKeyPort,
     PIN_CODE_PROVIDER, PURPOSE_ACCOUNT_ROOT, PURPOSE_BLOB_STORE, PURPOSE_IDENTITY_PERSISTENCE,
     PURPOSE_SQLITE, PinCodeWrappingKeyPort, canonical_secret_context, decode_sqlite_key,
-    derive_local_secret_key, format_unix_ms_iso8601, is_pin_code_wrapped_envelope,
-    local_secret_context, parse_manifest, scope_key, serialize_manifest, wrapping_key_scope_hash,
+    derive_local_secret_key, is_pin_code_wrapped_envelope, local_secret_context, parse_manifest,
+    scope_key, serialize_manifest, wrapping_key_scope_hash,
 };
 
 #[derive(Debug, Clone)]
@@ -45,19 +45,6 @@ fn sample_scope() -> LocalKeyringScope {
         account_id: Some("user-42".to_owned()),
         signing_fingerprint: Some("abc123fingerprint".to_owned()),
     }
-}
-
-#[test]
-fn format_unix_ms_iso8601_matches_js_date_to_iso_string() {
-    assert_eq!(format_unix_ms_iso8601(0), "1970-01-01T00:00:00.000Z");
-    assert_eq!(
-        format_unix_ms_iso8601(1_700_000_000_123),
-        "2023-11-14T22:13:20.123Z"
-    );
-    assert_eq!(
-        format_unix_ms_iso8601(1_768_480_496_789),
-        "2026-01-15T12:34:56.789Z"
-    );
 }
 
 #[test]

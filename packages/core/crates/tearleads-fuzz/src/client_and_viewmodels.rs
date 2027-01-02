@@ -4,7 +4,7 @@
 
 use tearleads_client::persistence::search::{fold_search_text, parse_hybrid_search_query};
 use tearleads_client::sync::catchup::{CatchUpEvent, CatchUpState, transition_catch_up};
-use tearleads_viewmodels::documents::iso_date::{
+use tearleads_core::dates::{
     add_days_iso, add_months_anchored_iso, diff_days_iso, end_of_week_iso, format_ymd_iso,
     parse_iso_ymd, start_of_week_iso, unix_days_to_ymd, weekday_utc, ymd_to_unix_days,
 };
@@ -142,7 +142,7 @@ fn fuzz_iso_date_gregorian_reversible_arithmetic() {
     // Valid Gregorian dates satisfy exact reversible day arithmetic.
     bolero::check!().with_type::<(u16, u8, u8, i16)>().for_each(
         |(raw_year, raw_month, raw_day, raw_delta)| {
-            let year = i32::from(1900 + (*raw_year % 200));
+            let year = i64::from(1900 + (*raw_year % 200));
             let month = u32::from(1 + (*raw_month % 12));
             let day = u32::from(1 + (*raw_day % 28));
             let iso = format_ymd_iso(year, month, day);

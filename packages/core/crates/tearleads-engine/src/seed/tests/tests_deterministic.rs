@@ -4,7 +4,7 @@ use crate::crdt::document_shape::DocumentAttachment;
 use tearleads_core::canonical::StringSet;
 
 use super::calendar_resolve::{
-    format_utc_iso_date, format_utc_iso_timestamp, resolve_seed_calendar_document, seed_tracker_row,
+    format_utc_iso_date, resolve_seed_calendar_document, seed_tracker_row,
 };
 use super::deterministic::{
     CONTINUITY_NAMESPACE, derive_collaborator_recovery_key, derive_contacts_system_slot_v1,
@@ -323,10 +323,6 @@ fn tracker_row_and_utc_formatting_and_unique_folder_names() {
 
     // Epoch formatting (2026-04-01T00:00:00.000Z == 1775001600000 ms).
     assert_eq!(format_utc_iso_date(1_775_001_600_000), "2026-04-01");
-    assert_eq!(
-        format_utc_iso_timestamp(1_775_001_600_123),
-        "2026-04-01T00:00:00.123Z"
-    );
 
     let mut siblings = StringSet::new();
     assert_eq!(unique_folder_name("Family", &siblings), "Family");
