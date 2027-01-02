@@ -1,0 +1,38 @@
+{
+  "failure": "bob: link did not reach the API (logged: the state held for organization id-1 is stale: the state held for organization id-1 is stale | protocol error: local intent replay diverged after local state change: protocol error: local intent replay diverged after local state change)",
+  "operations": [
+    {
+      "kind": "shareWithUser",
+      "actor": "alice",
+      "folder": "Aux",
+      "user": "bob"
+    },
+    {
+      "kind": "wipeKeyValueStore"
+    },
+    {
+      "kind": "createFolder",
+      "actor": "alice",
+      "folder": "Folder-3",
+      "parent": "Aux"
+    },
+    {
+      "kind": "revokeUser",
+      "actor": "alice",
+      "folder": "Aux",
+      "user": "bob"
+    },
+    {
+      "kind": "shareWithUser",
+      "actor": "alice",
+      "folder": "Aux",
+      "user": "bob"
+    },
+    {
+      "kind": "linkDocument",
+      "actor": "bob",
+      "folder": "Folder-3",
+      "document": "note-1"
+    }
+  ]
+}

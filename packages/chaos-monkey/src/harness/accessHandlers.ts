@@ -1,7 +1,11 @@
+import { mayUse, seeFolder } from "./actors";
 import { grantKey, named, namedUser } from "./chaosState";
 import type { OperationHandlers } from "./operationHandler";
 
-/** Who may do what. Alice makes every change. */
+/**
+ * Who may do what. Groups are Alice's alone, since she is the only admin of the
+ * organization. Anybody with `admin` on a folder shares it with one person.
+ */
 export const accessHandlers: OperationHandlers<
   | "addToGroup"
   | "createGroup"
@@ -45,17 +49,22 @@ export const accessHandlers: OperationHandlers<
     async run({ alice, folders, groupGrants, groups, world }, operation) {
       const folder = named(folders, operation.folder);
       const { group } = named(groups, operation.group);
+      await seeFolder(world, alice, folder);
       await world.revoke(alice, folder, group);
       groupGrants.delete(grantKey(operation.folder, operation.group));
     },
   },
   revokeUser: {
-    canApply: ({ directGrants }, { folder, user }) =>
-      directGrants.has(grantKey(folder, user)),
+    canApply: (state, { actor, folder, user }) =>
+      actor !== user &&
+      mayUse(state, actor, folder, "admin") &&
+      state.directGrants.has(grantKey(folder, user)),
     async run(state, operation) {
+      const actor = namedUser(state, operation.actor);
       const folder = named(state.folders, operation.folder);
+      await seeFolder(state.world, actor, folder);
       const user = namedUser(state, operation.user);
-      await state.world.revoke(state.alice, folder, user);
+      await state.world.revoke(actor, folder, user);
       state.directGrants.delete(grantKey(operation.folder, operation.user));
     },
   },
@@ -67,19 +76,24 @@ export const accessHandlers: OperationHandlers<
     async run({ alice, folders, groupGrants, groups, world }, operation) {
       const folder = named(folders, operation.folder);
       const { group } = named(groups, operation.group);
+      await seeFolder(world, alice, folder);
       await world.shareWithGroup(alice, folder, group, operation.level);
       groupGrants.add(grantKey(operation.folder, operation.group));
     },
   },
   shareWithUser: {
-    canApply: ({ directGrants, folders, peers }, { folder, user }) =>
-      folders.has(folder) &&
-      peers.some(({ name }) => name === user) &&
-      !directGrants.has(grantKey(folder, user)),
+    canApply: (state, { actor, folder, user }) =>
+      actor !== user &&
+      state.peers.some(({ name }) => name === user) &&
+      state.folders.has(folder) &&
+      mayUse(state, actor, folder, "admin") &&
+      !state.directGrants.has(grantKey(folder, user)),
     async run(state, operation) {
+      const actor = namedUser(state, operation.actor);
       const folder = named(state.folders, operation.folder);
+      await seeFolder(state.world, actor, folder);
       const user = namedUser(state, operation.user);
-      await state.world.shareWithUser(state.alice, folder, user);
+      await state.world.shareWithUser(actor, folder, user);
       state.directGrants.add(grantKey(operation.folder, operation.user));
     },
   },
