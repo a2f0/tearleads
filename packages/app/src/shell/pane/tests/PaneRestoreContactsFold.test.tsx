@@ -122,6 +122,11 @@ test(
       CONTACTS_FOLD_TIMEOUT_MS,
     );
     await waitForPersistedPaneLocalIdentity(namespace);
+    await waitForCondition(
+      () => listings.heldCount() > 0,
+      "The restore boot did not list the account root's children.",
+      CONTACTS_FOLD_TIMEOUT_MS,
+    );
     // Signed in, the device makes no Contacts of its own before that listing
     // can show the account's.
     const restoredEngine = restoring.engineClient();
@@ -130,11 +135,6 @@ test(
       (await listVaultContainers(restoredEngine)).filter(isContactsNode),
     ).toEqual([]);
 
-    await waitForCondition(
-      () => listings.heldCount() > 0,
-      "The restore boot did not list the account root's children.",
-      CONTACTS_FOLD_TIMEOUT_MS,
-    );
     // Reload before the held listing reaches the restore boot.
     restoring.view.unmount();
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));

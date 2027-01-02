@@ -2,6 +2,7 @@ import { expect } from "bun:test";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import { DESTROY_KEY_PACKAGE_CONFIRMATION_PHRASE } from "../../../src/components/shared/DestroyKeyPackageConfirmationDialog";
+import type { AppHostConfig } from "../../../src/host/AppHostConfig";
 import {
   clickPaneAppMenuItem,
   getPaneStatusText,
@@ -96,7 +97,7 @@ export async function registerAndWaitForUserId(
 
 /** Starts a pane again on the same host, until its status shows `expected`. */
 export async function renderReloadedPane(
-  hostConfig: NonNullable<Parameters<typeof renderPane>[0]>["hostConfig"],
+  hostConfig: AppHostConfig,
   expected: string,
   expectMore?: (statusText: string) => void,
 ): Promise<ReturnType<typeof renderPane>> {
