@@ -95,17 +95,27 @@ export class World {
     user: User,
     overrides?: Pick<WorldOptions, "persistent">,
   ): Promise<Device> {
-    const label = `${user.name}-device-${user.devices.length + 1}`;
-    const device = await Device.login(
-      this.origin,
-      label,
-      user.keys,
-      this.deviceOptions(overrides),
-    );
-    const organizationId = this.workingOrganizations.get(user.userId);
-    if (organizationId) device.enterOrganization(organizationId);
-    user.devices.push(device);
+    const none = () => undefined;
+    const [device] = await this.newPreparedDevice(user, none, overrides);
     return device;
+  }
+
+  /**
+   * A fresh install that `prepare` changes before it signs in. Its first sync
+   * starts with the sign-in, so a change made later can come too late for it.
+   */
+  async newPreparedDevice<T>(
+    user: User,
+    prepare: (device: Device) => T,
+    overrides?: Pick<WorldOptions, "persistent">,
+  ): Promise<[Device, T]> {
+    const label = `${user.name}-device-${user.devices.length + 1}`;
+    const device = await this.openBlankDevice(label, user, overrides);
+    const prepared = prepare(device);
+    if (!(await device.addDeviceSignIn())) {
+      throw new Error(`${label} could not log in`);
+    }
+    return [this.attachDevice(user, device), prepared];
   }
 
   /** An install that has not signed in, with an empty database and no key but `user`'s. */

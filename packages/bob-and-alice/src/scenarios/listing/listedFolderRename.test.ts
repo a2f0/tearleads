@@ -50,16 +50,17 @@ for (const { isKnown, isNoteRead } of CASES) {
     const decoy = await world.createDocument(alice, shared, "hello");
     const ref = world.documentRef(decoy);
 
-    const second = await world.newDevice(alice);
     let isLying = !isKnown;
     let ownDocumentId = "";
-    const edited = editListedFolders(second, (listed) => {
-      if (listed.id !== target.id) return false;
-      ownDocumentId = listed.metadataDocumentId ?? "";
-      if (!isLying) return false;
-      listed.metadataDocumentId = decoy.documentId;
-      return true;
-    });
+    const [second, edited] = await world.newPreparedDevice(alice, (device) =>
+      editListedFolders(device, (listed) => {
+        if (listed.id !== target.id) return false;
+        ownDocumentId = listed.metadataDocumentId ?? "";
+        if (!isLying) return false;
+        listed.metadataDocumentId = decoy.documentId;
+        return true;
+      }),
+    );
     await second.holdFolder(target.id);
     if (isNoteRead) await readDocument(second, ref);
     if (isKnown) {

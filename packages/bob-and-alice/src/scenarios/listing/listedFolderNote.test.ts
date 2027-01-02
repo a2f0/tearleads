@@ -133,18 +133,22 @@ test("a note in a folder never names the folder", async () => {
   expect(read?.getSnapshot().text).toBe("hello");
   await scout.idle();
 
-  const second = await world.newDevice(alice);
   let isLying = true;
-  const edited = editListedFolders(second, (listed) => {
-    if (!isLying || listed.id !== folder.id) return false;
-    listed.metadataDocumentId = note.documentId;
-    return true;
-  });
-  const served = serveNoteAsMetadata(
-    second,
-    folder.id,
-    projectionOf(),
-    () => isLying,
+  const [second, { edited, served }] = await world.newPreparedDevice(
+    alice,
+    (device) => ({
+      edited: editListedFolders(device, (listed) => {
+        if (!isLying || listed.id !== folder.id) return false;
+        listed.metadataDocumentId = note.documentId;
+        return true;
+      }),
+      served: serveNoteAsMetadata(
+        device,
+        folder.id,
+        projectionOf(),
+        () => isLying,
+      ),
+    }),
   );
   await second.holdFolder(folder.id);
   const name = await readFolderName(second, folder.id);

@@ -36,8 +36,9 @@ for (const lies of [true, false]) {
     );
     const note = await world.createDocument(alice, secret, "for me only");
 
-    const second = await world.newDevice(alice);
-    const edited = lies ? listSlotOn(second, slot, shared.id) : () => 0;
+    const [second, edited] = await world.newPreparedDevice(alice, (device) =>
+      lies ? listSlotOn(device, slot, shared.id) : () => 0,
+    );
     expect(await readText(second, world.documentRef(note))).toBe("for me only");
     await second.holdFolder(shared.id);
     await second.holdFolder(signed);
@@ -72,8 +73,9 @@ for (const lies of [true, false]) {
       "Contacts",
     );
 
-    const second = await world.newDevice(alice);
-    const edited = lies ? listSlotOn(second, slot, shared.id) : () => 0;
+    const [second, edited] = await world.newPreparedDevice(alice, (device) =>
+      lies ? listSlotOn(device, slot, shared.id) : () => 0,
+    );
     await second.holdFolder(shared.id);
     await second.holdFolder(signed);
     await second.idle();
