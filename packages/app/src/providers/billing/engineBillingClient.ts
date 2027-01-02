@@ -4,8 +4,7 @@ import {
   loadEngineBilling,
   startEngineTrial,
 } from "@tearleads/client-sdk/engine-workflows";
-import { useCallback } from "react";
-import { requireEngineClient } from "../engine/requireEngineClient";
+import { useMemo } from "react";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import type { BillingClient } from "./billingProviderState";
 
@@ -28,12 +27,14 @@ export function createEngineBillingClient(input: {
   };
 }
 
-/** Reads the billing of any organization from the identity's engine. */
+/** Reads the billing of any organization, or null until there is an engine. */
 export function useLoadOrganizationBilling() {
   const engineClient = useIdentityEngineClient();
-  return useCallback(
-    async (organizationId: string) =>
-      loadEngineBilling(requireEngineClient(engineClient), organizationId),
+  return useMemo(
+    () =>
+      engineClient &&
+      ((organizationId: string) =>
+        loadEngineBilling(engineClient, organizationId)),
     [engineClient],
   );
 }

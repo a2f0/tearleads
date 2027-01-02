@@ -3,7 +3,6 @@ import { loadEngineStripeCheckoutOptions } from "@tearleads/client-sdk/engine-wo
 import type { StripeSyncOptionResponse } from "@tearleads/validators/response";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDirectCheckout as useDirectCheckoutCapability } from "../../../providers/direct-checkout/DirectCheckoutProvider";
-import { requireEngineClient } from "../../../providers/engine/requireEngineClient";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useLog } from "../../../providers/logging/LogProvider";
 import {
@@ -146,10 +145,12 @@ export function useCheckoutOption(
     }
     let cancelled = false;
     send({ type: "load" });
+    // Still loading until the identity has an engine, which runs this again.
+    if (!engineClient) return;
     void (async () => {
       try {
         const result = await loadEngineStripeCheckoutOptions(
-          requireEngineClient(engineClient),
+          engineClient,
           organizationId,
         );
         if (!cancelled) {

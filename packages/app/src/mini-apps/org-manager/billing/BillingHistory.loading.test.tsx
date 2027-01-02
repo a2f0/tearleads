@@ -73,7 +73,7 @@ test("the rows stay on screen while a billing refresh loads them again", async (
   for (const history of shown.slice(before)) expect(history).toEqual(LOADED);
 });
 
-test("a history no engine could read loads once one runs", async () => {
+test("the history loads once the identity has an engine", async () => {
   spyScope.stubBilling({});
   const engine = spyOn(
     UseIdentityEngineClient,
@@ -83,7 +83,8 @@ test("a history no engine could read loads once one runs", async () => {
   const { rerender, result } = renderHook(() =>
     useBillingHistory("org-1", true),
   );
-  await waitFor(() => expect(result.current).toEqual(FAILED));
+  await act(async () => undefined);
+  expect(result.current).toEqual(NOTHING);
 
   engine.mockReturnValue(
     createBillingEngine({

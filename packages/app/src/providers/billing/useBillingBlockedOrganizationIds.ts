@@ -121,10 +121,12 @@ async function probeUnreadOrganizations(params: {
 export function useOutsideLapsedOrganizationIds(input: {
   readonly activeOrganizationId: string | null;
   readonly gate: SyncBillingGate;
+  /** Identifies the authenticated session; null while signed out. */
   readonly identityKey: string | null;
-  readonly loadBilling: (
-    organizationId: string,
-  ) => Promise<OrganizationBilling | null>;
+  /** Null while nothing can read billing yet. */
+  readonly loadBilling:
+    | ((organizationId: string) => Promise<OrganizationBilling | null>)
+    | null;
 }): ReadonlyArray<string> {
   const { activeOrganizationId, gate, identityKey, loadBilling } = input;
   const [, setVersion] = useState(0);
@@ -153,7 +155,7 @@ export function useOutsideLapsedOrganizationIds(input: {
   useEffect(() => {
     syncProbeStoreIdentity(store, identityKey);
     pruneRecoveredProbes(store, gate);
-    if (identityKey === null) return;
+    if (identityKey === null || !loadBilling) return;
 
     const ids = blockedKey.length > 0 ? blockedKey.split(",") : [];
     const unread = ids.filter((orgId) => !store.probes.has(orgId));
