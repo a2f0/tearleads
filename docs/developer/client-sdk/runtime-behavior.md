@@ -281,7 +281,9 @@ trailing refresh.
 
 ## Organization policy history
 
-`client.organizations.loadPolicyHistory(beforeVersion?)` returns at most 32 rows,
+`loadPolicyHistory(beforeVersion?)` of
+[`createEngineOrgManagerActions`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgManagerActions.ts)
+returns at most 32 rows,
 newest first, each with its signer and what it changed. The Rust engine reads and
 verifies them
 ([`policy_history_page_step.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs),
@@ -299,7 +301,7 @@ remaining uncached groups verify
 out up to 4 concurrent foreground slots, emitting `"org-policy-history"` progress
 updates (`EngineClient.onPolicyHistoryUpdated`) without invalidating unrelated
 `"org-manager"` ViewModel snapshots.
-`client.organizations.loadLocalPolicyHistory(beforeVersion?)` reads a zero-HTTP,
+`loadLocalPolicyHistory(beforeVersion?)` reads a zero-HTTP,
 offline-capable verified snapshot directly from SQLite
 ([`policy_history_page_local.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_local.rs)),
 setting `isComplete: true` once every directory and cited group on the page is
@@ -361,7 +363,7 @@ When the server has acknowledged a change of a group, the engine saves the
 policies that the device signed together with their checkpoints. See [current
 mutations](../principals/principal-current-mutations.md).
 
-`client.organizations.loadGroupPresentationDetails(groupId, beforeVersion?)`
+`loadGroupPresentationDetails(groupId, beforeVersion?)` of the same actions
 returns the group's local members and at most 32 rows of its history, read the
 same way as the [organization's](#organization-policy-history). Pass
 `policyHistory.nextBeforeVersion` to load the next older page; null marks

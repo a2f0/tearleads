@@ -1,4 +1,4 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import type {
   DocumentInfo,
   DocumentVerifiedAttributionSpan,
@@ -141,26 +141,6 @@ test("is hidden when there are no attribution spans", () => {
   });
 
   expect(view.queryByRole("button", { name: "Show edit ranges" })).toBeNull();
-});
-
-test("hydrates profile names for span writers, including offline/local-only documents", async () => {
-  const requestHydration = mock(() => undefined);
-  const view = renderEditRanges({
-    documentInfo: createDocumentInfo({
-      localId: "local-doc-9",
-      localOnly: true,
-      spans: [{ ...verifiedAttributionSpan, updateId: "local-span" }],
-    }),
-    requestAttributionProfileHydration: requestHydration,
-  });
-
-  await waitFor(() =>
-    expect(requestHydration).toHaveBeenCalledWith({
-      contributorUserIds: ["writer-1"],
-      documentId: "local-doc-9",
-    }),
-  );
-  expect(view.getByRole("button", { name: "Show edit ranges" })).toBeTruthy();
 });
 
 // Ids long enough that the table has to shorten them.

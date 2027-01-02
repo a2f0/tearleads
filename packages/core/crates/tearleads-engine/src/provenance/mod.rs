@@ -7,9 +7,12 @@ mod export_bundle;
 mod export_http;
 mod export_leaves;
 mod export_policy;
+mod export_read;
 mod report;
 mod verify;
 
+#[cfg(test)]
+mod export_bundle_tests;
 #[cfg(test)]
 mod export_test_fixture;
 #[cfg(test)]

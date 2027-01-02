@@ -55,7 +55,6 @@ function buildOverlayShell(
     network: shell.network,
     openServerEventsSocket: (wsUrl, ticket) =>
       shell.openServerEventsSocket(wsUrl, ticket),
-    organizations: overrides.organizations ?? shell.organizations,
     requestWebSocketTicket: () => shell.requestWebSocketTicket(),
     root: shell.root,
     runtime: overrides.runtime ?? shell.runtime,
@@ -72,6 +71,7 @@ function buildOverlayShell(
 /** A device's SDK, and what its host does with the engine for the user. */
 export interface DeviceSdk extends Tearleads {
   readonly devices: ReturnType<typeof createEngineDevicesFacade>;
+  readonly organizations: ReturnType<typeof createEngineOrganizationsFacade>;
   readonly twoFactor: ReturnType<typeof createEngineTwoFactorFacade>;
 }
 
@@ -100,7 +100,6 @@ export function assembleEngineSdk(input: {
   let sdkRef!: Tearleads;
   const session = createEngineSessionFacade(deps);
   const userIdentities = createEngineUserIdentitiesFacade(deps);
-  const organizations = createEngineOrganizationsFacade(deps);
   const data = createEngineDataFacades(deps, () => sdkRef);
 
   const unsubNetwork = shell.network.subscribe((online) => {
@@ -144,13 +143,13 @@ export function assembleEngineSdk(input: {
     deviceFirst: data.deviceFirst,
     dispose,
     documents: data.documents,
-    organizations,
     runtime,
     session,
     userIdentities,
   });
   const sdk = Object.assign(sdkRef, {
     devices: createEngineDevicesFacade(deps),
+    organizations: createEngineOrganizationsFacade(deps),
     twoFactor: createEngineTwoFactorFacade(deps),
   });
   return { dispose, sdk };

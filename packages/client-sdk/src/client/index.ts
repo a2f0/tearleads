@@ -220,7 +220,6 @@ export type {
   OrganizationGroupSummary,
   OrganizationLeaveRequestResult,
   OrganizationMembership,
-  OrganizationMemberships,
   OrganizationPolicyGroupChange,
   OrganizationPolicyGroupDetailsStatus,
   OrganizationPolicyHistory,

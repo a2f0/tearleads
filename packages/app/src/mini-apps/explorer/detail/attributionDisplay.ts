@@ -212,20 +212,6 @@ function parseDetailObject(
   }
 }
 
-export function extractExplorerAccessEventUserSubjectId(
-  eventType: string,
-  detailJson: string,
-): string | null {
-  if (eventType !== "container.grant" && eventType !== "container.revoke") {
-    return null;
-  }
-  const obj = parseDetailObject(detailJson);
-  if (!obj || readDetailString(obj, "subjectType") !== "user") {
-    return null;
-  }
-  return readDetailString(obj, "subjectId");
-}
-
 function formatGrantDetail(
   obj: ReadonlyMap<string, unknown>,
   resolveUserLabel?: ExplorerAttributionUserLabelResolver | undefined,

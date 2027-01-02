@@ -1,7 +1,4 @@
-import { listEngineLocalOrganizations } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useExplorerBlobInfoLoader } from "../../../stores/explorer/blobInfo";
 import { useExplorerContainerInfoLoader } from "../../../stores/explorer/containerInfo";
 import { useExplorerDocumentInfoLoader } from "../../../stores/explorer/documentInfo";
@@ -13,6 +10,7 @@ import {
 } from "../../../stores/explorer/useExplorerDroppedFileImport";
 import { useSetExplorerDocumentIcon } from "../../../stores/explorer/useSetExplorerDocumentIcon";
 import { useBlobOrganizationNames } from "../../shared/blob-pick/blob-list/useBlobOrganizationNames";
+import { useListLocalOrganizations } from "../../shared/organizations/useListLocalOrganizations";
 import { useOrganizationNames } from "../../shared/organizations/useOrganizationNames";
 import { useExplorerContextMenu } from "../context-menu/ExplorerContextMenu";
 import { useExplorerDocumentVersionCopy } from "../detail/history/useExplorerDocumentVersionCopy";
@@ -117,17 +115,7 @@ function useExplorerRouteAndInfoState(params: ExplorerPanelStateParams) {
 
 function useExplorerOrganizationNamesState(params: ExplorerPanelStateParams) {
   const { appData, explorer, primaryOrganizationId } = params;
-  const tearleads = useTearleads();
-  const engineClient = useIdentityEngineClient();
-  // Bind + memoize the loader so the resolver hook can depend on a stable
-  // reference (a fresh inline closure each render would re-fire its effect).
-  const listLocalOrganizations = useCallback(
-    () =>
-      engineClient
-        ? listEngineLocalOrganizations(engineClient)
-        : tearleads.organizations.listLocalOrganizations(),
-    [engineClient, tearleads],
-  );
+  const listLocalOrganizations = useListLocalOrganizations();
   // The primary organization's roots carry no heading, so its name is not
   // resolved; until it is known, no heading renders either.
   const sidebarOrganizationNamesById = useOrganizationNames({

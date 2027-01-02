@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, HttpMethod, HttpRequest};
+use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::provenance::{
     ProvenanceContentHead, ProvenanceUpdateEntry, ProvenanceUserIdentity,
 };
@@ -15,10 +15,10 @@ use tearleads_core::transparency::{
 use zeroize::Zeroizing;
 
 use super::export_bundle::{
-    ExportWork, PendingUserIdentity, canonical_json_of_value, encode_log_id_segment,
-    extract_projection_artifacts,
+    ExportWork, PendingUserIdentity, encode_log_id_segment, extract_projection_artifacts,
 };
 use super::export_policy::extract_policy_history_sources;
+use super::export_read::{canonical_json_of_value, filled_text, list, number, required, text};
 use crate::sync::crypto_records::{
     DocumentRecordDecryptOutcome, DocumentUpdateRecordMeta, decrypt_document_loro_update_typed,
 };
@@ -101,57 +101,37 @@ fn decrypt_single_export_update<C: BulkCryptoPort + ?Sized>(
     deks: &BTreeMap<u32, Zeroizing<[u8; 32]>>,
     raw: &Value,
 ) -> Result<ProvenanceUpdateEntry, SyncError> {
-    let update_id = req_str(raw, "id", "sync update missing id")?;
-    let created_at = raw
-        .get("createdAt")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let partial_start = req_str(
-        raw,
-        "partialStartVersionVector",
-        "sync update missing partialStartVersionVector",
+    let field = |name: &str| {
+        text(raw, name).ok_or_else(|| SyncError::Protocol(format!("sync update missing {name}")))
+    };
+    let update_id = field("id")?;
+    let partial_start = field("partialStartVersionVector")?;
+    let partial_end = field("partialEndVersionVector")?;
+    let dep_vv = field("dependencyVersionVector")?;
+    let plaintext_hash = field("plaintextHash")?;
+    let encrypted_data = field("encryptedData")?;
+    let write_header = required(raw.get("writeHeader"), "sync update missing writeHeader")?;
+    let epoch_u32 = required(
+        number(write_header, "contentKeyEpoch").and_then(|epoch| u32::try_from(epoch).ok()),
+        "writeHeader missing valid contentKeyEpoch",
     )?;
-    let partial_end = req_str(
-        raw,
-        "partialEndVersionVector",
-        "sync update missing partialEndVersionVector",
-    )?;
-    let dep_vv = req_str(
-        raw,
-        "dependencyVersionVector",
-        "sync update missing dependencyVersionVector",
-    )?;
-    let plaintext_hash = req_str(raw, "plaintextHash", "sync update missing plaintextHash")?;
-    let encrypted_data = req_str(raw, "encryptedData", "sync update missing encryptedData")?;
-    let write_header = raw
-        .get("writeHeader")
-        .ok_or_else(|| SyncError::protocol("sync update missing writeHeader"))?;
-    let epoch_u32 = write_header
-        .get("contentKeyEpoch")
-        .and_then(Value::as_u64)
-        .and_then(|e| u32::try_from(e).ok())
-        .ok_or_else(|| SyncError::protocol("writeHeader missing valid contentKeyEpoch"))?;
     let ch = raw.get("contentHead").ok_or_else(|| {
-        SyncError::Keying(KeyingRefusal::verification(
+        SyncError::refused(
             KeyingVerificationCode::MissingDependency,
             format!(
                 "update {update_id} has no transparency document_content_head; cannot export strict .tlproof"
             ),
-        ))
+        )
     })?;
-    let sequence = ch
-        .get("sequence")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| SyncError::protocol("contentHead missing sequence"))?;
-    let prev_hash = ch
-        .get("prevHash")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned);
-    let cvv_hash = req_str(
-        ch,
-        "committedVersionVectorHash",
-        "contentHead missing committedVersionVectorHash",
-    )?;
+    let content_head = ProvenanceContentHead {
+        sequence: required(number(ch, "sequence"), "contentHead missing sequence")?,
+        prev_hash: text(ch, "prevHash").map(ToOwned::to_owned),
+        committed_version_vector_hash: required(
+            text(ch, "committedVersionVectorHash"),
+            "contentHead missing committedVersionVectorHash",
+        )?
+        .to_owned(),
+    };
     let dek = deks
         .get(&epoch_u32)
         .ok_or_else(|| SyncError::Crypto(format!("missing DEK for contentKeyEpoch {epoch_u32}")))?;
@@ -173,10 +153,10 @@ fn decrypt_single_export_update<C: BulkCryptoPort + ?Sized>(
     )? {
         DocumentRecordDecryptOutcome::Plaintext(b) => b,
         DocumentRecordDecryptOutcome::PlaintextIntegrityMismatch => {
-            return Err(SyncError::Keying(KeyingRefusal::verification(
+            return Err(SyncError::refused(
                 KeyingVerificationCode::HashMismatch,
                 format!("update {update_id} failed plaintextHash verification"),
-            )));
+            ));
         }
         DocumentRecordDecryptOutcome::AeadRefused(msg) => {
             return Err(SyncError::Crypto(format!(
@@ -186,61 +166,51 @@ fn decrypt_single_export_update<C: BulkCryptoPort + ?Sized>(
     };
     Ok(ProvenanceUpdateEntry {
         update_id: update_id.to_owned(),
-        sequence,
-        created_at: created_at.to_owned(),
+        sequence: content_head.sequence,
+        created_at: text(raw, "createdAt").unwrap_or_default().to_owned(),
         plaintext_base64: encode_canonical_base64(&plaintext),
         plaintext_hash: plaintext_hash.to_owned(),
         partial_start_version_vector: partial_start.to_owned(),
         partial_end_version_vector: partial_end.to_owned(),
         dependency_version_vector: dep_vv.to_owned(),
         write_header_json: canonical_json_of_value(write_header)?,
-        content_head: ProvenanceContentHead {
-            sequence,
-            prev_hash,
-            committed_version_vector_hash: cvv_hash.to_owned(),
-        },
+        content_head,
     })
-}
-
-fn req_str<'a>(obj: &'a Value, field: &str, err_msg: &str) -> Result<&'a str, SyncError> {
-    obj.get(field)
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::protocol(err_msg))
 }
 
 pub(super) fn parse_user_identity_for_export(
     user_id: &str,
     resp: &Value,
 ) -> Result<PendingUserIdentity, SyncError> {
-    if let Some(resp_uid) = resp.get("userId").and_then(Value::as_str)
+    if let Some(resp_uid) = text(resp, "userId")
         && resp_uid != user_id
     {
         return Err(SyncError::Protocol(format!(
             "user-identity response userId mismatch: expected {user_id}, got {resp_uid}"
         )));
     }
-    let root_sig = resp
-        .get("signingPublicKey")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::protocol("user-identity missing signingPublicKey"))?;
-    let root_rec = resp
-        .get("encapsulationPublicKey")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::protocol("user-identity missing encapsulationPublicKey"))?;
+    let root_sig = required(
+        filled_text(resp, "signingPublicKey"),
+        "user-identity missing signingPublicKey",
+    )?;
+    let root_rec = required(
+        filled_text(resp, "encapsulationPublicKey"),
+        "user-identity missing encapsulationPublicKey",
+    )?;
     let pop = resp.get("rootIdentityPop").ok_or_else(|| {
-        SyncError::Keying(KeyingRefusal::verification(
+        SyncError::refused(
             KeyingVerificationCode::MissingDependency,
             format!("user {user_id} missing rootIdentityPop for .tlproof export"),
-        ))
+        )
     })?;
     Ok(PendingUserIdentity {
-        user_id: user_id.to_owned(),
-        root_signing_public_key: root_sig.to_owned(),
-        root_recovery_public_key: root_rec.to_owned(),
-        root_identity_pop_json: canonical_json_of_value(pop)?,
-        device_state_chain: Vec::new(),
+        identity: ProvenanceUserIdentity {
+            user_id: user_id.to_owned(),
+            root_signing_public_key: root_sig.to_owned(),
+            root_recovery_public_key: root_rec.to_owned(),
+            root_identity_pop_json: canonical_json_of_value(pop)?,
+            device_state_chain: Vec::new(),
+        },
         next_after_version: None,
         pages_fetched: 0,
     })
@@ -287,13 +257,14 @@ pub(super) fn build_device_states_req<P: StepPorts>(
     deps: &StepRuntimeDeps<'_, P>,
     work: &ExportWork,
 ) -> Result<HttpRequest, SyncError> {
-    let active = work
-        .active_user
-        .as_ref()
-        .ok_or_else(|| SyncError::protocol("missing active user for device-states fetch"))?;
+    let active = required(
+        work.active_user.as_ref(),
+        "missing active user for device-states fetch",
+    )?;
+    let user_id = &active.identity.user_id;
     let path = match active.next_after_version {
-        Some(v) => format!("/auth/device-states/{}?afterVersion={v}", active.user_id),
-        None => format!("/auth/device-states/{}", active.user_id),
+        Some(v) => format!("/auth/device-states/{user_id}?afterVersion={v}"),
+        None => format!("/auth/device-states/{user_id}"),
     };
     deps.env
         .build_json_request(HttpMethod::Get, &path, None, true)
@@ -303,29 +274,22 @@ pub(super) fn ingest_device_states_page(
     work: &mut ExportWork,
     resp: &Value,
 ) -> Result<bool, SyncError> {
-    let active = work
-        .active_user
-        .as_mut()
-        .ok_or_else(|| SyncError::protocol("missing active user for device-states response"))?;
-    let head_version = resp
-        .get("head")
-        .and_then(Value::as_object)
-        .and_then(|h| h.get("version"))
-        .and_then(Value::as_u64);
-    let links = resp
-        .get("links")
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::protocol("device-states response missing links array"))?;
+    let active = required(
+        work.active_user.as_mut(),
+        "missing active user for device-states response",
+    )?;
+    let head_version = resp.get("head").and_then(|head| number(head, "version"));
+    let links = required(
+        list(resp, "links"),
+        "device-states response missing links array",
+    )?;
     let prev_after = active.next_after_version.unwrap_or(0);
     let mut last_ver = prev_after;
     for link in links {
-        let link_ver = link
-            .get("state")
-            .and_then(|s| s.get("version"))
-            .and_then(Value::as_u64)
-            .ok_or_else(|| {
-                SyncError::protocol("device-states link missing integer state.version")
-            })?;
+        let link_ver = required(
+            link.get("state").and_then(|state| number(state, "version")),
+            "device-states link missing integer state.version",
+        )?;
         if link_ver <= last_ver {
             return Err(SyncError::protocol(
                 "device-states pagination made no forward version progress",
@@ -333,6 +297,7 @@ pub(super) fn ingest_device_states_page(
         }
         last_ver = link_ver;
         active
+            .identity
             .device_state_chain
             .push(canonical_json_of_value(link)?);
     }
@@ -357,15 +322,9 @@ pub(super) fn ingest_device_states_page(
             return Ok(false);
         }
     }
-    if let Some(finished) = work.active_user.take() {
-        work.identities.push(ProvenanceUserIdentity {
-            user_id: finished.user_id,
-            root_signing_public_key: finished.root_signing_public_key,
-            root_recovery_public_key: finished.root_recovery_public_key,
-            root_identity_pop_json: finished.root_identity_pop_json,
-            device_state_chain: finished.device_state_chain,
-        });
-    }
+    let finished = work.active_user.take();
+    work.identities
+        .extend(finished.map(|finished| finished.identity));
     Ok(true)
 }
 
@@ -392,10 +351,10 @@ pub(super) fn build_next_inclusion_req<P: StepPorts>(
         return Ok(None);
     };
     let witnessed = work.witnessed_by_log.get(&log_id).ok_or_else(|| {
-        SyncError::Keying(KeyingRefusal::verification(
+        SyncError::refused(
             KeyingVerificationCode::MissingDependency,
             format!("missing witnessed checkpoint for transparency log {log_id}"),
-        ))
+        )
     })?;
     let tree_size = witnessed.unsigned.tree_size;
     let encoded = encode_log_id_segment(&log_id);
@@ -412,20 +371,20 @@ pub(super) fn ingest_checkpoint_response(
     work: &mut ExportWork,
     resp: &Value,
 ) -> Result<(), SyncError> {
-    let log_id = work
-        .active_checkpoint_log
-        .take()
-        .ok_or_else(|| SyncError::protocol("unexpected checkpoint response"))?;
+    let log_id = required(
+        work.active_checkpoint_log.take(),
+        "unexpected checkpoint response",
+    )?;
     let wit_val = resp
         .get("witnessedCheckpoint")
         .filter(|v| v.is_object())
         .ok_or_else(|| {
-            SyncError::Keying(KeyingRefusal::verification(
+            SyncError::refused(
                 KeyingVerificationCode::MissingDependency,
                 format!(
                     "transparency log {log_id} has no witnessedCheckpoint yet; cannot export strict .tlproof"
                 ),
-            ))
+            )
         })?;
     let wit_json = canonical_json_of_value(wit_val)?;
     let witnessed = parse_signed_transparency_checkpoint(&wit_json).map_err(SyncError::Keying)?;
@@ -437,39 +396,26 @@ pub(super) fn ingest_inclusion_response(
     work: &mut ExportWork,
     resp: &Value,
 ) -> Result<(), SyncError> {
-    let (log_id, expected_leaf_hash) = work
-        .active_inclusion
-        .take()
-        .ok_or_else(|| SyncError::protocol("unexpected inclusion proof response"))?;
-    let leaf_hash = resp
-        .get("leafHash")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::protocol("inclusion proof missing leafHash"))?;
+    let (log_id, expected_leaf_hash) = required(
+        work.active_inclusion.take(),
+        "unexpected inclusion proof response",
+    )?;
+    let leaf_hash = required(text(resp, "leafHash"), "inclusion proof missing leafHash")?;
     if leaf_hash != expected_leaf_hash {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
+        return Err(SyncError::refused(
             KeyingVerificationCode::HashMismatch,
             "inclusion proof leafHash mismatch",
-        )));
+        ));
     }
-    let leaf_index = resp
-        .get("leafIndex")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| SyncError::protocol("inclusion proof missing leafIndex"))?;
-    let audit_path: Vec<String> = resp
-        .get("auditPath")
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::protocol("inclusion proof missing auditPath"))?
+    let leaf_index = required(
+        number(resp, "leafIndex"),
+        "inclusion proof missing leafIndex",
+    )?;
+    let audit_path = required(list(resp, "auditPath"), "inclusion proof missing auditPath")?
         .iter()
-        .map(|v| {
-            v.as_str()
-                .map(ToOwned::to_owned)
-                .ok_or_else(|| SyncError::protocol("auditPath entry must be string"))
-        })
+        .map(|hash| required(hash.as_str(), "auditPath entry must be string").map(str::to_owned))
         .collect::<Result<_, _>>()?;
-    let canonical_leaf_json = resp
-        .get("canonicalLeafJson")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned);
+    let canonical_leaf_json = text(resp, "canonicalLeafJson").map(str::to_owned);
     work.inclusions_by_log
         .entry(log_id)
         .or_default()

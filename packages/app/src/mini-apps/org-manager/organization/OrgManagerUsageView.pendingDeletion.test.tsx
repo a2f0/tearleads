@@ -3,8 +3,8 @@ import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import type {
   PendingBlobDeletionsPage,
   RootRequestOutcome,
-  Tearleads,
 } from "@tearleads/client-sdk";
+import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
 import {
   useWindowRefreshMenuItem,
   WindowMenuProvider,
@@ -17,12 +17,14 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { createMockEngineClient } from "../../../../test/helpers/engine/mockEngineClient";
 import {
   cleanupIdentityManagerTestEnvironment,
   createIdentityManagerHostConfig,
   IdentityManagerTestRuntime,
 } from "../../../../test/helpers/identity/identityManagerTestRuntime";
 import { withOrgManagerRoute } from "../../../../test/helpers/org-manager/orgManagerRoute";
+import * as IdentityEngine from "../../../providers/engine/useIdentityEngineClient";
 import { DATA_USAGE_LABELS } from "../../shared/dataUsageLabels";
 import { OrgManagerUsageView } from "./OrgManagerUsageView";
 
@@ -32,7 +34,10 @@ const RoutedUsageView = withOrgManagerRoute(OrgManagerUsageView, {
 });
 
 const hostConfig = createIdentityManagerHostConfig();
-afterEach(cleanupIdentityManagerTestEnvironment);
+afterEach(() => {
+  mock.restore();
+  return cleanupIdentityManagerTestEnvironment();
+});
 
 function makePage(
   blobId: string,
@@ -81,7 +86,10 @@ async function mountPendingUsage(
   initial: UsageScopeProps,
   options?: { readonly orgManagerRefresh?: () => void },
 ) {
-  const sdkRef: { current: Tearleads | null } = { current: null };
+  spyOn(IdentityEngine, "useIdentityEngineClient").mockReturnValue(
+    createMockEngineClient().client,
+  );
+  let sdkReady = false;
   function OrgManagerRefresh() {
     useWindowRefreshMenuItem({
       onRefresh: options?.orgManagerRefresh ?? (() => {}),
@@ -102,8 +110,8 @@ async function mountPendingUsage(
     return (
       <IdentityManagerTestRuntime
         hostConfig={hostConfig}
-        onTearleadsReady={(readySdk) => {
-          sdkRef.current = readySdk;
+        onTearleadsReady={() => {
+          sdkReady = true;
         }}
       >
         {options?.orgManagerRefresh ? (
@@ -119,18 +127,15 @@ async function mountPendingUsage(
     );
   };
   const view = render(tree(initial));
-  await waitFor(() => expect(sdkRef.current).toBeTruthy());
-  const sdk = sdkRef.current;
-  if (!sdk) throw new Error("Expected the real SDK runtime");
+  await waitFor(() => expect(sdkReady).toBe(true));
   return {
     rerenderScope: (next: UsageScopeProps) => view.rerender(tree(next)),
-    sdk,
     view,
   };
 }
 
 test("non-admin members read the scoped queue, paginate, and distinguish empty from denied", async () => {
-  const { rerenderScope, sdk, view } = await mountPendingUsage({
+  const { rerenderScope, view } = await mountPendingUsage({
     isOrgAdmin: false,
     organizationId: "organization-a",
     userId: "user-alice",
@@ -139,14 +144,14 @@ test("non-admin members read the scoped queue, paginate, and distinguish empty f
   expect(view.getByRole("tab", pendingTab)).toBeTruthy();
 
   const adminRequest = spyOn(
-    sdk.organizations,
-    "listPendingBlobDeletions",
+    engineWorkflows,
+    "listEnginePendingBlobDeletions",
   ).mockResolvedValue(ADMIN_PENDING_PAGE);
   let mode: "paged" | "empty" | "denied" = "paged";
   const memberRequest = spyOn(
-    sdk.organizations,
-    "listAccessiblePendingBlobDeletions",
-  ).mockImplementation(async (_orgId, query) => {
+    engineWorkflows,
+    "listEngineAccessiblePendingBlobDeletions",
+  ).mockImplementation(async (_client, _orgId, query) => {
     if (mode === "empty") {
       return { ok: true, data: { blobs: [], nextAfterId: null } };
     }
@@ -167,10 +172,12 @@ test("non-admin members read the scoped queue, paginate, and distinguish empty f
     await view.findByText("member-pending-blob-2");
     expect(view.getByText("Object deletion pending")).toBeTruthy();
     expect(view.getByText("Live state pruned")).toBeTruthy();
-    expect(memberRequest).toHaveBeenLastCalledWith("organization-a", {
-      cursor: "m1/next-page",
-      limit: 50,
-    });
+    expect(memberRequest).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "organization-a",
+      { cursor: "m1/next-page", limit: 50 },
+      expect.anything(),
+    );
 
     mode = "empty";
     rerenderScope({
@@ -198,7 +205,7 @@ test("non-admin members read the scoped queue, paginate, and distinguish empty f
 });
 
 test("role demotion, organization switch and identity switch clear rows and suppress stale replies", async () => {
-  const { rerenderScope, sdk, view } = await mountPendingUsage({
+  const { rerenderScope, view } = await mountPendingUsage({
     isOrgAdmin: true,
     organizationId: "organization-a",
     userId: "user-admin",
@@ -206,13 +213,13 @@ test("role demotion, organization switch and identity switch clear rows and supp
   const staleIdentityReply =
     Promise.withResolvers<RootRequestOutcome<PendingBlobDeletionsPage>>();
   const adminRequest = spyOn(
-    sdk.organizations,
-    "listPendingBlobDeletions",
+    engineWorkflows,
+    "listEnginePendingBlobDeletions",
   ).mockResolvedValue(ADMIN_PENDING_PAGE);
   let callCount = 0;
   const memberRequest = spyOn(
-    sdk.organizations,
-    "listAccessiblePendingBlobDeletions",
+    engineWorkflows,
+    "listEngineAccessiblePendingBlobDeletions",
   ).mockImplementation(() => {
     callCount += 1;
     if (callCount === 1) return Promise.resolve(MEMBER_PENDING_PAGE_1);
@@ -261,7 +268,7 @@ test("role demotion, organization switch and identity switch clear rows and supp
 
 test("the pending deletion tab takes the window Refresh over from Org Manager's own", async () => {
   const orgManagerRefresh = mock();
-  const { sdk, view } = await mountPendingUsage(
+  const { view } = await mountPendingUsage(
     {
       isOrgAdmin: false,
       organizationId: "organization-a",
@@ -270,8 +277,8 @@ test("the pending deletion tab takes the window Refresh over from Org Manager's 
     { orgManagerRefresh },
   );
   const request = spyOn(
-    sdk.organizations,
-    "listAccessiblePendingBlobDeletions",
+    engineWorkflows,
+    "listEngineAccessiblePendingBlobDeletions",
   ).mockResolvedValue(MEMBER_PENDING_PAGE_1);
   const clickRefresh = async () =>
     fireEvent.click(
@@ -303,18 +310,18 @@ test("the pending deletion tab takes the window Refresh over from Org Manager's 
 });
 
 test("waits for role resolution before querying so admins do not flash the member scope", async () => {
-  const { rerenderScope, sdk, view } = await mountPendingUsage({
+  const { rerenderScope, view } = await mountPendingUsage({
     isOrgAdmin: null,
     organizationId: "organization-a",
     userId: "user-admin",
   });
   const adminRequest = spyOn(
-    sdk.organizations,
-    "listPendingBlobDeletions",
+    engineWorkflows,
+    "listEnginePendingBlobDeletions",
   ).mockResolvedValue(ADMIN_PENDING_PAGE);
   const memberRequest = spyOn(
-    sdk.organizations,
-    "listAccessiblePendingBlobDeletions",
+    engineWorkflows,
+    "listEngineAccessiblePendingBlobDeletions",
   ).mockResolvedValue(MEMBER_PENDING_PAGE_1);
   try {
     fireEvent.click(

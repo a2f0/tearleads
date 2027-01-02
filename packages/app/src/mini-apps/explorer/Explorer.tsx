@@ -370,9 +370,6 @@ function ExplorerContent() {
             readModelProjection={organizationPresentation.projection}
             readModelRevision={organizationPresentation.revision}
             readModelScope={organizationPresentation.scope}
-            requestAttributionProfileHydration={
-              organizationPresentation.requestAttributionProfileHydration
-            }
             resolveAttributionUserLabel={
               organizationPresentation.resolveAttributionUserLabel
             }

@@ -26,7 +26,6 @@ Client capabilities:
 | `tearleads.documents` | document editing, lists, deletion, subscriptions, and runtime composition |
 | `tearleads.containerContents` | container tree, document queries/links, discovery, diagnostics, and runtime composition |
 | `tearleads.deviceFirst` | shared locally durable container mutation store, instant container/document projection, and background reconciler |
-| `tearleads.organizations` | strict local-first organization and durable data-usage projections, exact-head history from verified policy storage, server-authoritative billing eligibility, and the user's own memberships with per-organization sync pauses (`memberships`; see [organization memberships](../../../principals/organization-memberships.md)) |
 | `tearleads.root` | platform-operator identity and organization lookups (paged directories and rosters, sessions, billing with the latest 50 billing events, data usage), pending blob deletions, the ops-health report, scheduled job schedules and run history with captured output, RevenueCat webhook deliveries, the root audit trail, and identity suspension, offered only when the session is root |
 | `tearleads.userIdentities` | signed-in user identity link (`createLink`; in rust-engine mode `verifyLink` is retired and `resolveVerified` / `createLinkFor` return `null` for peers — use [`verifyEngineIdentityLink`](../../../../packages/client-sdk/src/engine-workflows/auth/engineIdentityLinks.ts), `resolveEngineVerifiedIdentity`, and `createEngineIdentityLinkForUser` from `@tearleads/client-sdk/engine-workflows` for peer links and independent anchors) |
 | `tearleads.securityIncidents` | durable local records of terminal trust-boundary verification failures |
@@ -55,6 +54,14 @@ so sync asks for nothing on its own. The mode does not hold back that read, or
 anything else that the user asks for: a host checks `online` before it offers it.
 
 ### Organizations and groups
+
+A host reads and changes the signed-in organization through
+`createEngineOrgManagerActions`
+([`engineOrgManagerActions.ts`](../../../../packages/client-sdk/src/engine-workflows/org/engineOrgManagerActions.ts)):
+its directory, groups, grants, data usage and policy history. The user's own
+memberships and their sync pauses are in
+[`engineOrgQueries.ts`](../../../../packages/client-sdk/src/engine-workflows/org/engineOrgQueries.ts);
+see [organization memberships](../../../principals/organization-memberships.md).
 
 [Organization](../../../glossary/principals.md#organization) and custom group names
 are encrypted. Every organization requires an independent metadata root with

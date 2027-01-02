@@ -284,7 +284,7 @@ no automatic self-contact adoption or history migration.
 Peer-contact import remains idempotent within its address book; neither path
 turns an identity pin into authority to purge another document.
 
-The SDK enforces the same rule below the app. `organizations.addUserToGroup`
+The SDK enforces the same rule below the app. Adding a user to a group
 and a container store's `shareWithUser` throw
 [`UnverifiedUserIdentityError`](../../../packages/client-sdk/src/data/trustedUserIdentity/admission.ts)
 (code `user_identity_unverified`) for a target whose pin is missing or only
