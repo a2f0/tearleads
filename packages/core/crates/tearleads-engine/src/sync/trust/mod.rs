@@ -66,6 +66,8 @@ pub(in crate::sync) mod served_organization_server;
 pub(in crate::sync) mod served_organization_tests;
 /// The root of an organization, as this install has verified it.
 pub mod session_root;
+#[cfg(test)]
+pub(crate) mod signed_policy_fixture;
 /// Online Gate 3 transparency pin capture, `X-Tearleads-Known-Checkpoints`, and
 /// atomic proof-enforcement gate shared by sync/auth workflows.
 #[path = "transparency/transparency_gate.rs"]
