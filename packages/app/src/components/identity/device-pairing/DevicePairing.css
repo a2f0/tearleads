@@ -21,7 +21,7 @@
 }
 
 .device-pairing-sas {
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: ui-monospace, monospace;
   font-size: 1.5rem;
   font-weight: 700;
   letter-spacing: 0.14em;
@@ -33,7 +33,7 @@
   display: block;
   align-self: stretch;
   padding: var(--space-xs) var(--space-sm);
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: ui-monospace, monospace;
   font-size: var(--font-size-sm);
   letter-spacing: 0.04em;
   text-align: center;
@@ -91,7 +91,7 @@
 .device-pairing-code-input {
   flex: 1 1 auto;
   min-width: 0;
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: ui-monospace, monospace;
   font-size: var(--font-size-xs);
 }
 
