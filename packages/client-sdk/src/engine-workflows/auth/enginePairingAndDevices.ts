@@ -16,8 +16,8 @@ import type { Tearleads } from "../../Tearleads";
 import {
   EngineRemoteWorkflowError,
   generateEngineClaimToken,
-  readNonEmptyString,
   readRecordField,
+  readTextField,
   runEngineRemoteAuthWorkflow,
 } from "../engineRemoteWorkflow";
 import {
@@ -28,20 +28,19 @@ import {
 } from "./engineAuthSessionHelpers";
 import {
   applySessionAndDropWorkerRootKeys,
+  bindDeviceChange,
   extractApprovedRootIdentity,
-  offerDeviceActor,
   parseEngineDeviceDescriptor,
-  resolveRootPublicKeys,
 } from "./engineDeviceIdentityHelpers";
 import {
   DEVICE_STILL_REGISTERED_REASON,
   isDeviceStillRegistered,
 } from "./engineDevicePairingStart";
 import { updateEngineDeviceDescriptor } from "./engineDevicesAndTwoFactor";
-import { runWithOptionalEngineRootIdentity } from "./engineOpenIdentity";
 import {
   runRustEngineSeedPhraseRecoveryWith,
   type SeedPhraseAccount,
+  type SeedPhraseRecoveryInput,
 } from "./engineSeedRecoveryOrchestrator";
 
 interface EngineInspectedCandidateBinding {
@@ -94,14 +93,15 @@ export async function pollEngineDevicePairing(
       operation: "pollDevicePairingStatus",
       pairingId,
     });
-    const status = readNonEmptyString(readRecordField(data, "status"));
+    const status = readTextField(data, "status");
     if (status === "expired") {
       return { status: "expired" };
     }
     if (status === "approved") {
-      const userId = readNonEmptyString(readRecordField(data, "userId"));
-      const signingFingerprint = readNonEmptyString(
-        readRecordField(data, "rootSigningKeyFingerprint"),
+      const userId = readTextField(data, "userId");
+      const signingFingerprint = readTextField(
+        data,
+        "rootSigningKeyFingerprint",
       );
       if (userId && signingFingerprint) {
         const rootIdentity = extractApprovedRootIdentity(
@@ -117,7 +117,7 @@ export async function pollEngineDevicePairing(
       }
     }
     return {
-      expiresAt: readNonEmptyString(readRecordField(data, "expiresAt")) ?? "",
+      expiresAt: readTextField(data, "expiresAt") ?? "",
       status: "pending",
     };
   } catch (error: unknown) {
@@ -133,6 +133,28 @@ export async function cancelEngineDevicePairing(
     operation: "cancelDevicePairing",
     pairingId,
   }).catch(() => undefined);
+}
+
+/**
+ * Starts the engine's sync, signed out, before a workflow that signs in. A sign-in
+ * that was refused or left can have logged the engine out while the workflow
+ * waited for its turn.
+ */
+function startSignedOut(
+  client: EngineClient,
+  apiBaseUrl: string | undefined,
+  signingFingerprint: string,
+) {
+  return {
+    beforeStart: apiBaseUrl
+      ? () =>
+          ensureUnauthenticatedEngineSyncActive(
+            client,
+            apiBaseUrl,
+            signingFingerprint,
+          )
+      : undefined,
+  };
 }
 
 export async function finishEngineDevicePairing(
@@ -160,16 +182,7 @@ export async function finishEngineDevicePairing(
         ...(pairingSessionHandoff ? { pairingSessionHandoff } : {}),
         ...(twoFactor ? { twoFactor } : {}),
       },
-      {
-        beforeStart: apiBaseUrl
-          ? () =>
-              ensureUnauthenticatedEngineSyncActive(
-                client,
-                apiBaseUrl,
-                signingFingerprint,
-              )
-          : undefined,
-      },
+      startSignedOut(client, apiBaseUrl, signingFingerprint),
     );
   } catch (error: unknown) {
     if (isDeviceStillRegistered(error)) {
@@ -183,8 +196,8 @@ export async function finishEngineDevicePairing(
       status: "unavailable",
     };
   }
-  const deviceId = readNonEmptyString(readRecordField(data, "deviceId"));
-  const userId = readNonEmptyString(readRecordField(data, "userId"));
+  const deviceId = readTextField(data, "deviceId");
+  const userId = readTextField(data, "userId");
   if (!deviceId || !userId) {
     return {
       reason: "Could not complete device pairing.",
@@ -225,13 +238,11 @@ export async function inspectEngineDevicePairing(
       operation: "inspectDevicePairing",
       pairingToken,
     });
-    const pairingId = readNonEmptyString(readRecordField(data, "pairingId"));
-    const deviceId = readNonEmptyString(readRecordField(data, "deviceId"));
-    const commitmentHex = readNonEmptyString(
-      readRecordField(data, "commitmentHex"),
-    );
-    const sasCode = readNonEmptyString(readRecordField(data, "sasCode"));
-    const expiresAt = readNonEmptyString(readRecordField(data, "expiresAt"));
+    const pairingId = readTextField(data, "pairingId");
+    const deviceId = readTextField(data, "deviceId");
+    const commitmentHex = readTextField(data, "commitmentHex");
+    const sasCode = readTextField(data, "sasCode");
+    const expiresAt = readTextField(data, "expiresAt");
     if (!pairingId || !deviceId || !commitmentHex || !sasCode || !expiresAt) {
       return { status: "invalid_token" };
     }
@@ -308,10 +319,8 @@ export async function approveEngineDevicePairing(
   candidate: DevicePairingCandidate,
   options?: ApproveDevicePairingOptions | undefined,
 ): Promise<ApproveDevicePairingOutcome> {
-  const userId = tearleads.session.userId;
-  const identitySnapshot = tearleads.identity.snapshot;
-  const rootPub = resolveRootPublicKeys(tearleads.identity);
-  if (!userId || !rootPub) {
+  const runChange = bindDeviceChange(client, tearleads);
+  if (!runChange) {
     return {
       reason: "Approving a device requires a signed-in identity.",
       status: "unavailable",
@@ -330,27 +339,12 @@ export async function approveEngineDevicePairing(
     };
   }
   try {
-    const actor = await offerDeviceActor(identitySnapshot);
-    const data = await runWithOptionalEngineRootIdentity(
-      client,
-      identitySnapshot,
-      actor.kind === "root",
-      () => tearleads.identity.snapshot === identitySnapshot,
-      (hooks) =>
-        runEngineRemoteAuthWorkflow(
-          client,
-          {
-            actor,
-            ...(options?.label ? { label: options.label } : {}),
-            operation: "approveDevicePairing",
-            pairingId: candidate.pairingId,
-            rootRecoveryPublicKeyBase64: rootPub.rootRecoveryPublicKeyBase64,
-            rootSigningPublicKeyBase64: rootPub.rootSigningPublicKeyBase64,
-            userId,
-          },
-          hooks,
-        ),
-    );
+    const data = await runChange((credentials) => ({
+      ...credentials,
+      ...(options?.label ? { label: options.label } : {}),
+      operation: "approveDevicePairing",
+      pairingId: candidate.pairingId,
+    }));
     engineInspectedCandidates.delete(candidate);
     const descriptorError = await saveCorrectedDescriptor(
       client,
@@ -359,9 +353,7 @@ export async function approveEngineDevicePairing(
       options?.descriptor,
     );
     return {
-      deviceId:
-        readNonEmptyString(readRecordField(data, "deviceId")) ??
-        candidate.deviceId,
+      deviceId: readTextField(data, "deviceId") ?? candidate.deviceId,
       status: "approved",
       ...(descriptorError ? { descriptorError } : {}),
     };
@@ -408,18 +400,7 @@ export async function recoverEngineWithSeedPhrase(
         seedPhrase,
         ...(twoFactor ? { twoFactor } : {}),
       },
-      {
-        beforeStart: apiBaseUrl
-          ? () =>
-              // A sign-in that was refused or left can have logged the engine out
-              // while this recovery waited in the exclusive workflow queue.
-              ensureUnauthenticatedEngineSyncActive(
-                client,
-                apiBaseUrl,
-                signingFingerprint,
-              )
-          : undefined,
-      },
+      startSignedOut(client, apiBaseUrl, signingFingerprint),
     );
   } catch (error: unknown) {
     translateEngineAuthError(error);
@@ -433,8 +414,8 @@ export async function recoverEngineWithSeedPhrase(
   if (readRecordField(data, "status") === "invalid_seed_phrase") {
     return { status: "invalid_seed_phrase" };
   }
-  const deviceId = readNonEmptyString(readRecordField(data, "deviceId"));
-  const userId = readNonEmptyString(readRecordField(data, "userId"));
+  const deviceId = readTextField(data, "deviceId");
+  const userId = readTextField(data, "userId");
   if (
     readRecordField(data, "status") !== "recovered" ||
     readRecordField(data, "rootSigningKeyFingerprint") !== signingFingerprint ||
@@ -469,20 +450,9 @@ export async function recoverEngineWithSeedPhrase(
   };
 }
 
-export function runRustEngineSeedPhraseRecovery(input: {
-  readonly apiBaseUrl: string | undefined;
-  readonly clearDatabase?: (() => void) | undefined;
-  readonly ensureIdentityDatabaseReady: (
-    signingFingerprint: string,
-  ) => Promise<void>;
-  readonly getEngineClient?:
-    | ((expectedSigningFingerprint?: string) => EngineClient | null)
-    | undefined;
-  readonly options?: RecoverWithSeedPhraseOptions | undefined;
-  readonly rootIdentity: RootPublicIdentity;
-  readonly seedPhrase: string;
-  readonly tearleads: Tearleads;
-}): Promise<RecoverWithSeedPhraseOutcome> {
+export function runRustEngineSeedPhraseRecovery(
+  input: SeedPhraseRecoveryInput,
+): Promise<RecoverWithSeedPhraseOutcome> {
   return runRustEngineSeedPhraseRecoveryWith(
     recoverEngineWithSeedPhrase,
     input,

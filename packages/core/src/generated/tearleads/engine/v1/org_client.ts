@@ -91,7 +91,6 @@ export function createEngineOrgServiceClient(transport: CoreWasmTransport): Engi
     },
     setOrgSyncPause(request) {
       assertWellFormedString("organization id", request?.organizationId);
-      assertWellFormedString("resume nonce", request?.resumeNonce);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineOrgService/SetOrgSyncPause", SetOrgSyncPauseRequestSchema, SetOrgSyncPauseResponseSchema, request);
     },
     listLocalIntents(request) {
@@ -237,7 +236,6 @@ export function createAsyncEngineOrgServiceClient(transport: CoreAsyncTransport)
     },
     async setOrgSyncPause(request) {
       assertWellFormedString("organization id", request?.organizationId);
-      assertWellFormedString("resume nonce", request?.resumeNonce);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineOrgService/SetOrgSyncPause", SetOrgSyncPauseRequestSchema, SetOrgSyncPauseResponseSchema, request);
     },
     async listLocalIntents(request) {

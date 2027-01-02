@@ -147,7 +147,8 @@ message SyncQueuesSliceState {
 
 message OrgManagerSliceState {
   repeated string paused_organization_ids = 1;
-  map<string, string> resume_resets = 2;
+  reserved 2;
+  reserved "resume_resets";
   optional OrgReadModel read_model = 3;
 }
 

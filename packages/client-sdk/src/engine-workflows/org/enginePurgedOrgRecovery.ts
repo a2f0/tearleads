@@ -9,8 +9,7 @@ import { resolveOrganizationBillingView } from "../../workflows/organizations/bi
 import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import {
-  readNonEmptyString,
-  readRecordField,
+  readTextField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
 import { loadEngineBilling } from "./engineOrgBilling";
@@ -72,9 +71,9 @@ async function finalizeReplacementOnServer(input: {
     replacesOrganizationId: input.organizationId,
     userId: input.userId,
   });
-  const orgId = readNonEmptyString(readRecordField(data, "organizationId"));
-  const rootId = readNonEmptyString(readRecordField(data, "rootContainerId"));
-  const respUserId = readNonEmptyString(readRecordField(data, "userId"));
+  const orgId = readTextField(data, "organizationId");
+  const rootId = readTextField(data, "rootContainerId");
+  const respUserId = readTextField(data, "userId");
   if (
     orgId !== input.replacement.organizationId ||
     rootId !== input.replacement.containerId ||

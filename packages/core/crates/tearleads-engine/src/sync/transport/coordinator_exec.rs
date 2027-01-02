@@ -9,7 +9,6 @@ use tearleads_client::repos::watermarks::{
     get_document_lane_revalidation, is_full_rescan_revalidation, list_owed_document_lane_containers,
 };
 use tearleads_client::subsystems::containers::ReconnectRefreshOutcome;
-use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 
 use crate::blobs::BlobStorePort;
 
@@ -272,7 +271,7 @@ impl SyncEngine {
         // organization is paused so metadata roots remain discoverable for resume
         // (matching `syncsWhileOrganizationPaused` in `organizationSyncPauses.ts`);
         // child parent lanes, document lanes, and document/attachment sync stay blocked.
-        if !matches!(self.pause_read_state(), OrganizationSyncPauseRead::Read) {
+        if !self.has_read_organization_pauses() {
             return Ok((false, false));
         }
         if let Some(pid) = parent_id
@@ -432,7 +431,7 @@ impl SyncEngine {
     }
 
     pub(in crate::sync) fn pause_gate_fast_path(&self) -> Option<bool> {
-        (!matches!(self.pause_read_state(), OrganizationSyncPauseRead::Read))
+        (!self.has_read_organization_pauses())
             .then_some(true)
             .or_else(|| (!self.has_any_paused_organization()).then_some(false))
     }

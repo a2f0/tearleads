@@ -418,7 +418,6 @@ describe("createEngineClient with direct NativeEngineHost transport", () => {
               organizations: [],
               pausedOrganizationIds: [],
               readModel: null,
-              resumeResets: {},
             },
           },
         };

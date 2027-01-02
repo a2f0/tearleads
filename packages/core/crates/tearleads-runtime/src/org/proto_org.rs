@@ -1,7 +1,5 @@
 //! Stateful Protobuf handler implementation for `EngineOrgService`.
 
-use std::collections::HashMap;
-
 use tearleads_core::canonical::StringMap;
 
 use tearleads_client::repos::display_identities::{
@@ -12,7 +10,7 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::intents::list_local_sync_notices;
-use tearleads_client::repos::org_ops::read_org_sync_pause_state;
+use tearleads_client::repos::org_ops::read_org_sync_pauses;
 use tearleads_engine::admin::org_usage::measure_organization_device_data_usage;
 use tearleads_engine::admin::policy_journal::{
     JournalReadResult, abandon_journaled_principal_mutation,
@@ -219,13 +217,9 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
         _request: ListOrgSyncPausesRequest,
     ) -> Result<ListOrgSyncPausesResponse, Self::Error> {
         let mut storage = HostStoragePort::new(self.host);
-        let pauses =
-            read_org_sync_pause_state(&mut storage).map_err(crate::cmd_errors::repo_err)?;
-        let paused_organization_ids = pauses.paused.into_iter().collect();
-        let resume_resets: HashMap<String, String> = pauses.resume_resets.into_iter().collect();
+        let paused = read_org_sync_pauses(&mut storage).map_err(crate::cmd_errors::repo_err)?;
         Ok(ListOrgSyncPausesResponse {
-            paused_organization_ids,
-            resume_resets,
+            paused_organization_ids: paused.into_iter().collect(),
         })
     }
 
@@ -234,9 +228,7 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
         request: SetOrgSyncPauseRequest,
     ) -> Result<SetOrgSyncPauseResponse, Self::Error> {
         let org_id = require_non_empty(&request.organization_id, "organizationId")?;
-        let resume_nonce = validate_opt_non_empty(request.resume_nonce.as_deref(), "resumeNonce")?;
-        let paused_count =
-            set_org_sync_pause_core(self.host, self.state, org_id, request.paused, resume_nonce)?;
+        let paused_count = set_org_sync_pause_core(self.host, self.state, org_id, request.paused)?;
         self.state.bump_slices(&[
             SliceId::Runtime,
             SliceId::OrgManager,

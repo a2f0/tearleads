@@ -17,6 +17,7 @@ import { createInMemoryEngineBlobStore } from "../../sqlite/engine-worker/coLoca
 import type { CoLocatedEngineOpenOptions } from "../../sqlite/engine-worker/protocol";
 import {
   LocalBroadcastHub,
+  startLeaderAndFollower,
   TestLockManager,
   waitUntil,
 } from "../../sqlite/engine-worker/tests/coLocatedEngine.testUtils";
@@ -352,13 +353,7 @@ describe("engineOpenIdentity", () => {
       createWorkerEngineTransport(coordB, { closeCoordinatorOnClose: true }),
     );
     try {
-      coordA.start();
-      await waitUntil(() => coordA.getState().status === "leader");
-      coordB.start();
-      await waitUntil(() => {
-        const st = coordB.getState();
-        return st.status === "follower" && st.leaderId === "tab-a";
-      });
+      await startLeaderAndFollower(coordA, "tab-a", coordB);
 
       expect(await ensureEngineRootIdentity(clientB, id)).toBe(
         id.signingFingerprint,

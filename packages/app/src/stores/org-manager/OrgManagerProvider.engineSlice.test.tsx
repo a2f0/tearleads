@@ -59,7 +59,6 @@ test("OrgManagerProvider consumes live Rust org-manager slice with push invalida
           requesterIsAdmin: false,
           state: null,
         },
-        resumeResets: {},
       },
     }),
   );

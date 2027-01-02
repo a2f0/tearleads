@@ -112,7 +112,7 @@ fn new_test_engine(paused: &[&str]) -> SyncEngine {
         })
         .unwrap();
     let paused_set = paused.iter().map(|s| (*s).to_owned()).collect();
-    engine.load_organization_pauses(paused_set, tearleads_core::canonical::StringMap::new());
+    engine.load_organization_pauses(paused_set);
     engine
 }
 
@@ -176,10 +176,7 @@ fn blocking_coordinator_skips_paused_orgs_during_doubtful_deletion_check() {
     );
 
     // Unpausing PAUSED_ORG replays the parked lane and checks PAUSED_ORG.
-    engine.load_organization_pauses(
-        StringSet::new(),
-        tearleads_core::canonical::StringMap::new(),
-    );
+    engine.load_organization_pauses(StringSet::new());
     let report2 = engine.step(&mut deps, &mut exec, NOW).unwrap();
     assert_eq!(report2.lane_succeeded, Some(true));
     assert!(

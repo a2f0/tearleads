@@ -7,8 +7,7 @@ import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import {
   EngineRemoteWorkflowError,
   generateEngineClaimToken,
-  readNonEmptyString,
-  readRecordField,
+  readTextField,
   runEngineRemoteAuthWorkflow,
 } from "../engineRemoteWorkflow";
 import { resolveBoundUserIdStrictly } from "./engineAuthLoginHelpers";
@@ -99,10 +98,10 @@ export async function startEngineDevicePairing(
       operation: "startDevicePairing",
       ...(userId ? { userId } : {}),
     });
-    const pairingId = readNonEmptyString(readRecordField(data, "pairingId"));
-    const sasCode = readNonEmptyString(readRecordField(data, "sasCode"));
-    const token = readNonEmptyString(readRecordField(data, "pairingToken"));
-    const expiresAt = readNonEmptyString(readRecordField(data, "expiresAt"));
+    const pairingId = readTextField(data, "pairingId");
+    const sasCode = readTextField(data, "sasCode");
+    const token = readTextField(data, "pairingToken");
+    const expiresAt = readTextField(data, "expiresAt");
     if (!pairingId || !sasCode || !token || !expiresAt) {
       return {
         reason: "Incomplete pairing response from engine.",

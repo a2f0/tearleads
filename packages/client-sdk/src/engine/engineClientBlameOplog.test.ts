@@ -5,7 +5,7 @@ import {
 } from "@tearleads/core/native";
 import { createDirectEngineTransport } from "./directEngineTransport";
 import { createEngineClient } from "./engineClient";
-import { expectRequestChecks } from "./engineClient.testUtils";
+import { answerOf, expectRequestChecks } from "./engineClient.testUtils";
 import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
 
 describe("EngineClient oplog blame commands", () => {
@@ -75,12 +75,9 @@ describe("EngineClient oplog blame commands", () => {
       const client = createEngineClient(createDirectEngineTransport(host));
       try {
         await client.dispatch({ method: "migrateSchema" });
-        const root = await client.dispatch({
+        const root = await answerOf("localRootBootstrapped", client, {
           method: "bootstrapLocalRootContainer",
         });
-        if (root.kind !== "localRootBootstrapped") {
-          throw new Error("expected localRootBootstrapped");
-        }
         await client.dispatch({
           method: "saveDocument",
           params: {
@@ -111,47 +108,35 @@ describe("EngineClient oplog blame commands", () => {
           method: "closeDocumentSession",
         });
 
-        const fieldHistory = await client.dispatch({
+        const fieldHistory = await answerOf("fieldHistory", client, {
           method: "inspectFieldHistory",
           params: { fieldKey: "firstName", localId: "sdk-oplog-1" },
         });
-        expect(fieldHistory.kind).toBe("fieldHistory");
-        if (fieldHistory.kind === "fieldHistory") {
-          expect(fieldHistory.result.entries.map((e) => e.value)).toEqual([
-            "Ada",
-            "Grace",
-          ]);
-        }
+        expect(fieldHistory.result.entries.map((e) => e.value)).toEqual([
+          "Ada",
+          "Grace",
+        ]);
 
-        const rowHistory = await client.dispatch({
+        const rowHistory = await answerOf("rowHistory", client, {
           method: "inspectRowHistory",
           params: { localId: "sdk-oplog-1", rowId: "row-1" },
         });
-        expect(rowHistory.kind).toBe("rowHistory");
-        if (rowHistory.kind === "rowHistory") {
-          expect(rowHistory.result.entries.map((e) => e.action)).toEqual([
-            "created",
-            "deleted",
-          ]);
-        }
+        expect(rowHistory.result.entries.map((e) => e.action)).toEqual([
+          "created",
+          "deleted",
+        ]);
 
-        const deletedRegions = await client.dispatch({
+        const deletedRegions = await answerOf("deletedRegions", client, {
           method: "inspectDeletedRegions",
           params: { localId: "sdk-oplog-1" },
         });
-        expect(deletedRegions.kind).toBe("deletedRegions");
-        if (deletedRegions.kind === "deletedRegions") {
-          expect(deletedRegions.result.regions[0]?.text).toBe("secret ");
-        }
+        expect(deletedRegions.result.regions[0]?.text).toBe("secret ");
 
-        const deletedRows = await client.dispatch({
+        const deletedRows = await answerOf("deletedRows", client, {
           method: "inspectDeletedRows",
           params: { localId: "sdk-oplog-1" },
         });
-        expect(deletedRows.kind).toBe("deletedRows");
-        if (deletedRows.kind === "deletedRows") {
-          expect(deletedRows.result.rows[0]?.rowId).toBe("row-1");
-        }
+        expect(deletedRows.result.rows[0]?.rowId).toBe("row-1");
       } finally {
         await client.close();
       }

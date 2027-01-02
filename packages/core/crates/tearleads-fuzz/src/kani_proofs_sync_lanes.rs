@@ -1,9 +1,7 @@
-//! Direct Kani bounded model-checking proof harnesses for sync lane ownership,
-//! request scheduling, and fail-closed organization sync pause reads in
-//! `tearleads-client::sync`:
+//! Direct Kani bounded model-checking proof harnesses for sync lane ownership and
+//! request scheduling in `tearleads-client::sync`:
 //! - `lane::transition_sync_lane_run`
 //! - `lane::transition_sync_lane_request`
-//! - `pauses::transition_org_sync_pause_read`
 
 use tearleads_client::sync::catchup::{
     CatchUpPhase, CatchUpPhaseEvent, listed_entry_matches_catch_up_guard, transition_catch_up_phase,
@@ -11,10 +9,6 @@ use tearleads_client::sync::catchup::{
 use tearleads_client::sync::lane::{
     SyncLaneRequest, SyncLaneRequestEvent, SyncLaneRun, SyncLaneRunEvent, owns_live_run,
     transition_sync_lane_request, transition_sync_lane_run,
-};
-use tearleads_client::sync::pauses::{
-    OrganizationSyncPauseRead, OrganizationSyncPauseReadEvent, organization_sync_pauses_unreadable,
-    transition_org_sync_pause_read,
 };
 
 /// Proves single-owner token guards, watchdog abandonment ownership retention,
@@ -149,78 +143,6 @@ pub fn prove_sync_lane_request_transitions(
     }
 }
 
-fn decode_pause_read_state(tag: u8) -> OrganizationSyncPauseRead {
-    match tag % 5 {
-        0 => OrganizationSyncPauseRead::Unread,
-        1 => OrganizationSyncPauseRead::Reading {
-            after_failure: false,
-        },
-        2 => OrganizationSyncPauseRead::Reading {
-            after_failure: true,
-        },
-        3 => OrganizationSyncPauseRead::Failed,
-        _ => OrganizationSyncPauseRead::Read,
-    }
-}
-
-fn decode_pause_read_event(tag: u8) -> OrganizationSyncPauseReadEvent {
-    match tag % 3 {
-        0 => OrganizationSyncPauseReadEvent::Start,
-        1 => OrganizationSyncPauseReadEvent::Succeed,
-        _ => OrganizationSyncPauseReadEvent::Fail,
-    }
-}
-
-/// Proves the fail-closed invariant for `transition_org_sync_pause_read`: once
-/// unreadable (`Failed` or retrying after failure), only a successful read
-/// clears `organization_sync_pauses_unreadable`, and `Read` stays absorbing.
-///
-/// # Panics
-/// Panics if a retry after failure drops the fail-closed hold or `Read` leaves
-/// its absorbing state.
-pub fn prove_org_sync_pause_read_fail_closed(state_tag: u8, event1_tag: u8, event2_tag: u8) {
-    let s0 = decode_pause_read_state(state_tag);
-    let e1 = decode_pause_read_event(event1_tag);
-    let e2 = decode_pause_read_event(event2_tag);
-
-    let s1 = transition_org_sync_pause_read(s0, e1);
-    if s0 == OrganizationSyncPauseRead::Read {
-        assert_eq!(s1, OrganizationSyncPauseRead::Read);
-        assert!(!organization_sync_pauses_unreadable(s1));
-    }
-    if s0 == OrganizationSyncPauseRead::Failed && e1 == OrganizationSyncPauseReadEvent::Start {
-        assert_eq!(
-            s1,
-            OrganizationSyncPauseRead::Reading {
-                after_failure: true
-            }
-        );
-        assert!(organization_sync_pauses_unreadable(s1));
-    }
-    if organization_sync_pauses_unreadable(s0) && !organization_sync_pauses_unreadable(s1) {
-        assert_eq!(
-            s0,
-            OrganizationSyncPauseRead::Reading {
-                after_failure: true
-            }
-        );
-        assert_eq!(e1, OrganizationSyncPauseReadEvent::Succeed);
-        assert_eq!(s1, OrganizationSyncPauseRead::Read);
-    }
-
-    let s2 = transition_org_sync_pause_read(s1, e2);
-    if organization_sync_pauses_unreadable(s1) && !organization_sync_pauses_unreadable(s2) {
-        assert_eq!(
-            s1,
-            OrganizationSyncPauseRead::Reading {
-                after_failure: true
-            }
-        );
-        assert_eq!(e2, OrganizationSyncPauseReadEvent::Succeed);
-        assert_eq!(s2, OrganizationSyncPauseRead::Read);
-    }
-}
-
 /// Proves catch-up wait-phase transitions (`transition_catch_up_phase`) and
 /// container vouching guards (`listed_entry_matches_catch_up_guard`) enforce
 /// exact `(wait_id, acknowledgements, pending_generation)` matching.
@@ -329,12 +251,6 @@ mod kani_harnesses {
     fn kani_sync_lane_request_transitions() {
         prove_sync_lane_request_transitions(kani::any(), kani::any(), kani::any(), kani::any());
     }
-
-    #[kani::proof]
-    #[kani::unwind(4)]
-    fn kani_org_sync_pause_read_fail_closed() {
-        prove_org_sync_pause_read_fail_closed(kani::any(), kani::any(), kani::any());
-    }
 }
 
 #[cfg(test)]
@@ -401,19 +317,5 @@ mod tests {
             .for_each(|(qt, em, qet, evm)| {
                 prove_sync_lane_request_transitions(*qt, *em, *qet, *evm);
             });
-    }
-
-    #[test]
-    fn kani_predicate_org_sync_pause_read_fail_closed() {
-        for s in 0..5 {
-            for e1 in 0..3 {
-                for e2 in 0..3 {
-                    prove_org_sync_pause_read_fail_closed(s, e1, e2);
-                }
-            }
-        }
-        bolero::check!()
-            .with_type::<(u8, u8, u8)>()
-            .for_each(|(s, e1, e2)| prove_org_sync_pause_read_fail_closed(*s, *e1, *e2));
     }
 }

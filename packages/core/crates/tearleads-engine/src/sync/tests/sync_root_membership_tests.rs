@@ -172,10 +172,7 @@ fn make_authed_engine() -> SyncEngine {
             login_ws_ticket: None,
         })
         .unwrap();
-    engine.load_organization_pauses(
-        StringSet::new(),
-        tearleads_core::canonical::StringMap::new(),
-    );
+    engine.load_organization_pauses(StringSet::new());
     engine
 }
 

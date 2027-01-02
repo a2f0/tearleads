@@ -2,36 +2,33 @@
 //! application driven by `known_containers_ack` revision mismatches and
 //! `organization_memberships_changed` WebSocket hints.
 
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::org_ops::{
-    delete_ordinary_org_provisioning_attempt_by_organization_id, read_org_sync_pause_state,
-    write_org_sync_pause_change,
+    delete_ordinary_org_provisioning_attempt_by_organization_id, read_org_sync_pauses,
+    write_org_sync_pauses,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_engine::admin::org_grants::{
     OrganizationMembership, OrganizationMembershipsList, list_organization_memberships,
 };
-use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::SyncEngine;
-use tearleads_engine::sync::hex_lower;
 
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::sync::sync_effects::{PendingHttpOp, StepHttpPort};
 use crate::sync::sync_runtime::WasmSyncRuntime;
 use crate::sync::sync_state::DriverEvent;
 
-/// Loads `organization_sync_pauses` and `organization_sync_resume_resets` from
-/// SQLite into `engine`, marking pauses read-failed (fail-closed) on any SQL error.
+/// Loads `organization_sync_pauses` from SQLite into `engine`, marking pauses read-failed (fail-closed) on any SQL error.
 pub(crate) fn load_org_pauses_from_storage<S: StoragePort + ?Sized>(
     storage: &mut S,
     engine: &mut SyncEngine,
 ) {
-    match read_org_sync_pause_state(storage) {
-        Ok(state) => engine.load_organization_pauses(state.paused, state.resume_resets),
+    match read_org_sync_pauses(storage) {
+        Ok(paused) => engine.load_organization_pauses(paused),
         Err(_) => engine.mark_organization_pauses_read_failed(),
     }
 }
@@ -55,7 +52,6 @@ impl OrganizationMembershipsState {
 /// `organization_sync_pauses`.
 pub(crate) struct AppliedMembershipsPauses {
     pub(crate) paused: StringSet,
-    pub(crate) resume_resets: StringMap<String>,
     pub(crate) changed: bool,
     pub(crate) resumed_any: bool,
 }
@@ -69,60 +65,30 @@ pub(crate) struct AppliedMembershipsPauses {
 pub(crate) fn reconcile_membership_pauses_in_storage<S: StoragePort + ?Sized>(
     storage: &mut S,
     memberships: &[OrganizationMembership],
-    mut next_resume_nonce: impl FnMut() -> Result<String, SyncError>,
-) -> Result<AppliedMembershipsPauses, SyncError> {
-    let mut nonce_err: Option<SyncError> = None;
-    let res = run_in_savepoint(storage, "apply_org_memberships_pauses", |tx| {
-        let mut current = read_org_sync_pause_state(tx)?;
+) -> Result<AppliedMembershipsPauses, RepoError> {
+    run_in_savepoint(storage, "apply_org_memberships_pauses", |tx| {
+        let current = read_org_sync_pauses(tx)?;
         let next_paused: StringSet = tearleads_core::canonical::StringSet::from_iter(
             memberships
                 .iter()
                 .filter(|m| {
                     m.sync_paused
                         && (!m.is_personal_organization_owner
-                            || current.paused.contains(&m.organization_id))
+                            || current.contains(&m.organization_id))
                 })
                 .map(|m| m.organization_id.clone()),
         );
-        let newly_paused: Vec<String> = next_paused.difference(&current.paused).cloned().collect();
-        let resumed_ids: Vec<String> = current.paused.difference(&next_paused).cloned().collect();
-        if newly_paused.is_empty() && resumed_ids.is_empty() {
-            return Ok(AppliedMembershipsPauses {
-                paused: current.paused,
-                resume_resets: current.resume_resets,
-                changed: false,
-                resumed_any: false,
-            });
+        let changed = next_paused != current;
+        let resumed_any = current.difference(&next_paused).next().is_some();
+        if changed {
+            write_org_sync_pauses(tx, &next_paused)?;
         }
-        let mut newly_resumed = Vec::with_capacity(resumed_ids.len());
-        for org_id in resumed_ids {
-            match next_resume_nonce() {
-                Ok(nonce) => {
-                    current.resume_resets.insert(org_id.clone(), nonce.clone());
-                    newly_resumed.push((org_id, nonce));
-                }
-                Err(err) => {
-                    let msg = err.to_string();
-                    nonce_err = Some(err);
-                    return Err(RepoError::InvalidInput(msg));
-                }
-            }
-        }
-        for org_id in &newly_paused {
-            let _ = current.resume_resets.remove(org_id);
-        }
-        write_org_sync_pause_change(tx, &next_paused, &newly_paused, &newly_resumed)?;
         Ok(AppliedMembershipsPauses {
             paused: next_paused,
-            resume_resets: current.resume_resets,
-            changed: true,
-            resumed_any: !newly_resumed.is_empty(),
+            changed,
+            resumed_any,
         })
-    });
-    match res {
-        Ok(applied) => Ok(applied),
-        Err(repo_err) => Err(nonce_err.unwrap_or_else(|| SyncError::from(repo_err))),
-    }
+    })
 }
 
 pub(crate) fn parse_memberships_list_from_payload(
@@ -204,11 +170,7 @@ impl WasmSyncRuntime {
         };
         let mut storage = HostStoragePort::new(host);
         let Ok(applied_pauses) =
-            reconcile_membership_pauses_in_storage(&mut storage, &list.memberships, || {
-                let mut rand_bytes = [0_u8; 16];
-                host.fill_random(&mut rand_bytes).map_err(SyncError::Port)?;
-                Ok(format!("resume-{}", hex_lower(&rand_bytes)))
-            })
+            reconcile_membership_pauses_in_storage(&mut storage, &list.memberships)
         else {
             return;
         };
@@ -251,11 +213,7 @@ impl WasmSyncRuntime {
             });
         }
         let Ok(applied_pauses) =
-            reconcile_membership_pauses_in_storage(&mut storage, &list.memberships, || {
-                let mut rand_bytes = [0_u8; 16];
-                host.fill_random(&mut rand_bytes).map_err(SyncError::Port)?;
-                Ok(format!("resume-{}", hex_lower(&rand_bytes)))
-            })
+            reconcile_membership_pauses_in_storage(&mut storage, &list.memberships)
         else {
             return;
         };
@@ -274,8 +232,7 @@ impl WasmSyncRuntime {
                 self.org_read_model_syncs.clear_org(paused_org);
                 self.checks.org_policy_warm.clear_org(paused_org);
             }
-            self.engine
-                .load_organization_pauses(applied_pauses.paused, applied_pauses.resume_resets);
+            self.engine.load_organization_pauses(applied_pauses.paused);
             if applied_pauses.resumed_any {
                 let mut storage = HostStoragePort::new(host);
                 let mut rng = HostRng::new(host);
@@ -310,8 +267,74 @@ impl WasmSyncRuntime {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use tearleads_client::repos::org_ops::{read_org_sync_pauses, write_org_sync_pauses};
+    use tearleads_core::canonical::StringSet;
+    use tearleads_engine::admin::org_grants::OrganizationMembership;
 
-    use super::parse_memberships_list_from_payload;
+    use super::{parse_memberships_list_from_payload, reconcile_membership_pauses_in_storage};
+    use crate::host_bridge::HostStoragePort;
+    use crate::proto_system::migrate_schema_core;
+    use crate::session_state::WasmEngineState;
+    use crate::test_host::FaultySqlHost;
+
+    fn membership(id: &str, personal: bool, paused: bool) -> OrganizationMembership {
+        OrganizationMembership {
+            organization_id: id.to_owned(),
+            is_personal_organization_owner: personal,
+            sync_paused: paused,
+            leave_requested_at: None,
+        }
+    }
+
+    fn set(ids: &[&str]) -> StringSet {
+        ids.iter().map(|id| (*id).to_owned()).collect()
+    }
+
+    /// Applies `list` to a device that has paused `stored`. Returns what it has paused
+    /// then, whether that changed, and whether an organization was resumed.
+    fn reconcile(stored: &[&str], list: &[OrganizationMembership]) -> (StringSet, bool, bool) {
+        let host = FaultySqlHost::open_memory().unwrap();
+        migrate_schema_core(&host, &mut WasmEngineState::default()).unwrap();
+        let mut storage = HostStoragePort::new(&host);
+        write_org_sync_pauses(&mut storage, &set(stored)).unwrap();
+        let applied = reconcile_membership_pauses_in_storage(&mut storage, list).unwrap();
+        assert_eq!(read_org_sync_pauses(&mut storage).unwrap(), applied.paused);
+        (applied.paused, applied.changed, applied.resumed_any)
+    }
+
+    #[test]
+    fn the_pauses_of_the_list_replace_the_stored_ones() {
+        let list = [
+            membership("resumed", false, false),
+            membership("paused", false, true),
+            membership("new", false, true),
+        ];
+        assert_eq!(
+            reconcile(&["resumed", "paused", "left"], &list),
+            (set(&["paused", "new"]), true, true)
+        );
+        assert_eq!(
+            reconcile(&["paused"], &list),
+            (set(&["paused", "new"]), true, false)
+        );
+        assert_eq!(
+            reconcile(&["paused", "new"], &list),
+            (set(&["paused", "new"]), false, false)
+        );
+    }
+
+    #[test]
+    fn a_pause_of_the_personal_organization_stays_on_its_device() {
+        let paused = [membership("personal", true, true)];
+        assert_eq!(reconcile(&[], &paused), (set(&[]), false, false));
+        assert_eq!(
+            reconcile(&["personal"], &paused),
+            (set(&["personal"]), false, false)
+        );
+        // Resuming it applies everywhere.
+        let resumed = [membership("personal", true, false)];
+        assert_eq!(reconcile(&["personal"], &resumed), (set(&[]), true, true));
+    }
 
     #[test]
     fn parse_memberships_list_requires_non_empty_revision() {
