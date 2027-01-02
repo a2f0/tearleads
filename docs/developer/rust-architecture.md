@@ -18,11 +18,11 @@ for the binary ABI, schema options, and 7-effect host runtime specification, see
 | Contracts & core | [`tearleads-proto`](../../packages/core/crates/tearleads-proto/) | `forbid` | Generated Protobuf types, handler traits, RPC dispatchers, and `Drop` zeroization |
 | Contracts & core | [`tearleads-core`](../../packages/core/crates/tearleads-core/) | `forbid` | Pure Sans-I/O crypto and protocol trust kernel (ML-KEM-1024, ML-DSA-87, canonical JSON, keying verifiers, BIP39) |
 | Contracts & core | [`tearleads-client`](../../packages/core/crates/tearleads-client/) | `forbid` | Pure Sans-I/O client engine: I/O port traits, canonical SQLite schema & append-only migrations ([`schema/`](../../packages/core/crates/tearleads-client/src/schema/)), repositories, `.tbu` v19 header framing, and domain state machines |
-| Contracts & core | [`tearleads-viewmodels`](../../packages/core/crates/tearleads-viewmodels/) | `forbid` | Headless slice-scoped ViewModels (`documents`, `runtime`, `slice`, `slices`, `store`) backed by `viewmodels/v1/*.proto` schemas |
+| Contracts & core | [`tearleads-viewmodels`](../../packages/core/crates/tearleads-viewmodels/) | `forbid` | Headless slice-scoped ViewModels (`documents`, `runtime`, `slice`, `slices`) backed by `viewmodels/v1/*.proto` schemas |
 | Runtime engines | [`tearleads-engine`](../../packages/core/crates/tearleads-engine/) | `forbid` | Native + `wasm32` client runtime: Loro CRDT, document projectors ([`tearleads-client/src/projectors/`](../../packages/core/crates/tearleads-client/src/projectors/) via [`projectors/`](../../packages/core/crates/tearleads-engine/src/projectors/)), FTS5 materializer, encrypted blob store v2, `.tbu` v19 backup/restore, VFS projection/note updates, and `SyncEngine` |
 | Runtime engines | [`tearleads-runtime`](../../packages/core/crates/tearleads-runtime/) | `forbid` | Target-neutral stateful client runtime: `EngineHostCallbacks`, `WasmEngineState`, Protobuf `tearleads.engine.*` RPC command dispatch, live SQLite-backed ViewModel slice materializers, and `WasmSyncRuntime` shared by `tearleads-engine-wasm`, `tearleads-native`, `tearleads-sim`, and `tearleads-fuzz` |
 | Runtime engines | [`tearleads-sqlite`](../../packages/core/crates/tearleads-sqlite/) | `deny` | Native `SQLite3MultipleCiphers` (`sqlite3mc-src` 208.0, ChaCha20) driver and POSIX VFS (`0600` mode, symlink and temp-file refusal) |
-| Runtime engines | [`tearleads-ffi`](../../packages/core/crates/tearleads-ffi/) | `forbid` | Shared Protobuf RPC router (`dispatch_bytes`, used by both `tearleads-wasm` and `tearleads-native`) plus non-`wasm32` `NativeHostRuntime` and hardware-accelerated `NativeBulkCrypto` |
+| Runtime engines | [`tearleads-ffi`](../../packages/core/crates/tearleads-ffi/) | `forbid` | Shared Protobuf RPC router (`dispatch_bytes`, used by both `tearleads-wasm` and `tearleads-native`) plus non-`wasm32` hardware-accelerated `NativeBulkCrypto` |
 | Delivery boundaries | [`tearleads-wasm`](../../packages/core/crates/tearleads-wasm/) | `deny` | `wasm32-unknown-unknown` 6-symbol `tearleads_wasm_*` Protobuf RPC modules (`0` host imports): full core (`tearleads_wasm_bg.wasm`, ≤ 540,000 B gzip) and slim `page-only` helpers (`page/tearleads_page_wasm_bg.wasm`, ≤ 118,000 B gzip) |
 | Delivery boundaries | [`tearleads-engine-wasm`](../../packages/core/crates/tearleads-engine-wasm/) | `deny` | Thin `wasm32-wasip1` co-located worker ABI wrapper around `tearleads-runtime`: 6 `tearleads_engine_*` exports (`tearleads_engine_proto_call`), 5 synchronous `tearleads_host` imports, and the binary SQL/blob host frame codec (≤ 2,512,000 B gzip) |
 | Delivery boundaries | [`tearleads-native`](../../packages/core/crates/tearleads-native/) | `deny` | Native C ABI v7 shared/static library (`native-abi.json`, [`tearleads_native.h`](../../packages/core/include/tearleads_native.h)) exposing SQLite, AEAD, OS keychain, unified Rust engine handles, and the in-process native sync / background sync driver for Electrobun and Capacitor iOS/Android builds |
@@ -52,8 +52,8 @@ for the binary ABI, schema options, and 7-effect host runtime specification, see
      seed-phrase normalization/validation and `UserIdentityBundleFingerprint`,
      and `UserDeviceStateService/ParseDevicePairingToken`), stripping PQC,
      envelope, keying verification, transparency, canonical/HMAC/streaming-hash
-     helpers, non-`State` document extractors, and stateful ViewModel
-     sessions. Downloaded as [a file of its
+     helpers, non-`State` document extractors, and the other
+     `RuntimeViewModelService` methods. Downloaded as [a file of its
      own](../../packages/app-web/README.md#the-page-core) by the production web
      app and inlined into Capacitor and Electrobun renderer WebViews.
 2. **Co-located Engine WASM (`tearleads-engine-wasm` —

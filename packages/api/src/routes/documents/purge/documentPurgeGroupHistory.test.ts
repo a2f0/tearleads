@@ -1,6 +1,5 @@
-import { expect, spyOn, test } from "bun:test";
-import { ApiClient } from "@tearleads/api-client";
-import { isDocumentPurgeProofResponse } from "@tearleads/validators/response";
+import { expect, test } from "bun:test";
+import { getDocumentPurgeProofOperation } from "@tearleads/validators/operation";
 import { grantContainerThroughReadGroup } from "../../../../test/helpers/containers/containerGroupGrant";
 import { withDocumentMutationArtifacts } from "../../../../test/helpers/documents/documentAcknowledgementFixture";
 import {
@@ -8,7 +7,10 @@ import {
   buildDocumentUnlinkRequest,
   commitDocumentLinkSet,
 } from "../../../../test/helpers/documents/documentLinkMutation";
-import { postDocumentPurge } from "../../../../test/helpers/documents/documentPurge";
+import {
+  postDocumentPurge,
+  requestDocumentPurgeProof,
+} from "../../../../test/helpers/documents/documentPurge";
 import { buildDocumentPullSyncRequest } from "../../../../test/helpers/documents/pullQueryFixtures";
 import { postDocumentRoute } from "../../../../test/helpers/documents/routeFixtures";
 import { createChildContainerFixture } from "../../../../test/helpers/keyingWriterProjectionChild";
@@ -18,8 +20,8 @@ import {
   kekStateFromContainerResponse,
   registeredRoot,
 } from "../../../../test/helpers/keyingWriterProjectionKit";
+import { followPreparedProjectionResponse } from "../../../../test/helpers/projectionRouteHistory";
 import { recoverRegisteredRootKek } from "../../../../test/helpers/registeredRootKek";
-import { routeApp } from "../../../routeApp";
 
 test("API purge proof retains an old group-only citation and sync rejects a purged document", async () => {
   const { owner, root: initialRoot } = await registeredRoot();
@@ -84,59 +86,41 @@ test("API purge proof retains an old group-only citation and sync rejects a purg
   });
   expect(purged.status, await purged.clone().text()).toBe(200);
 
-  const apiClient = new ApiClient("http://purge-history.test");
-  apiClient.setAuthToken(owner.token);
-  const originalFetch = globalThis.fetch;
-  const fetchHandler = (
-    input: Parameters<typeof fetch>[0],
-    init?: Parameters<typeof fetch>[1],
-  ) => {
-    const url = input instanceof Request ? input.url : String(input);
-    return url.startsWith("http://purge-history.test/")
-      ? Promise.resolve(
-          routeApp.request(
-            input instanceof URL ? input.toString() : input,
-            init,
-          ),
-        )
-      : originalFetch(input, init);
+  const readProof = async () => {
+    const response = await followPreparedProjectionResponse(() =>
+      requestDocumentPurgeProof(created.id, owner.token),
+    );
+    expect(response.status).toBe(200);
+    return getDocumentPurgeProofOperation.responses[200].parse(
+      await response.json(),
+    );
   };
-  const fetchMock = spyOn(globalThis, "fetch").mockImplementation(
-    Object.assign(fetchHandler, { preconnect: originalFetch.preconnect }),
+  const proof = await readProof();
+  expect(proof.documentManifestPredecessors).toHaveLength(4);
+  expect(
+    proof.policyEvidence.groups.some(
+      (policy) => policy.head.principalId === grouped.groupId,
+    ),
+  ).toBe(true);
+  const terminalCitations = Reflect.get(
+    proof.documentManifest.event.event,
+    "dependencyManifestHashes",
   );
-  try {
-    const proof = await apiClient.getDocumentPurgeProof(created.id);
-    if (!isDocumentPurgeProofResponse(proof))
-      throw new Error("Expected API purge proof");
-    expect(proof.documentManifestPredecessors).toHaveLength(4);
-    expect(
-      proof.policyEvidence.groups.some(
-        (policy) => policy.head.principalId === grouped.groupId,
-      ),
-    ).toBe(true);
-    const terminalCitations = Reflect.get(
-      proof.documentManifest.event.event,
-      "dependencyManifestHashes",
-    );
-    expect(Array.isArray(terminalCitations)).toBe(true);
-    expect(terminalCitations).not.toContain(
-      grouped.response.accessManifest.manifestHash,
-    );
-    const syncAfterPurge = await postDocumentRoute(
-      owner.token,
-      created.id,
-      "sync",
-      buildDocumentPullSyncRequest({
-        contentKeyEpoch: current.contentKeyBundle.contentKeyEpoch,
-        id: created.id,
-        manifestHash: current.manifestHash,
-        targetHash: current.contentKeyBundle.targetHash,
-      }),
-    );
-    expect(syncAfterPurge.status).toBe(404);
-    const secondProof = await apiClient.getDocumentPurgeProof(created.id);
-    expect(secondProof).toEqual(proof);
-  } finally {
-    fetchMock.mockRestore();
-  }
+  expect(Array.isArray(terminalCitations)).toBe(true);
+  expect(terminalCitations).not.toContain(
+    grouped.response.accessManifest.manifestHash,
+  );
+  const syncAfterPurge = await postDocumentRoute(
+    owner.token,
+    created.id,
+    "sync",
+    buildDocumentPullSyncRequest({
+      contentKeyEpoch: current.contentKeyBundle.contentKeyEpoch,
+      id: created.id,
+      manifestHash: current.manifestHash,
+      targetHash: current.contentKeyBundle.targetHash,
+    }),
+  );
+  expect(syncAfterPurge.status).toBe(404);
+  expect(await readProof()).toEqual(proof);
 }, 30_000);

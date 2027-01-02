@@ -116,17 +116,11 @@ than the page that served the container's row would settle the request
 without the change. Production reads one primary database with no query
 cache. If replicas or a cache arrive, the request row would keep the
 checkpoint of the page that served the row, and the listing would send it
-as its floor, as a listing sent `afterParentPage` already does. And each
-settling listing is assumed to be answered by its own request: every
-listing of full rows (`step_container_document_lanes_batch`) carries lane ids
-no other request has and never joins an earlier in-flight request. Only a
-heads-only listing
-([`query_container_document_lanes`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_wire.rs)
-with `heads_only: true` on
-[`ContainerDocumentLaneRequest`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_types.rs))
-repeats its lane ids and may join an identical one in flight; it moves no
-watermark and settles no request, and a heads request joins none but another
-heads request.
+as its floor, which the API takes as `afterParentPage`. And each settling
+listing is assumed to be answered by its own request: the engine sends one
+request for each batch of lanes
+([`query_container_document_lanes`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_wire.rs)),
+always asks for full rows, and never joins an earlier in-flight request.
 
 The idle backfill a regain queues waits for the connect attempt in flight and
 is raised behind the catch-up an acknowledgement owes, which takes its lanes

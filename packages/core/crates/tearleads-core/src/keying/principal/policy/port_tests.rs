@@ -9,9 +9,10 @@
 use tearleads_proto::v1 as proto;
 
 use super::super::*;
-use super::vector_tests::{chain_input, public_keys};
+use super::vector_tests::chain_input;
 use crate::canonical::parse_canonical_json;
 use crate::keying::limits::{ML_DSA87_PUBLIC_KEY_BYTES, ML_DSA87_SIGNATURE_BYTES};
+use crate::keying::vectors::public_keys;
 use crate::keying::{
     JsValue, KeyingRefusal, KeyingResult, KeyingVerificationCode, Obligations, read_artifact,
 };

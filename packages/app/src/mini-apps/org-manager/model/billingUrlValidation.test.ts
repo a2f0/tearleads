@@ -1,5 +1,6 @@
 import { afterEach, expect, mock, test } from "bun:test";
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { createBillingEngine } from "../../../../test/helpers/billing/billingEngine";
 import { CHECKOUT_LABELS } from "../billing/checkoutCopy";
 import {
   isValidBillingManagementUrl,
@@ -87,25 +88,21 @@ test("useOpenStripePage closes the blank tab, logs, and refuses an invalid hoste
   };
   const { result } = renderHook(() =>
     useOpenStripePage(machine as never, {
+      engineClient: createBillingEngine({
+        createStripeCheckoutSession: () => ({
+          url: "https://evil.example/phish",
+        }),
+      }),
       logError: (message) => logged.push(message),
       onPaid: () => undefined,
       organizationId: "org-1",
       reloadOptions: () => undefined,
-      tearleads: {
-        organizations: {
-          createStripeCheckoutSession: async () => ({
-            url: "https://evil.example/phish",
-          }),
-        },
-      } as never,
     }),
   );
 
   act(() => result.current());
-  await Promise.resolve();
-  await Promise.resolve();
 
-  expect(closed).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(closed).toHaveBeenCalledTimes(1));
   expect(assign).not.toHaveBeenCalled();
   expect(logged).toEqual(["Refused invalid hosted Stripe checkout URL"]);
   expect(events).toContainEqual({

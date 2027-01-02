@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{BulkCryptoBackend, BulkCryptoPort, PortError};
+use tearleads_client::ports::{BulkCryptoPort, PortError};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::documents::list_document_projections_in_container;
 use tearleads_client::repos::verdicts::{
@@ -29,10 +29,6 @@ use crate::test_support::{FixedClock, TempTestDir, open_chacha_db, seed_document
 struct TransientIoCryptoPort;
 
 impl BulkCryptoPort for TransientIoCryptoPort {
-    fn backend(&self) -> BulkCryptoBackend {
-        PureRustBulkCrypto.backend()
-    }
-
     fn aes_256_gcm_seal(
         &self,
         _key: &[u8],

@@ -85,6 +85,37 @@ fn blob_lane(local: &str, doc: &str) -> SyncLaneKind {
     }
 }
 
+fn note_lane() -> SyncLaneKind {
+    doc_lane("local-note", "doc-note")
+}
+
+/// Every lane that reads something of the folder `ctr-inside` and the note in it.
+fn lanes_of_folder() -> [SyncLaneKind; 5] {
+    let container_id = "ctr-inside".to_owned();
+    [
+        SyncLaneKind::ContainerParent {
+            parent_id: Some(container_id.clone()),
+        },
+        SyncLaneKind::ContainerDocuments {
+            container_id: container_id.clone(),
+        },
+        SyncLaneKind::MetadataDocumentSync {
+            container_id,
+            document_id: "meta-inside".to_owned(),
+        },
+        note_lane(),
+        blob_lane("local-note", "doc-note"),
+    ]
+}
+
+/// A device with the note `doc-note` in the folder `ctr-inside`.
+fn db_with_note() -> NativeSqliteConnection {
+    let mut db = open_db();
+    seed_document_stub(&mut db, "documents", "local-note", "doc-note");
+    replace_document_container_links(&mut db, "doc-note", &["ctr-inside"], NOW).unwrap();
+    db
+}
+
 fn restored_outcome(cid: &str, meta_id: Option<&str>) -> ParentLaneCrawlOutcome {
     ParentLaneCrawlOutcome {
         hydrated_container_ids: vec![cid.to_owned()],
@@ -106,26 +137,11 @@ fn drain_admitted_keys(engine: &mut SyncEngine, now_ms: u64) -> Vec<String> {
 
 #[test]
 fn restoration_wakes_backed_off_container_metadata_doc_and_blob_lanes() {
-    let mut db = open_db();
-    seed_document_stub(&mut db, "documents", "local-note", "doc-note");
-    replace_document_container_links(&mut db, "doc-note", &["ctr-inside"], NOW).unwrap();
+    let mut db = db_with_note();
 
     let mut engine = engine();
     let e403 = http_err(403);
-    for lane in [
-        SyncLaneKind::ContainerParent {
-            parent_id: Some("ctr-inside".to_owned()),
-        },
-        SyncLaneKind::ContainerDocuments {
-            container_id: "ctr-inside".to_owned(),
-        },
-        SyncLaneKind::MetadataDocumentSync {
-            container_id: "ctr-inside".to_owned(),
-            document_id: "meta-inside".to_owned(),
-        },
-        doc_lane("local-note", "doc-note"),
-        blob_lane("local-note", "doc-note"),
-    ] {
+    for lane in lanes_of_folder() {
         put_in_backoff(&mut engine, lane, &e403);
     }
 
@@ -152,13 +168,11 @@ fn restoration_wakes_backed_off_container_metadata_doc_and_blob_lanes() {
 
 #[test]
 fn restoration_wake_is_one_shot_and_preserves_exponential_backoff_if_still_failing() {
-    let mut db = open_db();
-    seed_document_stub(&mut db, "documents", "local-note", "doc-note");
-    replace_document_container_links(&mut db, "doc-note", &["ctr-inside"], NOW).unwrap();
+    let mut db = db_with_note();
 
     let mut engine = engine();
     let e403 = http_err(403);
-    put_in_backoff(&mut engine, doc_lane("local-note", "doc-note"), &e403);
+    put_in_backoff(&mut engine, note_lane(), &e403);
     put_in_backoff(&mut engine, blob_lane("local-note", "doc-note"), &e403);
 
     engine.wake_restored_container_lanes(&restored_outcome("ctr-inside", None));
@@ -180,24 +194,9 @@ fn restoration_wake_is_one_shot_and_preserves_exponential_backoff_if_still_faili
 /// The answer is from before the folder came back. Only the next one counts.
 #[test]
 fn a_lane_that_was_on_its_way_when_its_folder_came_back_asks_again_at_once() {
-    let mut db = open_db();
-    seed_document_stub(&mut db, "documents", "local-note", "doc-note");
-    replace_document_container_links(&mut db, "doc-note", &["ctr-inside"], NOW).unwrap();
+    let mut db = db_with_note();
     let e403 = http_err(403);
-    for kind in [
-        SyncLaneKind::ContainerParent {
-            parent_id: Some("ctr-inside".to_owned()),
-        },
-        SyncLaneKind::ContainerDocuments {
-            container_id: "ctr-inside".to_owned(),
-        },
-        SyncLaneKind::MetadataDocumentSync {
-            container_id: "ctr-inside".to_owned(),
-            document_id: "meta-inside".to_owned(),
-        },
-        doc_lane("local-note", "doc-note"),
-        blob_lane("local-note", "doc-note"),
-    ] {
+    for kind in lanes_of_folder() {
         let key = kind.key();
         let mut engine = engine();
         engine.scheduler_mut().request_immediate(kind, None);
@@ -227,16 +226,10 @@ fn a_lane_that_was_on_its_way_when_its_folder_came_back_asks_again_at_once() {
 
 #[test]
 fn failed_document_lane_crawl_preserves_restoration_marker_until_completion() {
-    let mut db = open_db();
-    seed_document_stub(&mut db, "documents", "local-note", "doc-note");
-    replace_document_container_links(&mut db, "doc-note", &["ctr-inside"], NOW).unwrap();
+    let mut db = db_with_note();
 
     let mut engine = engine();
-    put_in_backoff(
-        &mut engine,
-        doc_lane("local-note", "doc-note"),
-        &http_err(403),
-    );
+    put_in_backoff(&mut engine, note_lane(), &http_err(403));
     engine.wake_restored_container_lanes(&restored_outcome("ctr-inside", None));
 
     engine.enqueue_document_lane_followups(&mut db, "documents", "ctr-inside", &[], false);
@@ -345,16 +338,10 @@ fn non_restored_discovery_preserves_backoff_for_non_access_and_stale_refusals() 
 
 #[test]
 fn drop_container_lanes_prunes_restored_document_lane_marker() {
-    let mut db = open_db();
-    seed_document_stub(&mut db, "documents", "local-note", "doc-note");
-    replace_document_container_links(&mut db, "doc-note", &["ctr-inside"], NOW).unwrap();
+    let mut db = db_with_note();
 
     let mut engine = engine();
-    put_in_backoff(
-        &mut engine,
-        doc_lane("local-note", "doc-note"),
-        &http_err(403),
-    );
+    put_in_backoff(&mut engine, note_lane(), &http_err(403));
     engine.wake_restored_container_lanes(&restored_outcome("ctr-inside", None));
     engine.drop_container_lanes(&StringSet::from_iter(["ctr-inside".to_owned()]));
 
@@ -384,11 +371,7 @@ fn native_document_lane_keeps_restored_marker_until_a_page_is_applied() {
         })
         .unwrap();
     engine.load_organization_pauses(StringSet::new());
-    put_in_backoff(
-        &mut engine,
-        doc_lane("local-note", "doc-note"),
-        &http_err(403),
-    );
+    put_in_backoff(&mut engine, note_lane(), &http_err(403));
     engine.wake_restored_container_lanes(&restored_outcome("ctr-inside", None));
     engine.request_document_lane_crawl("ctr-inside".to_owned());
 

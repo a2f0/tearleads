@@ -4,6 +4,7 @@ import {
   SyncBillingGate,
 } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { stubBillingEngine } from "../../../test/helpers/billing/billingEngine";
 import * as TearleadsProvider from "../sdk/TearleadsProvider";
 import {
   useBillingBlockedOrganizationIds,
@@ -44,13 +45,15 @@ function billing(
 test("useBillingBlockedOrganizationIds combines active org block with lapsed outside orgs and excludes free local orgs", async () => {
   const gate = new SyncBillingGate();
   spies.push(
+    stubBillingEngine({
+      getStatus: ({ organizationId }) => ({
+        billing: billing(
+          organizationId,
+          organizationId === "lapsed-org" ? "disabled" : "local",
+        ),
+      }),
+    }),
     spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-      organizations: {
-        loadBillingForOrganization: async (organizationId: string) =>
-          organizationId === "lapsed-org"
-            ? billing(organizationId, "disabled")
-            : billing(organizationId, "local"),
-      },
       syncBillingGate: gate,
     } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>),
   );
@@ -108,6 +111,28 @@ test("useOutsideLapsedOrganizationIds drops stale responses across A -> B -> A s
 
   rerender({ identityKey: null });
   expect(result.current).toEqual([]);
+});
+
+test("an organization that was blocked before there was an engine is read once there is one", async () => {
+  const gate = new SyncBillingGate();
+  const read = async (organizationId: string) =>
+    billing(organizationId, "disabled");
+  const { result, rerender } = renderHook(
+    (props: { loadBilling: typeof read | null }) =>
+      useOutsideLapsedOrganizationIds({
+        activeOrganizationId: "active-org",
+        gate,
+        identityKey: "user-1",
+        loadBilling: props.loadBilling,
+      }),
+    { initialProps: { loadBilling: null as typeof read | null } },
+  );
+  act(() => gate.notifyPaymentRequired("lapsed-org"));
+  await act(async () => undefined);
+  expect(result.current).toEqual([]);
+
+  rerender({ loadBilling: read });
+  await waitFor(() => expect(result.current).toEqual(["lapsed-org"]));
 });
 
 test("two consumers sharing one SyncBillingGate trigger only a single billing fetch per blocked org", async () => {

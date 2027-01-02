@@ -40,46 +40,11 @@ export interface CompleteDevicePairingOptions
 interface DevicePairingActionsInput extends IdentitySwitchDependencies {
   readonly apiBaseUrl?: string | undefined;
   readonly persistLocalIdentity: () => Promise<void>;
-  readonly rustEngineBacked?: boolean | undefined;
 }
 
 interface DevicePairingAndRecoveryActionsInput
   extends DevicePairingActionsInput {
   readonly identityKeys: EngineIdentityKeys;
-}
-
-async function finishPairingForActiveBackend(input: {
-  readonly deps: DevicePairingActionsInput;
-  readonly finishOptions: FinishDevicePairingOptions | undefined;
-  readonly hadPreviousIdentity: boolean;
-  readonly handoffPayload: Readonly<Record<string, unknown>> | null;
-  readonly options?: CompleteDevicePairingOptions | undefined;
-  readonly pairingId: string;
-  readonly signingFingerprint: string;
-}): Promise<FinishDevicePairingOutcome> {
-  const { deps, finishOptions, pairingId, signingFingerprint } = input;
-  const runRustCompletion = () =>
-    completeRustEngineDevicePairing({
-      apiBaseUrl: deps.apiBaseUrl,
-      clearDatabase: deps.clearDatabase,
-      ensureIdentityDatabaseReady: deps.ensureIdentityDatabaseReady,
-      finishOptions,
-      getEngineClient: deps.getEngineClient,
-      hadPreviousIdentity: input.hadPreviousIdentity,
-      handoffPayload: input.handoffPayload,
-      pairingId,
-      rootIdentity: input.options?.rustPairingHandoff?.rootIdentity,
-      signingFingerprint,
-      tearleads: deps.tearleads,
-    });
-  if (deps.rustEngineBacked) {
-    return runRustCompletion();
-  }
-  await deps.ensureIdentityDatabaseReady(signingFingerprint);
-  const activeEngineClient = deps.getEngineClient?.(signingFingerprint) ?? null;
-  return activeEngineClient
-    ? runRustCompletion()
-    : deps.tearleads.devices.finishPairing(pairingId, finishOptions);
 }
 
 async function runCompleteDevicePairing(input: {
@@ -100,12 +65,10 @@ async function runCompleteDevicePairing(input: {
       ? rollbackPreviousIdentity({ ...deps, generationId, previous })
       : Promise.resolve();
   try {
-    // Export any Rust pairing session handoff BEFORE clearing the previous
+    // Export any pairing session handoff BEFORE clearing the previous
     // identity's engine so an identity-switch pairing retains its session.
     const handoffPayload =
-      deps.rustEngineBacked && options?.rustPairingHandoff
-        ? await options.rustPairingHandoff.takeHandoff()
-        : null;
+      (await options?.rustPairingHandoff?.takeHandoff()) ?? null;
     if (previousSigningFingerprint !== null) {
       previous = await capturePreviousIdentity({
         ...deps,
@@ -114,16 +77,20 @@ async function runCompleteDevicePairing(input: {
       });
       await clearPreviousIdentity(deps);
     }
-    const finishOptions: FinishDevicePairingOptions | undefined =
-      options?.twoFactor ? { twoFactor: options.twoFactor } : undefined;
-    const outcome = await finishPairingForActiveBackend({
-      deps,
-      finishOptions,
+    const outcome = await completeRustEngineDevicePairing({
+      apiBaseUrl: deps.apiBaseUrl,
+      clearDatabase: deps.clearDatabase,
+      ensureIdentityDatabaseReady: deps.ensureIdentityDatabaseReady,
+      finishOptions: options?.twoFactor
+        ? { twoFactor: options.twoFactor }
+        : undefined,
+      getEngineClient: deps.getEngineClient,
       hadPreviousIdentity: previousSigningFingerprint !== null,
       handoffPayload,
-      options,
       pairingId,
+      rootIdentity: options?.rustPairingHandoff?.rootIdentity,
       signingFingerprint: input.signingFingerprint,
+      tearleads: deps.tearleads,
     });
     if (outcome.status === "paired") {
       await deps.persistLocalIdentity().catch((error: unknown) => {
@@ -150,15 +117,10 @@ function useDevicePairingDependencies(
   input: DevicePairingActionsInput,
 ): DevicePairingActionsInput {
   const dependencies = useIdentitySwitchDependencies(input);
-  const { apiBaseUrl, persistLocalIdentity, rustEngineBacked } = input;
+  const { apiBaseUrl, persistLocalIdentity } = input;
   return useMemo(
-    () => ({
-      ...dependencies,
-      apiBaseUrl,
-      persistLocalIdentity,
-      rustEngineBacked,
-    }),
-    [apiBaseUrl, dependencies, persistLocalIdentity, rustEngineBacked],
+    () => ({ ...dependencies, apiBaseUrl, persistLocalIdentity }),
+    [apiBaseUrl, dependencies, persistLocalIdentity],
   );
 }
 
@@ -230,25 +192,16 @@ async function runSeedPhraseRecovery(input: {
         ? options.descriptor
         : await input.detectDeviceDescriptor(),
   };
-  let outcome: RecoverWithSeedPhraseOutcome;
-  if (deps.rustEngineBacked) {
-    outcome = await runRustEngineSeedPhraseRecovery({
-      apiBaseUrl: deps.apiBaseUrl,
-      clearDatabase: deps.clearDatabase,
-      ensureIdentityDatabaseReady: deps.ensureIdentityDatabaseReady,
-      getEngineClient: deps.getEngineClient,
-      options: recoveryOptions,
-      rootIdentity,
-      seedPhrase,
-      tearleads,
-    });
-  } else {
-    await deps.ensureIdentityDatabaseReady(fingerprint);
-    outcome = await tearleads.devices.recoverWithSeedPhrase(
-      seedPhrase,
-      recoveryOptions,
-    );
-  }
+  const outcome = await runRustEngineSeedPhraseRecovery({
+    apiBaseUrl: deps.apiBaseUrl,
+    clearDatabase: deps.clearDatabase,
+    ensureIdentityDatabaseReady: deps.ensureIdentityDatabaseReady,
+    getEngineClient: deps.getEngineClient,
+    options: recoveryOptions,
+    rootIdentity,
+    seedPhrase,
+    tearleads,
+  });
   if (outcome.status === "recovered") {
     await deps.persistLocalIdentity().catch((error: unknown) => {
       tearleads.logError("Failed to persist recovered local identity", error);

@@ -12,6 +12,9 @@ FUZZ_TOOLCHAIN="${FUZZ_TOOLCHAIN:-}"
 FUZZ_TARGETS="${FUZZ_TARGETS:-}"
 FUZZ_TARGET_DIR="${FUZZ_TARGET_DIR:-}"
 FUZZ_CRASHES_DIR="${FUZZ_CRASHES_DIR:-}"
+# Where each target's corpus is kept between runs. Without it, a run starts from
+# the committed seeds and discards what it finds.
+FUZZ_CORPUS_DIR="${FUZZ_CORPUS_DIR:-}"
 SEEDS_DIR="$PKG_ROOT/crates/tearleads-fuzz/seeds"
 
 # Resolve caller-supplied relative paths before changing directory to $PKG_ROOT
@@ -28,6 +31,13 @@ if [ -n "$FUZZ_CRASHES_DIR" ]; then
     /*) ;;
     *) FUZZ_CRASHES_DIR="$PWD/$FUZZ_CRASHES_DIR" ;;
   esac
+fi
+if [ -n "$FUZZ_CORPUS_DIR" ]; then
+  case "$FUZZ_CORPUS_DIR" in
+    /*) ;;
+    *) FUZZ_CORPUS_DIR="$PWD/$FUZZ_CORPUS_DIR" ;;
+  esac
+  mkdir -p "$FUZZ_CORPUS_DIR"
 fi
 
 cd "$PKG_ROOT"
@@ -136,8 +146,15 @@ while IFS= read -r target; do
     corpus_dir="$WORK_DIR/corpus-$target_idx"
     mkdir -p "$corpus_dir"
   fi
+  if [ -n "$FUZZ_CORPUS_DIR" ]; then
+    kept_dir="$FUZZ_CORPUS_DIR/$safe_target"
+    mkdir -p "$kept_dir"
+    cp -R "$corpus_dir/." "$kept_dir/"
+    corpus_dir="$kept_dir"
+  fi
+  corpus_count="$(find "$corpus_dir" -type f | wc -l | tr -d ' ')"
 
-  echo "=== [${total}] libFuzzer: ${target} (budget=${FUZZ_TIME}, seeds=${seed_count}) ==="
+  echo "=== [${total}] libFuzzer: ${target} (budget=${FUZZ_TIME}, seeds=${seed_count}, corpus=${corpus_count}) ==="
   if cargo-bolero test \
     "${COMMON_FLAGS[@]}" \
     --engine libfuzzer \
@@ -161,6 +178,9 @@ while IFS= read -r target; do
   fi
 done < "$TARGETS_FILE"
 
+if [ -n "$FUZZ_CORPUS_DIR" ]; then
+  echo "libFuzzer corpus: $(find "$FUZZ_CORPUS_DIR" -type f | wc -l | tr -d ' ') inputs kept in ${FUZZ_CORPUS_DIR}"
+fi
 echo "libFuzzer summary: passed=${passed} failed=${failed} total=${total} budget=${FUZZ_TIME}"
 if [ "$failed" -gt 0 ]; then
   echo "Failed libFuzzer targets:" >&2

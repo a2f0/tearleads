@@ -3,10 +3,9 @@ import {
   resolveOrganizationBillingView,
   type SyncBillingGate,
 } from "@tearleads/client-sdk";
-import { loadEngineBilling } from "@tearleads/client-sdk/engine-workflows";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
+import { useEffect, useMemo, useState } from "react";
 import { useTearleads } from "../sdk/TearleadsProvider";
+import { useLoadOrganizationBilling } from "./engineBillingClient";
 
 /**
  * Explicit per-organization billing probe state for a 402-blocked non-active
@@ -122,10 +121,12 @@ async function probeUnreadOrganizations(params: {
 export function useOutsideLapsedOrganizationIds(input: {
   readonly activeOrganizationId: string | null;
   readonly gate: SyncBillingGate;
+  /** Identifies the authenticated session; null while signed out. */
   readonly identityKey: string | null;
-  readonly loadBilling: (
-    organizationId: string,
-  ) => Promise<OrganizationBilling | null>;
+  /** Null while nothing can read billing yet. */
+  readonly loadBilling:
+    | ((organizationId: string) => Promise<OrganizationBilling | null>)
+    | null;
 }): ReadonlyArray<string> {
   const { activeOrganizationId, gate, identityKey, loadBilling } = input;
   const [, setVersion] = useState(0);
@@ -154,7 +155,7 @@ export function useOutsideLapsedOrganizationIds(input: {
   useEffect(() => {
     syncProbeStoreIdentity(store, identityKey);
     pruneRecoveredProbes(store, gate);
-    if (identityKey === null) return;
+    if (identityKey === null || !loadBilling) return;
 
     const ids = blockedKey.length > 0 ? blockedKey.split(",") : [];
     const unread = ids.filter((orgId) => !store.probes.has(orgId));
@@ -194,15 +195,8 @@ export function useBillingBlockedOrganizationIds(input: {
   readonly activeBillingBlockedOrganizationId: string | null;
   readonly identityKey: string | null;
 }): ReadonlySet<string> {
-  const { organizations, syncBillingGate } = useTearleads();
-  const engineClient = useIdentityEngineClient();
-  const loadBilling = useCallback(
-    (organizationId: string) =>
-      engineClient
-        ? loadEngineBilling(engineClient, organizationId)
-        : organizations.loadBillingForOrganization(organizationId),
-    [engineClient, organizations],
-  );
+  const { syncBillingGate } = useTearleads();
+  const loadBilling = useLoadOrganizationBilling();
   const outsideLapsedIds = useOutsideLapsedOrganizationIds({
     activeOrganizationId: input.activeOrganizationId,
     gate: syncBillingGate,

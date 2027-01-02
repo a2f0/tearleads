@@ -1,5 +1,6 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { billingRequest } from "../../../../test/helpers/billing/billingEngine";
 import { createBillingSpyScope } from "../../../../test/helpers/org-manager/billingTestHarness";
 import { useCancelSubscription } from "./useCancelSubscription";
 
@@ -7,16 +8,18 @@ const spyScope = createBillingSpyScope();
 
 afterEach(() => spyScope.restore());
 
-function stubCancel(cancelStripeSubscription: unknown) {
-  return spyScope.stubOrganizations({ cancelStripeSubscription });
+function stubCancel(cancelStripeSubscription: () => unknown) {
+  return spyScope.stubBilling({ cancelStripeSubscription });
 }
 
 async function confirmCancellation(
-  cancelStripeSubscription: unknown,
+  cancelStripeSubscription: () => unknown,
   refresh: () => Promise<void> = () => Promise.resolve(),
 ) {
   const logged = stubCancel(cancelStripeSubscription);
-  const { result } = renderHook(() => useCancelSubscription({ refresh }));
+  const { result } = renderHook(() =>
+    useCancelSubscription({ organizationId: "org-1", refresh }),
+  );
   act(() => result.current.ask());
   await act(async () => result.current.confirm());
   return { logged, result };
@@ -28,7 +31,10 @@ test("cancelling takes two steps so one click cannot end a paid service", async 
   );
   stubCancel(cancelStripeSubscription);
   const { result } = renderHook(() =>
-    useCancelSubscription({ refresh: () => Promise.resolve() }),
+    useCancelSubscription({
+      organizationId: "org-1",
+      refresh: () => Promise.resolve(),
+    }),
   );
 
   expect(result.current.phase.kind).toBe("idle");
@@ -48,7 +54,10 @@ test("backing out of the confirm step cancels nothing", async () => {
   );
   stubCancel(cancelStripeSubscription);
   const { result } = renderHook(() =>
-    useCancelSubscription({ refresh: () => Promise.resolve() }),
+    useCancelSubscription({
+      organizationId: "org-1",
+      refresh: () => Promise.resolve(),
+    }),
   );
 
   act(() => result.current.ask());
@@ -81,15 +90,6 @@ test("a failed cancellation keeps the confirm step and surfaces the error", asyn
   expect(result.current.phase.kind).toBe("confirming");
   // The original Error reaches diagnostics, not just the generic label.
   expect(logged).toEqual([["Failed to cancel the subscription", failure]]);
-});
-
-test("nothing cancellable reads as a failure, not a silent no-op", async () => {
-  // A null result is a 404 or an unconfigured integration. The admin cannot
-  // act on the difference, but a silent return to idle would look broken.
-  const { result } = await confirmCancellation(() => Promise.resolve(null));
-
-  await waitFor(() => expect(result.current.error).not.toBeNull());
-  expect(result.current.phase.kind).toBe("confirming");
 });
 
 test("a refresh failure after a successful cancel is not reported as a failure", async () => {
@@ -125,7 +125,7 @@ test("the scheduled phase carries the period-end date for display", async () => 
 test("a synchronous double confirm sends only one cancellation request", async () => {
   let resolveCancel: ((value: { cancelAt: number | null }) => void) | undefined;
   const cancelStripeSubscription = mock(
-    (_organizationId?: string) =>
+    () =>
       new Promise<{ cancelAt: number | null }>((resolve) => {
         resolveCancel = resolve;
       }),
@@ -145,10 +145,14 @@ test("a synchronous double confirm sends only one cancellation request", async (
     result.current.confirm();
   });
 
-  expect(cancelStripeSubscription).toHaveBeenCalledTimes(1);
-  expect(cancelStripeSubscription).toHaveBeenCalledWith("org-1");
+  await waitFor(() =>
+    expect(cancelStripeSubscription).toHaveBeenCalledWith(
+      billingRequest("org-1"),
+    ),
+  );
   await act(async () => resolveCancel?.({ cancelAt: 1893456000 }));
   await waitFor(() => expect(result.current.phase.kind).toBe("scheduled"));
+  expect(cancelStripeSubscription).toHaveBeenCalledTimes(1);
 });
 
 test("switching organization resets cancel state and drops an in-flight response", async () => {

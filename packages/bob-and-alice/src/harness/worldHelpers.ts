@@ -1,5 +1,5 @@
 import type { AccessLevel, AccessModel } from "./accessModel";
-import type { Device } from "./device";
+import type { Device, DeviceKeys } from "./device";
 import { unsentChanges } from "./documentReads";
 import {
   setEngineSyncOnline,
@@ -25,6 +25,17 @@ export function primary(user: User): Device {
   const device = user.devices[0];
   if (!device) throw new Error(`${user.name} has no device`);
   return device;
+}
+
+/** A user with the install that registered them. */
+export function newUser(name: string, device: Device, keys: DeviceKeys): User {
+  const { userId } = device;
+  return { devices: [device], keys, name, removedDevices: [], userId };
+}
+
+/** Every install that `user` has had and that may still run. */
+export function installsOf(user: User): readonly Device[] {
+  return [...user.devices, ...user.removedDevices.map(({ device }) => device)];
 }
 
 export async function heldSummary(device: Device, document: SharedDocument) {

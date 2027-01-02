@@ -3,6 +3,7 @@ import { purgeOrganizationForTest } from "@tearleads/api/test-runtime";
 import { PurgedOrganizationRecoveryBillingRequiredError } from "@tearleads/client-sdk";
 import type { Device } from "../../harness/device";
 import { readDocument, readText } from "../../harness/documentReads";
+import { startTrial } from "../../harness/startTrial";
 import { until } from "../../harness/until";
 import type { Folder, SharedDocument, User, World } from "../../harness/world";
 
@@ -41,7 +42,8 @@ async function recoverPersonalOrganization(
     throw firstAttempt.error;
   }
   const billingError = firstAttempt.error;
-  const trial = await device.sdk.organizations.startTrial(
+  const trial = await startTrial(
+    device,
     billingError.replacementOrganizationId,
   );
   expect(trial?.status).toBe("trialing");

@@ -1,12 +1,13 @@
-import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
-import {
-  type StartDevicePairingOptions,
-  TwoFactorLoginError,
-} from "@tearleads/client-sdk";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { beforeEach, expect, mock, spyOn, test } from "bun:test";
+import { TwoFactorLoginError } from "@tearleads/client-sdk";
+import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
+import { act, fireEvent, render } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { AppHostConfigTestWrapper } from "../../../../test/helpers/appHostConfigWrapper";
+import { createMockEngineClient } from "../../../../test/helpers/engine/mockEngineClient";
 import { capturePairingPollInterval } from "../../../../test/helpers/identity/pairingPollInterval";
+import { undoAfterEach } from "../../../../test/helpers/undoAfterEach";
+import * as IdentityEngine from "../../../providers/engine/useIdentityEngineClient";
 import * as Identity from "../../../providers/identity/IdentityProvider";
 import * as Sdk from "../../../providers/sdk/TearleadsProvider";
 import * as BackAction from "../../mini-app/useMiniAppDetailBackAction";
@@ -22,19 +23,14 @@ const PAIRING = {
 /** Of the account whose device approves. */
 const ACCOUNT_FINGERPRINT = "a".repeat(64);
 
-const restorers: Array<() => void> = [];
+const restores = undoAfterEach();
 
 beforeEach(() => {
-  const back = spyOn(
-    BackAction,
-    "useMiniAppDetailBackAction",
-  ).mockImplementation(() => undefined);
-  restorers.push(() => back.mockRestore());
-});
-
-afterEach(() => {
-  cleanup();
-  for (const restore of restorers.splice(0)) restore();
+  restores.push(
+    spyOn(BackAction, "useMiniAppDetailBackAction").mockImplementation(
+      () => undefined,
+    ),
+  );
 });
 
 /** What pairing with this user's account returns. */
@@ -57,37 +53,48 @@ async function settle(action: () => void = () => undefined) {
 }
 
 /**
- * Replaces the identity and the pairing service behind the panel. The service
- * starts a pairing at once, and the next poll finds it approved by `userId`.
+ * Replaces the identity and the engine behind the panel. The engine starts a
+ * pairing at once, and the next poll finds it approved by `userId`.
  */
 function mockPairing(identity: object, userId = "user-1") {
-  const cancelPairing = mock(async () => undefined);
-  const startPairing = mock(async (_options?: StartDevicePairingOptions) => ({
-    pairing: PAIRING,
-    status: "started" as const,
-  }));
-  const pollPairing = async () => ({
+  const { client } = createMockEngineClient();
+  const cancelPairing = spyOn(
+    engineWorkflows,
+    "cancelEngineDevicePairing",
+  ).mockResolvedValue(undefined);
+  const startPairing = spyOn(
+    engineWorkflows,
+    "startEngineDevicePairing",
+  ).mockResolvedValue({ pairing: PAIRING, status: "started" });
+  const pollPairing = spyOn(
+    engineWorkflows,
+    "pollEngineDevicePairing",
+  ).mockResolvedValue({
     signingFingerprint: ACCOUNT_FINGERPRINT,
-    status: "approved" as const,
+    status: "approved",
     userId,
   });
   const interval = capturePairingPollInterval();
   const useIdentity = spyOn(Identity, "useIdentity");
-  const useTearleads = spyOn(Sdk, "useTearleads").mockReturnValue({
-    devices: { cancelPairing, pollPairing, startPairing },
-  } as unknown as ReturnType<typeof Sdk.useTearleads>);
   const setIdentity = (next: object) =>
     useIdentity.mockReturnValue(
       next as ReturnType<typeof Identity.useIdentity>,
     );
   setIdentity(identity);
-  restorers.push(
+  restores.push(
     interval.restore,
-    () => useIdentity.mockRestore(),
-    () => useTearleads.mockRestore(),
+    cancelPairing,
+    pollPairing,
+    startPairing,
+    useIdentity,
+    spyOn(IdentityEngine, "useIdentityEngineClient").mockReturnValue(client),
+    spyOn(Sdk, "useTearleads").mockReturnValue({
+      session: { isAuthenticated: false },
+    } as unknown as ReturnType<typeof Sdk.useTearleads>),
   );
   return {
     cancelPairing,
+    client,
     poll: () => settle(interval.poll),
     setIdentity,
     startPairing,
@@ -126,7 +133,7 @@ test("starts pairing, polls until approved, invokes completeDevicePairing once, 
   expect(view.getByText("ABCD-EFGH")).toBeTruthy();
   expect(startPairing).toHaveBeenCalledTimes(1);
   // Outside a native or desktop shell the new device reports a web browser.
-  expect(startPairing.mock.calls[0]?.[0]?.descriptor?.platform).toBe("web");
+  expect(startPairing.mock.calls[0]?.[1]?.platform).toBe("web");
 
   // Trigger poll approval: panel must ask the user to confirm the approving account
   // BEFORE calling completeDevicePairing.
@@ -177,11 +184,11 @@ test("prompts for a two-factor code when finishPairing throws TwoFactorLoginErro
 });
 
 test("cancels active pairing on Back and unmount, and retries after a start failure", async () => {
-  const { cancelPairing, startPairing } = mockPairing({});
+  const { cancelPairing, client, startPairing } = mockPairing({});
   startPairing.mockResolvedValueOnce({
     reason: "Network offline",
     status: "unavailable",
-  } as never);
+  });
   const onBack = mock(() => undefined);
   const { click, view } = await renderPanel({ onBack });
   expect(view.getByText("Could not pair this device")).toBeTruthy();
@@ -191,14 +198,14 @@ test("cancels active pairing on Back and unmount, and retries after a start fail
   expect(startPairing).toHaveBeenCalledTimes(2);
 
   await click("Back");
-  expect(cancelPairing).toHaveBeenCalledWith("pairing-1");
+  expect(cancelPairing).toHaveBeenCalledWith(client, "pairing-1");
   expect(onBack).toHaveBeenCalledTimes(1);
 
   // Unmounting while a pairing session is active also cancels it.
   cancelPairing.mockClear();
   const second = await renderPanel({ onBack });
   second.view.unmount();
-  expect(cancelPairing).toHaveBeenCalledWith("pairing-1");
+  expect(cancelPairing).toHaveBeenCalledWith(client, "pairing-1");
 });
 
 test("forwards allowIdentitySwitch, shows readable pairing code, and disables confirming the already-signed-in account", async () => {

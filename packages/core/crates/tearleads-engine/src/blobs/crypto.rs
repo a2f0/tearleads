@@ -6,7 +6,7 @@ use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
-use tearleads_client::ports::{BulkCryptoBackend, BulkCryptoPort, PortError};
+use tearleads_client::ports::{BulkCryptoPort, PortError};
 use zeroize::Zeroizing;
 
 use super::BlobError;
@@ -52,10 +52,6 @@ pub fn derive_pbkdf2_sha256_key(
 pub struct PureRustBulkCrypto;
 
 impl BulkCryptoPort for PureRustBulkCrypto {
-    fn backend(&self) -> BulkCryptoBackend {
-        BulkCryptoBackend::NativeRust
-    }
-
     fn aes_256_gcm_seal(
         &self,
         key: &[u8],

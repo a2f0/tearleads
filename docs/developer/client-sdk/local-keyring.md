@@ -186,11 +186,8 @@ An identity can turn on two-factor authentication through
 (`getEngineTwoFactorStatus`, `beginEngineTwoFactorSetup`,
 `enableEngineTwoFactor`, `disableEngineTwoFactor`,
 `regenerateEngineTwoFactorRecoveryCodes`; a refused call throws
-`TwoFactorRequestError` with the server's `code`). On `createEngineRuntimeShell`,
-`tearleads.twoFactor` is retired (matching `tearleads.devices` and
-`tearleads.organizations`) and rejects every method in rust-engine mode. Once
-enabled, sign-in needs a second factor. `session.login(challengeHex?, twoFactor?)`
-takes a
+`TwoFactorRequestError` with the server's `code`). Once enabled, sign-in needs
+a second factor. `session.login(challengeHex?, twoFactor?)` takes a
 [`SessionTwoFactorCode`](../../../packages/client-sdk/src/client/session/sessionTypes.ts),
 an authenticator or recovery code with `rememberDevice`. Without one, or with a
 code that misses, login rejects with

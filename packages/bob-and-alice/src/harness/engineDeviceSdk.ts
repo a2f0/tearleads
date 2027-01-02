@@ -43,7 +43,6 @@ function buildOverlayShell(
     containerContents: overrides.containerContents ?? shell.containerContents,
     database: shell.database,
     deviceFirst: overrides.deviceFirst ?? shell.deviceFirst,
-    devices: overrides.devices ?? shell.devices,
     dispose: overrides.dispose ?? (() => shell.dispose()),
     get domainScope() {
       return shell.domainScope;
@@ -66,9 +65,14 @@ function buildOverlayShell(
       shell.subscribeApiNetworkFailures(listener),
     syncBillingGate: shell.syncBillingGate,
     thumbnails: shell.thumbnails,
-    twoFactor: overrides.twoFactor ?? shell.twoFactor,
     userIdentities: overrides.userIdentities ?? shell.userIdentities,
   };
+}
+
+/** A device's SDK, and what its host does with the engine for the user. */
+export interface DeviceSdk extends Tearleads {
+  readonly devices: ReturnType<typeof createEngineDevicesFacade>;
+  readonly twoFactor: ReturnType<typeof createEngineTwoFactorFacade>;
 }
 
 /**
@@ -82,7 +86,7 @@ export function assembleEngineSdk(input: {
   readonly origin: string;
   readonly shell: Tearleads;
   readonly storage: EngineDeviceStorage;
-}): { readonly dispose: () => void; readonly sdk: Tearleads } {
+}): { readonly dispose: () => void; readonly sdk: DeviceSdk } {
   const { engine, origin, shell, storage } = input;
   const runtime = createEngineRuntimeFacade({ engine, origin, shell, storage });
   const workflowShell = buildOverlayShell(shell, { runtime });
@@ -95,8 +99,6 @@ export function assembleEngineSdk(input: {
 
   let sdkRef!: Tearleads;
   const session = createEngineSessionFacade(deps);
-  const devices = createEngineDevicesFacade(deps);
-  const twoFactor = createEngineTwoFactorFacade(deps);
   const userIdentities = createEngineUserIdentitiesFacade(deps);
   const organizations = createEngineOrganizationsFacade(deps);
   const data = createEngineDataFacades(deps, () => sdkRef);
@@ -140,16 +142,18 @@ export function assembleEngineSdk(input: {
   sdkRef = buildOverlayShell(shell, {
     containerContents: data.containerContents,
     deviceFirst: data.deviceFirst,
-    devices,
     dispose,
     documents: data.documents,
     organizations,
     runtime,
     session,
-    twoFactor,
     userIdentities,
   });
-  return { dispose, sdk: sdkRef };
+  const sdk = Object.assign(sdkRef, {
+    devices: createEngineDevicesFacade(deps),
+    twoFactor: createEngineTwoFactorFacade(deps),
+  });
+  return { dispose, sdk };
 }
 
 export async function openDeviceRuntime(input: {
@@ -163,7 +167,7 @@ export async function openDeviceRuntime(input: {
   readonly persistent?: boolean | undefined;
 }): Promise<{
   readonly engine: EngineClient;
-  readonly sdk: Tearleads;
+  readonly sdk: DeviceSdk;
   readonly storage: EngineDeviceStorage;
 }> {
   const {

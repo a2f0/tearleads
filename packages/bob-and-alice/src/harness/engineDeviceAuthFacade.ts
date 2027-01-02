@@ -1,8 +1,11 @@
 import type {
+  DevicePairingCandidate,
+  FinishDevicePairingOptions,
+  RecoverWithSeedPhraseOptions,
   Session,
   SessionContext,
   Tearleads,
-  UserDevices,
+  UserDeviceDescriptor,
 } from "@tearleads/client-sdk";
 import {
   approveEngineDevicePairing,
@@ -306,8 +309,8 @@ function createPairingDeviceMethods(deps: EngineAuthFacadeDeps) {
     );
   return {
     async approvePairing(
-      candidate: Parameters<UserDevices["approvePairing"]>[0],
-      options?: Parameters<UserDevices["approvePairing"]>[1],
+      candidate: DevicePairingCandidate,
+      options?: Parameters<typeof approveEngineDevicePairing>[3],
     ) {
       await ensureAuthenticatedEngineSyncSession(engine, origin, shell);
       return approveEngineDevicePairing(engine, shell, candidate, options);
@@ -318,7 +321,7 @@ function createPairingDeviceMethods(deps: EngineAuthFacadeDeps) {
     },
     async finishPairing(
       pairingId: string,
-      options?: Parameters<UserDevices["finishPairing"]>[1],
+      options?: FinishDevicePairingOptions,
     ) {
       const signingFingerprint =
         polledFingerprints.get(pairingId) ??
@@ -356,16 +359,15 @@ function createPairingDeviceMethods(deps: EngineAuthFacadeDeps) {
       }
       return outcome;
     },
-    async startPairing(options?: Parameters<UserDevices["startPairing"]>[0]) {
+    async startPairing() {
       await ensureUnauthed();
-      return startEngineDevicePairing(engine, options?.descriptor ?? undefined);
+      return startEngineDevicePairing(engine);
     },
   };
 }
 
-export function createEngineDevicesFacade(
-  deps: EngineAuthFacadeDeps,
-): UserDevices {
+/** A user's devices: what the host does with the engine's device workflows. */
+export function createEngineDevicesFacade(deps: EngineAuthFacadeDeps) {
   const { engine, origin, shell } = deps;
   return {
     ...createPairingDeviceMethods(deps),
@@ -373,7 +375,10 @@ export function createEngineDevicesFacade(
       await ensureAuthenticatedEngineSyncSession(engine, origin, shell);
       return listEngineDevices(engine, shell);
     },
-    async recoverWithSeedPhrase(seedPhrase, options) {
+    async recoverWithSeedPhrase(
+      seedPhrase: string,
+      options?: RecoverWithSeedPhraseOptions,
+    ) {
       const outcome = await recoverEngineWithSeedPhrase(
         engine,
         shell,
@@ -389,7 +394,7 @@ export function createEngineDevicesFacade(
       }
       return outcome;
     },
-    async remove(deviceId) {
+    async remove(deviceId: string) {
       await ensureAuthenticatedEngineSyncSession(engine, origin, shell);
       const outcome = await removeEngineDevice(engine, shell, deviceId);
       if (outcome.status === "removed" && !outcome.thisInstall) {
@@ -397,11 +402,14 @@ export function createEngineDevicesFacade(
       }
       return outcome;
     },
-    async rename(deviceId, label) {
+    async rename(deviceId: string, label: string | null) {
       await ensureAuthenticatedEngineSyncSession(engine, origin, shell);
       return renameEngineDevice(engine, shell, deviceId, label);
     },
-    async updateDescriptor(deviceId, descriptor) {
+    async updateDescriptor(
+      deviceId: string,
+      descriptor: UserDeviceDescriptor | null,
+    ) {
       await ensureAuthenticatedEngineSyncSession(engine, origin, shell);
       return updateEngineDeviceDescriptor(engine, shell, deviceId, descriptor);
     },

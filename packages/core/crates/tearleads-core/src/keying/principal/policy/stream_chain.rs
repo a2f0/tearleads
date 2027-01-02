@@ -107,19 +107,10 @@ pub(super) fn step_diff(
     };
     let more = read_bool(record.get("more"))?;
     let mut carry = take_diff_carry(is_grants, record.get("carry"))?;
-    let prev_run = match normalize_run(kind, record.get("prev"), carry.after.as_deref(), true) {
-        Ok(run) => run,
-        Err(RunError::OutOfOrder) => return Err(out_of_order()),
-        Err(RunError::Refused(refusal)) => {
-            return Ok(Ok(format_handle_json(
-                None,
-                "summary",
-                insert_summary(DetachedSummary::Diff(Err(refusal))),
-            )?));
-        }
-    };
-    let curr_run = match normalize_run(kind, record.get("curr"), carry.after.as_deref(), true) {
-        Ok(run) => run,
+    let run = |field| normalize_run(kind, record.get(field), carry.after.as_deref(), true);
+    let runs = run("prev").and_then(|prev| Ok((prev, run("curr")?)));
+    let (prev_run, curr_run) = match runs {
+        Ok(runs) => runs,
         Err(RunError::OutOfOrder) => return Err(out_of_order()),
         Err(RunError::Refused(refusal)) => {
             return Ok(Ok(format_handle_json(

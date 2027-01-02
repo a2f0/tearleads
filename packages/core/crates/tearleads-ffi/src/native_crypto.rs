@@ -7,7 +7,7 @@
 //! Rust AEAD and SHA-256 directly in-process.
 
 use tearleads_client::backup::header::{build_backup_chunk_aad, derive_backup_chunk_iv};
-use tearleads_client::ports::{BulkCryptoBackend, BulkCryptoPort, PortError};
+use tearleads_client::ports::{BulkCryptoPort, PortError};
 use tearleads_core::CoreError;
 use tearleads_core::envelope::aead::{aes_256_gcm_open, aes_256_gcm_seal};
 use tearleads_core::hash::sha256_bytes;
@@ -92,10 +92,6 @@ fn open_zeroizing(
 }
 
 impl BulkCryptoPort for NativeBulkCrypto {
-    fn backend(&self) -> BulkCryptoBackend {
-        BulkCryptoBackend::NativeRust
-    }
-
     fn aes_256_gcm_seal(
         &self,
         key: &[u8],

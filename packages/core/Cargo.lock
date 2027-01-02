@@ -2308,7 +2308,6 @@ dependencies = [
  "tearleads-proto",
  "tearleads-sim",
  "tearleads-sqlite",
- "tearleads-viewmodels",
 ]
 
 [[package]]

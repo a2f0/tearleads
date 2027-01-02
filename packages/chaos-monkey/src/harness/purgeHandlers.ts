@@ -98,8 +98,14 @@ export const purgeHandlers: OperationHandlers<"purgeDocument" | "purgeFolder"> =
         const folder = named(state.folders, operation.folder);
         const ids = inside.map(({ id }) => id);
         for (const [name, note] of state.documents) {
-          if (placesOf(state, name).some((id) => ids.includes(id))) {
-            await seeNote(state.world, actor, note);
+          const places = placesOf(state, name);
+          if (!places.some((id) => ids.includes(id))) continue;
+          await seeNote(state.world, actor, note);
+          if (places.every((id) => ids.includes(id))) continue;
+          // It stays in another one, where the device has to know its access.
+          for (const place of namedPlacesOf(state, name)) {
+            if (!mayUse(state, actor.name, place, "write")) continue;
+            await seeFolder(state.world, actor, named(state.folders, place));
           }
         }
         await purgeFolder(state.world, actor, folder);

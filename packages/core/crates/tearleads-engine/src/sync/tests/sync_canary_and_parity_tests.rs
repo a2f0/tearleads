@@ -3,9 +3,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{
-    BulkCryptoBackend, BulkCryptoPort, PortError, SqlQuery, SqlValue, StoragePort,
-};
+use tearleads_client::ports::{BulkCryptoPort, PortError, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::verdicts::list_final_void_update_ids;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
@@ -24,10 +22,6 @@ use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
 struct AlwaysRefuseCryptoPort;
 
 impl BulkCryptoPort for AlwaysRefuseCryptoPort {
-    fn backend(&self) -> BulkCryptoBackend {
-        PureRustBulkCrypto.backend()
-    }
-
     fn aes_256_gcm_seal(
         &self,
         k: &[u8],
@@ -58,10 +52,6 @@ impl BulkCryptoPort for AlwaysRefuseCryptoPort {
 struct FailFirstOpenCryptoPort(AtomicUsize);
 
 impl BulkCryptoPort for FailFirstOpenCryptoPort {
-    fn backend(&self) -> BulkCryptoBackend {
-        PureRustBulkCrypto.backend()
-    }
-
     fn aes_256_gcm_seal(
         &self,
         k: &[u8],

@@ -191,8 +191,7 @@ pub fn cancel_stripe_subscription<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 /// `POST /organizations/{organization_id}/billing/stripe/plan`.
 ///
 /// Returns `Ok(None)` on HTTP 503 because the server answers bare 503 (without
-/// an error `code`) when Stripe is unconfigured, matching
-/// `packages/client-sdk/src/workflows/organizations/billing.ts`.
+/// an error `code`) when Stripe is unconfigured.
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid params, non-503 HTTP error, or malformed response.

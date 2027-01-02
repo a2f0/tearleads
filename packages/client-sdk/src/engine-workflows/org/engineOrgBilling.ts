@@ -244,7 +244,7 @@ export function createEngineStripeCheckoutSession(
 
 export const cancelEngineStripeSubscription = billingAnswerTo(
   "cancelStripeSubscription",
-  (data): StripeCancelResponse | null => {
+  (data): StripeCancelResponse => {
     const cancelAt = readRecordField(data, "cancelAt");
     return { cancelAt: typeof cancelAt === "number" ? cancelAt : null };
   },

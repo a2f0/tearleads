@@ -2,88 +2,16 @@
 //! handles and detached entry/envelope/payload verification in `entry.rs` and
 //! `current.rs`.
 
-use tearleads_proto::v1::{
-    StepPrincipalPolicyRequest, StepPrincipalPolicyResponse, step_principal_policy_response,
+use super::stream_fixture::{
+    FINGERPRINT, FIRST_STATE, GroupSpec, GroupState, entry, json_field, json_str, read, step,
+    step_ok, step_refuses, stream_list, stream_steps,
 };
-
-use crate::canonical::parse_canonical_json;
-use crate::handlers::testing::{artifact, rpc_call};
 use crate::keying::principal::policy::{
     ExpectedCurrent, ExternalAuthority, PolicyChainEntry, PolicyChainEntryInput,
     PolicyChainPrincipal, PolicyChainWalk, PolicyCurrentArtifacts, PolicyCurrentInput,
     normalize_policy_chain_entry, verify_policy_current,
 };
-use crate::keying::{JsRecord, KeyingRefusal, KeyingResult, KeyingVerificationCode, read_artifact};
-
-fn step(json: &str) -> Result<StepPrincipalPolicyResponse, tearleads_proto::v1::ErrorResponse> {
-    let req = StepPrincipalPolicyRequest {
-        input: Some(artifact(json)),
-    };
-    rpc_call(
-        "tearleads.core.v1.PrincipalKeyingService/StepPrincipalPolicy",
-        &req,
-    )
-}
-
-fn step_ok(json: &str) -> String {
-    match step(json).unwrap().outcome {
-        Some(step_principal_policy_response::Outcome::Json(text)) => text,
-        other => panic!("expected json outcome, got {other:?}"),
-    }
-}
-
-fn json_val<'a>(json: &'a str, key: &str) -> crate::canonical::CanonicalJson<'a> {
-    parse_canonical_json(json)
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get(key)
-        .unwrap()
-        .clone()
-}
-
-fn json_str(json: &str, key: &str) -> String {
-    json_val(json, key).as_str().unwrap().to_owned()
-}
-
-fn json_field(json: &str, key: &str) -> String {
-    json_val(json, key).to_canonical_string()
-}
-
-fn test_envelope(user_id: &str, fp: &str) -> String {
-    let kem = format!("{}AAA=", "AAAA".repeat(522));
-    let wrapped = format!("{}AA==", "AAAA".repeat(1061));
-    format!(
-        r#"{{"userId":"{user_id}","userDeviceStateHash":"{fp}","userKeyEpoch":1,"memberKeyFingerprint":"{fp}","kemCipherText":"{kem}","wrappedKey":"{wrapped}"}}"#
-    )
-}
-
-fn member_json(user_id: &str, role: &str, fp: &str) -> String {
-    format!(r#"{{"userId":"{user_id}","role":"{role}","identityBundleFingerprint":"{fp}"}}"#)
-}
-
-fn stream_steps(chunks: &[&str], make_req: impl Fn(&str, &str, bool) -> String) -> String {
-    let mut carry: Option<String> = None;
-    for (idx, chunk) in chunks.iter().enumerate() {
-        let more = idx + 1 < chunks.len();
-        let carry_part = carry
-            .as_deref()
-            .map_or_else(String::new, |id| format!(r#","carry":"{id}""#));
-        let res = step_ok(&make_req(chunk, &carry_part, more));
-        if more {
-            carry = Some(json_str(&res, "carry"));
-        } else {
-            return json_str(&res, "summary");
-        }
-    }
-    unreachable!("chunks must be non-empty")
-}
-
-fn stream_chunks(kind: &str, chunks: &[&str], extra: &str) -> String {
-    stream_steps(chunks, |chunk, carry, more| {
-        format!(r#"{{"kind":"{kind}","items":[{chunk}]{extra}{carry},"more":{more}}}"#)
-    })
-}
+use crate::keying::{JsRecord, KeyingRefusal, KeyingResult, KeyingVerificationCode};
 
 fn stream_payload(chunks: &[&str]) -> String {
     stream_steps(chunks, |chunk, carry, more| {
@@ -91,116 +19,44 @@ fn stream_payload(chunks: &[&str]) -> String {
     })
 }
 
-struct SignedFixture {
-    state: String,
-    state_hash: String,
-    fp: String,
-    m_alice: String,
-    g1: String,
-    e_alice: String,
+fn stream_projection(state: &GroupState) -> String {
+    stream_list("projection", &[&state.members.join(",")], "")
 }
 
-fn root_of(
-    items: &[String],
-    f: impl FnOnce(crate::keying::JsValue<'_>) -> crate::keying::KeyingResult<[u8; 32]>,
-) -> String {
-    let json = format!("[{}]", items.join(","));
-    let digest = read_artifact(Some(&artifact(&json)), "items", f)
-        .unwrap()
-        .unwrap();
-    crate::encode_lower_hex(&digest)
+fn stream_grants(state: &GroupState) -> String {
+    stream_list("grants", &[&state.grants.join(",")], "")
 }
 
-fn build_fixture(
-    members: &[(&str, &str)],
-    grants: &[(&str, &str)],
-    envelopes_users: &[&str],
-    payload: &str,
-    counts: (Option<usize>, Option<usize>),
-) -> SignedFixture {
-    use crate::keying::principal::{
-        principal_container_grant_root, principal_member_envelopes_root, principal_membership_root,
-        principal_projection_root,
-    };
-    let fp = "c".repeat(64);
-    let m_items: Vec<String> = members
-        .iter()
-        .map(|(u, r)| member_json(u, r, &fp))
-        .collect();
-    let u_items: Vec<String> = members
-        .iter()
-        .map(|(u, _)| format!(r#"{{"userId":"{u}"}}"#))
-        .collect();
-    let g_items: Vec<String> = grants
-        .iter()
-        .map(|(c, a)| format!(r#"{{"containerId":"{c}","accessLevel":"{a}"}}"#))
-        .collect();
-    let e_items: Vec<String> = envelopes_users
-        .iter()
-        .map(|u| test_envelope(u, &fp))
-        .collect();
-    let proj_root = root_of(&m_items, principal_projection_root);
-    let mem_root = root_of(&u_items, principal_membership_root);
-    let grant_root = root_of(&g_items, principal_container_grant_root);
-    let env_root = root_of(&e_items, principal_member_envelopes_root);
-    let payload_hash = crate::encode_lower_hex(&crate::hash::sha256_bytes(payload.as_bytes()));
-    let kem = format!("{}AAA=", "AAAA".repeat(522));
-    let key_fp = crate::encode_lower_hex(&crate::hash::sha256_bytes(&[0_u8; 1568]));
-    let m_count = counts.0.unwrap_or(members.len());
-    let g_count = counts.1.unwrap_or(grants.len());
-    let unsigned = format!(
-        r#"{{"principalType":"group","principalId":"g-1","version":1,"prevStateHash":null,"keyEpoch":1,"encapsulationPublicKey":"{kem}","keyFingerprint":"{key_fp}","membershipMode":"projection","membershipRoot":"{mem_root}","memberEnvelopesRoot":"{env_root}","projectionRoot":"{proj_root}","grantRoot":"{grant_root}","payloadCiphertextHash":"{payload_hash}","memberCount":{m_count},"grantCount":{g_count},"externalAuthority":null,"signedAt":"2026-04-26T00:00:00.000Z","signerDeviceId":"d-1","signerUserId":"alice","signerUserKeyFingerprint":"{fp}"}}"#
-    );
-    let state_hash = read_artifact(Some(&artifact(&unsigned)), "state", |v| {
-        crate::keying::principal::PrincipalState::normalize(v)
-            .map(|s| crate::encode_lower_hex(&s.hash()))
+fn stream_envelopes(state: &GroupState) -> String {
+    stream_list("member_envelopes", &[&state.envelopes.join(",")], "")
+}
+
+fn entry_err(entry: &str) -> KeyingRefusal {
+    read(entry, |entry| {
+        normalize_policy_chain_entry(PolicyChainEntryInput::of(entry).unwrap()).unwrap_err()
     })
-    .unwrap()
-    .unwrap();
-    let state = format!(
-        r#"{},"stateHash":"{state_hash}","signature":"sig"}}"#,
-        unsigned.trim_end_matches('}')
-    );
-    SignedFixture {
-        state,
-        state_hash,
-        m_alice: member_json("alice", "admin", &fp),
-        g1: r#"{"containerId":"c-1","accessLevel":"read"}"#.to_owned(),
-        e_alice: test_envelope("alice", &fp),
-        fp,
+}
+
+/// A current policy in parts: a state with the handles of its lists, its envelopes and its
+/// payload.
+struct Current<'a> {
+    state: &'a GroupState,
+    projection: &'a str,
+    grants: &'a str,
+    envelopes: &'a str,
+    /// The principal that the envelopes say they are of.
+    envelopes_of: &'a str,
+    payload: &'a str,
+}
+
+impl Current<'_> {
+    fn json(&self) -> String {
+        let entry = entry(&self.state.state, self.projection, self.grants, "");
+        format!(
+            r#"{{"entry":{entry},"memberEnvelopes":{{"principalType":"group","principalId":"{}","stateHash":"{}","epoch":1,"detachedEnvelopes":"{}"}},"detachedPayloadHash":"{}"}}"#,
+            self.envelopes_of, self.state.hash, self.envelopes, self.payload
+        )
     }
-}
-
-fn fx_with_counts(counts: (Option<usize>, Option<usize>)) -> SignedFixture {
-    build_fixture(
-        &[("alice", "admin")],
-        &[("c-1", "read")],
-        &["alice"],
-        "cipher-1",
-        counts,
-    )
-}
-
-fn default_fixture() -> SignedFixture {
-    fx_with_counts((None, None))
-}
-
-fn normalize_entry_err(entry_json: &str) -> KeyingRefusal {
-    let mut out = None;
-    read_artifact(Some(&artifact(entry_json)), "entry", |v| {
-        out =
-            Some(normalize_policy_chain_entry(PolicyChainEntryInput::of(v).unwrap()).unwrap_err());
-        Ok(())
-    })
-    .unwrap()
-    .unwrap();
-    out.unwrap()
-}
-
-fn detached_entry_err(state: &str, proj_h: &str, grant_h: &str) -> KeyingRefusal {
-    normalize_entry_err(&format!(
-        r#"{{"state":{state},"detachedProjection":"{proj_h}","detachedGrants":"{grant_h}"}}"#
-    ))
 }
 
 /// Verifies the current policy that `current` holds in parts, against a
@@ -225,133 +81,104 @@ fn verify_current<'t>(
     .unwrap()
 }
 
-fn verify_current_err(
-    fx: &SignedFixture,
-    env_h: &str,
-    pay_h: &str,
-    principal_id: &str,
+/// The refusal of `state` with these envelopes and this payload. Its lists are streamed.
+fn current_err(
+    state: &GroupState,
+    envelopes: &str,
+    payload: &str,
+    envelopes_of: &str,
     inline_payload: Option<&[u8]>,
 ) -> KeyingRefusal {
-    let proj_h = stream_chunks("projection", &[&fx.m_alice], "");
-    let grant_h = stream_chunks("grants", &[&fx.g1], "");
-    let json = format!(
-        r#"{{"entry":{{"state":{},"detachedProjection":"{proj_h}","detachedGrants":"{grant_h}"}},"memberEnvelopes":{{"principalType":"group","principalId":"{principal_id}","stateHash":"{}","epoch":1,"detachedEnvelopes":"{env_h}"}},"detachedPayloadHash":"{pay_h}"}}"#,
-        fx.state, fx.state_hash
-    );
-    let mut out = None;
-    read_artifact(Some(&artifact(&json)), "cur", |v| {
-        out = verify_current(v.as_record().unwrap(), inline_payload).err();
-        Ok(())
+    let current = Current {
+        state,
+        projection: &stream_projection(state),
+        grants: &stream_grants(state),
+        envelopes,
+        envelopes_of,
+        payload,
+    };
+    read(&current.json(), |current| {
+        verify_current(current.as_record().unwrap(), inline_payload).err()
     })
     .unwrap()
-    .unwrap();
-    out.unwrap()
 }
 
 #[test]
 fn multi_chunk_streaming_verifies_current_and_rejects_replay_and_out_of_order() {
-    let fx = build_fixture(
-        &[("alice", "admin"), ("bob", "member")],
-        &[("c-1", "read"), ("c-2", "admin")],
-        &["alice", "bob"],
-        "cipher-part1-part2",
-        (None, None),
-    );
-    let m_bob = member_json("bob", "member", &fx.fp);
-    let p_c1 = step_ok(&format!(
-        r#"{{"kind":"projection","items":[{}],"queryUserIds":["alice","bob"],"more":true}}"#,
-        fx.m_alice
+    let state = GroupSpec {
+        members: &[
+            ("alice", "admin", FINGERPRINT),
+            ("bob", "member", FINGERPRINT),
+        ],
+        grants: &[("c-1", "read"), ("c-2", "admin")],
+        envelopes: &["alice", "bob"],
+        payload: "cipher-part1-part2",
+        ..FIRST_STATE
+    }
+    .build();
+    let [alice, bob] = [&state.members[0], &state.members[1]];
+    let begun = step_ok(&format!(
+        r#"{{"kind":"projection","items":[{alice}],"queryUserIds":["alice","bob"],"more":true}}"#
     ));
-    let p_carry = json_str(&p_c1, "carry");
-    let proj_h = json_str(
-        &step_ok(&format!(
-            r#"{{"kind":"projection","items":[{m_bob}],"carry":"{p_carry}","queryUserIds":["alice","bob"],"more":false}}"#
-        )),
-        "summary",
-    );
-    assert!(
+    let carry = json_str(&begun, "carry");
+    let projection = step_ok(&format!(
+        r#"{{"kind":"projection","items":[{bob}],"carry":"{carry}","queryUserIds":["alice","bob"],"more":false}}"#
+    ));
+    let projection = json_str(&projection, "summary");
+    let last_step = |item: &str, carry: &str| {
         step(&format!(
-            r#"{{"kind":"projection","items":[{m_bob}],"carry":"{p_carry}","more":false}}"#
+            r#"{{"kind":"projection","items":[{item}],"carry":"{carry}","more":false}}"#
         ))
-        .is_err()
-    );
-    let ooo_carry = json_str(
-        &step_ok(&format!(
-            r#"{{"kind":"projection","items":[{m_bob}],"more":true}}"#
-        )),
-        "carry",
-    );
-    assert!(
-        step(&format!(
-            r#"{{"kind":"projection","items":[{}],"carry":"{ooo_carry}","more":false}}"#,
-            fx.m_alice
-        ))
-        .is_err()
-    );
+    };
+    assert!(last_step(bob, &carry).is_err());
+    let begun_with_bob = step_ok(&format!(
+        r#"{{"kind":"projection","items":[{bob}],"more":true}}"#
+    ));
+    assert!(last_step(alice, &json_str(&begun_with_bob, "carry")).is_err());
 
-    let grant_h = stream_chunks(
-        "grants",
-        &[&fx.g1, r#"{"containerId":"c-2","accessLevel":"admin"}"#],
-        "",
-    );
-    let env_h = stream_chunks(
-        "member_envelopes",
-        &[&fx.e_alice, &test_envelope("bob", &fx.fp)],
-        "",
-    );
-    let pay_h = stream_payload(&["cipher-part1-", "part2"]);
-    let full = format!(
-        r#"{{"entry":{{"state":{},"detachedProjection":"{proj_h}","detachedGrants":"{grant_h}"}},"memberEnvelopes":{{"principalType":"group","principalId":"g-1","stateHash":"{}","epoch":1,"detachedEnvelopes":"{env_h}"}},"detachedPayloadHash":"{pay_h}"}}"#,
-        fx.state, fx.state_hash
-    );
-    read_artifact(Some(&artifact(&full)), "full", |v| {
-        let verified = verify_current(v.as_record().unwrap(), None).unwrap();
+    let grants = stream_list("grants", &[&state.grants[0], &state.grants[1]], "");
+    let envelopes = [state.envelopes[0].as_str(), &state.envelopes[1]];
+    let current = Current {
+        state: &state,
+        projection: &projection,
+        grants: &grants,
+        envelopes: &stream_list("member_envelopes", &envelopes, ""),
+        envelopes_of: "g-1",
+        payload: &stream_payload(&["cipher-part1-", "part2"]),
+    };
+    read(&current.json(), |current| {
+        let verified = verify_current(current.as_record().unwrap(), None).unwrap();
         assert_eq!(verified.member_count(), 2);
         assert_eq!(verified.is_admin("alice"), Ok(true));
         assert_eq!(verified.is_admin("bob"), Ok(false));
-        assert_eq!(verified.bundle_for("alice"), Ok(Some(fx.fp.as_str())));
+        assert_eq!(verified.bundle_for("alice"), Ok(Some(FINGERPRINT)));
         assert!(verified.is_admin("unqueried").is_err());
-        Ok(())
-    })
-    .unwrap()
-    .unwrap();
-    assert!(
-        detached_entry_err(&fx.state, &proj_h, &grant_h)
-            .message
-            .contains("unknown or consumed")
-    );
+    });
+    let again = entry_err(&entry(&state.state, &projection, &grants, ""));
+    assert!(again.message.contains("unknown or consumed"));
 }
 
 #[test]
 fn forged_cross_kind_and_mutually_exclusive_detached_inputs_are_refused() {
-    let fx = default_fixture();
-    let err = normalize_entry_err(&format!(
+    let state = FIRST_STATE.build();
+    let forged = entry_err(&format!(
         r#"{{"state":{},"detachedProjection":{{"projectionRoot":"0","membershipRoot":"0","memberCount":1,"duplicateSeen":false,"matchedAdmins":["attacker"]}},"detachedGrants":"999999"}}"#,
-        fx.state
+        state.state
     ));
-    assert!(
-        err.message
-            .contains("detached projection handle is invalid")
-    );
-
-    let grant_h = stream_chunks("grants", &[&fx.g1], "");
-    let err = detached_entry_err(&fx.state, &grant_h, "999999");
-    assert!(
-        err.message
-            .contains("unknown or consumed detached projection")
-    );
-
+    let of_grants = entry_err(&entry(&state.state, &stream_grants(&state), "999999", ""));
     let raw_hash = crate::encode_lower_hex(&crate::hash::sha256_bytes(b"cipher-1"));
-    let env_h = stream_chunks("member_envelopes", &[&fx.e_alice], "");
-    let err = verify_current_err(&fx, &env_h, &raw_hash, "g-1", None);
-    assert!(
-        err.message
-            .contains("detached payload hash handle is invalid")
-    );
-
-    let pay_h = stream_payload(&["cipher-1"]);
-    let err = verify_current_err(&fx, &env_h, &pay_h, "g-1", Some(b"cipher-1"));
-    assert!(err.message.contains("mutually exclusive"));
+    let envelopes = stream_envelopes(&state);
+    let raw_payload = current_err(&state, &envelopes, &raw_hash, "g-1", None);
+    let payload = stream_payload(&["cipher-1"]);
+    let both_payloads = current_err(&state, &envelopes, &payload, "g-1", Some(b"cipher-1"));
+    for (refused, why) in [
+        (forged, "detached projection handle is invalid"),
+        (of_grants, "unknown or consumed detached projection"),
+        (raw_payload, "detached payload hash handle is invalid"),
+        (both_payloads, "mutually exclusive"),
+    ] {
+        assert!(refused.message.contains(why), "{}", refused.message);
+    }
 }
 
 fn assert_code(err: &KeyingRefusal, code: KeyingVerificationCode, substr: &str) {
@@ -361,90 +188,140 @@ fn assert_code(err: &KeyingRefusal, code: KeyingVerificationCode, substr: &str) 
 
 #[test]
 fn detached_payload_envelope_and_count_mismatches_are_refused() {
-    let fx = default_fixture();
-    let env_h = stream_chunks("member_envelopes", &[&fx.e_alice], "");
-    assert_code(
-        &verify_current_err(&fx, &env_h, &stream_payload(&["wrong-cipher"]), "g-1", None),
-        KeyingVerificationCode::HashMismatch,
-        "payload hash",
-    );
+    use KeyingVerificationCode::{HashMismatch, InvalidShape};
 
-    let wrong_env = stream_chunks("member_envelopes", &[&test_envelope("bob", &fx.fp)], "");
-    assert_code(
-        &verify_current_err(&fx, &wrong_env, &stream_payload(&["cipher-1"]), "g-1", None),
-        KeyingVerificationCode::HashMismatch,
-        "member envelope root",
-    );
-
-    let fx_mem = build_fixture(
-        &[("alice", "admin")],
-        &[("c-1", "read")],
-        &["bob"],
-        "cipher-1",
-        (None, None),
-    );
-    let e_bob = stream_chunks("member_envelopes", &[&test_envelope("bob", &fx_mem.fp)], "");
-    assert_code(
-        &verify_current_err(&fx_mem, &e_bob, &stream_payload(&["cipher-1"]), "g-1", None),
-        KeyingVerificationCode::HashMismatch,
-        "do not match current projection",
-    );
-
-    let bad_members = fx_with_counts((Some(2), None));
-    assert_code(
-        &detached_entry_err(
-            &bad_members.state,
-            &stream_chunks("projection", &[&bad_members.m_alice], ""),
-            &stream_chunks("grants", &[&bad_members.g1], ""),
+    let state = FIRST_STATE.build();
+    let for_bob = GroupSpec {
+        envelopes: &["bob"],
+        ..FIRST_STATE
+    }
+    .build();
+    for (state, envelopes, payload, why) in [
+        (&state, &state, "wrong-cipher", "payload hash"),
+        (&state, &for_bob, "cipher-1", "member envelope root"),
+        (
+            &for_bob,
+            &for_bob,
+            "cipher-1",
+            "do not match current projection",
         ),
-        KeyingVerificationCode::InvalidShape,
-        "projection count",
-    );
+    ] {
+        let envelopes = stream_envelopes(envelopes);
+        let refused = current_err(state, &envelopes, &stream_payload(&[payload]), "g-1", None);
+        assert_code(&refused, HashMismatch, why);
+    }
 
-    let bad_grants = fx_with_counts((None, Some(2)));
-    assert_code(
-        &detached_entry_err(
-            &bad_grants.state,
-            &stream_chunks("projection", &[&bad_grants.m_alice], ""),
-            &stream_chunks("grants", &[&bad_grants.g1], ""),
-        ),
-        KeyingVerificationCode::InvalidShape,
-        "grant count",
-    );
+    for (member_count, grant_count, why) in [
+        (Some(2), None, "projection count"),
+        (None, Some(2), "grant count"),
+    ] {
+        let state = GroupSpec {
+            member_count,
+            grant_count,
+            ..FIRST_STATE
+        }
+        .build();
+        let (projection, grants) = (stream_projection(&state), stream_grants(&state));
+        let refused = entry_err(&entry(&state.state, &projection, &grants, ""));
+        assert_code(&refused, InvalidShape, why);
+    }
+}
+
+#[test]
+fn streamed_lists_that_a_state_does_not_commit_to_are_refused() {
+    let state = FIRST_STATE.build();
+    let other = GroupSpec {
+        members: &[("alice", "member", FINGERPRINT)],
+        grants: &[("c-2", "read")],
+        ..FIRST_STATE
+    }
+    .build();
+    let of_bob = GroupSpec {
+        users: Some(&["bob"]),
+        ..FIRST_STATE
+    }
+    .build();
+    for (state, members_of, grants_of, why) in [
+        (&state, &other, &state, "projection root"),
+        (&state, &state, &other, "grant root"),
+        (&of_bob, &state, &state, "membership root"),
+    ] {
+        let (projection, grants) = (stream_projection(members_of), stream_grants(grants_of));
+        let refused = entry_err(&entry(&state.state, &projection, &grants, ""));
+        assert_code(&refused, KeyingVerificationCode::HashMismatch, why);
+    }
+}
+
+#[test]
+fn only_the_first_step_says_which_users_to_look_for() {
+    let state = GroupSpec {
+        members: &[
+            ("alice", "admin", FINGERPRINT),
+            ("bob", "member", FINGERPRINT),
+        ],
+        ..FIRST_STATE
+    }
+    .build();
+    let chunks = [
+        (&state.members[0], r#""bob""#),
+        (&state.members[1], r#""alice","bob""#),
+    ];
+    let projection = stream_steps(&chunks, |(item, asked), carry, more| {
+        format!(
+            r#"{{"kind":"projection","items":[{item}],"queryUserIds":[{asked}]{carry},"more":{more}}}"#
+        )
+    });
+    let entry = entry(&state.state, &projection, &stream_grants(&state), "");
+    read(&entry, |entry| {
+        let entry = PolicyChainEntryInput::of(entry).unwrap();
+        let entry = normalize_policy_chain_entry(entry).unwrap();
+        assert_eq!(entry.is_admin("bob"), Ok(false));
+        assert!(entry.is_admin("alice").is_err());
+    });
 }
 
 #[test]
 fn cross_chunk_duplicates_precedence_and_fail_closed_chain_walk() {
-    let fx = default_fixture();
-    let dup_grant = stream_chunks("grants", &[&fx.g1, &fx.g1], "");
+    let state = FIRST_STATE.build();
+    let twice = |kind: &str, items: &[String]| stream_list(kind, &[&items[0], &items[0]], "");
+    let grants_twice = twice("grants", &state.grants);
     assert_code(
-        &detached_entry_err(
-            &fx.state,
-            &stream_chunks("projection", &[&fx.m_alice], ""),
-            &dup_grant,
-        ),
+        &entry_err(&entry(
+            &state.state,
+            &stream_projection(&state),
+            &grants_twice,
+            "",
+        )),
         KeyingVerificationCode::InvalidShape,
         "duplicate",
     );
 
-    let dup_env = stream_chunks("member_envelopes", &[&fx.e_alice, &fx.e_alice], "");
+    let envelopes_twice = |envelopes_of| {
+        let envelopes = twice("member_envelopes", &state.envelopes);
+        let payload = stream_payload(&["cipher-1"]);
+        current_err(&state, &envelopes, &payload, envelopes_of, None)
+    };
     assert_code(
-        &verify_current_err(&fx, &dup_env, &stream_payload(&["cipher-1"]), "other", None),
+        &envelopes_twice("other"),
         KeyingVerificationCode::ObjectMismatch,
         "member envelopes",
     );
-    let err = verify_current_err(&fx, &dup_env, &stream_payload(&["cipher-1"]), "g-1", None);
-    assert!(err.message.contains("duplicate"));
+    assert!(envelopes_twice("g-1").message.contains("duplicate"));
 
-    let dup_proj = stream_chunks("projection", &[&fx.m_alice, &fx.m_alice], "");
-    let bad_g = stream_chunks(
-        "grants",
-        &[r#"{"containerId":"","accessLevel":"read"}"#],
+    let false_hash = state.state.replace(&state.hash, &"0".repeat(64));
+    let projection_twice = twice("projection", &state.members);
+    let refused = entry_err(&entry(
+        &state.state,
+        &projection_twice,
+        &stream_grants(&state),
         "",
-    );
-    let bad_state = fx.state.replace(&fx.state_hash, &"0".repeat(64));
+    ));
+    assert!(refused.message.contains("duplicate"));
+    let projection_twice = twice("projection", &state.members);
+    let no_folder = [r#"{"containerId":"","accessLevel":"read"}"#];
+    let no_folder = stream_list("grants", &no_folder, "");
     assert_code(
-        &detached_entry_err(&bad_state, &dup_proj, &bad_g),
+        &entry_err(&entry(&false_hash, &projection_twice, &no_folder, "")),
         KeyingVerificationCode::HashMismatch,
         "state hash",
     );
@@ -453,36 +330,25 @@ fn cross_chunk_duplicates_precedence_and_fail_closed_chain_walk() {
         r#"{"kind":"external_authority","projection":[{"userId":"alice","role":"admin"},{"userId":"bob","role":"member"}],"querySigners":["alice","bob"]}"#,
     );
     assert_eq!(json_field(&ok, "matchedAdmins"), r#"["alice"]"#);
-    let bad = step(r#"{"kind":"external_authority","projection":[{"userId":"alice","role":123}],"querySigners":["alice"]}"#).unwrap();
-    assert!(matches!(
-        bad.outcome,
-        Some(step_principal_policy_response::Outcome::Refusal(_))
+    assert!(step_refuses(
+        r#"{"kind":"external_authority","projection":[{"userId":"alice","role":123}],"querySigners":["alice"]}"#
     ));
 
     // Detached initial entry without querying signer fails closed; with query succeeds.
-    let fc_entry = format!(
-        r#"{{"state":{},"detachedProjection":"{}","detachedGrants":"{}"}}"#,
-        fx.state,
-        stream_chunks("projection", &[&fx.m_alice], ""),
-        stream_chunks("grants", &[&fx.g1], ""),
-    );
-    read_artifact(Some(&artifact(&fc_entry)), "fc", |v| {
-        let entry = normalize_policy_chain_entry(PolicyChainEntryInput::of(v).unwrap()).unwrap();
+    let (projection, grants) = (stream_projection(&state), stream_grants(&state));
+    let unqueried = entry(&state.state, &projection, &grants, "");
+    read(&unqueried, |entry| {
+        let entry =
+            normalize_policy_chain_entry(PolicyChainEntryInput::of(entry).unwrap()).unwrap();
         let authority = ExternalAuthority::default();
-        let mut walk = PolicyChainWalk::from_genesis(
-            PolicyChainPrincipal {
-                principal_type: Some("group"),
-                principal_id: Some("g-1"),
-            },
-            &authority,
-        );
-        let err = walk.admit(&entry, None).unwrap_err();
+        let group = PolicyChainPrincipal {
+            principal_type: Some("group"),
+            principal_id: Some("g-1"),
+        };
+        let mut walk = PolicyChainWalk::from_genesis(group, &authority);
         assert_eq!(
-            err.message,
+            walk.admit(&entry, None).unwrap_err().message,
             "detached projection did not query required user"
         );
-        Ok(())
-    })
-    .unwrap()
-    .unwrap();
+    });
 }

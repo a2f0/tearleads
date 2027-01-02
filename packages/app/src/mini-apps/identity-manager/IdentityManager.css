@@ -240,7 +240,7 @@
   display: grid;
   gap: var(--space-sm);
   padding: var(--space-sm) var(--space-md);
-  border: var(--border-width) solid var(--border-color-subtle, currentColor);
+  border: var(--border-width) solid var(--border-color);
   border-radius: var(--app-radius-control);
 }
 

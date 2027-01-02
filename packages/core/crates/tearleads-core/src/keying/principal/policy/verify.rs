@@ -77,9 +77,23 @@ impl<'t> Cited<'t> {
         }
     }
 
-    fn is_of(&self, current: &PolicyChainEntry<'_>) -> bool {
-        self.principal_type == Some(current.state.principal_type)
-            && self.principal_id == Some(current.state.principal_id)
+    /// What a caller gave, if anything. It has to be about the principal of `current`,
+    /// or `mismatch` refuses it.
+    fn of(
+        value: JsValue<'t>,
+        current: &PolicyChainEntry<'_>,
+        mismatch: &str,
+    ) -> KeyingResult<Option<Self>> {
+        if !value.is_truthy() {
+            return Ok(None);
+        }
+        let cited = Self::read(value);
+        if cited.principal_type != Some(current.state.principal_type)
+            || cited.principal_id != Some(current.state.principal_id)
+        {
+            return refuse(KeyingVerificationCode::ObjectMismatch, mismatch);
+        }
+        Ok(Some(cited))
     }
 }
 
@@ -90,16 +104,10 @@ fn check_reference(
     current: &PolicyChainEntry<'_>,
     expected_reference: JsValue<'_>,
 ) -> KeyingResult<()> {
-    if !expected_reference.is_truthy() {
+    let mismatch = "principal policy bundle does not match referenced principal";
+    let Some(cited) = Cited::of(expected_reference, current, mismatch)? else {
         return Ok(());
-    }
-    let cited = Cited::read(expected_reference);
-    if !cited.is_of(current) {
-        return refuse(
-            KeyingVerificationCode::ObjectMismatch,
-            "principal policy bundle does not match referenced principal",
-        );
-    }
+    };
     let held = chain.iter().any(|entry| {
         let head = PolicyHead::of(entry);
         cited
@@ -126,16 +134,10 @@ fn check_checkpoint(
     current: &PolicyChainEntry<'_>,
     local_checkpoint: JsValue<'_>,
 ) -> KeyingResult<()> {
-    if !local_checkpoint.is_truthy() {
+    let mismatch = "principal policy checkpoint does not match current principal";
+    let Some(cited) = Cited::of(local_checkpoint, current, mismatch)? else {
         return Ok(());
-    }
-    let cited = Cited::read(local_checkpoint);
-    if !cited.is_of(current) {
-        return refuse(
-            KeyingVerificationCode::ObjectMismatch,
-            "principal policy checkpoint does not match current principal",
-        );
-    }
+    };
     let state = PolicyCheckpoint {
         principal_type: current.state.principal_type,
         principal_id: current.state.principal_id,

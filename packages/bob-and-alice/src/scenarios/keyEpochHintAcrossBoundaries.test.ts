@@ -7,6 +7,7 @@ import {
   loadBuiltinGroupIds,
   readMemberKeyEpoch,
 } from "../harness/groupKeyEpochs";
+import { startTrial } from "../harness/startTrial";
 import { until } from "../harness/until";
 import { type User, World } from "../harness/world";
 import {
@@ -71,7 +72,7 @@ test("an online administrator viewing another org still rotates a member's new k
   });
   if (!sharedOrg) throw new Error("expected shared org creation");
   aliceDevice.enterOrganization(sharedOrg.organizationId);
-  await aliceDevice.sdk.organizations.startTrial();
+  await startTrial(aliceDevice);
   await aliceDevice.sdk.userIdentities.verifyLink(
     await carolLaptop.sdk.userIdentities.createLink(LINK_ORIGIN),
   );

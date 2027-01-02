@@ -1,15 +1,6 @@
 import type { UserDeviceDescriptor } from "@tearleads/crypto";
 import type { SessionTwoFactorCode } from "./sessionTypes";
 
-export interface StartDevicePairingOptions {
-  /**
-   * What this install is, sealed into the rendezvous under the out-of-band
-   * pairing nonce so the approving device can prefill its prompt. Omitted or
-   * null reports nothing.
-   */
-  readonly descriptor?: UserDeviceDescriptor | null | undefined;
-}
-
 export interface StartedDevicePairing {
   readonly pairingId: string;
   readonly sasCode: string;

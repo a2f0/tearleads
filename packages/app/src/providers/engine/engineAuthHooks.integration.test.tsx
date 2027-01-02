@@ -7,7 +7,6 @@ import {
 import {
   approveEngineDevicePairing,
   inspectEngineDevicePairing,
-  isEnginePairingCandidate,
   readRecordField,
   runEngineRemoteAuthWorkflow,
   runEngineRemoteRootAdmin,
@@ -170,16 +169,12 @@ test("useTwoFactorPanel forwards setupChallenge through EngineClient and pairing
   expect(seenEnableChallenges).toEqual(["chal-2fa-99"]);
   expect(tearleads.session.snapshot.twoFactorDeviceToken).toBe("dev-tok-99");
 
-  // Engine-inspected candidates carry empty public key fields (real keys stay
-  // pinned in Rust AuthRuntimeScratch) and are tracked so they can neither be
-  // mutated/replayed on a different pairingId nor passed to legacy approvePairing.
+  // The keys of an inspected candidate stay pinned in Rust AuthRuntimeScratch,
+  // and the candidate is tracked, so it can't be changed or replayed on a
+  // different pairingId.
   const inspected = await inspectEngineDevicePairing(harness.client, "tok-9");
   expect(inspected.status).toBe("ready");
   if (inspected.status === "ready") {
-    expect(isEnginePairingCandidate(inspected.candidate)).toBe(true);
-    expect(inspected.candidate.signingPublicKey).toBe("");
-    expect(inspected.candidate.encapsulationPublicKey).toBe("");
-
     const tampered = await approveEngineDevicePairing(
       harness.client,
       tearleads,

@@ -1,32 +1,16 @@
-//! Workspace-layer benchmarks: Protobuf RPC dispatch (`tearleads-ffi`), client
-//! capability evaluation (`tearleads-client`), `ViewModel` slice sessions
-//! (`tearleads-viewmodels`), and native `SQLite3MultipleCiphers` (`tearleads-sqlite`).
+//! Workspace-layer benchmarks: Protobuf RPC dispatch (`tearleads-ffi`) and
+//! native `SQLite3MultipleCiphers` (`tearleads-sqlite`).
 
 use std::hint::black_box;
 
 use serde_json::json;
-use tearleads_client::capabilities::{
-    HostCapabilities, KeyMaterialStorage, StorageBackend, TargetPlatform, evaluate_capabilities,
-};
-use tearleads_client::ports::BulkCryptoBackend;
 use tearleads_ffi::dispatch_bytes;
-use tearleads_proto::client::v1::{
-    BulkCryptoBackend as ProtoBulkCryptoBackend, EvaluateCapabilitiesRequest, HostCapabilityMatrix,
-    KeyMaterialStorage as ProtoKeyMaterialStorage, StorageBackend as ProtoStorageBackend,
-    TargetPlatform as ProtoTargetPlatform,
-};
 use tearleads_proto::encode_rpc_request;
 use tearleads_proto::v1::{PingRequest, Sha256Request};
-use tearleads_proto::viewmodels::v1::{
-    CreateViewModelSessionRequest, CreateViewModelSessionResponse, SliceId as ProtoSliceId,
-    TouchSlicesRequest,
-};
 use tearleads_sqlite::{NativeSqliteConnection, RowMode};
-use tearleads_viewmodels::slice::SliceId;
-use tearleads_viewmodels::store::ViewModelSession;
 
 use crate::bench_case::{BenchCase, BenchCaseMeta, BenchSuiteGroup, SuiteBuilder};
-use crate::rpc_envelope::{decode_payload, expect_payload};
+use crate::rpc_envelope::expect_payload;
 
 const RPC_CASES: &[BenchCaseMeta] = &[
     BenchCaseMeta {
@@ -37,25 +21,7 @@ const RPC_CASES: &[BenchCaseMeta] = &[
         id: "rpc.sha256-32b",
         iterations: 2_000,
     },
-    BenchCaseMeta {
-        id: "rpc.evaluate-capabilities",
-        iterations: 2_000,
-    },
-    BenchCaseMeta {
-        id: "rpc.viewmodel-touch-slices",
-        iterations: 2_000,
-    },
 ];
-
-const CLIENT_CASES: &[BenchCaseMeta] = &[BenchCaseMeta {
-    id: "client.evaluate-capabilities",
-    iterations: 10_000,
-}];
-
-const VIEWMODEL_CASES: &[BenchCaseMeta] = &[BenchCaseMeta {
-    id: "viewmodels.touch-slices",
-    iterations: 10_000,
-}];
 
 const SQLITE_CASES: &[BenchCaseMeta] = &[
     BenchCaseMeta {
@@ -76,7 +42,7 @@ const SQLITE_CASES: &[BenchCaseMeta] = &[
     },
 ];
 
-fn push_rpc_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
+fn push_rpc_cases(cases: &mut Vec<BenchCase>) {
     let ping_req = encode_rpc_request(
         "tearleads.core.v1.CoreService/Ping",
         &PingRequest {
@@ -98,111 +64,6 @@ fn push_rpc_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
         let out = dispatch_bytes(black_box(&sha_req));
         expect_payload(black_box(&out))
     }));
-
-    let cap_req = encode_rpc_request(
-        "tearleads.client.v1.ClientEngineService/EvaluateCapabilities",
-        &EvaluateCapabilitiesRequest {
-            capabilities: Some(HostCapabilityMatrix {
-                target_platform: ProtoTargetPlatform::Native.into(),
-                storage_backend: ProtoStorageBackend::NativeSqlite.into(),
-                bulk_crypto_backend: ProtoBulkCryptoBackend::NativeRust.into(),
-                key_material_storage: ProtoKeyMaterialStorage::NativeKeychain.into(),
-                ..HostCapabilityMatrix::default()
-            }),
-        },
-    );
-    cases.push(BenchCase::new(
-        "rpc.evaluate-capabilities",
-        "rpc",
-        2_000,
-        move || {
-            let out = dispatch_bytes(black_box(&cap_req));
-            expect_payload(black_box(&out))
-        },
-    ));
-
-    let scope_key = "tearleads-bench-vm-scope".to_owned();
-    let create_req = encode_rpc_request(
-        "tearleads.viewmodels.v1.ViewModelService/CreateViewModelSession",
-        &CreateViewModelSessionRequest {
-            scope_key: scope_key.clone(),
-        },
-    );
-    let CreateViewModelSessionResponse { session_id, .. } =
-        decode_payload(&dispatch_bytes(&create_req))
-            .map_err(|err| format!("create session: {err}"))?;
-    let touch_req = encode_rpc_request(
-        "tearleads.viewmodels.v1.ViewModelService/TouchSlices",
-        &TouchSlicesRequest {
-            session_id,
-            scope_key,
-            slices: vec![
-                ProtoSliceId::SyncQueues.into(),
-                ProtoSliceId::Explorer.into(),
-                ProtoSliceId::SyncQueues.into(),
-            ],
-        },
-    );
-    cases.push(BenchCase::new(
-        "rpc.viewmodel-touch-slices",
-        "rpc",
-        2_000,
-        move || {
-            let out = dispatch_bytes(black_box(&touch_req));
-            expect_payload(black_box(&out))
-        },
-    ));
-    Ok(())
-}
-
-fn push_client_cases(cases: &mut Vec<BenchCase>) {
-    let cap_matrix = HostCapabilities {
-        target_platform: TargetPlatform::Native,
-        storage_backend: Some(StorageBackend::NativeSqlite),
-        bulk_crypto_backend: Some(BulkCryptoBackend::NativeRust),
-        key_material_storage: Some(KeyMaterialStorage::NativeKeychain),
-        reuse_database_worker: false,
-        persistent_storage: true,
-        file_saver: true,
-        file_viewer: true,
-        password_keychain: true,
-        scanner: false,
-        #[cfg(feature = "billing")]
-        purchases: false,
-        #[cfg(feature = "billing")]
-        direct_checkout: false,
-        printing_enabled: false,
-        native_cache_clear: true,
-    };
-    cases.push(BenchCase::new(
-        "client.evaluate-capabilities",
-        "client",
-        10_000,
-        move || {
-            let eval = evaluate_capabilities(black_box(&cap_matrix));
-            if !black_box(eval.valid) {
-                return Err("evaluate_capabilities reported invalid native matrix".to_owned());
-            }
-            Ok(())
-        },
-    ));
-}
-
-fn push_viewmodel_cases(cases: &mut Vec<BenchCase>) {
-    let mut session = ViewModelSession::new(1, "bench-direct".to_owned());
-    let slices = [SliceId::SyncQueues, SliceId::Explorer, SliceId::SyncQueues];
-    cases.push(BenchCase::new(
-        "viewmodels.touch-slices",
-        "viewmodels",
-        10_000,
-        move || {
-            let dirty = session.mark_dirty(black_box(&slices));
-            if black_box(dirty.len()) != 2 {
-                return Err(format!("expected 2 dirty slices, got {}", dirty.len()));
-            }
-            Ok(())
-        },
-    ));
 }
 
 fn seed_sqlite_fixture() -> Result<NativeSqliteConnection, String> {
@@ -347,25 +208,14 @@ fn push_sqlite_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
     Ok(())
 }
 
-/// Returns lazy suite descriptors for RPC dispatch, client-engine, `ViewModel`,
-/// and native SQLite benchmarks.
+/// Returns lazy suite descriptors for RPC dispatch and native SQLite benchmarks.
 #[must_use]
 pub(crate) fn workspace_suite_groups() -> Vec<BenchSuiteGroup> {
     vec![
         BenchSuiteGroup {
             suite: "rpc",
             cases: RPC_CASES,
-            builder: SuiteBuilder::Fallible(push_rpc_cases),
-        },
-        BenchSuiteGroup {
-            suite: "client",
-            cases: CLIENT_CASES,
-            builder: SuiteBuilder::Infallible(push_client_cases),
-        },
-        BenchSuiteGroup {
-            suite: "viewmodels",
-            cases: VIEWMODEL_CASES,
-            builder: SuiteBuilder::Infallible(push_viewmodel_cases),
+            builder: SuiteBuilder::Infallible(push_rpc_cases),
         },
         BenchSuiteGroup {
             suite: "sqlite",

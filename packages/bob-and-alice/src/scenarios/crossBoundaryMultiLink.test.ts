@@ -5,6 +5,7 @@ import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
+import { servedDocument } from "../harness/servedState";
 import { primary } from "../harness/world";
 import {
   registerOrgMembers,
@@ -52,9 +53,10 @@ test("cross-boundary multi-linked document heals, edits, and attaches blobs with
   // zero KEKs/wraps/keyrings and zero cleartext folder name.
   const aliceDevice = primary(alice);
   const bobDevice = primary(bob);
-  const aliceProjection = await aliceDevice.sdk.documents
-    .workflowRuntime()
-    .apiClient.getDocumentWriterProjection(document.documentId);
+  const aliceProjection = await servedDocument(
+    aliceDevice,
+    document.documentId,
+  );
   if (!aliceProjection) throw new Error("Expected Alice document projection");
   expect(
     aliceProjection.authorizingContainerPaths.map((p) => p.containerId),
