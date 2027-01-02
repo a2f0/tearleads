@@ -9,7 +9,6 @@
     "packages/app-web/scripts/benchmark": 113,
     "packages/app/src/components/identity/recovery-key": 107,
     "packages/app/src/components/mini-app/controls": 133,
-    "packages/app/src/demo": 138,
     "packages/app/src/mini-apps/explorer": 170,
     "packages/app/src/mini-apps/explorer/hooks": 177,
     "packages/app/src/mini-apps/explorer/model": 115,
