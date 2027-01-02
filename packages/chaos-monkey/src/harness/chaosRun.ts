@@ -129,7 +129,7 @@ export function runSeed(
       if (step === steps) return null;
       step += 1;
       verified = false;
-      return choose(step);
+      return choose(step, steps - step);
     };
   });
 }

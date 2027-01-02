@@ -4,7 +4,6 @@ import {
   type ChaosState,
   canOpenNote,
   findDevice,
-  MAX_DEVICES_PER_USER,
   named,
   namedDevice,
   namedUser,
@@ -67,15 +66,13 @@ async function seeFolders(
   }
 }
 
-/** Folders, notes, and the devices that hold them. */
+/** Folders, and the notes in them. */
 export const noteHandlers: OperationHandlers<
   | "createDocument"
   | "createFolder"
   | "editDocument"
   | "linkDocument"
   | "moveFolder"
-  | "newDevice"
-  | "restartDevice"
   | "unlinkDocument"
 > = {
   createDocument: {
@@ -149,21 +146,6 @@ export const noteHandlers: OperationHandlers<
       await seeFolder(state.world, actor, folder);
       await seeFolder(state.world, actor, parent);
       await state.world.moveFolder(actor, folder, parent);
-    },
-  },
-  newDevice: {
-    canApply: ({ users }, { user }) =>
-      users.some(
-        ({ devices, name }) =>
-          name === user && devices.length < MAX_DEVICES_PER_USER,
-      ),
-    run: (state, { user }) => state.world.newDevice(namedUser(state, user)),
-  },
-  restartDevice: {
-    canApply: (state, { device }) => findDevice(state, device) !== null,
-    run(state, operation) {
-      const { device, user } = namedDevice(state, operation.device);
-      return state.world.restartDevice(user, device);
     },
   },
   unlinkDocument: {

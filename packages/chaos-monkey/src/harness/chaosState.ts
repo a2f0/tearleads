@@ -90,6 +90,16 @@ export function namedDevice(
   return found;
 }
 
+/** Whether `device` has no network. It keeps its user's edits until it has. */
+export function isOffline(device: Device): boolean {
+  return !device.sdk.network.online;
+}
+
+/** Every install that has no network now. */
+export function offlineDevices({ users }: ChaosState): readonly Device[] {
+  return users.flatMap(({ devices }) => devices).filter(isOffline);
+}
+
 /** Whether `device` can show `note`. Nobody can edit a note they never had. */
 export async function canOpenNote(
   { world }: ChaosState,
@@ -97,7 +107,9 @@ export async function canOpenNote(
   device: Device,
   { documentId }: SharedDocument,
 ): Promise<boolean> {
-  if (world.model.canRead(user.userId, documentId)) return true;
+  if (!isOffline(device) && world.model.canRead(user.userId, documentId)) {
+    return true;
+  }
   return Boolean(
     await device.sdk.documents.findLocalIdByDocumentId(documentId),
   );

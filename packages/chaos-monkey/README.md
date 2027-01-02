@@ -113,12 +113,22 @@ admin of the organization. [`src/harness/actors.ts`](src/harness/actors.ts) asks
 chosen. An actor first waits until their device shows the folder with the access
 that they now have.
 
-Three outcomes are right although no single step asks for them, so the runner
+Devices also lose their network and get it back, except Alice's first one, which
+manages the organization and makes the faults. An offline device can only edit
+and restart. Nobody waits for it: a check reads what it still has, and nobody
+else has what it edits until it returns. A seeded run brings every device back
+before it ends.
+
+Four outcomes are right although no single step asks for them, so the runner
 expects them, and only them:
 
 - [`src/harness/restoredEdits.ts`](src/harness/restoredEdits.ts): a device keeps
-  a refused edit and sends it once its writer may write again. The note must then
-  gain exactly the lines that were kept, or the run fails.
+  a refused edit and sends it once its writer may write again, and an edit made
+  offline once it returns. The note must then gain exactly the lines that were
+  kept, or the run fails.
+- `agreeToMoves` in bob-and-alice: a device asks its user before it sends a
+  change to a folder that has moved since. Users agree if the folder is where the
+  device says. A question about a move that never was fails the run.
 - [`src/harness/expectedIncidents.ts`](src/harness/expectedIncidents.ts): devices
   sync by themselves, so any of them may meet an update while it is damaged, or
   a key that a restore rewound. Its `invalid_shape` or `rollback` is expected
@@ -171,7 +181,7 @@ to be read and compared: a replay does not enforce it.
 | `cursorHmacRotation` | Rotating `DOCUMENT_SYNC_CURSOR_HMAC_KEY` mid-pull fails the next page with `409 document_sync_state_stale`, restarts pagination under the new key without a restart or incident, and transparently re-verifies and re-stamps `access_manifests.verification_mac` markers. Rotating `drizzle.discovery_cursor_key` right after a database restore recovers existing readers from discovery rewind without fresh installs. |
 | `splitView` | Per-device update omission corrupts no local plaintext, records no false incident, and converges on CRDT merge once honest serving resumes. Per-device pre-revocation manifest replay is caught with `rollback` by a checkpointed device (refusing to write to the rolled-back grant and recovering without a restart once honest); an uncheckpointed fresh install cannot detect replay by design, corrupts nothing, and converges once honest. |
 | `staleLinkAfterRevoke` | Linking (or unlinking/moving) an unedited document — with or without active attachments — after a revocation rotated its folder's KEK heals the stale content-key bundle (`epoch 1 -> 2`) cleanly during `document.link` with zero security incidents, shares both text and attachments into the newly linked folder, and excludes the revoked user from post-heal edits. |
-| `seededFaultRunner` | Deterministic seeded fuzzer in which every user acts, interleaving random shares, revokes, groups, folder moves, links, edits, restarts, and recoverable faults (KV wipe, cursor HMAC rotation, hub restart, update tampering + repair, lost-edit DB restore) against `AccessModel`. |
+| `seededFaultRunner` | Deterministic seeded fuzzer in which every user acts, interleaving random shares, revokes, groups, folder moves, links, edits, restarts, offline periods, and recoverable faults (KV wipe, cursor HMAC rotation, hub restart, update tampering + repair, lost-edit DB restore) against `AccessModel`. |
 | `replays` | Every committed record in `replays/` still ends with every device showing what the access model says: a refused edit that is sent once its writer has access again, a live device that meets an update while it is damaged, a link into a folder that changes while the server answers, an unlink of a note that is also in a folder its writer cannot see, and a new folder in one that somebody else has just moved. |
 
 ## Running

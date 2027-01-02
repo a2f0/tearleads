@@ -1,7 +1,12 @@
 import { ROOT } from "./actors";
 import { canApply } from "./applyOperation";
 import type { ChaosOperation } from "./chaosOperations";
-import { type ChaosState, canOpenNote } from "./chaosState";
+import {
+  type ChaosState,
+  canOpenNote,
+  isOffline,
+  offlineDevices,
+} from "./chaosState";
 
 /** Deterministic 32-bit PRNG (Mulberry32) so any seed replays identically. */
 function createSeededRng(seed: number): () => number {
@@ -22,6 +27,8 @@ interface Choice {
 /** One moment of a seeded run: what there is, and how to pick from it. */
 interface Turn {
   readonly state: ChaosState;
+  /** How many steps the run takes after this one. */
+  readonly left: number;
   readonly pick: <Item>(items: readonly Item[]) => Item;
   /** A line of text that no other edit of the run writes with this `tag`. */
   readonly line: (actor: string, tag: string) => string;
@@ -196,15 +203,44 @@ async function chooseEdit(turn: Turn): Promise<ChaosOperation> {
     const { name } = state.alice;
     return { device: name, document, kind, line: line(name, "edit") };
   }
-  const tag = model.canWrite(user.userId, note.documentId)
-    ? "edit"
-    : "refused-edit";
+  let tag = "offline-edit";
+  if (!isOffline(device)) {
+    tag = model.canWrite(user.userId, note.documentId)
+      ? "edit"
+      : "refused-edit";
+  }
   return {
     device: device.label,
     document,
     kind,
     line: line(user.name, tag),
   };
+}
+
+function labels({ state }: Turn): readonly string[] {
+  return state.users.flatMap(({ devices }) =>
+    devices.map(({ label }) => label),
+  );
+}
+
+function networkChoices(turn: Turn): readonly Choice[] {
+  const devices = labels(turn);
+  // Each device that leaves needs a later step to return in.
+  const mayLeave = offlineDevices(turn.state).length < turn.left;
+  return [
+    ...(mayLeave
+      ? oneOf(
+          turn,
+          3,
+          devices.map((device) => ({ device, kind: "goOffline" })),
+        )
+      : []),
+    ...oneOf(
+      turn,
+      2,
+      devices.map((device) => ({ device, kind: "goOnline" })),
+    ),
+  ];
 }
 
 function deviceChoices(turn: Turn): readonly Choice[] {
@@ -235,13 +271,11 @@ function faultChoices(turn: Turn): readonly Choice[] {
   return [
     { choose: () => ({ kind: "wipeKeyValueStore" }), weight: 3 },
     { choose: () => ({ kind: "rotateCursorKey" }), weight: 3 },
-    {
-      choose: () => ({
-        device: anyDevice(turn).device.label,
-        kind: "dropRealtimeHub",
-      }),
-      weight: 2,
-    },
+    ...oneOf(
+      turn,
+      2,
+      labels(turn).map((device) => ({ device, kind: "dropRealtimeHub" })),
+    ),
     {
       choose: () => ({
         document: pick(documents),
@@ -263,15 +297,18 @@ function faultChoices(turn: Turn): readonly Choice[] {
 
 /**
  * Chooses the operations of a seeded run, one by one, from what can be done in
- * `state` at that moment. The same seed makes the same choices.
+ * `state` at that moment. The same seed makes the same choices. The last steps
+ * bring back every device that is still offline, so that the run ends with all of
+ * them up to date.
  */
 export function createSeededChooser(
   state: ChaosState,
   seed: number,
-): (step: number) => ChaosOperation | Promise<ChaosOperation> {
+): (step: number, left: number) => ChaosOperation | Promise<ChaosOperation> {
   const next = createSeededRng(seed);
-  return (step) => {
+  return (step, left) => {
     const turn: Turn = {
+      left,
       line: (actor, tag) => `step-${step}-${actor}-${tag}\n`,
       pick(items) {
         const picked = items[Math.floor(next() * items.length)];
@@ -280,11 +317,16 @@ export function createSeededChooser(
       },
       state,
     };
+    const away = offlineDevices(state);
+    if (away.length > left) {
+      return { device: turn.pick(away).label, kind: "goOnline" };
+    }
     const choices = [
       ...noteChoices(turn),
       ...shareChoices(turn),
       ...groupChoices(turn),
       ...deviceChoices(turn),
+      ...networkChoices(turn),
       ...faultChoices(turn),
     ];
     const total = choices.reduce((sum, { weight }) => sum + weight, 0);

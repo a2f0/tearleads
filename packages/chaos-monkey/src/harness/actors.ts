@@ -8,7 +8,7 @@ import type {
   World,
 } from "@tearleads/bob-and-alice/harness/world";
 import { primary } from "@tearleads/bob-and-alice/harness/world";
-import type { ChaosState } from "./chaosState";
+import { type ChaosState, isOffline } from "./chaosState";
 
 /** Where a folder can move that is to be in no other one. It is Alice's. */
 export const ROOT = "Root";
@@ -18,7 +18,10 @@ const ENOUGH: Record<"admin" | "write", readonly (AccessLevel | null)[]> = {
   write: ["admin", "write"],
 };
 
-/** Whether the run has both, and `actor` has `level` or more on `folder`. */
+/**
+ * Whether the run has both, and `actor` has `level` or more on `folder`. Nobody
+ * does anything but edit while the device they do it on is offline.
+ */
 export function mayUse(
   state: ChaosState,
   actor: string,
@@ -27,7 +30,7 @@ export function mayUse(
 ): boolean {
   const target = state.folders.get(folder);
   const user = state.users.find(({ name }) => name === actor);
-  if (!target || !user) return false;
+  if (!target || !user || isOffline(primary(user))) return false;
   const { model } = state.world;
   return ENOUGH[level].includes(model.containerLevel(user.userId, target.id));
 }
