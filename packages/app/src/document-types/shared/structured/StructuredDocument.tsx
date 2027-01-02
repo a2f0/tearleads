@@ -105,6 +105,20 @@ export function useStructuredDocumentEditing(
   return [state.status === "editing", enterEditing, toggleEditing] as const;
 }
 
+export function StructuredDocumentLeadBand(params: {
+  readonly children: ReactNode;
+  readonly leading: ReactNode;
+}) {
+  return (
+    <div className="structured-document-lead-band">
+      <div className="structured-document-lead-grid">
+        <div className="structured-document-lead">{params.leading}</div>
+        <div className="structured-document-lead-body">{params.children}</div>
+      </div>
+    </div>
+  );
+}
+
 // The type label and load/sync status this once rendered duplicated the host
 // chrome above it (the Explorer detail header already shows the document title
 // and a durable sync badge), so the document owns only its own body now.
@@ -146,10 +160,9 @@ export function StructuredDocument(params: StructuredDocumentProps) {
           />
         ) : null}
         {leading ? (
-          <div className="structured-document-lead-band">
-            <div className="structured-document-lead">{leading}</div>
-            <div className="structured-document-lead-body">{fields}</div>
-          </div>
+          <StructuredDocumentLeadBand leading={leading}>
+            {fields}
+          </StructuredDocumentLeadBand>
         ) : (
           fields
         )}

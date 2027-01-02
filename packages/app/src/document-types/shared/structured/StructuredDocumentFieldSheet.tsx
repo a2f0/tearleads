@@ -3,6 +3,7 @@ import { type ReactNode, useId } from "react";
 import { classNames } from "../../../components/shared/classNames";
 import {
   StructuredDocumentFields,
+  StructuredDocumentLeadBand,
   StructuredDocumentReadField,
   type StructuredDocumentReadFieldDescriptor,
   StructuredDocumentReadFields,
@@ -156,10 +157,9 @@ export function StructuredDocumentFieldSheet<Key extends string, Item>(
     }
 
     return (
-      <div className="structured-document-lead-band">
-        <div className="structured-document-lead">{leading}</div>
-        <div className="structured-document-lead-body">{content}</div>
-      </div>
+      <StructuredDocumentLeadBand leading={leading}>
+        {content}
+      </StructuredDocumentLeadBand>
     );
   }
 

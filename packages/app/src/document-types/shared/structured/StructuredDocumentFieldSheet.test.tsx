@@ -32,10 +32,10 @@ const SAMPLE_LAYOUT: StructuredDocumentLayout<SampleKey> = {
 };
 
 test("renders flat property and edit grids when no sections are given", () => {
-  const view = render(
+  const renderFlat = (isEditing: boolean) => (
     <StructuredDocumentFieldSheet
       getKey={(item) => item.key}
-      isEditing={false}
+      isEditing={isEditing}
       items={SAMPLE_ITEMS}
       layout={{ spans: { notes: "wide" } }}
       renderEditField={(item, span) => (
@@ -54,8 +54,10 @@ test("renders flat property and edit grids when no sections are given", () => {
         span,
         value: item.value,
       })}
-    />,
+    />
   );
+
+  const view = render(renderFlat(false));
 
   expect(
     view.container.querySelectorAll(".structured-document-read-fields"),
@@ -65,6 +67,17 @@ test("renders flat property and edit grids when no sections are given", () => {
   ).toHaveLength(0);
   expect(
     view.container.querySelector(".structured-document-read-field--wide"),
+  ).not.toBeNull();
+
+  view.rerender(renderFlat(true));
+
+  const editRoot = view.container.querySelector(".structured-document-fields");
+  expect(editRoot?.getAttribute(KEYBOARD_TAB_SCOPE_ATTR)).toBe("true");
+  expect(
+    view.container.querySelectorAll(".structured-document-section"),
+  ).toHaveLength(0);
+  expect(
+    view.container.querySelector(".structured-document-field--wide"),
   ).not.toBeNull();
 });
 

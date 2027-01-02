@@ -22,10 +22,14 @@
 
 .structured-document-lead-band {
   container: structured-lead-band / inline-size;
+  width: 100%;
+  min-width: 0;
+}
+
+.structured-document-lead-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-md);
-  width: 100%;
   min-width: 0;
 }
 
@@ -38,7 +42,7 @@
    of giving a 96px circle its own full-width band. When edit buttons appear
    beside the avatar, stay stacked so neither the actions nor the inputs cramp. */
 @container structured-lead-band (width >= 42rem) {
-  .structured-document-lead-band:not(:has(.document-avatar-control-actions)) {
+  .structured-document-lead-grid:not(:has(.document-avatar-control-actions)) {
     grid-template-columns: auto minmax(0, 1fr);
     align-items: start;
   }
@@ -87,10 +91,9 @@
 }
 
 @container structured-section (width >= 38rem) {
-  .structured-document-section--with-leading:not(
-      :has(.document-avatar-control-actions)
-    )
-    > .structured-document-section-layout {
+  .structured-document-section-layout:not(
+    :has(.document-avatar-control-actions)
+  ) {
     grid-template-columns: auto minmax(0, 1fr);
     align-items: start;
   }

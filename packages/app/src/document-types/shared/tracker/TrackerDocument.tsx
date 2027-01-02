@@ -67,16 +67,10 @@ interface TrackerDocumentProps<Row extends TrackerRow, QuickEntry>
    * edit transitions so stateful leading media (such as a vehicle avatar) never
    * remounts when toggling edit mode.
    */
-  renderDocumentFields?: (state: {
+  renderDocumentFields: (state: {
     controlsDisabled: boolean;
     isEditing: boolean;
   }) => ReactNode;
-  /**
-   * The document's own fields in read mode, above the graph and entries. Edit
-   * mode shows them through `renderEditFields`.
-   */
-  readSummary?: ReactNode;
-  renderEditFields?: (controlsDisabled: boolean) => ReactNode;
   renderEditRow: (props: TrackerEditRowProps<Row>) => ReactNode;
   renderQuickAdd: (props: TrackerQuickAddProps<QuickEntry>) => ReactNode;
   renderReadRow: (props: TrackerReadRowProps<Row>) => ReactNode;
@@ -90,10 +84,8 @@ function TrackerEditEntryList<Row extends TrackerRow, QuickEntry>(
     | "editActionId"
     | "isEditing"
     | "onToggleEditing"
-    | "readSummary"
     | "ready"
     | "renderDocumentFields"
-    | "renderEditFields"
   > & {
     controlsDisabled: boolean;
     editingRowId: string | null;
@@ -236,10 +228,8 @@ export function TrackerDocument<Row extends TrackerRow, QuickEntry>(
     onAddRow,
     onEnterEdit,
     onToggleEditing,
-    readSummary,
     ready,
     renderDocumentFields,
-    renderEditFields,
     renderQuickAdd,
     renderReadTable,
     resolveRowWriter,
@@ -255,11 +245,7 @@ export function TrackerDocument<Row extends TrackerRow, QuickEntry>(
     onToggleEditing,
   });
 
-  const documentFields = renderDocumentFields
-    ? renderDocumentFields({ controlsDisabled, isEditing })
-    : isEditing
-      ? (renderEditFields?.(controlsDisabled) ?? null)
-      : (readSummary ?? null);
+  const documentFields = renderDocumentFields({ controlsDisabled, isEditing });
 
   return (
     <div className="tracker-document-fields">

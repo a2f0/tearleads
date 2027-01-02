@@ -1,6 +1,7 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Locator } from "@playwright/test";
 import { expect, test } from "./appTest";
 import { measureAttached } from "./domMeasure";
+import { startNewDocument } from "./newDocument";
 import { openWindowedDesktop } from "./windowedDesktop";
 
 /*
@@ -63,12 +64,12 @@ async function readThreeRects(
   }
   return [first, second, third];
 }
-async function createStructuredDocument(
-  scope: Page | Locator,
-  createLabel: string,
-): Promise<void> {
-  await scope.getByRole("button", { name: "New Document" }).click();
-  await scope.getByRole("button", { name: createLabel, exact: true }).click();
+async function readRect(label: string, locator: Locator): Promise<Rect> {
+  const [rect] = await readRectTuple(label, locator, 1);
+  if (!rect) {
+    throw new Error(`Expected 1 rect for ${label}.`);
+  }
+  return rect;
 }
 
 test("vehicle property sheet uses side-by-side sections on tablet landscape and desktop, and stacks on phone", async ({
@@ -77,7 +78,7 @@ test("vehicle property sheet uses side-by-side sections on tablet landscape and 
   // Tablet landscape (routed shell, 1rem = 16px).
   await page.setViewportSize({ width: 1180, height: 820 });
   await page.goto("/app/explorer");
-  await createStructuredDocument(page, "Vehicle");
+  await startNewDocument(page, "Vehicle");
 
   await page.getByLabel("Year").fill("2021");
   await page.getByLabel("Make").fill("Toyota");
@@ -100,7 +101,18 @@ test("vehicle property sheet uses side-by-side sections on tablet landscape and 
   expect(vehicleSection.width).toBeGreaterThan(registrationSection.width * 1.5);
   expect(vehicleSection.right).toBeCloseTo(purchaseSection.right, 1);
 
-  // Inside the Vehicle section, fields flow across columns beside the avatar.
+  // Inside the Vehicle section, the avatar sits left of the multi-column fields.
+  const vehicleLead = await readRect(
+    "vehicle section avatar",
+    sections.first().locator(".structured-document-section-leading"),
+  );
+  const vehicleBody = await readRect(
+    "vehicle section body",
+    sections.first().locator(".structured-document-section-body"),
+  );
+  expect(vehicleBody.left).toBeGreaterThanOrEqual(vehicleLead.right);
+  expect(Math.abs(vehicleBody.top - vehicleLead.top)).toBeLessThan(16);
+
   const vehicleFields = sections
     .first()
     .locator(".structured-document-read-field");
@@ -154,7 +166,7 @@ test("eyeglass prescription compares OD and OS side-by-side in a desktop window"
 
   const explorerWindow = pane.locator(".window").last();
   await expect(explorerWindow).toBeVisible();
-  await createStructuredDocument(explorerWindow, "Eyeglass Prescription");
+  await startNewDocument(explorerWindow, "Eyeglass Prescription");
   await explorerWindow.getByLabel("Patient Name").fill("Alex Rivera");
   await explorerWindow.getByLabel("Right (OD) Sphere").fill("-2.25");
   await explorerWindow.getByLabel("Left (OS) Sphere").fill("-2.00");
@@ -175,4 +187,46 @@ test("eyeglass prescription compares OD and OS side-by-side in a desktop window"
   expect(rightEye.top).toBeCloseTo(leftEye.top, 0);
   expect(leftEye.left).toBeGreaterThan(rightEye.right);
   expect(prescription.width).toBeGreaterThan(rightEye.width * 1.5);
+});
+
+test("appliance places leading avatar left of flat multi-column properties on wide panes and stacks on phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.goto("/app/explorer");
+  await startNewDocument(page, "Appliance");
+
+  await page.getByLabel("Appliance make").fill("Bosch");
+  await page.getByLabel("Appliance model").fill("SHPM88Z75N");
+  await page.getByLabel("Appliance serial number").fill("FD9912345678");
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+
+  const lead = page.locator(".structured-document-lead");
+  const fields = page.locator(".structured-document-read-fields");
+  await expect(lead).toBeVisible();
+  await expect(fields).toBeVisible();
+
+  const leadBox = await readRect("appliance avatar lead", lead);
+  const fieldsBox = await readRect("appliance read fields", fields);
+  expect(fieldsBox.left).toBeGreaterThanOrEqual(leadBox.right);
+  expect(Math.abs(fieldsBox.top - leadBox.top)).toBeLessThan(16);
+
+  const fieldRects = await readRects(
+    "appliance flat fields",
+    fields.locator(".structured-document-read-field"),
+  );
+  const distinctColumns = new Set(
+    fieldRects.map((rect) => Math.round(rect.left / 10)),
+  );
+  expect(distinctColumns.size).toBeGreaterThanOrEqual(2);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileLead = await readRect("appliance mobile avatar lead", lead);
+  const mobileFields = await readRect("appliance mobile read fields", fields);
+  expect(mobileFields.top).toBeGreaterThan(mobileLead.bottom - 1);
+
+  const overflow = await page
+    .locator(".structured-document")
+    .evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
 });
