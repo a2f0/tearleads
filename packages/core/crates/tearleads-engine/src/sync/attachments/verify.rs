@@ -378,3 +378,8 @@ pub(in crate::sync) fn resolve_identity_pk<'a>(
             SyncError::Crypto(format!("missing trusted public key for {uid}/{did}/{fp}"))
         })
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#[path = "verify_tests.rs"]
+mod tests;

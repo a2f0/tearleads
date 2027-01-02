@@ -183,3 +183,12 @@ pub(crate) fn insert_document_version(
         let _ = request.insert("processedThroughUpdateId".to_owned(), update_id.into());
     }
 }
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::cast_possible_truncation
+)]
+#[path = "requests_wire_tests.rs"]
+mod tests;
