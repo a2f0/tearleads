@@ -13,13 +13,14 @@ use crate::sync::mutations::{
     MoveMode, SyncLanePorts, create_container, move_container, rebase_container_writer_projection,
     rekey_container, revoke_container,
 };
+use crate::sync::tests::served_folder::leaf_kek;
 use crate::sync::tests::sync_container_query_helpers::share_container_with_writer;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, folder_in, opened_with};
 use crate::sync::tests::sync_container_test_helpers::{RecordedRequest, SplitMixRng};
 use crate::test_support::TestRng;
 
 use super::fixture::{
-    DOCUMENT, EVERY_ANSWER, NOTE, Removed, SUB, Served, epoch_id, key_epoch_of, last_kek, served_in,
+    DOCUMENT, EVERY_ANSWER, NOTE, Removed, SUB, Served, epoch_id, key_epoch_of, served_in,
 };
 use super::server_fixture::{Lane, Server, sync_the_file};
 use crate::sync::attachments::unwrap_blob_content_key_from_targets;
@@ -51,7 +52,7 @@ fn opened_below(case: &Removed, sent: &[RecordedRequest]) -> usize {
 
 /// That `target` was encrypted for the key that `SUB` has on `server` now.
 fn assert_for_the_new_key(case: &Removed, server: &Server, target: &Value) {
-    let now = epoch_id(last_kek(&server.folder(&json!(SUB))));
+    let now = epoch_id(leaf_kek(&server.folder(&json!(SUB))));
     assert!(!case.bobs_keys.contains_key(&now), "SUB got no new key");
     assert_eq!(target["containerKeyEpochId"], json!(now));
 }

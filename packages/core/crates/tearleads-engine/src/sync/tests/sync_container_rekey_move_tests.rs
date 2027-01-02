@@ -5,13 +5,13 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use zeroize::Zeroizing;
 
+use super::served_folder::take_changes_of;
 use super::sync_container_query_helpers::{encode_container_query_response, share_container_at};
 use super::sync_container_stale_projection_helpers::replay_move;
 use super::sync_container_test_helpers::{
     ContainerCtxBundle, ContainerTestDb, ContainerTestEnv, DynamicMockHttp, SplitMixRng, UserActor,
-    ack_from_mutation_request, authed_mock_client, make_child_plan, make_root_plan,
+    authed_mock_client, make_child_plan, make_root_plan,
 };
-use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::crypto_kek::compute_container_kek_material_id;
@@ -51,7 +51,6 @@ fn rekey_override_lineage_and_move_replay_depth_guards() {
 
 fn submit_rekey_ack(
     env: ContainerTestEnv<'_>,
-    prev_state: Value,
     projection: &Value,
     keyring_override: Option<&[KeyringEntry]>,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
@@ -59,13 +58,7 @@ fn submit_rekey_ack(
 ) -> crate::sync::mutations::RotatedContainerResult {
     let (db, rng, held, clock) = env.parts();
     let crypto = &PureRustBulkCrypto;
-    let mut http = DynamicMockHttp::new(move |req| {
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        json_resp(
-            200,
-            &ack_from_mutation_request(&body, Some(&prev_state), None, None, None),
-        )
-    });
+    let mut http = take_changes_of(projection.clone());
     let mut client = authed_mock_client(&mut http, clock);
     let mut lane = SyncLanePorts::new(db, &mut client, crypto, rng, held);
     rekey_container(
@@ -88,7 +81,6 @@ fn verify_rekey_override_lineage(
     let crypto = &PureRustBulkCrypto;
     let rk1 = submit_rekey_ack(
         ContainerTestEnv::new(db, rng, held, clock),
-        root_a.head.state.clone(),
         &root_a.writer_projection,
         None,
         ctx,
@@ -130,10 +122,8 @@ fn verify_rekey_override_lineage(
     }
 
     // Complete valid override advances epoch 2 -> 3.
-    let s2 = rk1.writer_projection["path"][0]["state"].clone();
     let rk2 = submit_rekey_ack(
         ContainerTestEnv::new(db, rng, held, clock),
-        s2,
         &rk1.writer_projection,
         Some(&[KeyringEntry {
             epoch: 1,
@@ -193,14 +183,7 @@ fn verify_move_replay_and_depth_guard(
         known_keks,
     )
     .unwrap();
-    let mv_prev_state = child.head.state.clone();
-    let mut http_mv = DynamicMockHttp::new(move |req| {
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        json_resp(
-            200,
-            &ack_from_mutation_request(&body, Some(&mv_prev_state), None, Some("ctr-root-b"), None),
-        )
-    });
+    let mut http_mv = take_changes_of(child.writer_projection.clone());
     let moved = {
         let mut c_mv = authed_mock_client(&mut http_mv, clock);
         let mut lane = SyncLanePorts::new(db, &mut c_mv, crypto, rng, held);

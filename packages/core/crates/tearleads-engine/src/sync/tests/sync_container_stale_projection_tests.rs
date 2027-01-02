@@ -7,13 +7,12 @@ use serde_json::{Value, json};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 
+use super::served_folder::change_ack;
 use super::sync_container_query_helpers::share_container_at;
 use super::sync_container_stale_projection_helpers::{
     Answer, NOW, Op, World, assert_refused, opened_by_bob, run,
 };
-use super::sync_container_test_helpers::{
-    SplitMixRng, ack_from_mutation_request, signer_keys_for, status_resp,
-};
+use super::sync_container_test_helpers::{SplitMixRng, signer_keys_for, status_resp};
 use super::sync_transport_tests::json_resp;
 use crate::sync::SyncError;
 use crate::sync::recipient_checkpoints::Recipient;
@@ -102,15 +101,8 @@ fn an_older_container_fetched_along_the_way_gets_no_key() {
     let ask_for_ancestors = refuse(json!({
         "error": "stale", "code": "container_ancestor_rekeys_required",
     }));
-    let state = new_behind["path"][1]["state"].clone();
-    let accept_rekey = move |req: &Value| {
-        let keyring = &req["keyring"];
-        let parent = Some("ctr-other");
-        json_resp(
-            200,
-            &ack_from_mutation_request(req, Some(&state), Some(keyring), parent, None),
-        )
-    };
+    let before = new_behind.clone();
+    let accept_rekey = move |req: &Value| json_resp(200, &change_ack(req, Some(&before)));
     let cases: [(&str, Op<'_>, &Value, Option<Answer<'_>>, usize); 5] = [
         (
             "descendant the server asks for",

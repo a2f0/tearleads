@@ -1,5 +1,7 @@
 //! Unit and integration tests for `crate::sync`.
 
+#[path = "fixtures/served_folder.rs"]
+pub(crate) mod served_folder;
 pub(crate) mod sync_attachments_hydrate_detach_tests;
 pub(crate) mod sync_attachments_kat_tests;
 pub(crate) mod sync_attachments_security_tests;

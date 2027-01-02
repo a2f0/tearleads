@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, StoragePort};
 use tearleads_client::repos::documents::get_document_projection;
 use tearleads_client::repos::history::get_history_checkpoint;
@@ -11,7 +11,7 @@ use tearleads_core::canonical::StringMap;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{SyncLanePorts, derive_container_manifest_from_state};
+use crate::sync::mutations::SyncLanePorts;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, authed_mock_client, make_ctx, make_root_plan,
@@ -27,8 +27,8 @@ use super::refusals::{
 };
 use super::roster::{MemberRegistrar, RegisteredSeedMember};
 use super::tests_online_helpers::{
-    OwnerRefusalsRunSpec, apply_container_move_http, apply_container_share_http,
-    handle_container_query_http, handle_create_container_with_meta_http, run_owner_refusals_remote,
+    OwnerRefusalsRunSpec, accept_folder_change, handle_container_query_http,
+    handle_create_container_with_meta_http, run_owner_refusals_remote,
 };
 use super::tests_online_resume::{doc_create_ack, handle_document_sync_ack};
 use super::tests_refusals::seed_owner_trash_container;
@@ -36,215 +36,6 @@ use super::tests_refusals::seed_owner_trash_container;
 struct RefusalServerState {
     projections: BTreeMap<String, Value>,
     calls: Vec<String>,
-}
-
-pub(super) fn child_projection_from_create(
-    parent_proj: &Value,
-    ctr_req: &Value,
-    ack: &Value,
-) -> Value {
-    let ev = &ctr_req["event"];
-    let body = &ctr_req["body"];
-    let cid = ack["containerId"].as_str().unwrap();
-    let org_id = ev["organizationId"].as_str().unwrap();
-    let derived = derive_container_manifest_from_state(&json!({
-        "version": 1,
-        "containerId": cid,
-        "organizationId": org_id,
-        "epoch": 1,
-        "previousManifestHash": Value::Null,
-        "eventHash": ack["eventHash"],
-        "parentContainerId": body["parentContainerId"],
-        "parentManifestHash": body["parentManifestHash"],
-        "metadataDocumentId": body["metadataDocumentId"],
-        "systemSlot": ctr_req["body"].get("systemSlot").cloned().unwrap_or(Value::Null),
-        "containerKeyEpochId": body["containerKeyEpochId"],
-        "containerKeyPublicKey": body["containerKeyPublicKey"],
-        "directGrants": body["directGrants"],
-        "referencedPrincipalHeads": body["referencedPrincipalHeads"],
-        "referencedUserDeviceHeads": body["referencedUserDeviceHeads"],
-    }))
-    .unwrap();
-    let leaf_bundle = json!({
-        "event": { "body": body, "event": ev, "eventHash": ack["eventHash"] },
-        "manifest": derived.manifest,
-        "manifestHash": derived.manifest_hash,
-        "state": derived.state,
-    });
-    let leaf_kek = json!({
-        "containerId": cid,
-        "accessManifestHash": derived.manifest_hash,
-        "containerKeyEpoch": 1,
-        "containerKeyEpochId": body["containerKeyEpochId"],
-        "containerManifestHistory": [],
-        "keyEpoch": ctr_req["keyEpoch"],
-        "keyEpochHash": ack["containerKek"]["keyEpochHash"],
-        "keyring": ctr_req["keyring"],
-        "keyTargetHash": ack["containerKek"]["keyTargetHash"],
-        "parentContainerKeyEpochId": ack["containerKek"]["parentContainerKeyEpochId"],
-        "recipientTargets": Value::Null,
-        "wraps": ctr_req["wraps"],
-    });
-    let mut path = parent_proj["path"].as_array().unwrap().clone();
-    path.push(leaf_bundle);
-    let mut keks = parent_proj["containerKeks"].as_array().unwrap().clone();
-    keks.push(leaf_kek);
-    json!({
-        "containerId": cid,
-        "organizationId": org_id,
-        "path": path,
-        "containerKeks": keks,
-    })
-}
-
-fn build_next_kek_for_mutation(
-    prev_state: &Value,
-    prev_kek: &Value,
-    hist: Vec<Value>,
-    manifest_hash: &str,
-    req: &Value,
-    ack: &Value,
-    is_share: bool,
-) -> Value {
-    if is_share {
-        let mut k = prev_kek.clone();
-        k["accessManifestHash"] = json!(manifest_hash);
-        k["containerManifestHistory"] = Value::Array(hist);
-        k["wraps"] = req["wraps"].clone();
-        k["keyTargetHash"] = ack["containerKek"]["keyTargetHash"].clone();
-        k["recipientTargets"] = Value::Null;
-        k
-    } else {
-        json!({
-            "containerId": prev_state["containerId"],
-            "accessManifestHash": manifest_hash,
-            "containerKeyEpoch": ack["containerKek"]["containerKeyEpoch"],
-            "containerKeyEpochId": ack["containerKek"]["containerKeyEpochId"],
-            "containerManifestHistory": hist,
-            "keyEpoch": req["keyEpoch"],
-            "keyEpochHash": ack["containerKek"]["keyEpochHash"],
-            "keyring": req["keyring"],
-            "keyTargetHash": ack["containerKek"]["keyTargetHash"],
-            "parentContainerKeyEpochId": ack["containerKek"]["parentContainerKeyEpochId"],
-            "recipientTargets": Value::Null,
-            "wraps": req["wraps"],
-        })
-    }
-}
-
-fn merge_referenced_heads(base: &Value, singular: Option<&Value>, id_key: &str) -> Vec<Value> {
-    let mut heads = base.as_array().cloned().unwrap_or_default();
-    if let Some(head) = singular.filter(|h| !h.is_null()) {
-        heads.retain(|h| h[id_key] != head[id_key]);
-        heads.push(head.clone());
-    }
-    heads
-}
-
-pub(super) fn updated_projection_from_mutation(
-    prev_proj: &Value,
-    new_parent_proj: Option<&Value>,
-    req: &Value,
-    ack: &Value,
-    is_share: bool,
-) -> Value {
-    let prev_path = prev_proj["path"].as_array().unwrap();
-    let prev_keks = prev_proj["containerKeks"].as_array().unwrap();
-    let prev_leaf = prev_path.last().unwrap();
-    let prev_state = &prev_leaf["state"];
-    let prev_kek = prev_keks.last().unwrap();
-    let (ev, body) = (&req["event"], &req["body"]);
-
-    let mut grants = prev_state["directGrants"].as_array().unwrap().clone();
-    if is_share {
-        let g = &body["grant"];
-        grants.retain(|e| {
-            !(e["subjectType"] == g["subjectType"] && e["subjectId"] == g["subjectId"])
-        });
-        grants.push(g.clone());
-    }
-    let parent_src = if new_parent_proj.is_some() {
-        body
-    } else {
-        prev_state
-    };
-    let kek_src = if is_share { prev_state } else { body };
-    let next_principal_heads = merge_referenced_heads(
-        &prev_state["referencedPrincipalHeads"],
-        is_share.then(|| &body["referencedPrincipalHead"]),
-        "principalId",
-    );
-    let next_user_heads = merge_referenced_heads(
-        &kek_src["referencedUserDeviceHeads"],
-        is_share.then(|| &body["referencedUserDeviceHead"]),
-        "userId",
-    );
-    let derived = derive_container_manifest_from_state(&json!({
-        "version": 1,
-        "containerId": prev_state["containerId"],
-        "organizationId": prev_state["organizationId"],
-        "epoch": ack["manifestHead"]["epoch"],
-        "previousManifestHash": prev_leaf["manifestHash"],
-        "eventHash": ack["eventHash"],
-        "parentContainerId": parent_src["parentContainerId"],
-        "parentManifestHash": if body["parentManifestHash"].is_string() {
-            &body["parentManifestHash"]
-        } else {
-            &parent_src["parentManifestHash"]
-        },
-        "metadataDocumentId": prev_state["metadataDocumentId"],
-        "systemSlot": prev_state["systemSlot"],
-        "containerKeyEpochId": kek_src["containerKeyEpochId"],
-        "containerKeyPublicKey": kek_src["containerKeyPublicKey"],
-        "directGrants": grants,
-        "referencedPrincipalHeads": next_principal_heads,
-        "referencedUserDeviceHeads": next_user_heads,
-    }))
-    .unwrap();
-    let next_leaf = json!({
-        "event": { "body": body, "event": ev, "eventHash": ack["eventHash"] },
-        "manifest": derived.manifest,
-        "manifestHash": derived.manifest_hash,
-        "state": derived.state,
-    });
-    let mut hist = vec![prev_leaf.clone()];
-    if new_parent_proj.is_some()
-        && let Some(old_parent) = prev_path.get(prev_path.len().saturating_sub(2))
-    {
-        hist.push(old_parent.clone());
-    }
-    hist.extend(
-        prev_kek["containerManifestHistory"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .cloned(),
-    );
-    let next_kek = build_next_kek_for_mutation(
-        prev_state,
-        prev_kek,
-        hist,
-        &derived.manifest_hash,
-        req,
-        ack,
-        is_share,
-    );
-    let mut next_path = new_parent_proj.map_or_else(
-        || prev_path[..prev_path.len() - 1].to_vec(),
-        |p| p["path"].as_array().unwrap().clone(),
-    );
-    next_path.push(next_leaf);
-    let mut next_keks = new_parent_proj.map_or_else(
-        || prev_keks[..prev_keks.len() - 1].to_vec(),
-        |p| p["containerKeks"].as_array().unwrap().clone(),
-    );
-    next_keks.push(next_kek);
-    json!({
-        "containerId": prev_proj["containerId"],
-        "organizationId": prev_proj["organizationId"],
-        "path": next_path,
-        "containerKeks": next_keks,
-    })
 }
 
 fn handle_idempotent_refusal_http(
@@ -263,12 +54,12 @@ fn handle_idempotent_refusal_http(
     if req.url.ends_with("/share") {
         st.calls.push("share-container".to_owned());
         let body: Value = serde_json::from_slice(&req.body).unwrap();
-        return status_resp(200, &apply_container_share_http(&body, &mut st.projections));
+        return status_resp(200, &accept_folder_change(&body, &mut st.projections));
     }
     if req.url.ends_with("/move") {
         st.calls.push("move-container".to_owned());
         let body: Value = serde_json::from_slice(&req.body).unwrap();
-        return status_resp(200, &apply_container_move_http(&body, &mut st.projections));
+        return status_resp(200, &accept_folder_change(&body, &mut st.projections));
     }
     if req.url.ends_with("/sync") && req.url.contains("/documents/") {
         st.calls.push("sync-metadata".to_owned());

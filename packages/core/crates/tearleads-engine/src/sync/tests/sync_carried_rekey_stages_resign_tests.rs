@@ -7,11 +7,12 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpPort};
 use tearleads_core::canonical::StringMap;
 
+use super::served_folder::change_ack;
 use super::sync_container_query_helpers::encode_container_query_response;
 use super::sync_container_test_helpers::{
     ContainerCtxBundle, ContainerTestDb, DynamicMockHttp, SplitMixRng, UserActor,
-    ack_from_mutation_request, authed_mock_client, make_mid_leaf_plans, make_rekey_plan,
-    make_root_plan, make_stage_status_json, status_resp,
+    authed_mock_client, make_mid_leaf_plans, make_rekey_plan, make_root_plan,
+    make_stage_status_json, status_resp,
 };
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
@@ -30,9 +31,7 @@ const MID_LEAF_IDS: [&str; 2] = ["ctr-mid", "ctr-leaf"];
 struct MidLeafFixture {
     mid_proj: Value,
     mid_v2_proj: Value,
-    mid_v2_state: Value,
     leaf_proj: Value,
-    leaf_state: Value,
     primary_plan: ContainerRotationPlan,
 }
 
@@ -48,9 +47,7 @@ fn build_mid_leaf_fixture(
     MidLeafFixture {
         mid_proj: mid.writer_projection,
         mid_v2_proj: mid_v2.writer_projection,
-        mid_v2_state: mid_v2.head.state,
         leaf_proj: leaf.writer_projection,
-        leaf_state: leaf.head.state,
         primary_plan,
     }
 }
@@ -65,10 +62,7 @@ fn mid_leaf_stage_status(stage_id: &str, staged: bool) -> Value {
 }
 
 fn make_resign_stage_http(
-    root_s: Value,
-    mid_v2_s: Value,
-    mid_v2_proj: Value,
-    leaf_s: Value,
+    [root, mid_v2, leaf]: [Value; 3],
     uploaded_batches: Arc<Mutex<Vec<Vec<String>>>>,
 ) -> impl HttpPort {
     let staged_reqs: Arc<Mutex<BTreeMap<String, Value>>> = Arc::new(Mutex::new(BTreeMap::new()));
@@ -109,7 +103,7 @@ fn make_resign_stage_http(
         }
         if req.url.ends_with("/containers/writer-projections/query") {
             assert_eq!(body["containerIds"], json!(["ctr-mid"]));
-            return encode_container_query_response(&[&mid_v2_proj]);
+            return encode_container_query_response(&[&mid_v2]);
         }
         assert!(req.url.ends_with("/containers/ctr-root/rekey"));
         assert_eq!(body["carriedRekeyStageId"], "stage-1");
@@ -137,22 +131,11 @@ fn make_resign_stage_http(
             );
         }
         let store = staged_reqs.lock().unwrap();
-        let mut ack = ack_from_mutation_request(&body, Some(&root_s), None, None, None);
-        let mid_ack = ack_from_mutation_request(
-            &store["ctr-mid"],
-            Some(&mid_v2_s),
-            None,
-            Some("ctr-root"),
-            None,
-        );
-        let leaf_ack = ack_from_mutation_request(
-            &store["ctr-leaf"],
-            Some(&leaf_s),
-            None,
-            Some("ctr-mid"),
-            None,
-        );
-        ack["containerRekeys"] = json!([mid_ack, leaf_ack]);
+        let mut ack = change_ack(&body, Some(&root));
+        ack["containerRekeys"] = json!([
+            change_ack(&store["ctr-mid"], Some(&mid_v2)),
+            change_ack(&store["ctr-leaf"], Some(&leaf)),
+        ]);
         json_resp(200, &ack)
     })
 }
@@ -187,7 +170,7 @@ struct StagedMidLeafHarness {
     env: ContainerTestDb,
     rng: SplitMixRng,
     bundle: ContainerCtxBundle,
-    root_state: Value,
+    root: Value,
     fix: MidLeafFixture,
     expected_ids: Vec<String>,
     initial_served: BTreeMap<String, VerifiedWriterProjection>,
@@ -240,7 +223,7 @@ impl StagedMidLeafHarness {
             env,
             rng,
             bundle,
-            root_state: root.head.state,
+            root: root.writer_projection,
             fix,
             expected_ids,
             initial_served,
@@ -292,10 +275,7 @@ fn staged_rotation_resigns_cascading_stale_recovers_incomplete_and_abandons_on_a
     );
     let uploaded_batches = Arc::new(Mutex::new(Vec::new()));
     let mut stage_http = make_resign_stage_http(
-        h.root_state.clone(),
-        h.fix.mid_v2_state.clone(),
-        h.fix.mid_v2_proj.clone(),
-        h.fix.leaf_state.clone(),
+        [&h.root, &h.fix.mid_v2_proj, &h.fix.leaf_proj].map(Value::clone),
         Arc::clone(&uploaded_batches),
     );
     let served = h.initial_served.clone();

@@ -22,9 +22,6 @@ use crate::seed::deterministic::{
     CONTACTS_CONTAINER_NAME, derive_contacts_system_slot_v2, seed_system_container_id,
 };
 use crate::seed::runner_online::SeedContinuityOnlineInput;
-use crate::seed::tests_idempotency::{
-    child_projection_from_create, updated_projection_from_mutation,
-};
 use crate::seed::tests_metadata_guards::build_meta_doc_projection;
 use crate::seed::tests_online_resume::{doc_create_ack, handle_document_sync_ack};
 use crate::sync::WriterKeyMap;
@@ -36,14 +33,14 @@ use crate::sync::mutations::{
     rebase_container_writer_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::tests::served_folder::{accept_change, accept_new_folder};
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };
 use crate::sync::tests::sync_container_stale_projection_helpers::{World, folder_in, rekeyed};
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
-    make_root_plan, make_system_folder_plan, make_system_folder_plan_in, signer_keys_for,
-    status_resp,
+    DynamicMockHttp, UserActor, authed_mock_client, make_ctx, make_root_plan,
+    make_system_folder_plan, make_system_folder_plan_in, signer_keys_for, status_resp,
 };
 use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, pin_fixture_root_identity,
@@ -243,13 +240,9 @@ impl SlotAdoptionServer {
         }
         let ctr_req = body["container"].clone();
         let cid = ctr_req["event"]["objectId"].as_str().unwrap().to_owned();
-        let pid = ctr_req["body"]["parentContainerId"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let ctr_ack = ack_from_mutation_request(&ctr_req, None, None, Some(&pid), None);
-        let parent_proj = self.projections.borrow().get(&pid).unwrap().clone();
-        let child_proj = child_projection_from_create(&parent_proj, &ctr_req, &ctr_ack);
+        let parent_id = ctr_req["body"]["parentContainerId"].as_str().unwrap();
+        let (child_proj, ctr_ack) =
+            accept_new_folder(&self.projections.borrow()[parent_id], &ctr_req);
         let (mid, mproj) = build_meta_doc_projection(&body["metadataDocument"], &child_proj);
         self.projections.borrow_mut().insert(cid, child_proj);
         self.doc_projections.borrow_mut().insert(mid, mproj);
@@ -572,20 +565,9 @@ impl KekRepairMockServer {
         }
         if req.url.ends_with("/rekey") {
             self.rekey_urls.borrow_mut().push(req.url.clone());
-            let cid = body["event"]["objectId"].as_str().unwrap().to_owned();
-            let prev = self.projections.borrow().get(&cid).unwrap().clone();
-            let prev_leaf = prev["path"].as_array().unwrap().last().unwrap();
-            let parent_id = prev_leaf["state"]["parentContainerId"].as_str();
-            let ack = ack_from_mutation_request(
-                &body,
-                Some(&prev_leaf["state"]),
-                Some(&body["keyring"]),
-                parent_id,
-                None,
-            );
-            let next = updated_projection_from_mutation(&prev, None, &body, &ack, false);
-            self.projections.borrow_mut().insert(cid, next);
-            return status_resp(200, &ack);
+            let id = body["event"]["objectId"].as_str().unwrap();
+            let mut folders = self.projections.borrow_mut();
+            return status_resp(200, &accept_change(folders.get_mut(id).unwrap(), &body));
         }
         if req.url.ends_with("/documents") {
             let cid = body["body"]["containerId"].as_str().unwrap();

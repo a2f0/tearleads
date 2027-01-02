@@ -13,12 +13,13 @@ use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::admin::tests::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::tests::served_folder::{accept_change, change_ack};
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, share_container_to,
 };
 use crate::sync::tests::sync_container_stale_projection_helpers::folder_in;
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, ack_from_mutation_request, authed_mock_client, status_resp,
+    DynamicMockHttp, SplitMixRng, authed_mock_client, status_resp,
 };
 use crate::sync::tests::sync_transport_tests::json_resp;
 
@@ -41,7 +42,6 @@ use crate::sync::steps::repair::step_recipient_refresh_fixtures::{
 };
 use crate::sync::steps::repair::step_repair::RepairDocumentAncestorsStep;
 use crate::sync::steps::step_http::run_step_machine_blocking;
-use crate::sync::trust::recite_test_fixtures::apply_rekey_ack;
 
 #[derive(Default)]
 struct PolicyAdvanceTrace {
@@ -50,21 +50,9 @@ struct PolicyAdvanceTrace {
     policy_fetches: usize,
 }
 
-fn leaf_state(proj: &Value) -> Value {
-    proj["path"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap()
-        .get("state")
-        .unwrap()
-        .clone()
-}
-
 fn make_rotation_policy_advance_http(
     child_proj: Value,
-    root_state: Value,
-    child_leaf_state: Value,
+    root_proj: Value,
     after_version: u64,
     after_policies: StringMap<Value>,
     trace: Arc<Mutex<PolicyAdvanceTrace>>,
@@ -117,17 +105,10 @@ fn make_rotation_policy_advance_http(
             );
         }
         assert!(req.url.ends_with("/containers/ctr-root/rekey"));
-        let mut primary_ack = ack_from_mutation_request(&body, Some(&root_state), None, None, None);
+        let mut primary_ack = change_ack(&body, Some(&root_proj));
         let child_req = staged_child.lock().unwrap().clone().unwrap();
         assert_eq!(cited_version(&child_req), Some(after_version));
-        let child_ack = ack_from_mutation_request(
-            &child_req,
-            Some(&child_leaf_state),
-            None,
-            Some("ctr-root"),
-            None,
-        );
-        primary_ack["containerRekeys"] = Value::Array(vec![child_ack]);
+        primary_ack["containerRekeys"] = json!([change_ack(&child_req, Some(&child_proj))]);
         json_resp(200, &primary_ack)
     })
 }
@@ -148,8 +129,7 @@ fn staged_rotation_refreshes_advanced_group_policy_when_child_head_unchanged() {
     let trace = Arc::new(Mutex::new(PolicyAdvanceTrace::default()));
     let mut http = make_rotation_policy_advance_http(
         child_proj.clone(),
-        leaf_state(&root_proj),
-        leaf_state(&child_proj),
+        root_proj.clone(),
         after_version,
         team.served[AFTER].clone(),
         Arc::clone(&trace),
@@ -237,19 +217,13 @@ fn staged_rotation_refreshes_advanced_group_policy_when_child_head_unchanged() {
 
 struct StepPolicyAdvanceTree {
     stale_parent: Value,
-    parent_id: String,
     child_ids: Vec<String>,
     child_projs: BTreeMap<String, Value>,
-    child_states: BTreeMap<String, Value>,
 }
 
 fn build_step_policy_advance_tree(team: &Team, rng: &mut SplitMixRng) -> StepPolicyAdvanceTree {
     let parent_folder = team.folder_shared_with(BEFORE, "ctr-parent");
     let stale_parent = parent_folder.needs_key;
-    let parent_id = stale_parent["path"][0]["state"]["containerId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
     let team_before = ContainerShareRecipient::Group {
         policy: &team.states[BEFORE],
         access_level: "write",
@@ -257,7 +231,6 @@ fn build_step_policy_advance_tree(team: &Team, rng: &mut SplitMixRng) -> StepPol
     let count = MAX_ROTATION_CONTAINER_REKEYS + 1;
     let mut child_ids = Vec::with_capacity(count);
     let mut child_projs = BTreeMap::new();
-    let mut child_states = BTreeMap::new();
     for i in 0..count {
         let cid = format!("ctr-d-{i:03}");
         let raw = folder_in(rng, &parent_folder.current, &cid, &team.alice);
@@ -267,16 +240,13 @@ fn build_step_policy_advance_tree(team: &Team, rng: &mut SplitMixRng) -> StepPol
             raw
         };
         let rebased = rebase_container_writer_projection(&shared, &stale_parent).unwrap();
-        let _ = child_states.insert(cid.clone(), leaf_state(&rebased));
         let _ = child_projs.insert(cid.clone(), rebased);
         child_ids.push(cid);
     }
     StepPolicyAdvanceTree {
         stale_parent,
-        parent_id,
         child_ids,
         child_projs,
-        child_states,
     }
 }
 
@@ -286,21 +256,12 @@ fn build_step_policy_promote_ack(
     body: &Value,
     store: &BTreeMap<String, Value>,
 ) -> Value {
-    let mut ack = apply_rekey_ack(&mut current_parent.lock().unwrap(), &tree.parent_id, body);
-    let carried_acks: Vec<Value> = tree
-        .child_ids
+    let mut ack = accept_change(&mut current_parent.lock().unwrap(), body);
+    ack["containerRekeys"] = tree
+        .child_projs
         .iter()
-        .map(|cid| {
-            ack_from_mutation_request(
-                &store[cid],
-                Some(&tree.child_states[cid]),
-                None,
-                Some("ctr-parent"),
-                None,
-            )
-        })
+        .map(|(id, folder)| change_ack(&store[id], Some(folder)))
         .collect();
-    ack["containerRekeys"] = Value::Array(carried_acks);
     ack
 }
 

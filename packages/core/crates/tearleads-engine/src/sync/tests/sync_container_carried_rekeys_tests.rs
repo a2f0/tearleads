@@ -4,13 +4,14 @@ use serde_json::{Value, json};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_core::canonical::StringMap;
 
+use super::served_folder::change_ack;
 use super::sync_container_query_helpers::{
     build_single_root_doc_projection, encode_container_query_response,
 };
 use super::sync_container_test_helpers::{
     ContainerCtxBundle, ContainerTestDb, ContainerTestEnv, DynamicMockHttp, UserActor,
-    ack_from_mutation_request, alice_bob_root, authed_mock_client, make_mid_leaf_plans,
-    make_rekey_plan, make_root_plan, status_resp,
+    alice_bob_root, authed_mock_client, make_mid_leaf_plans, make_rekey_plan, make_root_plan,
+    status_resp,
 };
 use super::sync_document_stale_heal_keyring_helpers::push_stale_heal_bundle;
 use super::sync_transport_tests::json_resp;
@@ -38,12 +39,8 @@ fn carried_descendant_rekeys_on_409_and_cap_enforcement() {
     let (mid, leaf) = make_mid_leaf_plans(&mut rng, &root.writer_projection, &ctx);
     assert!(env.known_keks.is_empty());
 
-    let (root_s, mid_s, leaf_s) = (
-        root.head.state.clone(),
-        mid.head.state.clone(),
-        leaf.head.state.clone(),
-    );
-    let (mid_p, leaf_p) = (
+    let (root_p, mid_p, leaf_p) = (
+        root.writer_projection.clone(),
         mid.writer_projection.clone(),
         leaf.writer_projection.clone(),
     );
@@ -69,12 +66,11 @@ fn carried_descendant_rekeys_on_409_and_cap_enforcement() {
         assert_eq!(carried.len(), 2);
         assert_eq!(carried[0]["event"]["objectId"], "ctr-mid");
         assert_eq!(carried[1]["event"]["objectId"], "ctr-leaf");
-        let mut ack = ack_from_mutation_request(&body, Some(&root_s), None, None, None);
-        let mid_ack =
-            ack_from_mutation_request(&carried[0], Some(&mid_s), None, Some("ctr-root"), None);
-        let leaf_ack =
-            ack_from_mutation_request(&carried[1], Some(&leaf_s), None, Some("ctr-mid"), None);
-        ack["containerRekeys"] = json!([mid_ack, leaf_ack]);
+        let mut ack = change_ack(&body, Some(&root_p));
+        ack["containerRekeys"] = json!([
+            change_ack(&carried[0], Some(&mid_p)),
+            change_ack(&carried[1], Some(&leaf_p)),
+        ]);
         json_resp(200, &ack)
     });
     let mut client = authed_mock_client(&mut http, &env.clock);
@@ -288,7 +284,7 @@ fn swapped_link_set_hash_refused_descendant_403_and_share_409_retry() {
 
     // 3. share_container recovers once from 409 container_ancestor_rekeys_required.
     let mut first_share = true;
-    let (refreshed_root, prev_state) = (root.writer_projection.clone(), root.head.state.clone());
+    let refreshed_root = root.writer_projection.clone();
     let mut http_share_409 = DynamicMockHttp::new(move |req| {
         if req.url.ends_with("/containers/writer-projections/query") {
             return encode_container_query_response(&[&refreshed_root]);
@@ -300,10 +296,7 @@ fn swapped_link_set_hash_refused_descendant_403_and_share_409_retry() {
             );
         }
         let body: Value = serde_json::from_slice(&req.body).unwrap();
-        json_resp(
-            200,
-            &ack_from_mutation_request(&body, Some(&prev_state), None, None, None),
-        )
+        json_resp(200, &change_ack(&body, Some(&refreshed_root)))
     });
     let mut c_share = authed_mock_client(&mut http_share_409, &env.clock);
     let share_ack = share_container(

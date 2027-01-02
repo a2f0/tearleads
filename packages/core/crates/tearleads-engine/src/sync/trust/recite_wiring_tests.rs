@@ -27,11 +27,11 @@ use crate::sync::mutations::{
     ContainerMoveReplayOutcome, ContainerMutationContext, SyncLanePorts, VerifiedWriterProjection,
     projection_with_current_ancestors, rekey_container, replay_container_move_intent,
 };
+use crate::sync::tests::served_folder::{change_ack, leaf_bundle};
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, ack_from_mutation_request, authed_mock_client, make_ctx,
-    signer_keys_for,
+    DynamicMockHttp, SplitMixRng, authed_mock_client, make_ctx, signer_keys_for,
 };
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TestRng};
@@ -46,8 +46,7 @@ use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
 use crate::sync::trust::people_with_newer_keys::RESERVED_WORKFLOW_STEPS_AFTER_REPAIR;
 use crate::sync::trust::recite_test_fixtures::{
     BudgetedHttp, StaleTreeFixture, assert_denied_leaf_recited_sib, handle_deny_leaf_tree_http,
-    handle_leaf_rekey_error_tree_http, handle_tree_http, leaf_bundle, recite_ack_for,
-    seed_pinned_projection,
+    handle_leaf_rekey_error_tree_http, handle_tree_http, recite_ack_for, seed_pinned_projection,
 };
 
 fn handle_move_base_request(
@@ -66,8 +65,8 @@ fn handle_move_base_request(
         return Some(encode_container_query_response(&found));
     }
     if req.url.ends_with("/containers/ctr-child/move") {
-        let prev_st = &leaf_bundle(child_proj)["state"];
-        let ack = ack_from_mutation_request(body, Some(prev_st), None, Some("ctr-next"), None);
+        assert_eq!(body["body"]["parentContainerId"], "ctr-next");
+        let ack = change_ack(body, Some(child_proj));
         if let Some(slot) = move_hash {
             *slot.borrow_mut() = Some(
                 ack["manifestHead"]["manifestHash"]

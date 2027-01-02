@@ -18,6 +18,7 @@ use tearleads_core::canonical::StringSet;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::editing::move_container as queue_move_container;
+use crate::sync::tests::served_folder::leaf_bundle;
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, folder_in};
 use crate::sync::tests::sync_container_test_helpers::{
@@ -43,8 +44,7 @@ use crate::sync::trust::people_with_newer_keys::{
 };
 use crate::sync::trust::recite_test_fixtures::{
     BudgetedHttp, StaleTreeFixture, assert_denied_leaf_recited_sib,
-    handle_leaf_rekey_error_tree_http, handle_tree_http, leaf_bundle, recite_ack_for,
-    seed_pinned_projection,
+    handle_leaf_rekey_error_tree_http, handle_tree_http, recite_ack_for, seed_pinned_projection,
 };
 
 fn run_step_with_http<H: HttpPort>(

@@ -9,14 +9,13 @@ use tearleads_core::canonical::StringMap;
 
 use crate::admin::tests::admin_group_commit_fixtures::{ALICE, ORG, SIGNED_AT, TEAM};
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::tests::served_folder::{accept_change, change_ack, leaf_kek};
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, share_container_to,
 };
-use crate::sync::tests::sync_container_repair_tests::build_updated_proj_from_req;
 use crate::sync::tests::sync_container_stale_projection_helpers::{folder_in, rekeyed};
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, RecordedRequest, SplitMixRng, ack_from_mutation_request, authed_mock_client,
-    make_root_plan,
+    DynamicMockHttp, RecordedRequest, SplitMixRng, authed_mock_client, make_root_plan,
 };
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
@@ -87,7 +86,7 @@ fn a_moved_folder_gets_one_more_key_and_later_moves_need_none() {
     let first = moved(&team, &old, 11, &groups);
     assert!(is_behind(&first));
     // Bob has none of the keys that the folder's new key is wrapped for.
-    let wraps = first["containerKeks"].as_array().unwrap().last().unwrap()["wraps"].clone();
+    let wraps = leaf_kek(&first)["wraps"].clone();
     let mut wraps = wraps.as_array().unwrap().iter();
     let for_the_group = wraps.find(|wrap| wrap["recipientKind"] == "group").unwrap();
     let key = &for_the_group["recipientKeyFingerprint"];
@@ -113,7 +112,6 @@ fn run_move_against_mock(
     Result<MovedContainerOutcome, SyncError>,
     Vec<RecordedRequest>,
 ) {
-    let dest_id = dest["containerId"].as_str();
     let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
         if request.url.ends_with("/writer-projections/query") {
             let body: Value = serde_json::from_slice(&request.body).unwrap();
@@ -132,17 +130,12 @@ fn run_move_against_mock(
         }
         let body: Value = serde_json::from_slice(&request.body).unwrap();
         let mut held = current.borrow_mut();
-        let state = &held["path"].as_array().unwrap().last().unwrap()["state"];
-        let parent = if request.url.ends_with("/move") {
-            dest_id
+        let ack = if request.url.ends_with("/rekey") {
+            accept_change(&mut held, &body)
         } else {
-            state["parentContainerId"].as_str()
+            assert_eq!(body["body"]["parentContainerId"], dest["containerId"]);
+            change_ack(&body, Some(&held))
         };
-        let ack =
-            ack_from_mutation_request(&body, Some(state), Some(&body["keyring"]), parent, None);
-        if request.url.ends_with("/rekey") {
-            *held = build_updated_proj_from_req(&held, &body, &ack);
-        }
         json_resp(200, &ack)
     });
     let ctx = team.lane.mutation_context(SIGNED_AT);

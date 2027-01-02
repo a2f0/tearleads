@@ -6,10 +6,11 @@ use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::verified_manifests::list_object_manifest_bundles;
 use tearleads_core::canonical::StringMap;
 
+use super::served_folder::{change_ack, leaf_bundle, take_changes_of};
 use super::sync_container_test_helpers::{
     ContainerCtxBundle, ContainerTestDb, ContainerTestEnv, DynamicMockHttp, UserActor,
-    ack_from_mutation_request, authed_mock_client, build_doc_link_set_manifest_bundle,
-    make_group_policy, make_rekey_plan, make_root_plan,
+    authed_mock_client, build_doc_link_set_manifest_bundle, make_group_policy, make_rekey_plan,
+    make_root_plan,
 };
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
@@ -77,7 +78,7 @@ fn respond_create_with_metadata(
 ) -> tearleads_client::ports::HttpResponse {
     assert!(req.url.ends_with("/containers/with-metadata-document"));
     let body: Value = serde_json::from_slice(&req.body).unwrap();
-    let ctr_ack = ack_from_mutation_request(&body["container"], None, None, Some("ctr-root"), None);
+    let ctr_ack = change_ack(&body["container"], None);
     let meta_req = &body["metadataDocument"];
     let (ev_hash, manifest_hash, meta_full) = build_doc_link_set_manifest_bundle(meta_req);
     let meta_digest = compute_access_manifest_bundle_digest(
@@ -124,12 +125,9 @@ fn verify_created_container_and_persistence(
         &serde_json::from_str(&meta_rows[0].bundle_json).unwrap(),
     )
     .unwrap();
-    let child = created.writer_projection["path"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap();
+    let child = leaf_bundle(&created.writer_projection);
     assert_eq!(child["state"]["containerId"], "ctr-child");
+    assert_eq!(child["state"]["parentContainerId"], "ctr-root");
     let targets = json!([{
         "containerId": "ctr-child",
         "containerManifestHash": child["manifestHash"],
@@ -254,14 +252,7 @@ fn share_user_and_group_revoke_and_tampered_ack_refusal() {
     );
 
     // Honest share with Bob + URL-encoded readModelCursor query parameter.
-    let prev_state_share = root.head.state.clone();
-    let mut http = DynamicMockHttp::new(move |req| {
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        json_resp(
-            200,
-            &ack_from_mutation_request(&body, Some(&prev_state_share), None, None, None),
-        )
-    });
+    let mut http = take_changes_of(root.writer_projection.clone());
     let share_ack = {
         let mut client = authed_mock_client(&mut http, &env.clock);
         share_container(
@@ -325,10 +316,10 @@ fn assert_tampered_share_ack_refused(
     // exercising assert_acknowledged_keyring_hash's "replaced its unchanged keyring" refusal.
     let crypto = PureRustBulkCrypto;
     let root_v2 = make_rekey_plan(rng, &root.writer_projection, ctx, known_keks);
-    let prev_s_bad = root_v2.head.state.clone();
+    let before = root_v2.writer_projection.clone();
     let mut http_bad = DynamicMockHttp::new(move |req| {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let mut ack = ack_from_mutation_request(&body, Some(&prev_s_bad), None, None, None);
+        let mut ack = change_ack(&body, Some(&before));
         ack["containerKek"]["keyringHash"] = json!("a".repeat(64));
         json_resp(200, &ack)
     });
@@ -415,14 +406,7 @@ fn verify_group_share_and_bob_revoke(
         json!(share_ack.container_kek.key_target_hash);
     shared_proj["containerKeks"][0]["recipientTargets"] = Value::Null;
     shared_proj["containerKeks"][0]["wraps"] = shared_wraps.clone();
-    let rev_prev_state = share_bundle["state"].clone();
-    let mut http_rev = DynamicMockHttp::new(move |req| {
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        json_resp(
-            200,
-            &ack_from_mutation_request(&body, Some(&rev_prev_state), None, None, None),
-        )
-    });
+    let mut http_rev = take_changes_of(shared_proj.clone());
     let revoked = {
         let mut client_rev = authed_mock_client(&mut http_rev, clock);
         let mut lane = SyncLanePorts::new(db, &mut client_rev, crypto, rng, held);

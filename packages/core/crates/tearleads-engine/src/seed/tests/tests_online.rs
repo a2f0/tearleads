@@ -26,7 +26,7 @@ use super::roster::RosterProvisioningContext;
 use super::runner::SeedContinuityOnlineReport;
 use super::tests_metadata_recovery::make_policy_snapshot;
 use super::tests_online_helpers::{
-    apply_container_share_http, handle_container_query_http, handle_create_container_with_meta_http,
+    accept_folder_change, handle_container_query_http, handle_create_container_with_meta_http,
 };
 use super::tests_online_resume::{
     doc_create_ack, handle_attachment_upload_http, handle_document_sync_ack,
@@ -379,7 +379,7 @@ fn apply_container_share_mutation(body: &Value, srv: &mut StrictOnlineServer) ->
         Some(prev_mh),
         "share_container signed against stale previousManifestHash"
     );
-    let ack = apply_container_share_http(body, &mut srv.projections);
+    let ack = accept_folder_change(body, &mut srv.projections);
     srv.share_count += 1;
     ack
 }

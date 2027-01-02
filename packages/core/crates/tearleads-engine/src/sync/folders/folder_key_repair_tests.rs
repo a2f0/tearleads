@@ -14,13 +14,14 @@ use crate::sync::mutations::{
     build_container_move_plan, build_container_rekey_plan, build_container_share_plan,
     rebase_container_writer_projection,
 };
+use crate::sync::tests::served_folder::leaf_kek;
 use crate::sync::tests::sync_container_query_helpers::share_container_at;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, folder_in, rekeyed};
 use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, signer_keys_for};
 use crate::test_support::TestRng;
 
 use super::FolderPublicKey;
-use super::fixture::{DOCUMENT, NOTE, Removed, SUB, Served, epoch_id, last_kek, served_in};
+use super::fixture::{DOCUMENT, NOTE, Removed, SUB, Served, epoch_id, served_in};
 use super::new_device_tests::share_with;
 use super::new_document::extract_target_container;
 use super::server_fixture::{Lane, Sent, Server};
@@ -314,7 +315,7 @@ pub(super) fn moved_to(case: &Removed, folder: &Value, target: &Value) -> Value 
         signed_at: NOW,
         checkpoints: &RecipientCheckpoints::none(),
     };
-    let key_epoch = last_kek(folder)["containerKeyEpoch"].as_u64().unwrap();
+    let key_epoch = leaf_kek(folder)["containerKeyEpoch"].as_u64().unwrap();
     let rng = &mut SplitMixRng(0x30 + key_epoch);
     let dest = crate::sync::mutations::ContainerProjectionWire::from_wire(target);
     match build_container_move_plan(&PureRustBulkCrypto, rng, &input, dest, false).unwrap() {
@@ -402,7 +403,7 @@ fn only_the_first_grant_needs_a_current_path() {
     let (rekey, share) = ("/containers/ctr-sub/rekey", "/containers/ctr-sub/share");
     assert_eq!(sent.steps(), [rekey, QUERY, share]);
     let shared = &sent.bodies("/share")[0]["keyEpoch"]["id"];
-    let now = epoch_id(last_kek(&server.folder(&json!(SUB))));
+    let now = epoch_id(leaf_kek(&server.folder(&json!(SUB))));
     assert!(shared.is_null() || *shared == json!(now));
 }
 

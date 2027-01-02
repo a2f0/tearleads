@@ -10,18 +10,16 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::intents::list_all_local_intents;
-use tearleads_core::canonical::{
-    KeyingHashDomain, StringMap, keying_domain_hash, parse_canonical_json,
-};
+use tearleads_core::canonical::StringMap;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::{create_document, decode_base64, import_updates};
-use crate::sync::hex_lower;
 use crate::sync::mutations::SyncLanePorts;
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::tests::served_folder::{accept_new_folder, change_ack};
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
-    make_root_plan, signer_keys_for, status_resp,
+    DynamicMockHttp, UserActor, authed_mock_client, make_ctx, make_root_plan, signer_keys_for,
+    status_resp,
 };
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
@@ -285,9 +283,9 @@ fn remote_sync_refusals_owner_and_readonly_collaborator_succeed() {
     let trash = make_root_plan(&mut rng, "org-owner", "ctr-trash", &owner);
     seed_owner_trash_container(&mut db);
 
-    let mut ctr_states: BTreeMap<String, (Value, Value)> = BTreeMap::new();
+    let mut folders = BTreeMap::new();
     let mut http = DynamicMockHttp::new(move |req: &HttpRequest| {
-        handle_refusal_remote_http(req, &mut ctr_states)
+        handle_refusal_remote_http(req, &mut folders)
     });
     let mut client = authed_mock_client(&mut http, &clock);
     let mut held = HeldProjectionCitations::default();
@@ -405,36 +403,15 @@ fn verify_collaborator_share_and_db_isolation<H: tearleads_client::ports::HttpPo
 
 fn handle_refusal_remote_http(
     req: &HttpRequest,
-    ctr_states: &mut BTreeMap<String, (Value, Value)>,
+    folders: &mut BTreeMap<String, Value>,
 ) -> HttpResponse {
     if req.url.ends_with("/containers/with-metadata-document") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
         let ctr_req = &body["container"];
-        let parent_id = ctr_req["body"]["parentContainerId"].as_str();
-        let ctr_ack = ack_from_mutation_request(ctr_req, None, None, parent_id, None);
-        let cid = ctr_ack["containerId"].as_str().unwrap().to_owned();
-        let ev_hash = hex_lower(&keying_domain_hash(
-            KeyingHashDomain::AccessEvent,
-            &parse_canonical_json(&serde_json::to_string(&ctr_req["event"]).unwrap()).unwrap(),
-        ));
-        let state = json!({
-            "version": 1,
-            "containerId": cid,
-            "organizationId": ctr_req["event"]["organizationId"],
-            "epoch": 1,
-            "previousManifestHash": Value::Null,
-            "eventHash": ev_hash,
-            "parentContainerId": ctr_req["body"]["parentContainerId"],
-            "parentManifestHash": ctr_req["body"]["parentManifestHash"],
-            "metadataDocumentId": ctr_req["body"]["metadataDocumentId"],
-            "systemSlot": Value::Null,
-            "containerKeyEpochId": ctr_req["body"]["containerKeyEpochId"],
-            "containerKeyPublicKey": ctr_req["body"]["containerKeyPublicKey"],
-            "directGrants": ctr_req["body"]["directGrants"],
-            "referencedPrincipalHeads": ctr_req["body"]["referencedPrincipalHeads"],
-            "referencedUserDeviceHeads": ctr_req["body"]["referencedUserDeviceHeads"],
-        });
-        ctr_states.insert(cid, (state, ctr_req["keyring"].clone()));
+        // Nothing here looks at the folders above.
+        let above = json!({ "path": [], "containerKeks": [] });
+        let (folder, ctr_ack) = accept_new_folder(&above, ctr_req);
+        folders.insert(ctr_ack["containerId"].as_str().unwrap().to_owned(), folder);
         return status_resp(
             201,
             &json!({
@@ -446,10 +423,7 @@ fn handle_refusal_remote_http(
     if req.url.ends_with("/move") || req.url.ends_with("/share") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
         let cid = body["event"]["objectId"].as_str().unwrap();
-        let (prev_state, prev_kr) = ctr_states.get(cid).unwrap();
-        let kr_opt = (!prev_kr.is_null()).then_some(prev_kr);
-        let ack = ack_from_mutation_request(&body, Some(prev_state), kr_opt, None, None);
-        return status_resp(200, &ack);
+        return status_resp(200, &change_ack(&body, Some(&folders[cid])));
     }
     if req.url.ends_with("/sync") && req.url.contains("/documents/") {
         return handle_document_sync_ack(req);

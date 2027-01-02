@@ -13,13 +13,14 @@ use tearleads_client::repos::typed_places::{
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::mutations::rebase_container_writer_projection;
+use crate::sync::tests::served_folder::leaf_kek;
 use crate::sync::tests::sync_container_query_helpers::share_container_at;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, folder_in};
 use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
 use crate::test_support::TestRng;
 
 use super::FolderPublicKey;
-use super::fixture::{DOCUMENT, HOME, NOTE, ROOT, Removed, SUB, device_from_before, last_kek};
+use super::fixture::{DOCUMENT, HOME, NOTE, ROOT, Removed, SUB, device_from_before};
 use super::repair_tests::sync_the_note;
 use super::server_fixture::{Sent, Server, sync_the_file};
 use crate::sync::SyncError;
@@ -100,7 +101,7 @@ pub(super) fn served_to_carol(
     served["authorizingContainerPaths"] = json!([home]);
     served["linkedContainerPublicPaths"] = json!([{
         "containerId": SUB,
-        "containerKeyEpoch": last_kek(sub)["containerKeyEpoch"],
+        "containerKeyEpoch": leaf_kek(sub)["containerKeyEpoch"],
         "path": sub["path"],
     }]);
     served["documentContainerManifestHistory"] = states_of(&[home, sub, made_in]);

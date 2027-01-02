@@ -10,21 +10,20 @@ use tearleads_client::repos::attachments::upsert_pending_attachment;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
+use crate::sync::tests::served_folder::{accept_change, leaf_bundle, leaf_kek};
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };
-use crate::sync::tests::sync_container_repair_tests::build_updated_proj_from_req;
 use crate::sync::tests::sync_container_stale_projection_helpers::NOW;
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, RecordedRequest, SplitMixRng, ack_from_mutation_request, authed_mock_client,
-    status_resp,
+    DynamicMockHttp, RecordedRequest, SplitMixRng, authed_mock_client, status_resp,
 };
 use crate::sync::tests::sync_device_chain_tests::DeviceChainFixture;
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::SyncPage;
 use crate::test_support::{FixedClock, staged_pending_attachment};
 
-use super::fixture::{DOCUMENT, NOTE, Removed, SECRET, SLOT, last_kek, served_in};
+use super::fixture::{DOCUMENT, NOTE, Removed, SECRET, SLOT, served_in};
 use crate::sync::SyncError;
 use crate::sync::mutations::rebase_container_writer_projection;
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
@@ -186,35 +185,26 @@ impl Server {
     /// Gives the folder `id` the key or the grant in `body`.
     fn change(&self, id: &Value, body: &Value) -> HttpResponse {
         let before = self.folder(id);
-        let path = before["path"].as_array().unwrap();
-        let above = path
-            .len()
-            .checked_sub(2)
-            .map(|i| &path[i]["state"]["containerId"]);
-        let leaf = path.last().unwrap();
         if !body
             .to_string()
-            .contains(leaf["manifestHash"].as_str().unwrap())
+            .contains(leaf_bundle(&before)["manifestHash"].as_str().unwrap())
         {
             let stale = json!({ "code": "stale", "error": "of an earlier state" });
             return status_resp(409, &stale);
         }
-        let (state, kek) = (&leaf["state"], last_kek(&before));
         let is_other_wrap = |old: &Value, new: &Value| {
             let is_same_key = ["containerKeyEpochId", "recipientId", "recipientKeyEpochId"]
                 .iter()
                 .all(|&field| old[field] == new[field]);
             is_same_key && old != new
         };
-        let mut wraps = kek["wraps"].as_array().unwrap().iter();
+        let mut wraps = leaf_kek(&before)["wraps"].as_array().unwrap().iter();
         let sent = body["wraps"].as_array().unwrap();
         if wraps.any(|old| sent.iter().any(|new| is_other_wrap(old, new))) {
             return status_resp(500, &json!({ "error": "Container key wrap conflict" }));
         }
-        let above = above.and_then(Value::as_str);
-        let keyring = Some(&kek["keyring"]).filter(|it| !it.is_null());
-        let ack = ack_from_mutation_request(body, Some(state), keyring, above, None);
-        let next = build_updated_proj_from_req(&before, body, &ack);
+        let mut next = before.clone();
+        let ack = accept_change(&mut next, body);
         for folder in self.folders.borrow_mut().iter_mut() {
             if folder["containerId"] == *id {
                 *folder = next.clone();

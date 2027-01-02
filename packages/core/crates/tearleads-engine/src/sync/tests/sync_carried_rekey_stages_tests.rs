@@ -7,11 +7,11 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpPort};
 use tearleads_core::canonical::StringMap;
 
+use super::served_folder::change_ack;
 use super::sync_container_query_helpers::encode_container_query_response;
 use super::sync_container_test_helpers::{
     ContainerCtxBundle, ContainerTestDb, DynamicMockHttp, SplitMixRng, UserActor,
-    ack_from_mutation_request, authed_mock_client, make_child_plan, make_root_plan,
-    make_stage_status_json, status_resp,
+    authed_mock_client, make_child_plan, make_root_plan, make_stage_status_json, status_resp,
 };
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
@@ -203,9 +203,9 @@ fn interleaved_ack_matching_verifies_and_rejects_duplicates() {
     let mid = make_root_plan(&mut rng, "org-1", "ctr-mid", &alice);
     let grandchild = make_root_plan(&mut rng, "org-1", "ctr-grandchild", &alice);
     let heads = vec![top.head.clone(), grandchild.head.clone(), mid.head.clone()];
-    let top_ack = ack_from_mutation_request(&top.request, None, None, None, None);
-    let mid_ack = ack_from_mutation_request(&mid.request, None, None, None, None);
-    let gc_ack = ack_from_mutation_request(&grandchild.request, None, None, None, None);
+    let top_ack = change_ack(&top.request, None);
+    let mid_ack = change_ack(&mid.request, None);
+    let gc_ack = change_ack(&grandchild.request, None);
 
     let matched = match_acknowledged_mutations_by_container_id(
         &heads,
@@ -237,7 +237,6 @@ fn interleaved_ack_matching_verifies_and_rejects_duplicates() {
 struct ChildTreeFixture {
     ids: Vec<String>,
     projections: BTreeMap<String, Value>,
-    states: BTreeMap<String, Value>,
 }
 
 fn build_children_under_root(
@@ -249,25 +248,19 @@ fn build_children_under_root(
     let empty_keks = StringMap::new();
     let mut ids = Vec::with_capacity(count);
     let mut projections = BTreeMap::new();
-    let mut states = BTreeMap::new();
     for i in 0..count {
         let cid = format!("ctr-c-{i:03}");
         let mid_doc = format!("meta-c-{i:03}");
         let child = make_child_plan(rng, root_proj, (&cid, &mid_doc), ctx, &empty_keks).unwrap();
         let _ = projections.insert(cid.clone(), child.writer_projection);
-        let _ = states.insert(cid.clone(), child.head.state);
         ids.push(cid);
     }
-    ChildTreeFixture {
-        ids,
-        projections,
-        states,
-    }
+    ChildTreeFixture { ids, projections }
 }
 
 fn make_257_stage_http(
     fixture: ChildTreeFixture,
-    root_s: Value,
+    root: Value,
     query_batch_sizes: Arc<Mutex<Vec<usize>>>,
     chunk_sizes: Arc<Mutex<Vec<usize>>>,
 ) -> impl HttpPort {
@@ -337,19 +330,11 @@ fn make_257_stage_http(
         assert_eq!(body["carriedRekeyStageId"], "stage-257");
         assert!(body.get("containerRekeys").is_none());
         let store = staged_reqs.lock().unwrap();
-        let mut ack = ack_from_mutation_request(&body, Some(&root_s), None, None, None);
+        let mut ack = change_ack(&body, Some(&root));
         let carried_acks: Vec<Value> = fixture
             .ids
             .iter()
-            .map(|cid| {
-                ack_from_mutation_request(
-                    &store[cid],
-                    Some(&fixture.states[cid]),
-                    None,
-                    Some("ctr-root"),
-                    None,
-                )
-            })
+            .map(|cid| change_ack(&store[cid], Some(&fixture.projections[cid])))
             .collect();
         ack["containerRekeys"] = Value::Array(carried_acks);
         json_resp(200, &ack)
@@ -372,7 +357,7 @@ fn rekey_container_auto_stages_257_carried_descendants_across_5_chunks() {
     let chunk_sizes = Arc::new(Mutex::new(Vec::new()));
     let mut http = make_257_stage_http(
         fixture,
-        root.head.state.clone(),
+        root.writer_projection.clone(),
         Arc::clone(&query_batch_sizes),
         Arc::clone(&chunk_sizes),
     );

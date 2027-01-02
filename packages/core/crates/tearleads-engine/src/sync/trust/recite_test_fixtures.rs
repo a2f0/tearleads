@@ -20,12 +20,10 @@ use tearleads_client::repos::verified_manifests::{
 use tearleads_core::keying::container::access::{AccessEvent, access_event_hash};
 use tearleads_core::keying::read_artifact;
 
+use crate::sync::tests::served_folder::{accept_change, leaf_bundle};
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
-use crate::sync::tests::sync_container_repair_tests::build_updated_proj_from_req;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
-use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, ack_from_mutation_request, status_resp,
-};
+use crate::sync::tests::sync_container_test_helpers::{DynamicMockHttp, status_resp};
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{TestRng, seed_container};
 
@@ -128,10 +126,6 @@ pub(in crate::sync) fn recite_ack_for(
         "manifestHead": { "epoch": epoch, "manifestHash": req_body["expectedManifestHash"] },
         "eventHash": ev_hash, "createdAt": now_iso, "updatedAt": now_iso,
     })
-}
-
-pub(crate) fn leaf_bundle(proj: &Value) -> &Value {
-    proj["path"].as_array().unwrap().last().unwrap()
 }
 
 pub(in crate::sync) struct BudgetedHttp<F: FnMut(&HttpRequest) -> HttpResponse> {
@@ -246,13 +240,6 @@ pub(in crate::sync) fn assert_denied_leaf_recited_sib(err: &SyncError, state: Tr
     );
 }
 
-pub(in crate::sync) fn apply_rekey_ack(proj: &mut Value, parent_id: &str, body: &Value) -> Value {
-    let prev_st = leaf_bundle(proj)["state"].clone();
-    let ack = ack_from_mutation_request(body, Some(&prev_st), None, Some(parent_id), None);
-    *proj = build_updated_proj_from_req(proj, body, &ack);
-    ack
-}
-
 pub(in crate::sync) fn handle_tree_http(
     state: &TreeHttpState,
     forge_sib_recite: bool,
@@ -271,14 +258,13 @@ pub(in crate::sync) fn handle_tree_http(
         }
         Some("ctr-child/rekey") => {
             st.4.push("rekey:ctr-child".to_owned());
-            let ack = apply_rekey_ack(&mut st.0, "ctr-other", &body);
+            let ack = accept_change(&mut st.0, &body);
             st.1 = rebase_container_writer_projection(&st.1, &st.0).unwrap();
             json_resp(200, &ack)
         }
         Some("ctr-leaf/rekey") => {
             st.4.push("rekey:ctr-leaf".to_owned());
-            let ack = apply_rekey_ack(&mut st.1, "ctr-child", &body);
-            json_resp(200, &ack)
+            json_resp(200, &accept_change(&mut st.1, &body))
         }
         Some("ctr-sib/recite") => {
             st.4.push("recite:ctr-sib".to_owned());

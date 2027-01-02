@@ -9,14 +9,14 @@ use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
+use super::served_folder::{leaf_bundle, take_changes_of};
 use super::sync_container_query_helpers::{
     encode_container_query_response, share_container_at, share_container_with_writer,
 };
 use super::sync_container_test_helpers::{
-    DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, ack_from_mutation_request,
-    authed_mock_client, make_ctx, make_root_plan, signer_keys_for, status_resp,
+    DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client, make_ctx,
+    make_root_plan, signer_keys_for, status_resp,
 };
-use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
@@ -153,14 +153,7 @@ fn revoke_bob(world_rng: &mut TestRng, alice: &UserActor, bob: &UserActor, proj:
     let groups = StringMap::new();
     let signers = signer_keys_for(&[alice, bob]);
     let ctx = make_ctx(alice, &keys, &targets, &groups, &signers);
-    let before = proj["path"].as_array().unwrap().last().unwrap()["state"].clone();
-    let mut http = DynamicMockHttp::new(move |req: &HttpRequest| {
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        json_resp(
-            200,
-            &ack_from_mutation_request(&body, Some(&before), None, None, None),
-        )
-    });
+    let mut http = take_changes_of(proj.clone());
     let clock = FixedClock(1_000);
     let mut client = authed_mock_client(&mut http, &clock);
     let mut held = HeldProjectionCitations::default();
@@ -276,7 +269,7 @@ pub(crate) struct Sent {
 
 impl Sent {
     pub(crate) fn cites(&self, projection: &Value) -> bool {
-        let state = projection["path"].as_array().unwrap().last().unwrap();
+        let state = leaf_bundle(projection);
         self.writes.last().unwrap().body.as_ref().unwrap()["event"]["previousManifestHash"]
             == state["manifestHash"]
     }

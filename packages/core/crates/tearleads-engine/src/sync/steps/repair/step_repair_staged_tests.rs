@@ -11,10 +11,11 @@ use tearleads_client::ports::{HttpMethod, HttpPort, HttpResponse};
 use tearleads_core::canonical::StringSet;
 
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::tests::served_folder::{accept_change, change_ack};
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, ack_from_mutation_request, authed_mock_client, status_resp,
+    DynamicMockHttp, SplitMixRng, authed_mock_client, status_resp,
 };
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::FixedClock;
@@ -29,7 +30,6 @@ use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::steps::repair::step_repair::RepairDocumentAncestorsStep;
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
 use crate::sync::steps::step_http::run_step_machine_blocking;
-use crate::sync::trust::recite_test_fixtures::apply_rekey_ack;
 
 struct StagedRepairTree {
     world: World,
@@ -37,8 +37,6 @@ struct StagedRepairTree {
     stale: Value,
     child_ids: Vec<String>,
     child_projs: BTreeMap<String, Value>,
-    child_states: BTreeMap<String, Value>,
-    parent_id: String,
 }
 
 fn build_staged_repair_tree_from(
@@ -47,28 +45,13 @@ fn build_staged_repair_tree_from(
     stale: Value,
     count: usize,
 ) -> StagedRepairTree {
-    let path = stale["path"].as_array().unwrap();
-    let parent_id = path[path.len() - 2]["state"]["containerId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
     let mut child_ids = Vec::with_capacity(count);
     let mut child_projs = BTreeMap::new();
-    let mut child_states = BTreeMap::new();
     for i in 0..count {
         let cid = format!("ctr-d-{i:03}");
         let child = folder_in(&mut rng, &world.child_current, &cid, &world.alice);
         let rebased = rebase_container_writer_projection(&child, &stale).unwrap();
-        let leaf_state = rebased["path"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap()
-            .get("state")
-            .unwrap()
-            .clone();
         let _ = child_projs.insert(cid.clone(), rebased);
-        let _ = child_states.insert(cid.clone(), leaf_state);
         child_ids.push(cid);
     }
     StagedRepairTree {
@@ -77,8 +60,6 @@ fn build_staged_repair_tree_from(
         stale,
         child_ids,
         child_projs,
-        child_states,
-        parent_id,
     }
 }
 
@@ -124,26 +105,15 @@ enum Mode {
 fn build_staged_promote_ack(
     body: &Value,
     current_child: &Arc<Mutex<Value>>,
-    parent_id: &str,
-    child_ids: &[String],
-    child_states: &BTreeMap<String, Value>,
+    child_projs: &BTreeMap<String, Value>,
     staged_reqs: &Arc<Mutex<BTreeMap<String, Value>>>,
 ) -> Value {
     let store = staged_reqs.lock().unwrap();
-    let mut ack = apply_rekey_ack(&mut current_child.lock().unwrap(), parent_id, body);
-    let carried_acks: Vec<Value> = child_ids
+    let mut ack = accept_change(&mut current_child.lock().unwrap(), body);
+    ack["containerRekeys"] = child_projs
         .iter()
-        .map(|cid| {
-            ack_from_mutation_request(
-                &store[cid],
-                Some(&child_states[cid]),
-                None,
-                Some("ctr-child"),
-                None,
-            )
-        })
+        .map(|(id, folder)| change_ack(&store[id], Some(folder)))
         .collect();
-    ack["containerRekeys"] = Value::Array(carried_acks);
     ack
 }
 
@@ -269,8 +239,6 @@ fn make_repair_http(
 ) -> impl HttpPort + use<> {
     let child_ids = tree.child_ids.clone();
     let child_projs = tree.child_projs.clone();
-    let child_states = tree.child_states.clone();
-    let parent_id = tree.parent_id.clone();
     let current_child = Arc::new(Mutex::new(tree.stale.clone()));
     let staged_reqs: Arc<Mutex<BTreeMap<String, Value>>> = Arc::new(Mutex::new(BTreeMap::new()));
     let stage_seq = Arc::new(Mutex::new(0_usize));
@@ -353,14 +321,7 @@ fn make_repair_http(
             return resp;
         }
         trace.lock().unwrap().events.push("promote:ok".to_owned());
-        let ack = build_staged_promote_ack(
-            &body,
-            &current_child,
-            &parent_id,
-            &child_ids,
-            &child_states,
-            &staged_reqs,
-        );
+        let ack = build_staged_promote_ack(&body, &current_child, &child_projs, &staged_reqs);
         json_resp(200, &ack)
     })
 }
