@@ -250,8 +250,8 @@ fn build_doc_manifest_bundle(
         });
         Ok::<_, tearleads_core::keying::KeyingRefusal>((m, hex_lower(&hashed.manifest_hash)))
     })
-    .map_err(|e| CliError::Runtime(e.to_string()))?
-    .map_err(|e| CliError::Runtime(e.to_string()))?;
+    .map_err(CliError::runtime)?
+    .map_err(CliError::runtime)?;
     let bundle = json!({
         "event": { "event": event, "body": body, "eventHash": event_hash },
         "manifest": manifest_val,
@@ -286,10 +286,10 @@ fn build_doc_content_key_bundle(
     let frame = read_artifact(Some(&u_art), "ckb", |v| {
         DocumentContentKeyBundle::normalize_unsigned(v)?.signing_bytes()
     })
-    .map_err(|e| CliError::Runtime(e.to_string()))?
-    .map_err(|e| CliError::Runtime(e.to_string()))?;
+    .map_err(CliError::runtime)?
+    .map_err(CliError::runtime)?;
     let ckb_sig = ml_dsa87_sign(&frame, &fx.dev_sign_sk, &[0x55; 32], &[], false)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+        .map_err(CliError::runtime)?;
     if let Some(obj) = unsigned_ckb.as_object_mut() {
         let _ = obj.insert(
             "signature".to_owned(),
@@ -310,7 +310,7 @@ fn build_doc_content_key_bundle(
         },
     });
     let wrap_aad = canonicalize_json(&aad_json.to_string())
-        .map_err(|e| CliError::Runtime(e.to_string()))?
+        .map_err(CliError::runtime)?
         .into_bytes();
     let wrapped_dek = wrap_content_key(
         spec.container_kek_pk,
@@ -345,8 +345,7 @@ pub(crate) fn build_doc_sync_update(
 ) -> Result<Value, CliError> {
     let crypto = PureRustBulkCrypto;
     let mut rng = NativeRng;
-    let blob_meta =
-        get_import_blob_metadata(spec.loro_bytes).map_err(|e| CliError::Runtime(e.to_string()))?;
+    let blob_meta = get_import_blob_metadata(spec.loro_bytes).map_err(CliError::runtime)?;
     let enc = encrypt_document_loro_update(
         &crypto,
         &mut rng,
@@ -405,12 +404,11 @@ pub(crate) fn build_doc_sync_update(
 }
 
 fn build_note_loro(text: &str, attachments: &[DocumentAttachment]) -> Result<Vec<u8>, CliError> {
-    let doc = create_document_with_peer_id(202).map_err(|e| CliError::Runtime(e.to_string()))?;
-    initialize_document_kind(&doc, "note").map_err(|e| CliError::Runtime(e.to_string()))?;
-    set_document_text(&doc, text).map_err(|e| CliError::Runtime(e.to_string()))?;
+    let doc = create_document_with_peer_id(202).map_err(CliError::runtime)?;
+    initialize_document_kind(&doc, "note").map_err(CliError::runtime)?;
+    set_document_text(&doc, text).map_err(CliError::runtime)?;
     if !attachments.is_empty() {
-        add_document_attachments(&doc, attachments)
-            .map_err(|e| CliError::Runtime(e.to_string()))?;
+        add_document_attachments(&doc, attachments).map_err(CliError::runtime)?;
     }
-    export_all_updates(&doc).map_err(|e| CliError::Runtime(e.to_string()))
+    export_all_updates(&doc).map_err(CliError::runtime)
 }

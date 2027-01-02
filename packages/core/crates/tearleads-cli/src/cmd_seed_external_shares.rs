@@ -138,7 +138,7 @@ fn build_owner_user_encryption_target(
     member: &RegisteredSeedMember,
 ) -> Result<UserEncryptionTarget, CliError> {
     member_target_to_user_encryption_target(&member.to_encryption_target())
-        .map_err(|err| CliError::Runtime(err.to_string()))
+        .map_err(CliError::runtime)
 }
 
 #[derive(Clone, Copy)]

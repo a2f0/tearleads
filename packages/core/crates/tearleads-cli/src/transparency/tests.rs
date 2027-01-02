@@ -34,7 +34,9 @@ use crate::args::{Command, TransparencyCommand, parse_cli_args};
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, HttpPortFactory};
 use crate::runner::run_cli;
-use crate::test_support::{MockIo, TempDirGuard, argv, env_with_keys, make_identity};
+use crate::test_support::{
+    MockIo, TempDirGuard, argv, env_with_keys, make_identity, run_on, run_stdout,
+};
 
 const LOG_ID: &str = "transparency.tearleads.com/v1/local";
 const WITNESS_ID: &str = "witness.local.test/v1";
@@ -625,36 +627,32 @@ fn verify_manifest_and_pins_work_offline() {
     let state = Arc::new(Mutex::new(MockServerState::new(now_secs)));
     let (mut env, tmp, manifest_arg) = setup_saved_env(state);
 
-    let mut io = MockIo::new();
-    run_cli(
-        &argv(&[
+    let out = run_stdout(
+        &mut env,
+        &[
             "transparency",
             "verify-manifest",
             "--trust-manifest",
             &manifest_arg,
             "--json",
-        ]),
-        &mut env,
-        &mut io,
+        ],
     )
     .unwrap();
-    let json_val: Value = serde_json::from_str(&io.stdout_str()).unwrap();
+    let json_val: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(json_val["status"].as_str(), Some("valid"));
     assert_eq!(json_val["tier"].as_str(), Some("local"));
     assert_eq!(json_val["globalLog"]["logId"].as_str(), Some(LOG_ID));
 
     let bad_path = tmp.path().join("bad.json");
     fs::write(&bad_path, r#"{"version":99}"#).unwrap();
-    let mut bad_io = MockIo::new();
-    let bad_err = run_cli(
-        &argv(&[
+    let bad_err = run_stdout(
+        &mut env,
+        &[
             "transparency",
             "verify-manifest",
             "--trust-manifest",
             &bad_path.to_string_lossy(),
-        ]),
-        &mut env,
-        &mut bad_io,
+        ],
     )
     .unwrap_err();
     assert!(
@@ -663,11 +661,10 @@ fn verify_manifest_and_pins_work_offline() {
             .contains("invalid transparency trust manifest")
     );
 
-    let mut pins_io = MockIo::new();
-    run_cli(
-        &argv(&["transparency", "pins", "--env", "development"]),
+    let pins_io = run_on(
         &mut env,
-        &mut pins_io,
+        MockIo::new(),
+        &["transparency", "pins", "--env", "development"],
     )
     .unwrap();
     assert!(
@@ -706,14 +703,12 @@ fn honest_full_and_incremental_audit_verifies_root_consistency_and_persists_pins
     assert_eq!(current_pin_size(&env), Some(3));
 
     // Pins command now reports the persisted pin.
-    let mut pins_io = MockIo::new();
-    run_cli(
-        &argv(&["transparency", "pins", "--env", "development", "--json"]),
+    let pins_out = run_stdout(
         &mut env,
-        &mut pins_io,
+        &["transparency", "pins", "--env", "development", "--json"],
     )
     .unwrap();
-    let pins_json: Value = serde_json::from_str(&pins_io.stdout_str()).unwrap();
+    let pins_json: Value = serde_json::from_str(&pins_out).unwrap();
     assert_eq!(pins_json["pins"][0]["seenTreeSize"].as_u64(), Some(3));
 
     // Round 2: grow log to size 5 -> audit checks consistency + full 0..5 root & lineage replay.

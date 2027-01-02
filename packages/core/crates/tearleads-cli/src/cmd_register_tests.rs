@@ -19,7 +19,7 @@ use crate::cmd_register_mock_server::{
 use crate::error::CliError;
 use crate::io_ctx::short_fingerprint;
 use crate::runner::run_cli;
-use crate::test_support::{MockIo, TempDirGuard, argv, make_identity};
+use crate::test_support::{MockIo, TempDirGuard, argv, make_identity, run_with_secret};
 
 #[test]
 fn parses_and_validates_register_cli_flags() -> Result<(), CliError> {
@@ -218,11 +218,10 @@ fn already_registered_short_circuits_without_terms_or_duplicate_register() -> Re
         .insert(alice.fingerprint.clone(), existing_record.clone());
 
     // Non-TTY without --accept-terms succeeds because no new account is created.
-    let mut io = MockIo::with_secret(&alice.phrase);
-    run_cli(
-        &argv(&["register", "--env", "development", "--label", "existing"]),
+    let io = run_with_secret(
         &mut env,
-        &mut io,
+        &alice.phrase,
+        &["register", "--env", "development", "--label", "existing"],
     )?;
 
     assert!(io.stderr.is_empty() && io.prompts.is_empty());
@@ -248,11 +247,10 @@ fn already_registered_short_circuits_without_terms_or_duplicate_register() -> Re
     lock_state(&stdin_state)?
         .accounts
         .insert(alice.fingerprint, existing_record);
-    let mut stdin_io = MockIo::with_secret(&alice.phrase);
-    run_cli(
-        &argv(&["register", "--key-stdin", "--api-url", custom_origin]),
+    let stdin_io = run_with_secret(
         &mut stdin_env,
-        &mut stdin_io,
+        &alice.phrase,
+        &["register", "--key-stdin", "--api-url", custom_origin],
     )?;
     assert_eq!(
         stdin_io.stdout_str().trim(),
@@ -274,9 +272,10 @@ fn key_stdin_accept_terms_registers_non_tty_without_keychain_write() -> Result<(
     let alice = make_identity(0x43)?;
     let (mut env, state) = make_register_env("http://127.0.0.1:4321", None);
 
-    let mut io = MockIo::with_secret(&alice.phrase);
-    run_cli(
-        &argv(&[
+    let io = run_with_secret(
+        &mut env,
+        &alice.phrase,
+        &[
             "register",
             "--key-stdin",
             "--accept-terms",
@@ -284,9 +283,7 @@ fn key_stdin_accept_terms_registers_non_tty_without_keychain_write() -> Result<(
             "http://127.0.0.1:4321/",
             "--ephemeral",
             "--trace",
-        ]),
-        &mut env,
-        &mut io,
+        ],
     )?;
 
     assert_eq!(io.prompts.len(), 0);
@@ -403,11 +400,10 @@ fn handles_legal_terms_outdated_duplicate_conflict_label_conflict_and_probe_faul
     // 2. Concurrent duplicate signing key 409 refusal.
     lock_state(&state)?.register_mode =
         RegisterServerMode::DuplicateSigningKey("Key already registered".to_owned());
-    let mut dup_io = MockIo::with_secret(&alice.phrase);
-    let dup_err = run_cli(
-        &argv(&["register", "--env", "development", "--accept-terms"]),
+    let dup_err = run_with_secret(
         &mut env,
-        &mut dup_io,
+        &alice.phrase,
+        &["register", "--env", "development", "--accept-terms"],
     )
     .err();
     assert!(
@@ -465,11 +461,10 @@ fn handles_legal_terms_outdated_duplicate_conflict_label_conflict_and_probe_faul
 
     // 5. Unavailable keychain fails fast BEFORE probing/registering unless --key-stdin is used.
     let mut unavail_env = make_unavailable_keychain_env(Arc::clone(&state));
-    let mut unavail_io = MockIo::with_secret(&alice.phrase);
-    let unavail_err = run_cli(
-        &argv(&["register", "--env", "development", "--accept-terms"]),
+    let unavail_err = run_with_secret(
         &mut unavail_env,
-        &mut unavail_io,
+        &alice.phrase,
+        &["register", "--env", "development", "--accept-terms"],
     )
     .err();
     assert!(matches!(unavail_err, Some(CliError::Host(_))));

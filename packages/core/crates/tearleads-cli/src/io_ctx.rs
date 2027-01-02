@@ -274,8 +274,7 @@ pub(crate) fn open_account_store<K: KeychainBackend, F: HttpPortFactory>(
 /// Returns [`CliError`] when the random source fails.
 pub(crate) fn random_peer_id<R: RngPort + ?Sized>(rng: &mut R) -> Result<u64, CliError> {
     let mut peer_seed = [0_u8; 32];
-    rng.fill_bytes(&mut peer_seed)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    rng.fill_bytes(&mut peer_seed).map_err(CliError::runtime)?;
     Ok(derive_peer_id(&peer_seed))
 }
 

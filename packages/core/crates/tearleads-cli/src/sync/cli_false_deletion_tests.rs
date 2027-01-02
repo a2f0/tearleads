@@ -2,7 +2,6 @@
 //! the proof in an organization of its own, and what `tearleads backup` does with it
 //! on a store that it keeps between runs.
 
-use std::fs;
 use std::path::PathBuf;
 
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
@@ -26,9 +25,8 @@ use crate::online_sync_keys::DOCUMENTS_APP_KIND;
 use crate::online_sync_mock_crypto::{CryptoFixture, DOC_NOTE, NOW, ORG_PERSONAL, ORG_TEAM};
 use crate::online_sync_mock_policy::self_founded_org_policy_response;
 use crate::online_sync_mock_server::OnlineSyncMockServer;
-use crate::runner::run_cli;
 use crate::test_support::{
-    LoopbackHttpFactory, MockIo, TempDirGuard, TestIdentity, argv, make_identity,
+    LoopbackHttpFactory, MockIo, TempDirGuard, TestIdentity, make_identity, run_on, run_stdout,
 };
 
 const FOREIGN_ORG: &str = "org-foreign";
@@ -59,9 +57,7 @@ impl Account {
     fn backed_up(fill: u8, tag: &str) -> Result<Self, CliError> {
         let origin = TargetName::Development.api_origin().to_owned();
         let server = OnlineSyncMockServer::start(fill, origin)?;
-        let tmp = TempDirGuard::new(tag)?;
-        let data_dir = tmp.path().join("data");
-        fs::create_dir_all(&data_dir)?;
+        let (tmp, data_dir) = TempDirGuard::with_data_dir(tag)?;
         let (env, _) = make_loopback_env(Some(data_dir.clone()), &server, fill)?;
         let mut account = Self {
             fill,
@@ -84,19 +80,13 @@ impl Account {
         let archive = self.tmp.path().join(file).to_string_lossy().into_owned();
         let mut args = vec!["backup", &archive, "--env", "development", "--no-password"];
         args.extend(options);
-        let mut io = MockIo::new();
-        run_cli(&argv(&args), &mut self.env, &mut io)?;
-        Ok(io.stdout_str())
+        let out = run_stdout(&mut self.env, &args)?;
+        Ok(out)
     }
 
     fn open_store(&self) -> Result<NativeAccountStore, CliError> {
-        Ok(NativeAccountStore::open_persistent(
-            &self.data_dir,
-            TargetName::Development,
-            &self.id.fingerprint,
-            &self.id.secret_key,
-            1_775_044_800_000,
-        )?)
+        self.id
+            .open_store_at(&self.data_dir, TargetName::Development, 1_775_044_800_000)
     }
 
     /// What an earlier build did with a proof from `FOREIGN_ORG`.
@@ -141,7 +131,7 @@ impl Account {
             .counters
             .policies
             .lock()
-            .map_err(|err| CliError::Runtime(err.to_string()))?;
+            .map_err(CliError::runtime)?;
         let _ = policies.insert(ORG_PERSONAL.to_owned(), policy);
         drop(policies);
         Ok(())
@@ -185,17 +175,16 @@ fn a_backup_holds_a_note_again_that_was_falsely_recorded_as_deleted() -> Result<
 
     assert!(!account.is_recorded_as_deleted()?, "stdout: {out}");
     assert!(account.has_note()?, "the note is missing; stdout: {out}");
-    let mut io = MockIo::new();
-    run_cli(
-        &argv(&[
+    let io = run_on(
+        &mut account.env,
+        MockIo::new(),
+        &[
             "fs",
             "cat",
             "/My Vault/Projects/Roadmap.md",
             "--env",
             "development",
-        ]),
-        &mut account.env,
-        &mut io,
+        ],
     )?;
     assert_eq!(io.stdout, b"Roadmap\n\nSynced online body\n");
     let mut store = account.open_store()?;

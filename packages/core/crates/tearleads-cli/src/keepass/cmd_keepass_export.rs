@@ -115,7 +115,7 @@ pub(crate) fn run_export_keepass_with_kdf<K: KeychainBackend, F: HttpPortFactory
                 kdf,
             },
         )
-        .map_err(|err| CliError::Runtime(err.to_string()))
+        .map_err(CliError::runtime)
     })?;
     drop(password);
     drop(key_file_bytes);

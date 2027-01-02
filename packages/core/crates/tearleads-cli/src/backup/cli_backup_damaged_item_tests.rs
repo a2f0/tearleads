@@ -72,13 +72,7 @@ fn run(server: &OnlineSyncMockServer, data_dir: &Path, args: &[&str]) -> Result<
 
 fn open_test_store(data_dir: &Path) -> Result<NativeAccountStore, CliError> {
     let id = make_identity(FILL)?;
-    Ok(NativeAccountStore::open_persistent(
-        data_dir,
-        TargetName::Development,
-        &id.fingerprint,
-        &id.secret_key,
-        1_775_044_800_000,
-    )?)
+    id.open_store_at(data_dir, TargetName::Development, 1_775_044_800_000)
 }
 
 fn held_in(server: &OnlineSyncMockServer, data_dir: &Path) -> Result<Held, CliError> {
@@ -188,9 +182,7 @@ fn back_up_with_damaged(
 ) -> Result<DamagedBackupRun, CliError> {
     let server =
         OnlineSyncMockServer::start(FILL, TargetName::Development.api_origin().to_owned())?;
-    let tmp = TempDirGuard::new("damaged-item")?;
-    let data_dir = tmp.path().join("data");
-    fs::create_dir_all(&data_dir)?;
+    let (tmp, data_dir) = TempDirGuard::with_data_dir("damaged-item")?;
     let mut all_damaged = vec![damaged];
     all_damaged.extend_from_slice(also_damaged);
     set_damaged(&server, &all_damaged);
@@ -417,9 +409,7 @@ fn repaired_items_sync_cleanly_and_verified_data_survives_later_tampering() -> R
 {
     let server =
         OnlineSyncMockServer::start(FILL, TargetName::Development.api_origin().to_owned())?;
-    let tmp = TempDirGuard::new("repair-and-keep")?;
-    let data_dir = tmp.path().join("data");
-    fs::create_dir_all(&data_dir)?;
+    let (tmp, data_dir) = TempDirGuard::with_data_dir("repair-and-keep")?;
 
     // 1. First backup with CTR_TEAM damaged: backs up personal vault only, exits non-zero.
     set_damaged(&server, &[CTR_TEAM]);
@@ -460,9 +450,7 @@ fn repaired_items_sync_cleanly_and_verified_data_survives_later_tampering() -> R
 fn backup_prunes_unverified_folder_left_by_earlier_failed_ls() -> Result<(), CliError> {
     let server =
         OnlineSyncMockServer::start(FILL, TargetName::Development.api_origin().to_owned())?;
-    let tmp = TempDirGuard::new("ls-then-backup")?;
-    let data_dir = tmp.path().join("data");
-    fs::create_dir_all(&data_dir)?;
+    let (tmp, data_dir) = TempDirGuard::with_data_dir("ls-then-backup")?;
     set_damaged(&server, &[CTR_TEAM]);
 
     assert_ne!(run(&server, &data_dir, &["ls"])?.exit_code, 0);

@@ -155,16 +155,15 @@ fn build_validated_seed_loro<R: RngPort + ?Sized>(
     now_iso: &str,
 ) -> Result<Vec<u8>, CliError> {
     let peer_id = random_peer_id(rng)?;
-    let doc =
-        create_document_with_peer_id(peer_id).map_err(|e| CliError::Runtime(e.to_string()))?;
-    initialize_document_kind(&doc, &spec.kind).map_err(|e| CliError::Runtime(e.to_string()))?;
+    let doc = create_document_with_peer_id(peer_id).map_err(CliError::runtime)?;
+    initialize_document_kind(&doc, &spec.kind).map_err(CliError::runtime)?;
     if !spec.fields.is_empty() {
         let patch: tearleads_core::canonical::StringMap<Option<String>> = spec
             .fields
             .iter()
             .map(|(k, v)| (k.clone(), Some(v.clone())))
             .collect();
-        write_structured_fields(&doc, &patch).map_err(|e| CliError::Runtime(e.to_string()))?;
+        write_structured_fields(&doc, &patch).map_err(CliError::runtime)?;
     }
     let attr = DocumentRowAttribution {
         user_id: user_id.to_owned(),
@@ -175,8 +174,7 @@ fn build_validated_seed_loro<R: RngPort + ?Sized>(
         let row_map = tearleads_core::canonical::StringMap::from_pairs(
             row.iter().map(|(k, v)| (k.clone(), v.clone())),
         );
-        upsert_document_row(&doc, &row_id, &row_map, &attr)
-            .map_err(|e| CliError::Runtime(e.to_string()))?;
+        upsert_document_row(&doc, &row_id, &row_map, &attr).map_err(CliError::runtime)?;
     }
     let raw_fields = read_raw_structured_fields(&doc);
     let rows = list_document_rows(&doc);
@@ -191,7 +189,7 @@ fn build_validated_seed_loro<R: RngPort + ?Sized>(
             "Invalid initial document fields.".to_owned(),
         ));
     }
-    let bytes = export_all_updates(&doc).map_err(|e| CliError::Runtime(e.to_string()))?;
+    let bytes = export_all_updates(&doc).map_err(CliError::runtime)?;
     if bytes.is_empty() {
         return Err(CliError::Runtime(
             "Seeded creation requires initial content.".to_owned(),

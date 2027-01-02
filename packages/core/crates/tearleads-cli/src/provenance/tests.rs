@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::Path;
 
 use serde_json::Value;
@@ -22,7 +21,6 @@ use tearleads_client::repos::history::{
 use tearleads_client::repos::own_device_labels::{OwnDeviceLabelRecord, replace_own_device_labels};
 use tearleads_engine::crdt::document_shape::{initialize_document_kind, set_document_text};
 use tearleads_engine::crdt::{create_document_with_peer_id, encode_base64, export_all_updates};
-use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::keychain::KeychainBackend;
 use tearleads_host::targets::TargetName;
 
@@ -95,20 +93,6 @@ fn parses_and_validates_attribution_and_history_flags() -> Result<(), CliError> 
     Ok(())
 }
 
-fn open_store(
-    data_dir: &Path,
-    target: TargetName,
-    id: &TestIdentity,
-) -> Result<NativeAccountStore, CliError> {
-    Ok(NativeAccountStore::open_persistent(
-        data_dir,
-        target,
-        &id.fingerprint,
-        &id.secret_key,
-        1_700_000_000_000,
-    )?)
-}
-
 fn alice_update(
     update_id: &str,
     signed_at: &str,
@@ -175,7 +159,7 @@ fn seed_offline_container_meta_and_skey(db: &mut impl StoragePort) -> Result<(),
                 .to_owned(),
             bindings: Vec::new(),
         })
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+        .map_err(CliError::runtime)?;
     Ok(())
 }
 
@@ -255,7 +239,7 @@ fn alice_access_event(
 }
 
 fn seed_offline_provenance_rows(data_dir: &Path, id: &TestIdentity) -> Result<(), CliError> {
-    let mut store = open_store(data_dir, TargetName::Production, id)?;
+    let mut store = id.open_store(data_dir, TargetName::Production)?;
     let api_origin = TargetName::Production.api_origin();
     replace_own_device_labels(
         store.db_mut(),
@@ -323,9 +307,7 @@ fn seed_offline_provenance_rows(data_dir: &Path, id: &TestIdentity) -> Result<()
 fn offline_attribution_reports_container_document_blob_and_sanitizes_text() -> Result<(), CliError>
 {
     let id = make_identity(0x61)?;
-    let tmp = TempDirGuard::new("attr-offline")?;
-    let data_dir = tmp.path().join("data");
-    fs::create_dir_all(&data_dir)?;
+    let (_tmp, data_dir) = TempDirGuard::with_data_dir("attr-offline")?;
     seed_rich_account_store(&data_dir, &id)?;
     seed_offline_provenance_rows(&data_dir, &id)?;
 
@@ -400,7 +382,7 @@ fn assert_offline_blob_targets<K: KeychainBackend, F: HttpPortFactory>(
 }
 
 fn corrupt_local_doc_history(data_dir: &Path, id: &TestIdentity) -> Result<(), CliError> {
-    let mut store = open_store(data_dir, TargetName::Development, id)?;
+    let mut store = id.open_store(data_dir, TargetName::Development)?;
     let _ = set_document_sync_failure(
         store.db_mut(),
         "documents",
@@ -408,13 +390,10 @@ fn corrupt_local_doc_history(data_dir: &Path, id: &TestIdentity) -> Result<(), C
         &DocumentSyncFailure::None,
         "2026-04-01T10:00:00Z",
     );
-    let tampered =
-        create_document_with_peer_id(202).map_err(|e| CliError::Runtime(e.to_string()))?;
-    initialize_document_kind(&tampered, "note").map_err(|e| CliError::Runtime(e.to_string()))?;
-    set_document_text(&tampered, "FORGED UNSIGNED LOCAL EDIT")
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
-    let forged_bytes =
-        export_all_updates(&tampered).map_err(|e| CliError::Runtime(e.to_string()))?;
+    let tampered = create_document_with_peer_id(202).map_err(CliError::runtime)?;
+    initialize_document_kind(&tampered, "note").map_err(CliError::runtime)?;
+    set_document_text(&tampered, "FORGED UNSIGNED LOCAL EDIT").map_err(CliError::runtime)?;
+    let forged_bytes = export_all_updates(&tampered).map_err(CliError::runtime)?;
     for sql in [
         "DELETE FROM document_history_checkpoints WHERE app_kind = 'documents' AND local_id = ?1",
         "DELETE FROM document_history_updates WHERE app_kind = 'documents' AND local_id = ?1",
@@ -425,7 +404,7 @@ fn corrupt_local_doc_history(data_dir: &Path, id: &TestIdentity) -> Result<(), C
                 sql: sql.to_owned(),
                 bindings: vec![SqlValue::Text(DOC_NOTE.to_owned())],
             })
-            .map_err(|e| CliError::Runtime(e.to_string()))?;
+            .map_err(CliError::runtime)?;
     }
     append_history_updates(
         store.db_mut(),
@@ -451,9 +430,7 @@ fn online_history_verify_passes_on_clean_sync_and_fails_nonzero_on_mismatch() ->
     let fill = 0x4B;
     let server =
         OnlineSyncMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
-    let tmp = TempDirGuard::new("hist-verify")?;
-    let data_dir = tmp.path().join("data");
-    fs::create_dir_all(&data_dir)?;
+    let (tmp, data_dir) = TempDirGuard::with_data_dir("hist-verify")?;
     let (mut env, id) = make_loopback_env(Some(data_dir.clone()), &server, fill)?;
 
     let archive = tmp.path().join("seed.tbu");
@@ -502,8 +479,7 @@ fn online_history_verify_passes_on_clean_sync_and_fails_nonzero_on_mismatch() ->
         "expected non-zero error on mismatch, stdout: {}",
         bad_io.stdout_str()
     );
-    let bad_json: Value =
-        serde_json::from_str(&bad_io.stdout_str()).map_err(|e| CliError::Runtime(e.to_string()))?;
+    let bad_json: Value = serde_json::from_str(&bad_io.stdout_str()).map_err(CliError::runtime)?;
     assert_eq!(bad_json["status"], "mismatch", "report: {bad_json}");
     Ok(())
 }

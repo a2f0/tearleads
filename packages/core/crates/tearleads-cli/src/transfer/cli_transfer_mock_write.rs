@@ -102,8 +102,8 @@ fn compute_event_hash(event: &Value) -> Result<String, CliError> {
         let ev = AccessEvent::normalize(v)?;
         access_event_hash(&ev)
     })
-    .map_err(|e| CliError::Runtime(e.to_string()))?
-    .map_err(|e| CliError::Runtime(e.to_string()))?;
+    .map_err(CliError::runtime)?
+    .map_err(CliError::runtime)?;
     Ok(hex_lower(&hash))
 }
 

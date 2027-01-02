@@ -8,8 +8,8 @@ use tearleads_client::ports::{
 
 use crate::error::CliError;
 use crate::io_ctx::CliEnv;
-use crate::runner::{NativeHttpFactory, run_cli};
-use crate::test_support::{MockAuthServer, MockIo, argv, empty_env, make_identity};
+use crate::runner::NativeHttpFactory;
+use crate::test_support::{MockAuthServer, MockIo, empty_env, make_identity, run_with_secret};
 use crate::trace::{Tracer, TracingHttpPort, format_duration_ms, format_endpoint_label};
 
 struct ScriptedMockHttp {
@@ -66,7 +66,7 @@ fn disabled_tracer_emits_zero_lines_and_forwards_http_without_overhead() -> Resu
             HttpMethod::Get,
             "https://api.tearleads.test/organization-memberships",
         ))
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+        .map_err(CliError::runtime)?;
     assert_eq!(resp.status, 200);
 
     let mut io = MockIo::new();
@@ -308,11 +308,10 @@ fn cli_trace_flag_and_env_default_emit_spans_and_http_summary_only_when_enabled(
 
     // 1. Default (no --trace, trace_by_default = false): zero trace lines on stderr.
     let mut env_off = empty_env(NativeHttpFactory, None);
-    let mut io_off = MockIo::with_secret(&alice.phrase);
-    run_cli(
-        &argv(&["whoami", "--key-stdin", "--api-url", &server.origin]),
+    let io_off = run_with_secret(
         &mut env_off,
-        &mut io_off,
+        &alice.phrase,
+        &["whoami", "--key-stdin", "--api-url", &server.origin],
     )?;
     assert!(
         io_off.stderr.is_empty(),
@@ -321,17 +320,16 @@ fn cli_trace_flag_and_env_default_emit_spans_and_http_summary_only_when_enabled(
     );
 
     // 2. Explicit --trace flag emits sign in/sign out spans, HTTP lines, and summary.
-    let mut io_flag = MockIo::with_secret(&alice.phrase);
-    run_cli(
-        &argv(&[
+    let io_flag = run_with_secret(
+        &mut env_off,
+        &alice.phrase,
+        &[
             "whoami",
             "--trace",
             "--key-stdin",
             "--api-url",
             &server.origin,
-        ]),
-        &mut env_off,
-        &mut io_flag,
+        ],
     )?;
     assert!(io_flag.stderr.iter().any(|l| l.contains("sign in done in")));
     assert!(
@@ -359,11 +357,10 @@ fn cli_trace_flag_and_env_default_emit_spans_and_http_summary_only_when_enabled(
         trace_by_default: true,
         ..empty_env(NativeHttpFactory, None)
     };
-    let mut io_env = MockIo::with_secret(&alice.phrase);
-    run_cli(
-        &argv(&["whoami", "--key-stdin", "--api-url", &server.origin]),
+    let io_env = run_with_secret(
         &mut env_default,
-        &mut io_env,
+        &alice.phrase,
+        &["whoami", "--key-stdin", "--api-url", &server.origin],
     )?;
     assert!(io_env.stderr.iter().any(|l| l.contains("sign in done in")));
     assert!(io_env.stderr.iter().any(|l| l.contains("summary: total")));

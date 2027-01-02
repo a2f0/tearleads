@@ -171,8 +171,7 @@ pub(crate) fn create_private_temp_file(dest: &Path) -> Result<(PathBuf, File), C
         .unwrap_or_else(|| Path::new("."));
     let mut rand = [0_u8; 12];
     let mut rng = NativeRng;
-    rng.fill_bytes(&mut rand)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    rng.fill_bytes(&mut rand).map_err(CliError::runtime)?;
     let file_name = dest
         .file_name()
         .and_then(|n| n.to_str())

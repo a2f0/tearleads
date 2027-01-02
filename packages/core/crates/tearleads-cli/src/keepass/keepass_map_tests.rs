@@ -6,12 +6,13 @@ use std::os::unix::fs::PermissionsExt;
 use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::error::CliError;
+use crate::keepass::KeepassEntry;
 use crate::keepass::file_io::{check_keepass_target, write_keepass_file};
 use crate::keepass::passcode_map::{
     ExportFolderNode, ExportPasscodeDocument, PasscodeEntryResult, build_keepass_export_tree,
     entry_from_passcode, keepass_uuid_from_tearleads_id, passcode_from_entry,
 };
-use crate::keepass::{KeepassCustomField, KeepassEntry};
+use crate::keepass_tests::custom_field;
 use crate::secrets::documents::{
     PASSCODE_ATTRIBUTE_NAME_FIELD, PASSCODE_ATTRIBUTE_PROTECTED,
     PASSCODE_ATTRIBUTE_PROTECTED_FIELD, PASSCODE_ATTRIBUTE_VALUE_FIELD, PASSCODE_DOCUMENT_KIND,
@@ -32,16 +33,8 @@ fn passcode_mapping_and_validation() {
         created_at: Some("2026-04-01T12:00:00.000Z".to_owned()),
         modified_at: None,
         custom_fields: vec![
-            KeepassCustomField {
-                name: "otp".to_owned(),
-                value: "otpauth://totp/Bank:bob?secret=AAAA".to_owned(),
-                protected: true,
-            },
-            KeepassCustomField {
-                name: "Account".to_owned(),
-                value: "999".to_owned(),
-                protected: false,
-            },
+            custom_field("otp", "otpauth://totp/Bank:bob?secret=AAAA", true),
+            custom_field("Account", "999", false),
         ],
         attachments: Vec::new(),
         history_count: 0,

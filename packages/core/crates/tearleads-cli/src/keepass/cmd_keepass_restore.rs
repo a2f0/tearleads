@@ -64,7 +64,7 @@ pub(crate) fn run_restore_keepass<K: KeychainBackend, F: HttpPortFactory, I: Cli
                 key_file: key_file_bytes.as_deref().map(Vec::as_slice),
             },
         )
-        .map_err(|err| CliError::Runtime(err.to_string()))
+        .map_err(CliError::runtime)
     })?;
     drop(password);
     drop(key_file_bytes);

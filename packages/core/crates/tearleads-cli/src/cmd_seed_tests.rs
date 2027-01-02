@@ -14,7 +14,7 @@ use crate::cmd_register_mock_server::assert_usage_err;
 use crate::error::CliError;
 use crate::runner::run_cli;
 use crate::seed_assets::FsSeedAssetSource;
-use crate::test_support::{MockIo, TempDirGuard, argv, write_seed_dataset};
+use crate::test_support::{MockIo, TempDirGuard, argv, run_on, run_stdout, write_seed_dataset};
 
 #[test]
 fn parses_and_validates_seed_commands_and_inline_flag_values() -> Result<(), CliError> {
@@ -283,17 +283,15 @@ fn mock_http_seed_is_idempotent_and_passes_verify_seed() -> Result<(), CliError>
     } = open_seed_mock_fixture("seed-mock-e2e", 0x71)?;
 
     // `verify-seed` on an empty account must fail cleanly before seeding.
-    let mut io_empty = MockIo::new();
-    let empty_err = run_cli(
-        &argv(&[
+    let empty_err = run_stdout(
+        &mut env,
+        &[
             "verify-seed",
             "--env",
             "development",
             "--dataset-dir",
             &dataset_arg,
-        ]),
-        &mut env,
-        &mut io_empty,
+        ],
     )
     .expect_err("expected verify-seed failure before seeding");
     assert!(
@@ -303,18 +301,17 @@ fn mock_http_seed_is_idempotent_and_passes_verify_seed() -> Result<(), CliError>
     );
 
     // First `seed` creates Contacts container + 3 fixtures (1 contact + 1 note + 1 json_file).
-    let mut io1 = MockIo::new();
-    run_cli(
-        &argv(&[
+    let io1 = run_on(
+        &mut env,
+        MockIo::new(),
+        &[
             "seed",
             "--env",
             "development",
             "--ephemeral",
             "--dataset-dir",
             &dataset_arg,
-        ]),
-        &mut env,
-        &mut io1,
+        ],
     )?;
     let out1 = io1.stdout_str();
     assert!(
@@ -331,9 +328,10 @@ fn mock_http_seed_is_idempotent_and_passes_verify_seed() -> Result<(), CliError>
     assert_eq!(docs_after_1, 3, "expected 3 seeded docs created");
 
     // Second `seed --trace` is idempotent and emits timestamped phase and item progress.
-    let mut io2 = MockIo::new();
-    run_cli(
-        &argv(&[
+    let io2 = run_on(
+        &mut env,
+        MockIo::new(),
+        &[
             "seed",
             "--env",
             "development",
@@ -341,9 +339,7 @@ fn mock_http_seed_is_idempotent_and_passes_verify_seed() -> Result<(), CliError>
             "--trace",
             "--dataset-dir",
             &dataset_arg,
-        ]),
-        &mut env,
-        &mut io2,
+        ],
     )?;
     let out2 = io2.stdout_str();
     assert!(
@@ -356,19 +352,17 @@ fn mock_http_seed_is_idempotent_and_passes_verify_seed() -> Result<(), CliError>
     assert_eq!(docs_after_2, docs_after_1);
 
     // `verify-seed` reads everything back from a fresh ephemeral database and succeeds.
-    let mut io3 = MockIo::new();
-    run_cli(
-        &argv(&[
+    let io3 = run_stdout(
+        &mut env,
+        &[
             "verify-seed",
             "--env",
             "development",
             "--dataset-dir",
             &dataset_arg,
-        ]),
-        &mut env,
-        &mut io3,
+        ],
     )?;
-    let out3 = io3.stdout_str();
+    let out3 = io3;
     assert!(
         out3.contains("Verified 3 documents, 0 attachments and 0 plaintext bytes."),
         "unexpected verify-seed output: {out3}"
@@ -410,20 +404,18 @@ fn mock_http_seed_sync_refusals_skip_remote_writes_valid_v19_backup_and_enforces
     );
 
     // `--skip-remote --no-password` seeds all 16 local refusal fixtures and streams a valid v19 archive.
-    let mut io = MockIo::new();
-    run_cli(
-        &argv(&[
+    let out = run_stdout(
+        &mut env,
+        &[
             "seed-sync-refusals",
             &out_arg,
             "--skip-remote",
             "--no-password",
             "--env",
             "development",
-        ]),
-        &mut env,
-        &mut io,
+        ],
     )?;
-    let stdout = io.stdout_str();
+    let stdout = out;
     assert!(
         stdout.contains("Seeded 16 local refusal/recovery fixtures"),
         "unexpected output: {stdout}"
@@ -431,13 +423,7 @@ fn mock_http_seed_sync_refusals_skip_remote_writes_valid_v19_backup_and_enforces
     assert!(out_path.exists(), "expected backup file to exist");
 
     // Inspect the written v19 backup archive via `restore --inspect`.
-    let mut inspect_io = MockIo::new();
-    run_cli(
-        &argv(&["restore", &out_arg, "--inspect"]),
-        &mut env,
-        &mut inspect_io,
-    )?;
-    let inspect_out = inspect_io.stdout_str();
+    let inspect_out = run_stdout(&mut env, &["restore", &out_arg, "--inspect"])?;
     assert!(
         inspect_out.contains("tearleads.local-backup.manifest")
             && inspect_out.contains("version     19"),
@@ -445,18 +431,16 @@ fn mock_http_seed_sync_refusals_skip_remote_writes_valid_v19_backup_and_enforces
     );
 
     // Refuses overwrite without `--force`.
-    let mut io_dup = MockIo::new();
-    let dup_err = run_cli(
-        &argv(&[
+    let dup_err = run_stdout(
+        &mut env,
+        &[
             "seed-sync-refusals",
             &out_arg,
             "--skip-remote",
             "--no-password",
             "--env",
             "development",
-        ]),
-        &mut env,
-        &mut io_dup,
+        ],
     )
     .expect_err("expected overwrite refusal without --force");
     assert!(

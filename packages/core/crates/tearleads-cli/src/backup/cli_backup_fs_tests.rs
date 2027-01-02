@@ -38,7 +38,7 @@ use crate::io_ctx::CliEnv;
 use crate::runner::{NativeHttpFactory, run_cli};
 use crate::test_support::{
     MockIo, TempDirGuard, TestIdentity, argv, env_with_keys, local_document, local_folder,
-    make_identity,
+    make_identity, run_on, run_stdout, run_with_secret,
 };
 
 const NOW: &str = "2026-04-01T12:00:00.000Z";
@@ -54,16 +54,16 @@ struct SeedDocSpec<'a> {
 }
 
 fn seed_doc(store: &mut NativeAccountStore, spec: &SeedDocSpec<'_>) -> Result<(), CliError> {
-    let doc = create_document_with_peer_id(42).map_err(|e| CliError::Runtime(e.to_string()))?;
-    initialize_document_kind(&doc, spec.kind).map_err(|e| CliError::Runtime(e.to_string()))?;
+    let doc = create_document_with_peer_id(42).map_err(CliError::runtime)?;
+    initialize_document_kind(&doc, spec.kind).map_err(CliError::runtime)?;
     if !spec.text.is_empty() {
-        set_document_text(&doc, spec.text).map_err(|e| CliError::Runtime(e.to_string()))?;
+        set_document_text(&doc, spec.text).map_err(CliError::runtime)?;
     }
     if !spec.fields.is_empty() {
         let map = tearleads_core::canonical::StringMap::from_pairs(
             spec.fields.iter().map(|(k, v)| (k.clone(), v.clone())),
         );
-        write_structured_fields(&doc, &map).map_err(|e| CliError::Runtime(e.to_string()))?;
+        write_structured_fields(&doc, &map).map_err(CliError::runtime)?;
     }
     for (row_id, key, val) in spec.rows {
         let mut cells = tearleads_core::canonical::StringMap::new();
@@ -78,13 +78,12 @@ fn seed_doc(store: &mut NativeAccountStore, spec: &SeedDocSpec<'_>) -> Result<()
                 at: NOW.to_owned(),
             },
         )
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+        .map_err(CliError::runtime)?;
     }
     if !spec.attachments.is_empty() {
-        add_document_attachments(&doc, spec.attachments)
-            .map_err(|e| CliError::Runtime(e.to_string()))?;
+        add_document_attachments(&doc, spec.attachments).map_err(CliError::runtime)?;
     }
-    let updates = export_all_updates(&doc).map_err(|e| CliError::Runtime(e.to_string()))?;
+    let updates = export_all_updates(&doc).map_err(CliError::runtime)?;
     let vv = encode_version_vector(&doc);
     let _ = upsert_document(
         store.db_mut(),
@@ -116,18 +115,12 @@ fn seed_doc(store: &mut NativeAccountStore, spec: &SeedDocSpec<'_>) -> Result<()
             updated_at: NOW,
         },
     )
-    .map_err(|e| CliError::Runtime(e.to_string()))?;
+    .map_err(CliError::runtime)?;
     Ok(())
 }
 
 pub(crate) fn seed_rich_account_store(data_dir: &Path, id: &TestIdentity) -> Result<(), CliError> {
-    let mut store = NativeAccountStore::open_persistent(
-        data_dir,
-        TargetName::Production,
-        &id.fingerprint,
-        &id.secret_key,
-        1_700_000_000_000,
-    )?;
+    let mut store = id.open_store(data_dir, TargetName::Production)?;
 
     upsert_container(
         store.db_mut(),
@@ -175,7 +168,7 @@ pub(crate) fn seed_rich_account_store(data_dir: &Path, id: &TestIdentity) -> Res
     let (db, blobs) = store.split_mut();
     blobs
         .write_blob("blob-key-1", blob_payload)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+        .map_err(CliError::runtime)?;
     upsert_attachment_blob_projection(
         db,
         &AttachmentBlobProjectionRecord {
@@ -241,9 +234,7 @@ fn put_waiting_work(data_dir: &Path, id: &TestIdentity) -> Result<(), CliError> 
 #[test]
 fn backup_inspect_restore_roundtrip_and_overwrite_guards() -> Result<(), CliError> {
     let id = make_identity(0x44)?;
-    let tmp = TempDirGuard::new("backup")?;
-    let data_dir = tmp.path().join("data");
-    fs::create_dir_all(&data_dir)?;
+    let (tmp, data_dir) = TempDirGuard::with_data_dir("backup")?;
     seed_rich_account_store(&data_dir, &id)?;
     put_waiting_work(&data_dir, &id)?;
     let mut env = make_saved_env(data_dir.clone(), &id)?;
@@ -252,11 +243,10 @@ fn backup_inspect_restore_roundtrip_and_overwrite_guards() -> Result<(), CliErro
     let archive_s = archive.to_string_lossy().into_owned();
 
     // 1. Encrypted offline backup export + 0600 permissions.
-    let mut bk_io = MockIo::with_secret("correct horse battery staple");
-    run_cli(
-        &argv(&["backup", &archive_s, "--offline"]),
+    let bk_io = run_with_secret(
         &mut env,
-        &mut bk_io,
+        "correct horse battery staple",
+        &["backup", &archive_s, "--offline"],
     )?;
     assert!(bk_io.stdout_str().contains("Wrote "));
     assert!(bk_io.stdout_str().contains("1 blobs"));
@@ -268,11 +258,10 @@ fn backup_inspect_restore_roundtrip_and_overwrite_guards() -> Result<(), CliErro
     }
 
     // 2. Overwrite refused without --force with explicit error; allowed with --force.
-    let mut no_force = MockIo::with_secret("correct horse battery staple");
-    let no_force_err = run_cli(
-        &argv(&["backup", &archive_s, "--offline"]),
+    let no_force_err = run_with_secret(
         &mut env,
-        &mut no_force,
+        "correct horse battery staple",
+        &["backup", &archive_s, "--offline"],
     )
     .err();
     assert!(
@@ -280,30 +269,27 @@ fn backup_inspect_restore_roundtrip_and_overwrite_guards() -> Result<(), CliErro
         "expected overwrite refusal, got {no_force_err:?}"
     );
 
-    let mut with_force = MockIo::with_secret("correct horse battery staple");
-    run_cli(
-        &argv(&["backup", &archive_s, "--offline", "--force"]),
+    let _ = run_with_secret(
         &mut env,
-        &mut with_force,
+        "correct horse battery staple",
+        &["backup", &archive_s, "--offline", "--force"],
     )?;
 
     // 3. Unencrypted backup emits stderr warning.
     let plain = tmp.path().join("plain.tbu");
     let plain_s = plain.to_string_lossy().into_owned();
-    let mut plain_io = MockIo::new();
-    run_cli(
-        &argv(&["backup", &plain_s, "--offline", "--no-password"]),
+    let plain_io = run_on(
         &mut env,
-        &mut plain_io,
+        MockIo::new(),
+        &["backup", &plain_s, "--offline", "--no-password"],
     )?;
     assert!(plain_io.stderr.iter().any(|l| l.contains("not encrypted")));
 
     // 4. Inspect refuses wrong password with Backup codec error and succeeds with right password.
-    let mut wrong_pw = MockIo::with_secret("wrong-password");
-    let wrong_pw_err = run_cli(
-        &argv(&["restore", &archive_s, "--inspect"]),
+    let wrong_pw_err = run_with_secret(
         &mut env,
-        &mut wrong_pw,
+        "wrong-password",
+        &["restore", &archive_s, "--inspect"],
     )
     .err();
     assert!(
@@ -311,35 +297,27 @@ fn backup_inspect_restore_roundtrip_and_overwrite_guards() -> Result<(), CliErro
         "expected Backup authentication error on wrong password, got {wrong_pw_err:?}"
     );
 
-    let mut inspect_io = MockIo::with_secret("correct horse battery staple");
-    run_cli(
-        &argv(&["restore", &archive_s, "--inspect"]),
+    let inspect_io = run_with_secret(
         &mut env,
-        &mut inspect_io,
+        "correct horse battery staple",
+        &["restore", &archive_s, "--inspect"],
     )?;
     let inspect_out = inspect_io.stdout_str();
     assert!(inspect_out.contains("encrypted   yes"));
     assert!(inspect_out.contains(&id.fingerprint));
 
     // 5. Restore without --force fails with exit_code 2 BEFORE prompting for secret.
-    let mut no_force_restore = MockIo::new();
-    let err = run_cli(
-        &argv(&["restore", &archive_s]),
-        &mut env,
-        &mut no_force_restore,
-    )
-    .err();
+    let err = run_stdout(&mut env, &["restore", &archive_s]).err();
     assert!(matches!(err, Some(CliError::Usage(_))));
 
     // 6. Clear local store, restore --force, and verify restored SQLite + blob bytes!
     let loc = store_location(&data_dir, TargetName::Production, &id.fingerprint)?;
     assert!(clear_store(&loc)?);
 
-    let mut restore_io = MockIo::with_secret("correct horse battery staple");
-    run_cli(
-        &argv(&["restore", &archive_s, "--force"]),
+    let restore_io = run_with_secret(
         &mut env,
-        &mut restore_io,
+        "correct horse battery staple",
+        &["restore", &archive_s, "--force"],
     )?;
     assert!(restore_io.stdout_str().contains("Restored "));
     for left_out in [
@@ -349,11 +327,10 @@ fn backup_inspect_restore_roundtrip_and_overwrite_guards() -> Result<(), CliErro
         assert!(restore_io.stdout_str().contains(left_out), "{left_out}");
     }
 
-    let mut cat_blob = MockIo::new();
-    run_cli(
-        &argv(&["fs", "cat", "/Projects/Plan.md.attachments/diagram.bin"]),
+    let cat_blob = run_on(
         &mut env,
-        &mut cat_blob,
+        MockIo::new(),
+        &["fs", "cat", "/Projects/Plan.md.attachments/diagram.bin"],
     )?;
     assert_eq!(cat_blob.stdout, b"hello-encrypted-attachment-bytes");
     Ok(())
@@ -363,9 +340,7 @@ fn backup_inspect_restore_roundtrip_and_overwrite_guards() -> Result<(), CliErro
 fn interactive_backup_password_confirm_and_cross_identity_restore_guards() -> Result<(), CliError> {
     let alice = make_identity(0x77)?;
     let bob = make_identity(0x88)?;
-    let tmp = TempDirGuard::new("cross-id")?;
-    let data_dir = tmp.path().join("data");
-    fs::create_dir_all(&data_dir)?;
+    let (tmp, data_dir) = TempDirGuard::with_data_dir("cross-id")?;
     seed_rich_account_store(&data_dir, &alice)?;
     let mut env = make_saved_env(data_dir.clone(), &alice)?;
     let _ = env.key_store.save_identity(
@@ -382,10 +357,7 @@ fn interactive_backup_password_confirm_and_cross_identity_restore_guards() -> Re
     let archive_s = archive.to_string_lossy().into_owned();
 
     // 1. Interactive TTY backup refuses mismatched password confirmation.
-    let mut mismatch_io = MockIo::new();
-    mismatch_io.is_tty = true;
-    mismatch_io.secrets.push_back("pw-one".to_owned());
-    mismatch_io.secrets.push_back("pw-two".to_owned());
+    let mut mismatch_io = MockIo::on_terminal(&["pw-one", "pw-two"], &[]);
     let mismatch_err = run_cli(
         &argv(&["backup", &archive_s, "--offline", "--identity", "main"]),
         &mut env,
@@ -399,24 +371,20 @@ fn interactive_backup_password_confirm_and_cross_identity_restore_guards() -> Re
     assert!(!archive.exists());
 
     // 2. Matching TTY confirmation writes Alice's archive (unencrypted for fast cross-id check).
-    let mut plain_io = MockIo::new();
-    run_cli(
-        &argv(&[
+    let _ = run_stdout(
+        &mut env,
+        &[
             "backup",
             &archive_s,
             "--offline",
             "--identity",
             "main",
             "--no-password",
-        ]),
-        &mut env,
-        &mut plain_io,
+        ],
     )?;
 
     // 3. Interactive restore of Alice's backup into Bob without --force MUST refuse!
-    let mut cross_refuse_io = MockIo::new();
-    cross_refuse_io.is_tty = true;
-    cross_refuse_io.lines.push_back("yes".to_owned());
+    let mut cross_refuse_io = MockIo::on_terminal(&[], &["yes"]);
     let cross_err = run_cli(
         &argv(&["restore", &archive_s, "--identity", "bob"]),
         &mut env,
@@ -429,9 +397,7 @@ fn interactive_backup_password_confirm_and_cross_identity_restore_guards() -> Re
     );
 
     // 3b. Interactive restore of Alice's backup into Alice cancelled on "no".
-    let mut cancel_io = MockIo::new();
-    cancel_io.is_tty = true;
-    cancel_io.lines.push_back("no".to_owned());
+    let mut cancel_io = MockIo::on_terminal(&[], &["no"]);
     let cancel_err = run_cli(
         &argv(&["restore", &archive_s, "--identity", "main"]),
         &mut env,
@@ -444,11 +410,10 @@ fn interactive_backup_password_confirm_and_cross_identity_restore_guards() -> Re
     );
 
     // 4. Forced restore of Alice's backup into Bob warns loudly on stderr and succeeds.
-    let mut cross_force_io = MockIo::new();
-    run_cli(
-        &argv(&["restore", &archive_s, "--identity", "bob", "--force"]),
+    let cross_force_io = run_on(
         &mut env,
-        &mut cross_force_io,
+        MockIo::new(),
+        &["restore", &archive_s, "--identity", "bob", "--force"],
     )?;
     assert!(
         cross_force_io

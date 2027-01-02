@@ -2,7 +2,6 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
-use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::MemoryKeychain;
 use tearleads_host::targets::TargetName;
@@ -14,19 +13,17 @@ use crate::io_ctx::{CliEnv, format_bytes, printable};
 use crate::runner::{NativeHttpFactory, run_cli};
 use crate::test_support::{
     LoopbackHttpFactory, MockAuthServer, MockIo, TempDirGuard, TestIdentity, argv, empty_env,
-    env_with_keys, local_folder, make_identity,
+    env_with_keys, local_folder, make_identity, run_stdout, run_with_secret,
 };
 
 #[test]
 fn help_version_printable_and_format_bytes() -> Result<(), CliError> {
     let mut env = empty_env(NativeHttpFactory, None);
-    let mut io = MockIo::new();
-    run_cli(&argv(&["--help"]), &mut env, &mut io)?;
-    assert!(io.stdout_str().contains("Virtual Filesystem:"));
+    let out = run_stdout(&mut env, &["--help"])?;
+    assert!(out.contains("Virtual Filesystem:"));
 
-    let mut io_ver = MockIo::new();
-    run_cli(&argv(&["--version"]), &mut env, &mut io_ver)?;
-    assert!(io_ver.stdout_str().starts_with("tearleads "));
+    let io_ver = run_stdout(&mut env, &["--version"])?;
+    assert!(io_ver.starts_with("tearleads "));
 
     assert_eq!(
         printable("hi\x1b[31m\n\u{202e}there"),
@@ -69,30 +66,27 @@ fn login_switch_whoami_orgs_ls_storage_and_lock_safe_logout() -> Result<(), CliE
         Some(tmp.path().to_path_buf()),
     );
 
-    let mut login_io = MockIo::with_secret(&alice.phrase);
-    run_cli(
-        &argv(&["login", "--env", "development", "--label", "alice"]),
+    let login_io = run_with_secret(
         &mut env,
-        &mut login_io,
+        &alice.phrase,
+        &["login", "--env", "development", "--label", "alice"],
     )?;
     assert!(login_io.stdout_str().contains("user-alice"));
     assert_eq!(server.logout_calls.load(Ordering::Relaxed), 1);
 
-    let mut dup_io = MockIo::with_secret(&bob.phrase);
-    let dup_err = run_cli(
-        &argv(&["login", "--env", "development", "--label", "alice"]),
+    let dup_err = run_with_secret(
         &mut env,
-        &mut dup_io,
+        &bob.phrase,
+        &["login", "--env", "development", "--label", "alice"],
     )
     .err();
     assert!(dup_err.is_some());
     assert_eq!(server.logout_calls.load(Ordering::Relaxed), 1);
 
-    let mut bob_io = MockIo::with_secret(&bob.phrase);
-    run_cli(
-        &argv(&["login", "--env", "development", "--label", "bob"]),
+    let _ = run_with_secret(
         &mut env,
-        &mut bob_io,
+        &bob.phrase,
+        &["login", "--env", "development", "--label", "bob"],
     )?;
     assert_eq!(server.logout_calls.load(Ordering::Relaxed), 2);
 
@@ -106,35 +100,20 @@ fn verify_switch_whoami_and_orgs(
     env: &mut CliEnv<MemoryKeychain, LoopbackHttpFactory>,
     server: &MockAuthServer,
 ) -> Result<(), CliError> {
-    let mut switch_io = MockIo::new();
-    run_cli(
-        &argv(&["switch", "alice", "--env", "development"]),
-        env,
-        &mut switch_io,
-    )?;
-    assert!(switch_io.stdout_str().contains("user-alice"));
+    let switch_out = run_stdout(env, &["switch", "alice", "--env", "development"])?;
+    assert!(switch_out.contains("user-alice"));
 
-    let mut list_io = MockIo::new();
-    run_cli(
-        &argv(&["identities", "--env", "development"]),
-        env,
-        &mut list_io,
-    )?;
-    let list_out = list_io.stdout_str();
+    let list_out = run_stdout(env, &["identities", "--env", "development"])?;
     assert!(list_out.contains("* ") && list_out.contains("user-alice") && list_out.contains("bob"));
 
-    let mut who_io = MockIo::new();
-    run_cli(&argv(&["whoami", "--env", "development"]), env, &mut who_io)?;
-    let who_out = who_io.stdout_str();
+    let who_out = run_stdout(env, &["whoami", "--env", "development"])?;
     assert!(who_out.contains("target        development (http://localhost:3001)"));
     assert!(who_out.contains("label         alice"));
     assert!(who_out.contains("user-alice"));
     assert!(who_out.contains("org-personal"));
     assert_eq!(server.logout_calls.load(Ordering::Relaxed), 3);
 
-    let mut orgs_io = MockIo::new();
-    run_cli(&argv(&["orgs", "--env", "development"]), env, &mut orgs_io)?;
-    let orgs_out = orgs_io.stdout_str();
+    let orgs_out = run_stdout(env, &["orgs", "--env", "development"])?;
     assert!(orgs_out.contains("org-personal"));
     assert!(!orgs_out.contains('\x1b'));
     assert!(orgs_out.contains("(sync paused, leave requested)"));
@@ -147,40 +126,27 @@ fn verify_local_ls_storage_and_lock_safe_logout(
     data_dir: &Path,
     alice: &TestIdentity,
 ) -> Result<(), CliError> {
-    let mut tree_io = MockIo::new();
-    run_cli(
-        &argv(&[
+    let tree_out = run_stdout(
+        env,
+        &[
             "ls",
             "--offline",
             "--env",
             "development",
             "--org",
             "org-personal",
-        ]),
-        env,
-        &mut tree_io,
+        ],
     )?;
-    assert!(tree_io.stdout_str().contains("Root  (c-root)"));
-    assert!(tree_io.stdout_str().contains("Orphan Folder  (c-orphan)"));
-    assert!(!tree_io.stdout_str().contains("Other Org"));
+    assert!(tree_out.contains("Root  (c-root)"));
+    assert!(tree_out.contains("Orphan Folder  (c-orphan)"));
+    assert!(!tree_out.contains("Other Org"));
 
-    let mut status_io = MockIo::new();
-    run_cli(
-        &argv(&["storage", "status", "--env", "development"]),
-        env,
-        &mut status_io,
-    )?;
-    assert!(status_io.stdout_str().contains(&alice.fingerprint));
+    let status_out = run_stdout(env, &["storage", "status", "--env", "development"])?;
+    assert!(status_out.contains(&alice.fingerprint));
 
     // Match TS CLI parity: logout removes the Keychain recovery key BEFORE
     // clearing local data so a locked store never leaves a secret key behind.
-    let mut held_store = NativeAccountStore::open_persistent(
-        data_dir,
-        TargetName::Development,
-        &alice.fingerprint,
-        &alice.secret_key,
-        1_700_000_000_000,
-    )?;
+    let mut held_store = alice.open_store(data_dir, TargetName::Development)?;
     let mut busy_io = MockIo::new();
     let busy_err = run_cli(
         &argv(&["logout", "alice", "--env", "development"]),
@@ -206,13 +172,7 @@ fn verify_local_ls_storage_and_lock_safe_logout(
 
     // `logout --all` must also remove remaining Keychain keys BEFORE failing on
     // a locked local store, reporting the `storage clear` recovery command.
-    let mut logout_all_busy = MockIo::new();
-    let logout_all_err = run_cli(
-        &argv(&["logout", "--all", "--env", "development"]),
-        env,
-        &mut logout_all_busy,
-    )
-    .err();
+    let logout_all_err = run_stdout(env, &["logout", "--all", "--env", "development"]).err();
     assert!(
         matches!(logout_all_err, Some(CliError::Runtime(ref msg)) if msg.contains("storage clear --env development")),
         "expected recovery hint on busy store during logout --all, got {logout_all_err:?}"
@@ -227,23 +187,12 @@ fn verify_local_ls_storage_and_lock_safe_logout(
     );
     held_store.close_now();
 
-    let mut clear_io = MockIo::new();
-    run_cli(
-        &argv(&["storage", "clear", "--env", "development"]),
-        env,
-        &mut clear_io,
-    )?;
+    let _ = run_stdout(env, &["storage", "clear", "--env", "development"])?;
     Ok(())
 }
 
 fn seed_two_org_containers(data_dir: &Path, alice: &TestIdentity) -> Result<(), CliError> {
-    let mut store = NativeAccountStore::open_persistent(
-        data_dir,
-        TargetName::Development,
-        &alice.fingerprint,
-        &alice.secret_key,
-        1_700_000_000_000,
-    )?;
+    let mut store = alice.open_store(data_dir, TargetName::Development)?;
     let now = "2026-01-01T00:00:00.000Z";
     upsert_container(
         store.db_mut(),
@@ -285,11 +234,10 @@ fn whoami_key_stdin_with_production_http_factory_uses_no_keychain_or_disk() -> R
         )],
     )?;
     let mut env = empty_env(NativeHttpFactory, None);
-    let mut io = MockIo::with_secret(&alice.phrase);
-    run_cli(
-        &argv(&["whoami", "--key-stdin", "--api-url", &server.origin]),
+    let io = run_with_secret(
         &mut env,
-        &mut io,
+        &alice.phrase,
+        &["whoami", "--key-stdin", "--api-url", &server.origin],
     )?;
     let out = io.stdout_str();
     assert!(out.contains(&format!("target        {}", server.origin)));
@@ -308,11 +256,10 @@ fn whoami_key_stdin_with_production_http_factory_uses_no_keychain_or_disk() -> R
 
     // Logout revocation failure emits a clear stderr warning instead of failing silently.
     server.fail_logout.store(true, Ordering::Relaxed);
-    let mut warn_io = MockIo::with_secret(&alice.phrase);
-    run_cli(
-        &argv(&["whoami", "--key-stdin", "--api-url", &server.origin]),
+    let warn_io = run_with_secret(
         &mut env,
-        &mut warn_io,
+        &alice.phrase,
+        &["whoami", "--key-stdin", "--api-url", &server.origin],
     )?;
     assert!(
         warn_io
@@ -369,13 +316,7 @@ fn archive_regular_file_guard_and_stdin_size_cap_enforce_limits_before_locking()
         &zeroize::Zeroizing::new(id.phrase.clone()),
     )?;
     let mut env = env_with_keys(key_store, NativeHttpFactory, Some(data_dir.clone()));
-    let mut held_lock = NativeAccountStore::open_persistent(
-        &data_dir,
-        TargetName::Production,
-        &id.fingerprint,
-        &id.secret_key,
-        1_700_000_000_000,
-    )?;
+    let mut held_lock = id.open_store(&data_dir, TargetName::Production)?;
     let mut huge_io = MockIo::new();
     huge_io.stdin_body = "x".repeat(MAX_NOTE_STDIN_BYTES + 1);
     let huge_err = run_cli(
