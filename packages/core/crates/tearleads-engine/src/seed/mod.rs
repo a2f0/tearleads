@@ -195,6 +195,9 @@ mod tests_v9_round2;
 #[cfg(test)]
 #[path = "tests/tests_verify_local.rs"]
 mod tests_verify_local;
+#[cfg(test)]
+#[path = "tests/tests_writes.rs"]
+mod tests_writes;
 
 pub use self::container_metadata::{
     ContainerDisplayTarget, push_created_container_display, validate_online_epoch1_contacts_key,

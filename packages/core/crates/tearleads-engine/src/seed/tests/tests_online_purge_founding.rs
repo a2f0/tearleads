@@ -82,7 +82,7 @@ fn verified_purge_proof_pins_and_skips_while_missing_or_forged_proof_fails_close
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_race_mock_http(req, &srv));
     let mut client = authed_mock_client(&mut http, &fx.env.clock);
     let mut held = HeldProjectionCitations::default();
-    let _ = env
+    let seeded = env
         .run_fresh(
             "d1.db",
             242,
@@ -93,6 +93,10 @@ fn verified_purge_proof_pins_and_skips_while_missing_or_forged_proof_fails_close
         )
         .2
         .unwrap();
+    assert_eq!(
+        seeded.seeded_document_ids_by_symbolic_id.get("welcome"),
+        Some(&note_doc_id)
+    );
 
     let note_proj = srv
         .borrow_mut()
@@ -145,7 +149,10 @@ fn verified_purge_proof_pins_and_skips_while_missing_or_forged_proof_fails_close
         &mut source,
         &mut held,
     );
-    assert_eq!(r2.unwrap().documents_skipped_purged, 1);
+    let skipped = r2.unwrap();
+    assert_eq!(skipped.documents_skipped_purged, 1);
+    let remembered = &skipped.seeded_document_ids_by_symbolic_id;
+    assert!(remembered.contains_key("rosa") && !remembered.contains_key("welcome"));
     assert!(
         get_document_purge_checkpoint(&mut db2, &note_doc_id)
             .unwrap()

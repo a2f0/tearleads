@@ -33,7 +33,7 @@ pub(super) fn build_mini_online_source() -> MemoryAssetSource {
         "contacts": [
             { "id": "rosa", "fields": { "firstName": "Rosa", "lastName": "Diaz" } }
         ],
-        "notes": [{ "text": "Welcome Note" }],
+        "notes": [{ "id": "welcome", "text": "Welcome Note" }],
         "files": [{
             "kind": "pdf",
             "fields": { "title": "Receipt" },
