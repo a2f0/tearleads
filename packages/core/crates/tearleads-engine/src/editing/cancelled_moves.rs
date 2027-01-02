@@ -32,10 +32,9 @@ use crate::sync::document_write::random_uuid_v4;
 use super::EditingError;
 use super::document_relink::RelinkDocumentResult;
 use super::document_relink_intent::{
-    DocumentPlacementIntentWrite, ParkedPlacementState, RelinkProjectionInput,
-    classify_parked_placement_state, fallback_primary_container, first_known_folder,
-    is_replayable_placement_intent, load_placed_document, write_document_placement_intent,
-    write_relink_projections,
+    DocumentPlacementIntentWrite, ParkedPlacementState, RelinkProjectionInput, can_go_back,
+    classify_parked_placement_state, first_known_folder, is_replayable_placement_intent,
+    load_placed_document, write_document_placement_intent, write_relink_projections,
 };
 
 /// Whether the user has cancelled this move, so that only a read is left to do.
@@ -92,16 +91,20 @@ fn take_back_targets<S: StoragePort + ?Sized>(
 fn validate_cancel_restored_state<S: StoragePort + ?Sized>(
     tx: &mut S,
     server_doc_id: &str,
-    newly_restored: &StringSet,
+    current: &StringSet,
+    restored: &StringSet,
     expected_org: Option<&str>,
 ) -> Result<(), EditingError> {
     if get_document_purge_checkpoint(tx, server_doc_id)?.is_some() {
         return Err(EditingError::RemotelyPurged(server_doc_id.to_owned()));
     }
-    for cid in newly_restored {
-        let ctr =
-            get_container(tx, cid)?.ok_or_else(|| EditingError::ContainerNotFound(cid.clone()))?;
+    let is_possible = can_go_back(tx, current, restored)?;
+    for cid in restored.difference(current) {
+        if !is_possible {
+            return Err(EditingError::ContainerNotFound(cid.clone()));
+        }
         if let Some(org) = expected_org
+            && let Some(ctr) = get_container(tx, cid)?
             && ctr.organization_id != org
         {
             return Err(EditingError::InvalidInput(format!(
@@ -130,7 +133,7 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
     let mut result = RelinkDocumentResult {
         local_id: placed.row.local_id.clone(),
         document_id: placed.row.document_id.clone(),
-        primary_container_id: fallback_primary_container(None, existing_primary, &placed.shown),
+        primary_container_id: first_known_folder(storage, None, existing_primary, &placed.shown)?,
         linked_container_ids: placed.shown.iter().cloned().collect(),
         changed: false,
         intent_enqueued: false,
@@ -179,10 +182,13 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
         if restored.is_empty() {
             return Ok(());
         }
-        let newly_restored = StringSet::from_iter(restored.difference(&current_links).cloned());
-        if let Err(err) =
-            validate_cancel_restored_state(tx, &server_doc_id, &newly_restored, expected_org)
-        {
+        if let Err(err) = validate_cancel_restored_state(
+            tx,
+            &server_doc_id,
+            &current_links,
+            &restored,
+            expected_org,
+        ) {
             let msg = err.to_string();
             inner_err = Some(err);
             return Err(RepoError::InvalidInput(msg));

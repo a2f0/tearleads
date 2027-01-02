@@ -232,13 +232,28 @@ fn a_note_moves_between_folders_while_it_is_in_one_that_the_user_cannot_see() {
 #[test]
 fn a_move_that_is_taken_back_does_not_lead_to_a_folder_that_the_user_cannot_see() {
     let (mut device, note) = in_unseen_other();
-    for folders in [[Some(HOME), Some(THIRD)], [None, Some(THIRD)]] {
+    for source in [Some(HOME), None, Some(OTHER)] {
+        let folders = [source, Some(THIRD)];
         let moved = relink(&mut device, &note, folders, &[]);
         assert_eq!(moved.primary_container_id, THIRD);
         let back = relink(&mut device, &note, [None, None], &[]);
         assert_eq!(back.primary_container_id, HOME);
         assert_eq!(device.shown(&note), shown(&[OTHER, HOME], Some(HOME)));
     }
+}
+
+/// The same after a refusal, which puts the note back where its head has it.
+#[test]
+fn a_refused_move_does_not_lead_to_a_folder_that_the_user_cannot_see() {
+    let (mut device, note) = in_unseen_other();
+    let _ = relink(&mut device, &note, [None, Some(THIRD)], &[]);
+    assert_eq!(device.shown(&note).main.as_deref(), Some(THIRD));
+    let head = note.head().clone();
+    device
+        .lane
+        .insert_verified_doc_projection(note.id.clone(), head);
+    assert!(!send_move(&mut device, &note, refuses(403)));
+    assert_eq!(device.shown(&note), shown(&[OTHER, HOME], Some(HOME)));
 }
 
 /// Otherwise the user would lose sight of it, or put it where nobody here knows who reads it.
