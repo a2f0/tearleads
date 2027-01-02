@@ -37,6 +37,7 @@ if [ -n "$FUZZ_CORPUS_DIR" ]; then
     /*) ;;
     *) FUZZ_CORPUS_DIR="$PWD/$FUZZ_CORPUS_DIR" ;;
   esac
+  mkdir -p "$FUZZ_CORPUS_DIR"
 fi
 
 cd "$PKG_ROOT"
