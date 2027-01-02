@@ -4,7 +4,7 @@
 //! memoization by `manifestHash`.
 
 use serde_json::Value;
-use tearleads_core::canonical::{ArtifactSigner, StringSet, parse_artifact_signer};
+use tearleads_core::canonical::{ArtifactSigner, StringMap, StringSet, parse_artifact_signer};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::container::access::{AccessEventBody, verify_signed_access_event};
 use tearleads_core::keying::{Obligations, read_artifacts};
@@ -14,11 +14,10 @@ pub(in crate::sync) mod parse;
 
 use self::parse::{
     AccessEventBodyWire, BundleMapWire, KekLevelWire, KekWrapWire, ManifestBundleSliceWire,
-    ManifestBundleWire, ManifestStateWire, ProjectionVerifyTrust, RawManifestWire,
-    SignedArtifactWire,
+    ManifestBundleWire, ManifestStateWire, RawManifestWire, SignedArtifactWire,
 };
 pub use self::parse::{ContainerProjectionWire, DocumentProjectionWire};
-use super::super::{SyncError, artifact_from_json, hex_lower, verify_obligations};
+use super::super::{SyncError, WriterKeyMap, artifact_from_json, hex_lower, verify_obligations};
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_citations::assert_served_ancestors_descend_from_citations;
 use super::projection_replay::{
@@ -28,6 +27,26 @@ pub use super::projection_verify_doc::verify_document_writer_projection;
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::transport::fields_parse::req_str;
+
+/// Shared cryptographic trust context for container and document projection verification.
+#[derive(Clone, Copy)]
+pub(super) struct ProjectionVerifyTrust<'a> {
+    pub(super) signer_public_keys: &'a WriterKeyMap,
+    pub(super) group_policies: &'a StringMap<GroupPrincipalPolicyRef>,
+}
+
+impl<'a> ProjectionVerifyTrust<'a> {
+    #[must_use]
+    pub(super) const fn new(
+        signer_public_keys: &'a WriterKeyMap,
+        group_policies: &'a StringMap<GroupPrincipalPolicyRef>,
+    ) -> Self {
+        Self {
+            signer_public_keys,
+            group_policies,
+        }
+    }
+}
 
 /// Matches server `MAX_SAME_EPOCH_MANIFEST_HISTORY` (`1024`) plus maximum path
 /// depth (`MAX_CONTAINER_PATH_LENGTH = 100`) so containers with >512 grants still verify.
@@ -55,13 +74,10 @@ pub(crate) fn verify_container_writer_projection(
     projection: ContainerProjectionWire<'_>,
     extra_history: ManifestBundleSliceWire<'_>,
     signer_public_keys: &super::super::WriterKeyMap,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(), SyncError> {
     let mut memo = VerificationMemo::new();
-    let trust = ProjectionVerifyTrust {
-        signer_public_keys,
-        group_policies,
-    };
+    let trust = ProjectionVerifyTrust::new(signer_public_keys, group_policies);
     verify_container_writer_projection_with_memo(projection, extra_history, trust, &mut memo)
 }
 

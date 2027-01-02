@@ -21,9 +21,9 @@ use crate::test_support::{TempTestDir, TestRng, open_chacha_db, seed_container};
 use crate::sync::SyncError;
 use crate::sync::documents::served_organization_link_tests::NOWHERE;
 use crate::sync::folders::folder_key_currency::new_document::FolderForNewDocument;
+use crate::sync::mutations::build_new_document_plan;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_doc_adopt_move::build_primed_doc_projection_from_create;
-use crate::sync::runner::executor_doc_ops::build_document_create_plan_with_id;
 use crate::sync::runner::executor_doc_promote::PreparedPromoteAttempt;
 use crate::sync::runner::executor_principals::StagedGroupPolicyWarmup;
 use crate::sync::steps::policy::step_projection::ProjectionTarget;
@@ -161,10 +161,8 @@ pub(in crate::sync) fn document_named(name: &str, author: &UserActor, folder: &V
     let id = folder["containerId"].as_str().unwrap();
     let folder = FolderForNewDocument::of(folder.clone(), "write").unwrap();
     let rng = &mut SplitMixRng(0xD0C5);
-    let made = Some(name.to_owned());
     let plan =
-        build_document_create_plan_with_id(rng, &author.author, id, &folder.target, made, NOW)
-            .unwrap();
+        build_new_document_plan(rng, &author.author, &folder.target, Some(name), NOW).unwrap();
     let attempt = PreparedPromoteAttempt {
         folder,
         used_primed: false,

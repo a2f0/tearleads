@@ -10,8 +10,10 @@ use super::super::{SyncError, WriterKeyMap};
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_replay::{VerificationMemo, path_entry_json};
 use super::projection_verify::parse::doc_parse::{ExtraFolderHistoryWire, PurgeHistoryWire};
-use super::projection_verify::parse::{BundleMapWire, ManifestBundleWire, ProjectionVerifyTrust};
-use super::projection_verify::{is_missing_projection_signer, verify_container_manifest_path};
+use super::projection_verify::parse::{BundleMapWire, ManifestBundleWire};
+use super::projection_verify::{
+    ProjectionVerifyTrust, is_missing_projection_signer, verify_container_manifest_path,
+};
 use super::projection_verify_doc::verify_dependency_container_paths;
 use super::projection_verify_doc_chain::{
     DocumentChainVerifyInput, assert_folders_follow_document_history,
@@ -62,10 +64,7 @@ pub(in crate::sync) fn verify_purge_history(
         }
     }
     folders.extend(proof_folders);
-    let trust = ProjectionVerifyTrust {
-        signer_public_keys,
-        group_policies,
-    };
+    let trust = ProjectionVerifyTrust::new(signer_public_keys, group_policies);
     let verified = verify_container_manifest_path(path, &folders, true, trust, &mut memo).and_then(
         |verified_path| {
             let Some(doc_head) = evidence.parse_document_head()? else {

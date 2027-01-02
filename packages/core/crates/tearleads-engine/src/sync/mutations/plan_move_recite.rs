@@ -9,19 +9,16 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::super::SyncError;
 use super::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
-use super::codec::plan_wire::DirectGrantsWire;
-use super::plan_helpers::{ProjectionLeaf, read_projection_leaf_wire, sort_grants_and_heads};
-use super::plan_kek_rotate::{mint_and_seal_rotated_kek, refresh_user_device_heads_for_input};
+use super::plan_helpers::{ProjectionLeaf, read_projection_leaf_wire};
 use super::plan_rekey::{
-    ContainerRotationPlan, ContainerRotationPlanInput, MoveDestination, RotationFinalizeInput,
-    RotationPlace, finalize_rotation_plan,
+    ContainerRotationPlan, ContainerRotationPlanInput, MoveDestination, Rotation, RotationEvent,
+    RotationPlace,
 };
-use super::plan_sign::{FolderChange, NextManifest, assert_author_access, current_kek};
+use super::plan_sign::{FolderChange, NextManifest, assert_author_access};
 use super::projection_verify::ContainerProjectionWire;
 use super::wire_types::{
     ContainerMutationPlanHead, MAX_CONTAINER_PATH_LENGTH, MAX_CONTAINER_RECITATION_EPOCH,
 };
-use super::wraps::unwrap_container_kek_path_for_mutation;
 
 /// Replay result when a move has already been committed under the destination parent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,8 +69,8 @@ pub(crate) fn build_container_move_plan<C: BulkCryptoPort + ?Sized, R: RngPort +
     dest_projection: ContainerProjectionWire<'_>,
     adopt_applied_move: bool,
 ) -> Result<MovePlanOutcome, SyncError> {
-    let source_wire = ContainerProjectionWire::from_wire(input.projection);
-    let leaf = read_projection_leaf_wire(source_wire)?;
+    let source = input.source();
+    let leaf = read_projection_leaf_wire(source)?;
     let dest = read_projection_leaf_wire(dest_projection)?;
     if adopt_applied_move && leaf.parent_id == Some(dest.container_id) {
         return Ok(MovePlanOutcome::AlreadyApplied(AppliedContainerMove {
@@ -84,86 +81,28 @@ pub(crate) fn build_container_move_plan<C: BulkCryptoPort + ?Sized, R: RngPort +
         }));
     }
     validate_move_invariants(&leaf, &dest)?;
-    assert_author_access(
-        source_wire,
-        input.author,
-        input.group_policies,
-        ContainerAccessLevel::Admin,
-    )?;
-    assert_author_access(
-        dest_projection,
-        input.author,
-        input.group_policies,
-        ContainerAccessLevel::Write,
-    )?;
-    let unwrapped = unwrap_container_kek_path_for_mutation(
-        crypto,
-        source_wire,
-        input.caller_keys,
-        input.known_keks,
-    )?;
-    let unwrapped_all = unwrap_container_kek_path_for_mutation(
-        crypto,
-        dest_projection,
-        input.caller_keys,
-        &unwrapped,
-    )?;
-    let rotated = mint_and_seal_rotated_kek(
-        crypto,
-        rng,
-        source_wire,
-        &leaf,
-        current_kek(&unwrapped_all, &leaf)?,
-        None,
-    )?;
-
-    let prev_grants = leaf.direct_grants_json();
-    // `container.move` preserves `referencedPrincipalHeads` unchanged (matching
-    // `deriveContainerMoveManifest` in `moveArtifacts.ts`, which only updates
-    // `referencedUserDeviceHeads` in the move event body).
-    let principal_heads = leaf.referenced_principal_heads_json();
-    let user_heads = refresh_user_device_heads_for_input(
-        &leaf,
-        DirectGrantsWire::from_slice(&prev_grants),
+    input.assert_author_access(source, ContainerAccessLevel::Admin)?;
+    input.assert_author_access(dest_projection, ContainerAccessLevel::Write)?;
+    let unwrapped = input.unwrap_path(crypto, source, input.known_keks)?;
+    let unwrapped = input.unwrap_path(crypto, dest_projection, &unwrapped)?;
+    let plan = Rotation {
         input,
-    )?;
-    let (direct_grants, referenced_principal_heads, referenced_user_device_heads) =
-        sort_grants_and_heads(prev_grants, principal_heads, user_heads);
-
-    let body = crate::json_obj! {
-        "eventType": "container.move",
-        "parentContainerId": dest.container_id,
-        "parentManifestHash": dest.manifest_hash,
-        "containerKeyEpochId": &rotated.next_epoch_id,
-        "containerKeyPublicKey": &rotated.next_public_key_b64,
-        "keyringHash": &rotated.keyring_hash,
-        "predecessorBridgeHash": &rotated.bridge_hash,
-        "referencedUserDeviceHeads": &referenced_user_device_heads,
-    };
-    let plan = finalize_rotation_plan(
-        rng,
-        &RotationFinalizeInput {
-            input,
-            leaf: &leaf,
-            event_type: "container.move",
-            body,
-            rotated,
-            place: RotationPlace {
-                parent_id: Some(dest.container_id),
-                parent_manifest_hash: Some(dest.manifest_hash),
-                parent_target: Some(dest.as_parent()?),
-                destination: Some(MoveDestination {
-                    leaf: &dest,
-                    projection: dest_projection,
-                }),
-            },
-            unwrapped_keks: &unwrapped_all,
-            direct_grants,
-            referenced_principal_heads,
-            referenced_user_device_heads,
-            effective_access_level: "admin",
+        leaf: &leaf,
+        event: RotationEvent::Move,
+        place: RotationPlace {
+            parent_id: Some(dest.container_id),
+            parent_manifest_hash: Some(dest.manifest_hash),
+            parent_target: Some(dest.as_parent()?),
+            destination: Some(MoveDestination {
+                leaf: &dest,
+                projection: dest_projection,
+            }),
         },
-    )?;
+        unwrapped_keks: &unwrapped,
+        direct_grants: leaf.direct_grants_json(),
+        principal_heads: leaf.referenced_principal_heads_json(),
+    }
+    .plan(crypto, rng)?;
     Ok(MovePlanOutcome::Plan(Box::new(plan)))
 }
 

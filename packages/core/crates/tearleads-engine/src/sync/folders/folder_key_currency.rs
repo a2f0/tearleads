@@ -43,7 +43,7 @@ mod move_tests;
 #[path = "folder_key_new_device_tests.rs"]
 mod new_device_tests;
 #[path = "folder_key_new_document.rs"]
-pub(in crate::sync) mod new_document;
+pub(crate) mod new_document;
 #[cfg(test)]
 #[path = "folder_key_people_fixture.rs"]
 mod people_fixture;

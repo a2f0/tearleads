@@ -1,24 +1,12 @@
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { BACKUP_HEADER_SIZE } from "@tearleads/client-sdk";
 import { fireEvent, render, waitFor } from "@testing-library/react";
-import {
-  cleanupIdentityManagerTestEnvironment,
-  createIdentityManagerHostConfig,
-  TestWebSocket,
-} from "../../../test/helpers/identity/identityManagerTestRuntime";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
+import { createIdentityManagerHostConfig } from "../../../test/helpers/identity/identityManagerTestRuntime";
+import { isolateIdentityRuntime } from "../../../test/helpers/identity/renderInIdentityRuntime";
 import { AppRuntimeProvider } from "../../providers/AppRuntimeProvider";
 import { BackupRestoreApp } from "./BackupRestoreApp";
 
-const originalWebSocket = globalThis.WebSocket;
-
-beforeAll(() => {
-  Reflect.set(globalThis, "WebSocket", TestWebSocket);
-});
-afterAll(() => {
-  Reflect.set(globalThis, "WebSocket", originalWebSocket);
-});
-afterEach(cleanupIdentityManagerTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+isolateIdentityRuntime();
 
 test("BackupRestoreApp streams backup export via saveFileStream and handles save-picker cancellation without reporting success", async () => {
   const receivedChunks: Uint8Array[] = [];

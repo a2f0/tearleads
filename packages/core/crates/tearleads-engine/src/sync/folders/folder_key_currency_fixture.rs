@@ -42,10 +42,10 @@ use crate::sync::keys::crypto_kek_wrap::{
     unwrap_container_kek_from_wrap,
 };
 use crate::sync::keys::crypto_records::{DocumentUpdateRecordMeta, decrypt_document_loro_update};
+use crate::sync::mutations::build_new_document_plan;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_chains::TrustedUserChainHistory;
 use crate::sync::runner::executor_doc_adopt_move::build_primed_doc_projection_from_create;
-use crate::sync::runner::executor_doc_ops::build_document_create_plan_with_id;
 use crate::sync::runner::executor_doc_promote::PreparedPromoteAttempt;
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
 
@@ -361,9 +361,8 @@ impl Removed {
         let id = folder["containerId"].as_str().unwrap();
         let folder = FolderForNewDocument::of(folder.clone(), "write").unwrap();
         let rng = &mut SplitMixRng(0xD0C5);
-        let (author, made) = (&user.author, Some(DOCUMENT.to_owned()));
-        let plan =
-            build_document_create_plan_with_id(rng, author, id, &folder.target, made, NOW).unwrap();
+        let plan = build_new_document_plan(rng, &user.author, &folder.target, Some(DOCUMENT), NOW)
+            .unwrap();
         let attempt = PreparedPromoteAttempt {
             folder,
             used_primed: false,

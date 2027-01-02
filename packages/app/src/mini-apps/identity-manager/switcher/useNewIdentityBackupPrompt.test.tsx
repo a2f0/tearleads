@@ -1,38 +1,18 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { Tearleads } from "@tearleads/client-sdk";
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { expect, test } from "bun:test";
+import { fireEvent, waitFor } from "@testing-library/react";
 import { confirmRecoveryKeyBackup } from "../../../../test/helpers/identity/accountNamePrompt";
 import {
-  cleanupIdentityManagerTestEnvironment,
-  createIdentityManagerHostConfig,
-  IdentityManagerTestRuntime,
-  TestWebSocket,
-} from "../../../../test/helpers/identity/identityManagerTestRuntime";
-import "../../../../test/helpers/msw/server";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
+  isolateIdentityRuntime,
+  renderInIdentityRuntime,
+} from "../../../../test/helpers/identity/renderInIdentityRuntime";
 import { IdentityManager } from "../IdentityManager";
 
-const originalWebSocket = globalThis.WebSocket;
-beforeEach(() => Reflect.set(globalThis, "WebSocket", TestWebSocket));
-afterEach(async () => {
-  await cleanupIdentityManagerTestEnvironment();
-  Reflect.set(globalThis, "WebSocket", originalWebSocket);
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+isolateIdentityRuntime();
 
 test("a key pair generated in Identity Manager waits for its backup agreement, even across a reopen", async () => {
-  const hostConfig = createIdentityManagerHostConfig();
-  const sdk: { current: Tearleads | null } = { current: null };
-  const surface = (open: boolean) => (
-    <IdentityManagerTestRuntime
-      hostConfig={hostConfig}
-      onTearleadsReady={(ready) => {
-        sdk.current = ready;
-      }}
-    >
-      {open && <IdentityManager />}
-    </IdentityManagerTestRuntime>
+  const { tearleads, view } = await renderInIdentityRuntime(
+    <IdentityManager />,
   );
-  const view = render(surface(true));
   fireEvent.click(view.getByRole("button", { name: "General" }));
   fireEvent.click(
     await view.findByRole("button", { name: "Generate Key Pair" }),
@@ -47,12 +27,12 @@ test("a key pair generated in Identity Manager waits for its backup agreement, e
     { name: "Back up your recovery key" },
     { timeout: 10_000 },
   );
-  expect(sdk.current?.identity.signingFingerprint).toBeTruthy();
+  expect(tearleads.identity.signingFingerprint).toBeTruthy();
   expect(view.queryByRole("button", { name: "General" })).toBeNull();
 
   // Closing and reopening the window does not skip the agreement.
-  view.rerender(surface(false));
-  view.rerender(surface(true));
+  view.rerender(null);
+  view.rerender(<IdentityManager />);
   await view.findByRole("heading", { name: "Back up your recovery key" });
   expect(
     view.queryByRole("button", { name: "QR Code for Recovery Key" }),
@@ -61,7 +41,7 @@ test("a key pair generated in Identity Manager waits for its backup agreement, e
   expect(view.queryByRole("dialog")).toBeNull();
   expect(view.getByRole("textbox", { name: "Passphrase" })).toHaveProperty(
     "value",
-    sdk.current?.identity.seedPhrase,
+    tearleads.identity.seedPhrase,
   );
 
   await confirmRecoveryKeyBackup(view.container);

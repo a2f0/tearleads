@@ -7,7 +7,7 @@ use tearleads_core::pqc::ml_kem1024_keygen;
 use zeroize::Zeroizing;
 
 use super::sync_container_query_helpers::{LinkedDocPairFixture, encode_container_query_response};
-use super::sync_container_stale_projection_helpers::folder_in;
+use super::sync_container_stale_projection_helpers::{folder_in, replay_move};
 use super::sync_container_test_helpers::{
     ContainerCtxBundle, ContainerTestDb, ContainerTestEnv, DynamicMockHttp, SplitMixRng, UserActor,
     alice_bob_root, authed_mock_client, make_child_plan, make_rekey_plan, signer_keys_for,
@@ -24,8 +24,7 @@ use crate::sync::mutations::projection_verify::parse::{
 use crate::sync::mutations::{
     ContainerCreatePlan, ContainerShareRecipient, build_container_share_plan,
     derive_container_manifest_from_state, plan_carried_descendant_rekeys, rekey_container,
-    replay_move_container, unwrap_container_kek_path_for_mutation,
-    verify_container_writer_projection,
+    unwrap_container_kek_path_for_mutation, verify_container_writer_projection,
 };
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::test_support::{FixedClock, TestRng};
@@ -251,7 +250,12 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
             &mut env.held,
         );
         assert!(matches!(
-            replay_move_container(&mut lane, "ctr-root", "ctr-dest", &ctx, &mut env.known_keks,),
+            replay_move(
+                &mut lane,
+                ["ctr-root", "ctr-dest"],
+                &ctx,
+                &mut env.known_keks
+            ),
             Err(SyncError::Keying(_) | SyncError::Crypto(_))
         ));
     }

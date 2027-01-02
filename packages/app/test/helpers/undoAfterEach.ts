@@ -30,11 +30,15 @@ export async function undoAll(steps: readonly Undo[]): Promise<void> {
 
 /**
  * After each test of a file, unmounts what the test rendered, then undoes what
- * it pushed here. Takes spies and functions.
+ * it pushed here. Takes spies and functions. A test whose tree needs more than
+ * `cleanup` to unmount says what does it, and how long that may take.
  */
-export function undoAfterEach(): RestoreList {
+export function undoAfterEach(
+  unmount: Undo = cleanup,
+  timeoutMs?: number,
+): RestoreList {
   const pending: Undo[] = [];
-  afterEach(() => undoAll([...pending.splice(0), cleanup]));
+  afterEach(() => undoAll([...pending.splice(0), unmount]), timeoutMs);
   return {
     push: (...undo) => {
       pending.push(...undo);

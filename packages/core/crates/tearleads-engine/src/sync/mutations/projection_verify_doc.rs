@@ -18,10 +18,10 @@ use super::projection_verify::parse::doc_parse::{
 };
 use super::projection_verify::parse::{
     BundleMapWire, ContainerProjectionWire, DocumentProjectionWire, ManifestBundleWire,
-    ProjectionVerifyTrust,
 };
 use super::projection_verify::{
-    resolve_signer_pk, verify_container_manifest_path, verify_container_writer_projection_with_memo,
+    ProjectionVerifyTrust, resolve_signer_pk, verify_container_manifest_path,
+    verify_container_writer_projection_with_memo,
 };
 use super::projection_verify_doc_chain::{
     DocumentChainVerifyInput, assert_document_head_matches_targets,
@@ -54,10 +54,7 @@ pub fn verify_document_writer_projection(
     signer_public_keys: &super::super::WriterKeyMap,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(), SyncError> {
-    let trust = ProjectionVerifyTrust {
-        signer_public_keys,
-        group_policies,
-    };
+    let trust = ProjectionVerifyTrust::new(signer_public_keys, group_policies);
     verify_document_writer_projection_with_memo(doc_projection, trust).map(drop)
 }
 

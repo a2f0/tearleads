@@ -12,7 +12,7 @@ use super::author::{
     SignedAccessEventResult, derive_container_manifest_from_state, sign_access_event,
 };
 use super::plan_create::ContainerCreatePlan;
-use super::plan_helpers::{SpeculativeKekLevelInput, build_speculative_kek_level};
+use super::plan_helpers::{SpeculativeKekLevelInput, build_speculative_kek_level, with_fields};
 use super::wire_types::ContainerMutationPlanHead;
 
 pub(super) struct CreateSignSpec<'a> {
@@ -36,8 +36,8 @@ pub(super) fn sign_and_derive_create<R: RngPort + ?Sized>(
     rng: &mut R,
     spec: &CreateSignSpec<'_>,
 ) -> Result<(Value, SignedAccessEventResult, DerivedAccessManifestResult), SyncError> {
-    let body = crate::json_obj! {
-        "eventType": "container.create",
+    // The event and the manifest both say what the folder is.
+    let folder = crate::json_obj! {
         "parentContainerId": spec.parent_id,
         "parentManifestHash": spec.parent_manifest_hash,
         "metadataDocumentId": spec.metadata_document_id,
@@ -48,6 +48,8 @@ pub(super) fn sign_and_derive_create<R: RngPort + ?Sized>(
         "referencedPrincipalHeads": spec.principal_heads,
         "referencedUserDeviceHeads": spec.user_heads,
     };
+    let event_type = crate::json_obj! { "eventType": "container.create" };
+    let body = with_fields(folder.clone(), event_type);
     let event_id = random_uuid_v4(rng)?;
     let signed = sign_access_event(
         rng,
@@ -64,23 +66,15 @@ pub(super) fn sign_and_derive_create<R: RngPort + ?Sized>(
         },
         spec.author,
     )?;
-    let derived = derive_container_manifest_from_state(&crate::json_obj! {
+    let first = crate::json_obj! {
         "version": 1,
         "containerId": spec.container_id,
         "organizationId": spec.organization_id,
         "epoch": 1,
         "previousManifestHash": Value::Null,
         "eventHash": &signed.event_hash,
-        "parentContainerId": spec.parent_id,
-        "parentManifestHash": spec.parent_manifest_hash,
-        "metadataDocumentId": spec.metadata_document_id,
-        "systemSlot": spec.system_slot,
-        "containerKeyEpochId": spec.key_epoch_id,
-        "containerKeyPublicKey": spec.key_public_key,
-        "directGrants": spec.direct_grants,
-        "referencedPrincipalHeads": spec.principal_heads,
-        "referencedUserDeviceHeads": spec.user_heads,
-    })?;
+    };
+    let derived = derive_container_manifest_from_state(&with_fields(folder, first))?;
     Ok((body, signed, derived))
 }
 

@@ -14,8 +14,8 @@ pub(super) use super::codec::ack_parse::expected_targets_json;
 use super::codec::ack_parse::parse_plan_key_epoch;
 pub use super::codec::ack_parse::{ContainerMutationAckSliceWire, ContainerMutationAckWire};
 use super::wire_types::{
-    ContainerCreateWithMetadataAck, ContainerMutationAck, ContainerMutationPlanHead,
-    ContainerReciteAck, ContainerRotationAck,
+    ContainerCreateWithMetadataAck, ContainerHeadAck, ContainerMutationAck,
+    ContainerMutationPlanHead, ContainerRotationAck,
 };
 
 /// Parses and cryptographically correlates a `ContainerMutationResponse` against
@@ -63,16 +63,7 @@ pub fn parse_and_verify_container_mutation_ack(
         ));
     }
     Ok(ContainerMutationAck {
-        bundle_digest: base.bundle_digest,
-        container_id: base.container_id,
-        organization_id: base.organization_id,
-        parent_id: base.parent_id,
-        system_slot: base.system_slot,
-        manifest_epoch: base.manifest_epoch,
-        manifest_hash: base.manifest_hash,
-        event_hash: base.event_hash,
-        created_at: base.created_at,
-        updated_at: base.updated_at,
+        head: base,
         container_kek: kek,
     })
 }
@@ -232,7 +223,7 @@ pub fn parse_and_verify_container_create_ack(
 pub fn parse_and_verify_container_recite_ack(
     plan: &ContainerMutationPlanHead,
     resp: ContainerMutationAckWire<'_>,
-) -> Result<ContainerReciteAck, SyncError> {
+) -> Result<ContainerHeadAck, SyncError> {
     let base = resp.parse_base("container recite response")?;
     if !base.names_folder_of(plan) || !base.names_manifest_of(plan) {
         return Err(SyncError::crypto(

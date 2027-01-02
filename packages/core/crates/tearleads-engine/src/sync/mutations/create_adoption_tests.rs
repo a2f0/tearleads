@@ -215,28 +215,19 @@ fn adopts_moved_folder_through_verified_epoch1_birth_lineage_and_refuses_foreign
         "org-1",
         &real_meta_hash,
     );
-    let verified = verify_adoptable_self_authored_create(
-        &moved_by_peer,
-        &folder,
-        "org-1",
-        "ctr-drafts",
-        "alice",
-    )
-    .expect("peer-moved self-authored folder with full epoch-1 lineage must adopt");
+    let adopt = |served: &Value, parent_id: &str| {
+        verify_adoptable_self_authored_create(served, &folder, "org-1", parent_id, "alice")
+    };
+    let verified = adopt(&moved_by_peer, "ctr-drafts")
+        .expect("peer-moved self-authored folder with full epoch-1 lineage must adopt");
     assert_eq!(verified.birth_parent_id, "ctr-drafts");
     assert_eq!(verified.head_parent_id, "ctr-archive");
     assert_eq!(verified.metadata_document_id, "meta-child");
     assert_eq!(verified.metadata_manifest_hash, real_meta_hash);
 
     // Local user also moved the ordinary folder before hydration (expected_parent = ctr-work).
-    let verified_local_move = verify_adoptable_self_authored_create(
-        &moved_by_peer,
-        &folder,
-        "org-1",
-        "ctr-work",
-        "alice",
-    )
-    .expect("local pre-hydration move on self-authored ordinary folder must adopt");
+    let verified_local_move = adopt(&moved_by_peer, "ctr-work")
+        .expect("local pre-hydration move on self-authored ordinary folder must adopt");
     assert_eq!(verified_local_move.birth_parent_id, "ctr-drafts");
     assert_eq!(verified_local_move.head_parent_id, "ctr-archive");
 
@@ -250,22 +241,16 @@ fn adopts_moved_folder_through_verified_epoch1_birth_lineage_and_refuses_foreign
         &real_meta_hash,
     );
     assert!(
-        verify_adoptable_self_authored_create(
-            &foreign_birth,
-            &folder,
-            "org-1",
-            "ctr-drafts",
-            "alice"
-        )
-        .unwrap_err()
-        .starts_with("foreign_container_create:")
+        adopt(&foreign_birth, "ctr-drafts")
+            .unwrap_err()
+            .starts_with("foreign_container_create:")
     );
 
     // Incomplete lineage (missing epoch-1 predecessor) MUST route to revalidation_refused, not foreign.
     let mut truncated = moved_by_peer;
     truncated["containerKeks"][0]["containerManifestHistory"] = json!([]);
     assert!(
-        verify_adoptable_self_authored_create(&truncated, &folder, "org-1", "ctr-drafts", "alice")
+        adopt(&truncated, "ctr-drafts")
             .unwrap_err()
             .starts_with("revalidation_refused:")
     );
@@ -279,16 +264,7 @@ fn adopts_moved_folder_through_verified_epoch1_birth_lineage_and_refuses_foreign
         "org-other",
         &real_meta_hash,
     );
-    assert!(
-        verify_adoptable_self_authored_create(
-            &foreign_org,
-            &folder,
-            "org-1",
-            "ctr-drafts",
-            "alice"
-        )
-        .is_err()
-    );
+    assert!(adopt(&foreign_org, "ctr-drafts").is_err());
 }
 
 pub(crate) fn seed_local_pending_create(

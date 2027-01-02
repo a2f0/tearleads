@@ -156,7 +156,7 @@ fn assert_honest_pins_and_attribution(
 
     let root_proj = alice1.verify_container_projection(&provision.alice.root_container_id);
     let folder = alice1.create_child_container(root_proj.projection);
-    let folder_id = folder.ack.container.container_id;
+    let folder_id = folder.ack.container.head.container_id;
     let (_a1_local, doc_id) = alice1.create_synced_note(
         &folder_id,
         "tp-attr",

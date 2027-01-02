@@ -25,7 +25,7 @@ use super::wire_types::{
     CODE_CONTAINER_MUTATION_STATE_STALE, is_forbidden_error, park_or_propagate_intent_http_error,
 };
 use super::workflows_move_recite::{
-    MovedContainerOutcome, move_container_for_replay, recite_moved_descendants,
+    MoveMode, MovedContainerOutcome, move_container, recite_moved_descendants,
 };
 use crate::editing::cancelled_moves::is_cancelled;
 use crate::sync::crawl::cancelled_moves::{drop_superseded_move, settle_cancelled_container_move};
@@ -259,10 +259,11 @@ where
                         ports.rng,
                         ports.held,
                     );
-                    move_container_for_replay(
+                    move_container(
                         &mut lane,
                         ContainerProjectionWire::from_wire(&source_proj),
                         ContainerProjectionWire::from_wire(&dest_proj),
+                        MoveMode::Replay,
                         ctx,
                         known_keks,
                     )
@@ -382,7 +383,10 @@ where
                     dst.as_ref(),
                     now_iso,
                 )?),
-                Err(err) => park_or_propagate_move_error(ports.storage, intent, err, now_iso),
+                Err(err) => {
+                    park_or_propagate_intent_http_error(ports.storage, intent, err, now_iso)?;
+                    Ok(ContainerMoveReplayOutcome::Parked)
+                }
             };
         }
     }
@@ -393,7 +397,10 @@ where
     if is_cancelled(intent) {
         return match settle_cancelled_container_move(ports, intent, now_iso) {
             Ok(outcome) => Ok(outcome),
-            Err(err) => park_or_propagate_move_error(ports.storage, intent, err, now_iso),
+            Err(err) => {
+                park_or_propagate_intent_http_error(ports.storage, intent, err, now_iso)?;
+                Ok(ContainerMoveReplayOutcome::Parked)
+            }
         };
     }
     match execute_move_with_primed_retry(ports, &organization_id, intent, now_iso) {
@@ -410,7 +417,10 @@ where
         Ok(MoveAttempt::Circular(source_proj)) => {
             match revert_circular_move(ports, &organization_id, intent, *source_proj, now_iso) {
                 Ok(outcome) => Ok(outcome),
-                Err(err) => park_or_propagate_move_error(ports.storage, intent, err, now_iso),
+                Err(err) => {
+                    park_or_propagate_intent_http_error(ports.storage, intent, err, now_iso)?;
+                    Ok(ContainerMoveReplayOutcome::Parked)
+                }
             }
         }
         Err(failed) => handle_move_replay_error(
@@ -462,23 +472,9 @@ fn handle_move_replay_error<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
             Ok(ContainerMoveReplayOutcome::Parked)
         }
         SyncError::HeldByPlace => Ok(ContainerMoveReplayOutcome::Parked),
-        other => park_or_propagate_move_error(storage, intent, other, now_iso),
+        other => {
+            park_or_propagate_intent_http_error(storage, intent, other, now_iso)?;
+            Ok(ContainerMoveReplayOutcome::Parked)
+        }
     }
-}
-
-fn park_or_propagate_move_error<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    intent: &LocalIntentRecord,
-    err: SyncError,
-    now_iso: &str,
-) -> Result<ContainerMoveReplayOutcome, SyncError> {
-    let _ = park_or_propagate_intent_http_error(
-        storage,
-        LocalIntentLane::ContainerMove,
-        intent,
-        err,
-        "move_access_denied",
-        now_iso,
-    )?;
-    Ok(ContainerMoveReplayOutcome::Parked)
 }

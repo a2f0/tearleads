@@ -22,7 +22,8 @@ use crate::test_support::TestRng;
 
 use crate::sync::SyncError;
 use crate::sync::mutations::{
-    ContainerShareRecipient, move_container, projection_with_current_ancestors, revoke_container,
+    ContainerShareRecipient, MoveMode, move_container, projection_with_current_ancestors,
+    revoke_container,
 };
 use crate::sync::proj::projection_cache_stale_tests::document_in;
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
@@ -194,7 +195,7 @@ fn a_folder_is_moved_into_the_folder_after_its_new_key() {
                 lane,
                 crate::sync::mutations::ContainerProjectionWire::from_wire(&moved),
                 crate::sync::mutations::ContainerProjectionWire::from_wire(&into),
-                false,
+                MoveMode::Direct,
                 &ctx,
                 &mut StringMap::new(),
             )

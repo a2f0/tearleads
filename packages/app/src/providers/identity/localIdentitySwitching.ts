@@ -1,33 +1,34 @@
 import type {
   EngineIdentityKeys,
   IdentityKeyPackage,
-  Tearleads,
 } from "@tearleads/client-sdk";
 import { bootstrapEngineLocalRootContainer } from "@tearleads/client-sdk/engine-workflows";
-import { type MutableRefObject, useCallback, useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { prepareForIdentityTransition } from "./identityRuntimeTransition";
-import {
-  logIdentityTransitionPhase,
-  logIdentityTransitionResult,
-} from "./identityTransitionTrace";
+import { logIdentityTransitionPhase } from "./identityTransitionTrace";
 import type { LocalIdentityRepository } from "./localIdentityRegistry";
 import {
   assertTransitionIsCurrent,
   type IdentitySwitchDependencies,
   type IdentitySwitchOperation,
+  reportFailureBeforeTransition,
   transitionLocalIdentity,
 } from "./localIdentityTransition";
 
-export function useCreateLocalIdentity(input: {
-  readonly clearDatabase: () => void;
-  readonly generateKey: () => Promise<boolean>;
-  readonly generationInFlight: MutableRefObject<boolean>;
-  readonly persistSessionBeforeIdentityTransition: () => Promise<void>;
-  readonly setTransitionInFlight: (inFlight: boolean) => void;
-  readonly switchIdentity: (signingFingerprint: string) => Promise<boolean>;
-  readonly tearleads: Tearleads;
-  readonly transitionInFlightRef: MutableRefObject<boolean>;
-}): () => Promise<boolean> {
+export function useCreateLocalIdentity(
+  input: Pick<
+    IdentitySwitchDependencies,
+    | "clearDatabase"
+    | "generationInFlight"
+    | "persistSessionBeforeIdentityTransition"
+    | "setTransitionInFlight"
+    | "tearleads"
+    | "transitionInFlightRef"
+  > & {
+    readonly generateKey: () => Promise<boolean>;
+    readonly switchIdentity: (signingFingerprint: string) => Promise<boolean>;
+  },
+): () => Promise<boolean> {
   const {
     clearDatabase,
     generateKey,
@@ -102,19 +103,12 @@ async function switchLocalIdentity(
     if (!target) {
       throw new Error("Selected local identity was not found.");
     }
-    logIdentityTransitionPhase(
-      input.tearleads,
-      input.generationId,
-      input.kind,
-      "target-loaded",
-    );
+    logIdentityTransitionPhase(input, "target-loaded");
   } catch (error: unknown) {
-    input.tearleads.logError("Failed to switch local identity", error);
-    logIdentityTransitionResult(
-      input.tearleads,
-      input.generationId,
-      input.kind,
-      { rollback: "not-needed", status: "failed" },
+    reportFailureBeforeTransition(
+      input,
+      "Failed to switch local identity",
+      error,
     );
     return false;
   }
@@ -130,7 +124,7 @@ async function switchLocalIdentity(
 
 // One object per distinct set of dependencies: a transition receives all of
 // them, and the callbacks that start one keep their identity until one changes.
-function useIdentitySwitchDependencies(
+export function useIdentitySwitchDependencies(
   input: IdentitySwitchDependencies,
 ): IdentitySwitchDependencies {
   const {
@@ -179,63 +173,68 @@ function useIdentitySwitchDependencies(
   );
 }
 
-export function useSwitchLocalIdentity(
-  input: IdentitySwitchDependencies,
-): (signingFingerprint: string) => Promise<boolean> {
-  const dependencies = useIdentitySwitchDependencies(input);
+/**
+ * Runs a change of the active identity, or refuses while another one runs. A
+ * newer change can supersede this one, and then holds `generationInFlight`.
+ */
+async function runIdentityTransition(
+  dependencies: IdentitySwitchDependencies,
+  kind: IdentitySwitchOperation["kind"],
+  run: (generationId: number) => Promise<boolean>,
+): Promise<boolean> {
   const {
     generationIdRef,
     generationInFlight,
-    localPersistence,
     setTransitionInFlight,
     tearleads,
     transitionInFlightRef,
   } = dependencies;
+  if (generationInFlight.current || transitionInFlightRef.current) {
+    return false;
+  }
+
+  transitionInFlightRef.current = true;
+  setTransitionInFlight(true);
+  const generationId = generationIdRef.current + 1;
+  generationIdRef.current = generationId;
+  generationInFlight.current = true;
+  logIdentityTransitionPhase({ generationId, kind, tearleads }, "started");
+  try {
+    return await run(generationId);
+  } finally {
+    if (generationIdRef.current === generationId) {
+      generationInFlight.current = false;
+    }
+    transitionInFlightRef.current = false;
+    setTransitionInFlight(false);
+  }
+}
+
+export function useSwitchLocalIdentity(
+  input: IdentitySwitchDependencies,
+): (signingFingerprint: string) => Promise<boolean> {
+  const dependencies = useIdentitySwitchDependencies(input);
 
   return useCallback(
     async (signingFingerprint: string) => {
+      const { localPersistence, tearleads } = dependencies;
       if (tearleads.identity.signingFingerprint === signingFingerprint) {
         return true;
       }
-      if (
-        !localPersistence ||
-        generationInFlight.current ||
-        transitionInFlightRef.current
-      ) {
+      if (!localPersistence) {
         return false;
       }
-
-      transitionInFlightRef.current = true;
-      setTransitionInFlight(true);
-      const generationId = generationIdRef.current + 1;
-      generationIdRef.current = generationId;
-      generationInFlight.current = true;
-      logIdentityTransitionPhase(tearleads, generationId, "switch", "started");
-      try {
-        return await switchLocalIdentity({
+      return runIdentityTransition(dependencies, "switch", (generationId) =>
+        switchLocalIdentity({
           ...dependencies,
           generationId,
           kind: "switch",
           localPersistence,
           signingFingerprint,
-        });
-      } finally {
-        if (generationIdRef.current === generationId) {
-          generationInFlight.current = false;
-        }
-        transitionInFlightRef.current = false;
-        setTransitionInFlight(false);
-      }
+        }),
+      );
     },
-    [
-      dependencies,
-      generationIdRef,
-      generationInFlight,
-      localPersistence,
-      setTransitionInFlight,
-      tearleads,
-      transitionInFlightRef,
-    ],
+    [dependencies],
   );
 }
 
@@ -259,6 +258,39 @@ async function bootstrapImportedIdentityRoot(
   await dependencies.tearleads.session.bootstrapLocalRootContainer();
 }
 
+async function importLocalIdentity(
+  dependencies: IdentitySwitchDependencies,
+  generationId: number,
+  target: IdentityKeyPackage,
+): Promise<boolean> {
+  const { generationIdRef, localPersistence, tearleads } = dependencies;
+  const { signingFingerprint } = target;
+  const operation: IdentitySwitchOperation = {
+    ...dependencies,
+    generationId,
+    kind: "import",
+    signingFingerprint,
+  };
+  assertTransitionIsCurrent(operation);
+  logIdentityTransitionPhase(operation, "target-loaded");
+  const imported = await transitionLocalIdentity(
+    operation,
+    target,
+    () =>
+      localPersistence ? localPersistence.upsert(target) : Promise.resolve([]),
+    () =>
+      bootstrapImportedIdentityRoot(
+        dependencies,
+        signingFingerprint,
+        () => generationIdRef.current === generationId,
+      ),
+  );
+  if (imported) {
+    tearleads.log(`Imported local identity: ${signingFingerprint}`);
+  }
+  return imported;
+}
+
 export function useImportLocalIdentity(
   input: IdentitySwitchDependencies & {
     readonly identityKeys: Pick<EngineIdentityKeys, "checkPackage">;
@@ -266,86 +298,22 @@ export function useImportLocalIdentity(
 ): (keyPackage: unknown) => Promise<boolean> {
   const { identityKeys } = input;
   const dependencies = useIdentitySwitchDependencies(input);
-  const {
-    generationIdRef,
-    generationInFlight,
-    localPersistence,
-    setTransitionInFlight,
-    tearleads,
-    transitionInFlightRef,
-  } = dependencies;
 
   return useCallback(
-    async (keyPackage: unknown) => {
-      if (generationInFlight.current || transitionInFlightRef.current) {
-        return false;
-      }
-
-      transitionInFlightRef.current = true;
-      setTransitionInFlight(true);
-      const generationId = generationIdRef.current + 1;
-      generationIdRef.current = generationId;
-      generationInFlight.current = true;
-      logIdentityTransitionPhase(tearleads, generationId, "import", "started");
-      try {
-        const target = await identityKeys.checkPackage(keyPackage);
-        const operation: IdentitySwitchOperation = {
-          ...dependencies,
-          generationId,
-          kind: "import",
-          signingFingerprint: target.signingFingerprint,
-        };
-        assertTransitionIsCurrent(operation);
-        logIdentityTransitionPhase(
-          tearleads,
-          generationId,
-          "import",
-          "target-loaded",
-        );
-        const imported = await transitionLocalIdentity(
-          operation,
-          target,
-          () =>
-            localPersistence
-              ? localPersistence.upsert(target)
-              : Promise.resolve([]),
-          () =>
-            bootstrapImportedIdentityRoot(
-              dependencies,
-              target.signingFingerprint,
-              () => generationIdRef.current === generationId,
-            ),
-        );
-        if (imported) {
-          tearleads.log(
-            `Imported local identity: ${target.signingFingerprint}`,
+    (keyPackage: unknown) =>
+      runIdentityTransition(dependencies, "import", async (generationId) => {
+        try {
+          const target = await identityKeys.checkPackage(keyPackage);
+          return await importLocalIdentity(dependencies, generationId, target);
+        } catch (error: unknown) {
+          reportFailureBeforeTransition(
+            { generationId, kind: "import", tearleads: dependencies.tearleads },
+            "Failed to import local identity",
+            error,
           );
+          return false;
         }
-        return imported;
-      } catch (error: unknown) {
-        tearleads.logError("Failed to import local identity", error);
-        logIdentityTransitionResult(tearleads, generationId, "import", {
-          rollback: "not-needed",
-          status: "failed",
-        });
-        return false;
-      } finally {
-        if (generationIdRef.current === generationId) {
-          generationInFlight.current = false;
-        }
-        transitionInFlightRef.current = false;
-        setTransitionInFlight(false);
-      }
-    },
-    [
-      dependencies,
-      generationIdRef,
-      generationInFlight,
-      identityKeys,
-      localPersistence,
-      setTransitionInFlight,
-      tearleads,
-      transitionInFlightRef,
-    ],
+      }),
+    [dependencies, identityKeys],
   );
 }
