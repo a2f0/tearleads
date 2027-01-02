@@ -144,6 +144,24 @@ test("a folder is purged without what somebody else has just moved out", async (
   });
 }, 120_000);
 
+test("a folder is purged without what left it for a place its admin cannot see", async () => {
+  await inRun(async (state, apply) => {
+    const move = { actor: "alice", document: "note-1" } as const;
+    const [group, member, shared] = BOB_IS_ADMIN;
+    if (!group || !member || !shared) throw new Error("expected the steps");
+    await apply(group, member, shared, create("note-2", "Shared"), VERIFY);
+    await apply(
+      { device: "bob", kind: "goOffline" },
+      { ...move, folder: "Aux", kind: "linkDocument" },
+      { ...move, folder: "Shared", kind: "unlinkDocument" },
+      { device: "bob", kind: "goOnline" },
+      { actor: "bob", folder: "Shared", kind: "purgeFolder" },
+      VERIFY,
+    );
+    expect([...state.documents.keys()]).toEqual(["note-1"]);
+  });
+}, 120_000);
+
 test("a folder is purged with what somebody else has just moved into it", async () => {
   await inRun(async (state, apply) => {
     await apply(

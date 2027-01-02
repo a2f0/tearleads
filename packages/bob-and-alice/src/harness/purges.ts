@@ -45,6 +45,9 @@ export async function purgeFolder(
       throw device.failure(`could not purge ${folder.name}`);
     }
     await tree.refresh();
+    for (const { id } of tree.getSnapshot().nodes) {
+      await device.sdk.containerContents.discoverContainerDocuments(id);
+    }
     await device.idle();
   }
   await device.idle();

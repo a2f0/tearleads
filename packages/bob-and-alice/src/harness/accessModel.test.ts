@@ -61,7 +61,13 @@ test("a purge takes a folder with all that is nowhere else", () => {
   expect(model.documentContainers("both")).toEqual(["elsewhere"]);
   expect(model.canRead("bob", "both")).toBe(false);
   expect(() => model.purgeContainer("a")).toThrow("Unknown container");
-  expect(() => model.purgeDocument("inside")).toThrow("is purged already");
+  for (const change of [
+    () => model.purgeDocument("inside"),
+    () => model.linkDocument("inside", "elsewhere"),
+    () => model.unlinkDocument("inside", "elsewhere"),
+  ]) {
+    expect(change).toThrow("is purged already");
+  }
 });
 
 test("who cannot read every place of a note may not learn of its purge", () => {

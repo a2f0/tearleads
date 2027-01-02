@@ -110,7 +110,8 @@ export class AccessModel {
   }
 
   unlinkDocument(documentId: string, containerId: string): void {
-    const containerIds = this.requireDocument(documentId).containerIds;
+    const { containerIds, purgedFor } = this.requireDocument(documentId);
+    if (purgedFor) throw new Error(`${documentId} is purged already`);
     if (containerIds.size === 1 && containerIds.has(containerId)) {
       throw new Error("A document keeps at least one link");
     }
