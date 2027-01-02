@@ -12,7 +12,7 @@ use tearleads_client::repos::document_runtime::{
 };
 use tearleads_client::repos::documents::{DocumentSyncFailure, get_document};
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::StringSet;
 
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::tests::sync_container_query_helpers::encode_document_query_response;
@@ -55,7 +55,7 @@ fn new_test_engine(note: &Note) -> SyncEngine {
             login_ws_ticket: None,
         })
         .unwrap();
-    engine.load_organization_pauses(StringSet::new(), StringMap::new());
+    engine.load_organization_pauses(StringSet::new());
     engine
 }
 

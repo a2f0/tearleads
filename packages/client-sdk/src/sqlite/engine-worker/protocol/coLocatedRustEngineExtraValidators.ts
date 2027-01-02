@@ -210,7 +210,6 @@ const EXTRA_PAYLOAD_CHECKS = payloadChecks<
   setOrgSyncPause: [
     each(isNonEmptyString, "organizationId"),
     each(isBoolean, "paused"),
-    each(isOptionalNonEmptyString, "resumeNonce"),
   ],
   listLocalIntents: [
     each(isOptionalPositiveInt, "limit"),

@@ -284,3 +284,14 @@ pub(super) fn step_43_drop_document_discovery_evidence<S: StoragePort + ?Sized>(
     }
     Ok(())
 }
+
+/// Drops the record of a full crawl owed after a pause. Nothing read it: a resumed
+/// organization lists its folders again.
+pub(super) fn step_44_drop_organization_sync_resume_resets<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<(), SchemaError> {
+    exec_plain(
+        storage,
+        r#"DROP TABLE IF EXISTS "organization_sync_resume_resets""#,
+    )
+}

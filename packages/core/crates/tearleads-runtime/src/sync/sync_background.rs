@@ -3,7 +3,6 @@
 use tearleads_client::execution::HostEffect;
 use tearleads_client::repos::org_read_model::load_applied_org_read_model_cursor;
 use tearleads_client::sync::http_slots::BackgroundPass;
-use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
@@ -82,10 +81,7 @@ impl WasmSyncRuntime {
         self.try_start_open_enrollment(host, now_ms, effects);
         self.try_start_due_personal_org_rotation(host, now_ms, effects);
         self.try_start_due_shared_org_rotation(host, now_ms, effects);
-        if !matches!(
-            self.engine.pause_read_state(),
-            OrganizationSyncPauseRead::Read
-        ) {
+        if !self.engine.has_read_organization_pauses() {
             let mut storage = HostStoragePort::new(host);
             load_org_pauses_from_storage(&mut storage, &mut self.engine);
         }

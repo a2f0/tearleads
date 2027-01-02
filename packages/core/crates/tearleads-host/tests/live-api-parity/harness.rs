@@ -120,8 +120,7 @@ impl LiveClient {
             device_id: device.device_id.clone(),
         })
         .with_transparency_manifest(Some(manifest.clone()));
-        engine
-            .load_organization_pauses(StringSet::new(), tearleads_client::ports::StringMap::new());
+        engine.load_organization_pauses(StringSet::new());
 
         {
             let (db, blobs) = store.split_mut();

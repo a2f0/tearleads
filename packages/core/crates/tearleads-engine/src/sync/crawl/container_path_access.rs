@@ -6,7 +6,7 @@ use tearleads_client::repos::container_access::{
     access_level_rank, confirm_container_signed_access, normalize_effective_access_level,
 };
 use tearleads_client::repos::listed_places::SignedDirectAccess;
-use tearleads_client::repos::org_ops::read_org_sync_pause_state;
+use tearleads_client::repos::org_ops::read_org_sync_pauses;
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::container::grants::{ContainerPath, container_path_access};
@@ -153,7 +153,7 @@ pub(in crate::sync) fn confirm_signed_container_path_access<S: StoragePort + ?Si
         .map(|entry| (entry.container_id.as_str(), entry.effective, entry.direct))
         .collect();
     let effects = run_in_savepoint(storage, "confirm_signed_path_access", |tx| {
-        let paused_org_ids = read_org_sync_pause_state(tx)?.paused;
+        let paused_org_ids = read_org_sync_pauses(tx)?;
         let waiting = refused_moves::list_moves_without_access(tx, &paused_org_ids)?;
         let access = confirm_container_signed_access(tx, &refs, &paused_org_ids, now_iso)?;
         let woken_folder_moves = !access.updated_container_ids.is_empty()

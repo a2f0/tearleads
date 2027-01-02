@@ -204,10 +204,8 @@ impl SimDevice {
                 .device_paused_orgs
                 .insert(self.device_id.clone(), paused.clone());
         }
-        self.engine.load_organization_pauses(
-            paused.into_iter().collect(),
-            tearleads_core::canonical::StringMap::new(),
-        );
+        self.engine
+            .load_organization_pauses(paused.into_iter().collect());
     }
 
     /// Marks pause storage unreadable (fail-closed) and updates audit tracking.
