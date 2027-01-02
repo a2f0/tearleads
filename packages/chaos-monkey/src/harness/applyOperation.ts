@@ -9,6 +9,7 @@ import {
   type OperationHandlers,
   SKIPPED,
 } from "./operationHandler";
+import { purgeHandlers } from "./purgeHandlers";
 import { sendRestoredEdits } from "./restoredEdits";
 
 const HANDLERS: OperationHandlers = {
@@ -16,6 +17,7 @@ const HANDLERS: OperationHandlers = {
   ...deviceHandlers,
   ...faultHandlers,
   ...noteHandlers,
+  ...purgeHandlers,
 };
 
 function handlerOf({ kind }: ChaosOperation): AnyOperationHandler {

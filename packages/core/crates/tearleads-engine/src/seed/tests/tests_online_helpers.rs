@@ -16,9 +16,10 @@ use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{ContainerCreatePlan, SyncLanePorts};
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::tests::fixtures::served_folder::{accept_change, accept_move, accept_new_folder};
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_test_helpers::{
-    UserActor, ack_from_mutation_request, make_ctx, make_root_plan, signer_keys_for, status_resp,
+    UserActor, make_ctx, make_root_plan, signer_keys_for, status_resp,
 };
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
@@ -32,7 +33,6 @@ use super::runner::{
 };
 use super::spec::MemoryAssetSource;
 use super::tests_doc_recovery::push_served_updates;
-use super::tests_idempotency::{child_projection_from_create, updated_projection_from_mutation};
 use super::tests_metadata_guards::{NoRoster, build_meta_doc_projection};
 use super::tests_online_resume::{OnlineSeedActor, OnlineSeedRun, doc_create_ack};
 
@@ -236,24 +236,17 @@ pub(super) fn handle_create_container_with_meta_http(
     conflict_error: Option<&str>,
 ) -> HttpResponse {
     let body: Value = serde_json::from_slice(&req.body).unwrap();
-    let mut ctr_req = body["container"].clone();
+    let ctr_req = &body["container"];
     let cid = ctr_req["event"]["objectId"].as_str().unwrap().to_owned();
     if let Some(err_msg) = conflict_error
         && projections.contains_key(&cid)
     {
         return status_resp(409, &json!({ "code": "conflict", "error": err_msg }));
     }
-    let parent_id = ctr_req["body"]["parentContainerId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let sys_slot = body.get("systemSlot").and_then(Value::as_str);
-    let ctr_ack = ack_from_mutation_request(&ctr_req, None, None, Some(&parent_id), sys_slot);
-    if let Some(slot) = sys_slot {
-        ctr_req["body"]["systemSlot"] = json!(slot);
-    }
-    let parent_proj = projections.get(&parent_id).unwrap().clone();
-    let child_proj = child_projection_from_create(&parent_proj, &ctr_req, &ctr_ack);
+    // The server refuses a slot that the signed change does not name.
+    assert_eq!(body["systemSlot"], ctr_req["body"]["systemSlot"]);
+    let parent = &projections[ctr_req["body"]["parentContainerId"].as_str().unwrap()];
+    let (child_proj, ctr_ack) = accept_new_folder(parent, ctr_req);
     if let Some(docs) = doc_projections {
         let (meta_id, meta_proj) =
             build_meta_doc_projection(&body["metadataDocument"], &child_proj);
@@ -320,70 +313,17 @@ pub(super) fn handle_document_create_with_projection(
     status_resp(201, &doc_create_ack(body))
 }
 
-#[derive(Clone, Copy)]
-enum ContainerMutationKind {
-    Move,
-    Share,
-    Rekey,
-}
-
-fn apply_container_mutation(
-    body: &Value,
-    projections: &mut BTreeMap<String, Value>,
-    kind: ContainerMutationKind,
-) -> Value {
-    let cid = body["event"]["objectId"].as_str().unwrap().to_owned();
-    let prev_proj = projections.get(&cid).unwrap().clone();
-    let prev_state = &prev_proj["path"].as_array().unwrap().last().unwrap()["state"];
-    let kr_opt = match kind {
-        ContainerMutationKind::Rekey => None,
-        ContainerMutationKind::Move | ContainerMutationKind::Share => {
-            let prev_kr = &prev_proj["containerKeks"]
-                .as_array()
-                .unwrap()
-                .last()
-                .unwrap()["keyring"];
-            (!prev_kr.is_null()).then_some(prev_kr)
-        }
-    };
-    let ack = ack_from_mutation_request(body, Some(prev_state), kr_opt, None, None);
-    let target_parent = match kind {
-        ContainerMutationKind::Move => {
-            let pid = body["body"]["parentContainerId"].as_str().unwrap();
-            projections.get(pid).cloned()
-        }
-        ContainerMutationKind::Share | ContainerMutationKind::Rekey => None,
-    };
-    let next_proj = updated_projection_from_mutation(
-        &prev_proj,
-        target_parent.as_ref(),
-        body,
-        &ack,
-        matches!(kind, ContainerMutationKind::Share),
-    );
-    projections.insert(cid, next_proj);
-    ack
-}
-
-pub(super) fn apply_container_move_http(
-    body: &Value,
+/// Serves the folder that `request` changes with the change, and returns the answer to it.
+pub(super) fn accept_folder_change(
+    request: &Value,
     projections: &mut BTreeMap<String, Value>,
 ) -> Value {
-    apply_container_mutation(body, projections, ContainerMutationKind::Move)
-}
-
-pub(super) fn apply_container_share_http(
-    body: &Value,
-    projections: &mut BTreeMap<String, Value>,
-) -> Value {
-    apply_container_mutation(body, projections, ContainerMutationKind::Share)
-}
-
-pub(super) fn apply_container_rekey_http(
-    body: &Value,
-    projections: &mut BTreeMap<String, Value>,
-) -> Value {
-    apply_container_mutation(body, projections, ContainerMutationKind::Rekey)
+    let id = request["event"]["objectId"].as_str().unwrap();
+    if request["body"]["eventType"] != "container.move" {
+        return accept_change(projections.get_mut(id).unwrap(), request);
+    }
+    let parent = projections[request["body"]["parentContainerId"].as_str().unwrap()].clone();
+    accept_move(projections.get_mut(id).unwrap(), &parent, request)
 }
 
 pub(super) fn count_pending_attachments(db: &mut impl StoragePort) -> i64 {

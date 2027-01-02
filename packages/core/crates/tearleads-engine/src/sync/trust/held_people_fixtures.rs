@@ -13,6 +13,7 @@ use zeroize::Zeroizing;
 use crate::admin::tests::admin_group_commit_fixtures::{ORG, SIGNED_AT};
 use crate::admin::tests::admin_roster_vouching_fixtures::ORIGIN;
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::tests::fixtures::served_folder::leaf_bundle;
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_to,
 };
@@ -151,7 +152,7 @@ pub(in crate::sync) fn rekeyed_in(
     .unwrap();
     let targets = readers.iter();
     let targets = targets.map(|it| (it.target.user_id.clone(), it.target.clone()));
-    let leaf = folder["path"].as_array().unwrap().last().unwrap();
+    let leaf = leaf_bundle(folder);
     let epoch = leaf["state"]["epoch"].as_u64().unwrap();
     build_container_rekey_plan(
         &PureRustBulkCrypto,

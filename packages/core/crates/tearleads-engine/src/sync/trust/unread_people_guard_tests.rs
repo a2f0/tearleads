@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::HttpRequest;
 use tearleads_core::hash::sha256_bytes;
 
+use crate::sync::tests::fixtures::served_folder::leaf_bundle;
 use crate::sync::tests::sync_container_stale_projection_helpers::folder_in;
 use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
 use crate::sync::tests::sync_device_chain_tests::{
@@ -139,7 +140,7 @@ fn a_bad_signature_with_a_stray_signer_reads_nobody() {
     let mut here = Here::new();
     let moved = private_folder(&here.alice);
     let mut broken = folder_in(&mut SplitMixRng(9), &moved, "ctr-broken", &here.alice);
-    let mut stray = broken["path"].as_array().unwrap().last().unwrap().clone();
+    let mut stray = leaf_bundle(&broken).clone();
     stray["manifestHash"] = json!("e".repeat(64));
     stray["event"]["event"]["signerUserId"] = json!(dana.user_id);
     stray["event"]["event"]["signerDeviceId"] = json!("root");

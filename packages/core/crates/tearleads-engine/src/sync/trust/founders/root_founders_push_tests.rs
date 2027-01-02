@@ -22,6 +22,7 @@ use crate::sync::step_recipient_refresh_fixtures::CLOCK;
 use crate::sync::steps::step_machine_repair_tests::{
     seed_queued_doc, seed_typed_places_from_projection,
 };
+use crate::sync::tests::fixtures::served_folder::leaf_bundle;
 use crate::sync::tests::sync_container_query_helpers::{
     encode_document_query_response, share_container_to, sign_second_link,
 };
@@ -52,7 +53,7 @@ fn text(value: &Value) -> &str {
 }
 
 fn state_hash(folder: &Value) -> &str {
-    text(&folder["path"].as_array().unwrap().last().unwrap()["manifestHash"])
+    text(&leaf_bundle(folder)["manifestHash"])
 }
 
 impl Edited {
@@ -167,7 +168,7 @@ impl Edited {
 /// The device has this folder from an app version that did not ask who founded its
 /// organization, so nothing on the device tells.
 fn know_from_before(device: &mut Device, folder: &Value) {
-    let state = &folder["path"].as_array().unwrap().last().unwrap()["state"];
+    let state = &leaf_bundle(folder)["state"];
     let known = AccessManifestCheckpoint {
         object_kind: "container".to_owned(),
         organization_id: ORG_ID.to_owned(),

@@ -11,6 +11,7 @@ use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, Local
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::editing::{CreateChildContainerInput, create_child_container, move_container};
+use crate::sync::tests::fixtures::served_folder::leaf_bundle;
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, share_container_at,
 };
@@ -172,7 +173,7 @@ fn an_outdated_folder_is_read_again_once() {
             assert_eq!(changes.len(), 2, "{label}");
             assert_eq!(it.reads(), if has_copy { 1 } else { 2 }, "{label}");
             for (change, state) in changes.iter().zip(&it.states) {
-                let leaf = state["path"].as_array().unwrap().last().unwrap();
+                let leaf = leaf_bundle(state);
                 let cited = leaf["manifestHash"].as_str().unwrap();
                 assert!(change.contains(cited), "{label}");
             }

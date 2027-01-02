@@ -8,16 +8,16 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_core::pqc::ml_kem1024_keygen;
 
+use super::fixtures::served_folder::accept_change;
 use super::sync_container_test_helpers::{
-    SplitMixRng, UserActor, ack_from_mutation_request, make_group_policy, make_root_plan,
-    signer_keys_for,
+    SplitMixRng, UserActor, make_group_policy, make_root_plan, signer_keys_for,
 };
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::document_sync_wire::WriterKeyMap;
 use crate::sync::hex_lower;
 use crate::sync::mutations::{
-    AccessEventSignInput, ContainerRotationPlanInput, ContainerSharePlan, ContainerShareRecipient,
+    AccessEventSignInput, ContainerRotationPlanInput, ContainerShareRecipient,
     GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead, build_container_rekey_plan,
     build_container_share_plan, derive_container_manifest_from_state, sign_access_event,
     verify_container_writer_projection,
@@ -55,35 +55,6 @@ fn rotate_group_policy_v2(
             member_identities: v1.member_identities.clone(),
         }],
     }
-}
-
-fn apply_group_share_projection(owner_proj: &Value, share_plan: &ContainerSharePlan) -> Value {
-    let prev_bundle = owner_proj["path"][0].clone();
-    let ack = ack_from_mutation_request(
-        &share_plan.request,
-        Some(&prev_bundle["state"]),
-        None,
-        None,
-        None,
-    );
-    let mut out = owner_proj.clone();
-    out["path"][0] = json!({
-        "event": {
-            "body": share_plan.head.body,
-            "event": share_plan.head.event,
-            "eventHash": share_plan.head.event_hash,
-        },
-        "manifest": share_plan.head.manifest,
-        "manifestHash": share_plan.head.manifest_hash,
-        "state": share_plan.head.state,
-    });
-    let kek = &mut out["containerKeks"][0];
-    kek["accessManifestHash"] = json!(share_plan.head.manifest_hash);
-    kek["containerManifestHistory"] = json!([prev_bundle]);
-    kek["wraps"] = share_plan.request["wraps"].clone();
-    kek["keyTargetHash"] = ack["containerKek"]["keyTargetHash"].clone();
-    kek["recipientTargets"] = Value::Null;
-    out
 }
 
 fn forge_rekey_by_actor(
@@ -196,7 +167,8 @@ fn build_group_history_fixture(
         },
     )
     .unwrap();
-    let shared_v1_proj = apply_group_share_projection(&root.writer_projection, &share_plan);
+    let mut shared_v1_proj = root.writer_projection;
+    let _ = accept_change(&mut shared_v1_proj, &share_plan.request);
 
     let mut bob_keys = bob.caller_keys();
     bob_keys

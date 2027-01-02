@@ -10,7 +10,7 @@ import { addsOnly } from "./refusedEdits";
 import { trace } from "./trace";
 import type { SharedDocument, World } from "./world";
 
-function assertNoLeak(
+export function assertNoLeak(
   world: World,
   document: SharedDocument,
   device: Device,

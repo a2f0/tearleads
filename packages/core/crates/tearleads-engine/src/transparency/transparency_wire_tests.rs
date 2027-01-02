@@ -442,10 +442,7 @@ fn honest_wire_flow_advances_pins_and_populates_attribution_coords() {
         expected_link_set_manifest_hash: "a".repeat(64),
         expected_target_hash: "b".repeat(64),
         local_version_vector: Some(end_vv),
-        max_page_updates: None,
-        min_lsn: None,
-        processed_through_update_id: None,
-        pull_cursor: None,
+        ..DocumentPullFrontier::default()
     };
     let writer_device_id = format!("device:d1:{}", "c".repeat(64));
     let req_bundle = json!({ "signedBundle": sb });

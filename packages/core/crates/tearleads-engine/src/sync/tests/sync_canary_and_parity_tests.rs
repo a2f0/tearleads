@@ -9,16 +9,15 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 
 use super::sync_document_voids_tests::{
-    make_valid_note_update_bytes, test_doc_lane_item, test_lane_page_resp,
+    crawl_notes, make_valid_note_update_bytes, test_doc_lane_item, test_lane_page_resp,
 };
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use super::written_document::WrittenDocument;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
-use crate::sync::containers::crawl_container_document_lane;
 use crate::sync::document_pull::DOCUMENT_VERDICT_JUDGE;
 use crate::sync::projections::fetch_document_dek_log;
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
 
 struct AlwaysRefuseCryptoPort;
 
@@ -196,16 +195,7 @@ fn same_page_older_unlink_preserves_relink_and_paginated_log_refuses_two_keyring
     ]);
     let mut client = authed_client(&mut http, &clock);
 
-    let out = crawl_container_document_lane(
-        &mut db,
-        &mut TestRng(7),
-        &mut client,
-        "ctr-1",
-        "notes",
-        None,
-        "2026-04-01T00:00:06Z",
-    )
-    .unwrap();
+    let out = crawl_notes(&mut db, &mut client, "ctr-1", "2026-04-01T00:00:06Z").unwrap();
     assert_eq!(out.discovered_document_ids, vec!["doc-relink"]);
     assert_eq!(out.unplaced_document_ids, Vec::<String>::new());
     let links = db

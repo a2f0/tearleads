@@ -3,6 +3,10 @@ import { startApiServer } from "@tearleads/bob-and-alice/harness/apiServer";
 import { Device } from "@tearleads/bob-and-alice/harness/device";
 import { readPreparedText } from "@tearleads/bob-and-alice/harness/documentReads";
 import { expectAccess } from "@tearleads/bob-and-alice/harness/expectations";
+import {
+  expectFolderGone,
+  expectPurged,
+} from "@tearleads/bob-and-alice/harness/purges";
 import { until } from "@tearleads/bob-and-alice/harness/until";
 import type { SharedDocument } from "@tearleads/bob-and-alice/harness/world";
 import { type ChaosState, isOffline } from "./chaosState";
@@ -30,12 +34,18 @@ function expectNoUnexpectedIncidents(state: ChaosState): void {
 }
 
 /**
- * Every device shows each note as the model has it, with nothing unexplained. One
- * that is offline may be behind.
+ * Every device shows each note as the model has it, and nothing that was purged,
+ * with nothing unexplained. One that is offline may be behind.
  */
 export async function verifyWorldState(state: ChaosState): Promise<void> {
   for (const document of state.documents.values()) {
     await expectAccess(state.world, document, isOffline);
+  }
+  for (const folder of state.purged.folders.values()) {
+    await expectFolderGone(state.world, folder, isOffline);
+  }
+  for (const document of state.purged.documents.values()) {
+    await expectPurged(state.world, document, isOffline);
   }
   expectNoUnexpectedIncidents(state);
 }

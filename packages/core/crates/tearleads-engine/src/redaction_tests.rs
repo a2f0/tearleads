@@ -268,11 +268,7 @@ fn sync_recovery_and_push_types_redact_debug_output() {
         content_key_epoch: 1,
         expected_link_set_manifest_hash: "a".repeat(64),
         expected_target_hash: "b".repeat(64),
-        local_version_vector: None,
-        max_page_updates: None,
-        min_lsn: None,
-        processed_through_update_id: None,
-        pull_cursor: None,
+        ..Default::default()
     };
     let auth_refs = serde_json::json!([]);
     let push_req = crate::sync::document_push::DocumentPushRequest {

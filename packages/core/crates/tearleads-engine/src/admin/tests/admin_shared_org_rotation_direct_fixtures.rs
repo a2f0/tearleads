@@ -15,14 +15,12 @@ use super::admin_shared_org_rotation_folder_fixtures::actor;
 use crate::auth::tests::auth_device_enrollment_tests::StatefulDeviceChainHttp;
 use crate::sync::mutations::rebase_container_writer_projection;
 use crate::sync::persist_verified_container_path_checkpoints;
+use crate::sync::tests::fixtures::served_folder::{accept_change, leaf_bundle};
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, share_container_at,
 };
-use crate::sync::tests::sync_container_repair_tests::build_updated_proj_from_req;
 use crate::sync::tests::sync_container_stale_projection_helpers::folder_in;
-use crate::sync::tests::sync_container_test_helpers::{
-    SplitMixRng, UserActor, ack_from_mutation_request, make_root_plan,
-};
+use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
 use crate::sync::tests::sync_folder_deletion_helpers::encode_deletions;
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{TestRng, seed_container};
@@ -33,10 +31,6 @@ pub(crate) const OTHER_FOLDER: &str = "77777777-7777-4777-8777-777777777772";
 /// The folder that a request to `path` gives a new key.
 pub(crate) fn rekeyed_folder(path: &str) -> Option<&str> {
     path.strip_prefix("/containers/")?.strip_suffix("/rekey")
-}
-
-fn leaf_state(folder: &Value) -> &Value {
-    &folder["path"].as_array().unwrap().last().unwrap()["state"]
 }
 
 fn parent_hash(folder: &Value) -> Option<&Value> {
@@ -118,14 +112,12 @@ impl SharedOrgHttp {
             request["body"]["parentManifestHash"], *current,
             "{folder_id}"
         );
-        let state = leaf_state(folder);
-        let parent_id = state["parentContainerId"].as_str();
-        let ack = ack_from_mutation_request(request, Some(state), None, parent_id, None);
-        let renewed = build_updated_proj_from_req(folder, request, &ack);
+        let ack = accept_change(folder, request);
+        let renewed = folder.clone();
         for folder in &mut self.folders {
-            if folder["containerId"] == folder_id {
-                *folder = renewed.clone();
-            } else if let Some(moved) = rebase_container_writer_projection(folder, &renewed) {
+            if folder["containerId"] != folder_id
+                && let Some(moved) = rebase_container_writer_projection(folder, &renewed)
+            {
                 *folder = moved;
             }
         }
@@ -137,7 +129,7 @@ impl SharedOrgHttp {
     pub(crate) fn folder_epoch(&self, folder_id: &str, user_id: &str) -> u64 {
         let is_it = |folder: &&Value| folder["containerId"] == folder_id;
         let folder = self.folders.iter().find(is_it).unwrap();
-        let heads = leaf_state(folder)["referencedUserDeviceHeads"]
+        let heads = leaf_bundle(folder)["state"]["referencedUserDeviceHeads"]
             .as_array()
             .unwrap();
         let head = heads.iter().find(|head| head["userId"] == user_id).unwrap();
@@ -187,7 +179,7 @@ impl SharedOrg {
         let organization_id = &owner.author.organization_id;
         let root = make_root_plan(rng, organization_id, id, owner);
         let folder = self.share_by_name(owner, &root.writer_projection, readers);
-        let head = folder["path"].as_array().unwrap().last().unwrap();
+        let head = leaf_bundle(&folder);
         let seen = AccessManifestCheckpoint {
             object_kind: "container".to_owned(),
             organization_id: organization_id.clone(),
