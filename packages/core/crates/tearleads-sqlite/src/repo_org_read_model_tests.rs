@@ -13,10 +13,9 @@ use tearleads_client::repos::org_read_model::{
     OrgContainerGrantSubject, OrgDirectoryUserRow, OrgDirectoryUserStatus, OrgGroupMemberRole,
     OrgGroupMemberRow, OrgGroupRow, OrgGroupVerifiedState, OrgPresentationProjection,
     OrgReadModelMode, OrgReadModelStateRow, ReplacedGroupMembership, apply_org_read_model_response,
-    clear_org_presentation_denial, has_org_presentation_denial, load_applied_org_read_model_cursor,
-    load_org_container_grants, load_org_directory_users, load_org_group_members, load_org_groups,
-    load_org_profile_document_ids, load_org_read_model_state, purge_org_access_projection,
-    record_org_presentation_denials,
+    has_org_presentation_denial, load_applied_org_read_model_cursor, load_org_container_grants,
+    load_org_directory_users, load_org_group_members, load_org_groups, load_org_read_model_state,
+    purge_org_access_projection, record_org_presentation_denials,
 };
 
 use crate::NativeSqliteConnection;
@@ -214,10 +213,10 @@ fn org_read_model_snapshot_and_display_names() {
         Some("cur-1".to_owned())
     );
     assert_eq!(
-        load_org_profile_document_ids(&mut db)
+        load_org_read_model_state(&mut db, org_id)
             .unwrap()
-            .get(org_id)
-            .map(String::as_str),
+            .and_then(|state| state.profile_document_id)
+            .as_deref(),
         Some("doc-prof-1")
     );
     assert_eq!(load_org_directory_users(&mut db, org_id).unwrap().len(), 2);
@@ -259,18 +258,6 @@ fn org_read_model_snapshot_and_display_names() {
         apply_org_read_model_response(&mut db, &incomplete_snap),
         Err(RepoError::InvalidInput(_))
     ));
-    record_org_presentation_denials(
-        &mut db,
-        org_id,
-        "alice",
-        &[OrgPresentationProjection::Usage],
-        "t1",
-    )
-    .unwrap();
-    assert!(
-        clear_org_presentation_denial(&mut db, org_id, "alice", OrgPresentationProjection::Usage)
-            .unwrap()
-    );
 }
 
 #[test]

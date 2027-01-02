@@ -5,7 +5,7 @@ use tearleads_client::repos::container_reconcile::{
     forget_unheld_container_metadata_revalidations, request_container_metadata_revalidation,
 };
 use tearleads_client::repos::containers::{get_container, upsert_container};
-use tearleads_client::repos::document_discovery::{
+use tearleads_client::repos::document_listing_revalidations::{
     DocumentListingRevalidation, find_document_listing_revalidation,
     request_document_listing_revalidations,
 };

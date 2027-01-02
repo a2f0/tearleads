@@ -7,7 +7,7 @@ use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::container_reconcile::{
     forget_unheld_container_metadata_revalidations, list_container_metadata_revalidations,
 };
-use tearleads_client::repos::document_discovery::{
+use tearleads_client::repos::document_listing_revalidations::{
     find_document_listing_revalidation, forget_unheld_document_listing_revalidations,
     list_owed_document_listing_revalidations,
 };

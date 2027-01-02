@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::repos::document_discovery::{
+use tearleads_client::repos::document_listing_revalidations::{
     DocumentListingRevalidation, request_document_listing_revalidations,
 };
 use tearleads_client::repos::documents::{

@@ -156,9 +156,9 @@ caps personal bootstrap and the creation and activation of another
 organization; both ceilings are in the
 [budget table](../../sync/request-budgets.md#operation-budgets). Bootstrap is
 capped at two organization-policy reads and the additional organization at
-none, and neither reads public history. Provisioning seeds discovery
-evidence for the profile documents it signed, the destination roles of the
-containers it created, and recovery of the founding policy heads, so neither
+none, and neither reads public history. Provisioning seeds the checkpoints of
+the profile documents it signed, the destination roles of the containers it
+created, and recovery of the founding policy heads, so neither
 flow fetches those documents' writer projections, verifies the provisioned
 containers through their projections, or reads group policy history for the
 founding heads. A provisioned container's projection is read on its first

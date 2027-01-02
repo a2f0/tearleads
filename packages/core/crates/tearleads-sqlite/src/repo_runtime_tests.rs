@@ -248,11 +248,8 @@ const EXPECTED_COVERED_TABLES: &[&str] = &[
     "own_device_labels",
     "pending_personal_org_rotations",
     "user_device_enrollments",
-    // repos/document_discovery.rs + document_discovery_heads.rs (4)
-    "document_discovery_heads",
-    "document_discovery_sequence",
+    // repos/document_listing_revalidations.rs (1)
     "document_listing_revalidations",
-    "pending_document_discoveries",
     // repos/document_runtime.rs + document_loro.rs (4)
     "document_intent_link_targets",
     "document_loro_isolation",
@@ -376,7 +373,7 @@ fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<String>) {
 fn all_canonical_sqlite_tables_have_rust_repository_coverage() {
     let covered: BTreeSet<&str> = EXPECTED_COVERED_TABLES.iter().copied().collect();
     let canonical: BTreeSet<&str> = all_tables().into_iter().map(|t| t.name).collect();
-    assert_eq!(canonical.len(), 94);
+    assert_eq!(canonical.len(), 91);
     assert_eq!(
         covered, canonical,
         "every canonical SQLite table must be owned by a Rust repository"

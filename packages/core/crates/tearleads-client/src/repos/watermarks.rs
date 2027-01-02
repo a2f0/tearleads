@@ -212,10 +212,7 @@ writable_row! { DocumentLaneRevalidation in "document_lane_revalidations" =>
 /// Upserts a batch of `document_lane_revalidations` requests using single-prepare
 /// `StoragePort::exec_many` inside a savepoint.
 ///
-/// Matches `DocumentLaneRevalidationRepository.request` in TS by intentionally
-/// recording requests even before the container row is persisted (a tree listing
-/// owes a document-lane check before hydration finishes; unheld requests from
-/// refused or unverified containers are swept by [`forget_unheld_document_lanes`]).
+/// A request is recorded whether or not the folder's row is stored.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::Schema`].
@@ -306,33 +303,4 @@ pub fn forget_all_listing_marks<S: StoragePort + ?Sized>(storage: &mut S) -> Res
            WHERE lane_kind IN ('container_parent', 'container_documents')"#,
         Vec::new(),
     )
-}
-
-/// Drops document-lane watermarks and revalidation requests whose container is
-/// not currently held in `containers`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::Schema`].
-pub fn forget_unheld_document_lanes<S: StoragePort + ?Sized>(
-    storage: &mut S,
-) -> Result<(), RepoError> {
-    run_in_savepoint(storage, "forget_unheld_lanes", |tx| {
-        run_sql(
-            tx,
-            r#"DELETE FROM "container_sync_watermarks"
-               WHERE lane_kind = 'container_documents'
-                 AND NOT EXISTS (
-                   SELECT 1 FROM "containers" WHERE containers.id = container_sync_watermarks.lane_id
-                 )"#,
-            Vec::new(),
-        )?;
-        run_sql(
-            tx,
-            r#"DELETE FROM "document_lane_revalidations"
-               WHERE NOT EXISTS (
-                 SELECT 1 FROM "containers" WHERE containers.id = document_lane_revalidations.container_id
-               )"#,
-            Vec::new(),
-        )
-    })
 }

@@ -7,7 +7,7 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::document_attribution::{
     AttributionAuthorityKind, IncomingAttributionSpan, IncomingAttributionUpdate,
     LocalUncommittedAuthor, TransparencyProofCoords, VerifiedAttributionSpan,
-    list_document_verified_attribution, overlay_local_uncommitted_spans_with_baseline,
+    list_document_verified_attribution, overlay_local_uncommitted_spans,
     record_document_verified_attribution, record_document_verified_attribution_with_baseline,
 };
 use tearleads_client::repos::documents::get_document;
@@ -337,7 +337,7 @@ pub fn read_document_attribution_ledger<S: StoragePort + ?Sized>(
     let persisted = list_document_verified_attribution(storage, app_kind, local_id)?;
     let committed = read_committed_version_spans(storage, app_kind, local_id)?;
     let own_frontiers = collect_own_peer_frontiers(storage, app_kind, local_id, own_peer_id)?;
-    Ok(overlay_local_uncommitted_spans_with_baseline(
+    Ok(overlay_local_uncommitted_spans(
         &persisted,
         &committed,
         &own_frontiers,

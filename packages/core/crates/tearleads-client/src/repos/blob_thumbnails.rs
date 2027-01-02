@@ -294,15 +294,6 @@ pub fn list_blob_thumbnail_keys<S: StoragePort + ?Sized>(
     )
 }
 
-/// Removes every row from `blob_thumbnails`; returns the number of rows removed.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn clear_blob_thumbnails<S: StoragePort + ?Sized>(storage: &mut S) -> Result<u64, RepoError> {
-    let res = exec_sql(storage, r#"DELETE FROM "blob_thumbnails""#, Vec::new())?;
-    Ok(res.rows_affected)
-}
-
 /// Candidate attachment blob that needs thumbnails drawn or retried.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlobThumbnailCandidate {

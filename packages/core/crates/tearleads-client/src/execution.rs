@@ -2,10 +2,10 @@
 //! targets.
 //!
 //! State machines inside `tearleads-client` never spawn tasks or call async
-//! host APIs directly. Instead, every transition returns an [`EngineStep`]
-//! carrying the next state and an ordered list of explicit [`HostEffect`] values
-//! for the outer adapter (JS runtime on Web/Capacitor/Electrobun, or native
-//! Tokio/OS driver on native Rust hosts) to execute and feed back as events.
+//! host APIs directly. Instead, they return an ordered list of explicit
+//! [`HostEffect`] values. The outer adapter (the JS runtime on Web, Capacitor
+//! and Electrobun, or the Tokio/OS driver on native Rust hosts) executes them
+//! and feeds the results back as events.
 
 use crate::ports::{HttpRequest, SaveFileRequest, SqlQuery, WebSocketFrame};
 
@@ -72,36 +72,4 @@ pub enum HostEffect {
         /// Slice keys that require snapshot refresh.
         slice_keys: Vec<String>,
     },
-}
-
-/// Output of one pure Sans-I/O state-machine step.
-#[derive(Debug, Clone, PartialEq)]
-pub struct EngineStep<S> {
-    /// Next state after handling the input event.
-    pub state: S,
-    /// Ordered host effects emitted on entering `state`.
-    pub effects: Vec<HostEffect>,
-}
-
-impl<S> EngineStep<S> {
-    /// Builds a step that emits no side effects.
-    #[must_use]
-    pub const fn pure(state: S) -> Self {
-        Self {
-            state,
-            effects: Vec::new(),
-        }
-    }
-
-    /// Builds a step with explicit ordered side effects.
-    #[must_use]
-    pub const fn with_effects(state: S, effects: Vec<HostEffect>) -> Self {
-        Self { state, effects }
-    }
-
-    /// Returns `true` when this step requested no host effects.
-    #[must_use]
-    pub fn is_pure(&self) -> bool {
-        self.effects.is_empty()
-    }
 }

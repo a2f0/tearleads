@@ -16,8 +16,8 @@ pub use super::device_chain_checkpoints::{
 };
 pub use super::identity_pin_decisions::{TrustedPinUpsertDecision, decide_trusted_pin_upsert};
 pub use super::org_identity_pins::{
-    VerifiedUserIdentity, get_bound_user_id_for_org_signing_key, get_effective_user_identity_pin,
-    get_org_observed_identity_pin, list_verified_user_identities, upsert_org_observed_identity_pin,
+    VerifiedUserIdentity, get_effective_user_identity_pin, get_org_observed_identity_pin,
+    list_verified_user_identities, upsert_org_observed_identity_pin,
 };
 
 tearleads_core::closed_names! {

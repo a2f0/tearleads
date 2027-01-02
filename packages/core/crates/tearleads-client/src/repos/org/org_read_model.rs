@@ -4,8 +4,6 @@
 //! `organization_read_model_container_grants`, and
 //! `organization_presentation_denials`.
 
-use tearleads_core::canonical::StringMap;
-
 use crate::ports::{SqlRow, StoragePort};
 
 use super::leave_request_checks::CURRENT_CHECK_SQL;
@@ -13,7 +11,7 @@ pub use super::org_read_model_apply::{
     apply_org_read_model_response, load_org_read_model_requester,
 };
 pub use super::org_read_model_denials::{
-    clear_org_presentation_denial, has_org_presentation_denial, record_org_presentation_denials,
+    has_org_presentation_denial, record_org_presentation_denials,
 };
 pub use super::org_read_model_lanes::{
     list_organizations_with_directory_user, load_directory_key_epochs,
@@ -65,31 +63,6 @@ pub fn load_applied_org_read_model_cursor<S: StoragePort + ?Sized>(
         text_binds(&[organization_id, requester_user_id]),
         |row| req_text(row, "organization_read_model_state", "cursor"),
     )
-}
-
-/// Loads all non-null `profile_document_id` values keyed by `organization_id`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn load_org_profile_document_ids<S: StoragePort + ?Sized>(
-    storage: &mut S,
-) -> Result<StringMap<String>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT organization_id, profile_document_id
-           FROM "organization_read_model_state"
-           WHERE profile_document_id IS NOT NULL
-           ORDER BY organization_id ASC"#,
-        Vec::new(),
-    )?;
-    let table = "organization_read_model_state";
-    let mut out = StringMap::new();
-    for row in &res.rows {
-        let org_id = req_text(row, table, "organization_id")?;
-        let doc_id = req_text(row, table, "profile_document_id")?;
-        out.insert(org_id, doc_id);
-    }
-    Ok(out)
 }
 
 /// Returns the personal organization ID owned by `user_id` from local

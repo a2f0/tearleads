@@ -134,7 +134,7 @@ until the client observes it.
 [`DiscoveryLaneResumption.tla`](./DiscoveryLaneResumption.tla) models the
 document lanes a device lists at sign-in and across later peer writes while a
 reload can stop it anywhere between the batched listing and each lane's apply.
-A lane settles only with an applied listing that left nothing staged, and a
+A lane settles only with an applied listing that deferred no document, and a
 lane still missing documents stays durably owed. A start that is connecting
 leaves the owed lanes to the acknowledged connection's catch-up; otherwise, or
 when the attempt ends without an acknowledgement, it runs a watermarked tree

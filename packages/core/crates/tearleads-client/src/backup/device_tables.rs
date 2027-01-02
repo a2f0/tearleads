@@ -24,7 +24,6 @@ pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
     // What this device has verified, which the server can send again.
     "container_listed_places",
     "container_signed_places",
-    "document_discovery_heads",
     "organization_group_names",
     "organization_leave_request_checks",
     "organization_policy_directories",
@@ -48,9 +47,6 @@ pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
     "organization_read_model_group_members",
     "organization_read_model_directory_users",
     "organization_read_model_container_grants",
-    // A count of this device's own requests, and answers that name a request by it.
-    "document_discovery_sequence",
-    "pending_document_discoveries",
     // Signed requests that this device is waiting for. A file can hold one from months
     // ago, which would be sent again.
     "organization_provisioning_attempts",
@@ -85,10 +81,9 @@ pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
 ///   weakened on a device that has synced before (file rows remain ignored because
 ///   the table is device-local).
 /// - `restored_checkpoints`: the file that is being restored fills it.
-/// - `organization_read_model_*`, `pending_document_discoveries`: the server sends all of
-///   it again, because a restore also forgets how far the listings were read.
+/// - `organization_read_model_*`: the server sends all of it again, because a restore
+///   also forgets how far the listings were read.
 pub const KEPT_BY_A_RESTORE: &[&str] = &[
-    "document_discovery_sequence",
     "folders_left_out",
     "local_sync_notices",
     "organization_key_looks",
