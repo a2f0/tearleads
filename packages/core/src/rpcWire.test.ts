@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
-import { EvaluateCapabilitiesResponseSchema } from "./generated/tearleads/client/v1/engine_pb";
+import { ClassifyDatabaseErrorChainResponseSchema } from "./generated/tearleads/client/v1/persistence_pb";
 import { CanonicalizeJsonResponseSchema } from "./generated/tearleads/core/v1/canonical_pb";
 import { PingResponseSchema } from "./generated/tearleads/core/v1/core_pb";
 import {
@@ -17,7 +17,7 @@ import {
   RpcRequestSchema,
   RpcResponseSchema,
 } from "./generated/tearleads/core/v1/rpc_pb";
-import { TouchSlicesResponseSchema } from "./generated/tearleads/viewmodels/v1/viewmodel_pb";
+import { PlanOrderPlacementResponseSchema } from "./generated/tearleads/viewmodels/v1/documents_pb";
 import { callCoreRpc, TearleadsCoreError } from "./rpc";
 import {
   encodePayloadResponse,
@@ -130,10 +130,10 @@ describe("@tearleads/core RPC wire fast paths", () => {
     expect(schemaMayContainBytes(WrapDekResponseSchema)).toBe(true);
 
     expect(schemaMayContainBytes(PingResponseSchema)).toBe(false);
-    expect(schemaMayContainBytes(EvaluateCapabilitiesResponseSchema)).toBe(
-      false,
-    );
-    expect(schemaMayContainBytes(TouchSlicesResponseSchema)).toBe(false);
+    expect(
+      schemaMayContainBytes(ClassifyDatabaseErrorChainResponseSchema),
+    ).toBe(false);
+    expect(schemaMayContainBytes(PlanOrderPlacementResponseSchema)).toBe(false);
     expect(schemaMayContainBytes(CanonicalizeJsonResponseSchema)).toBe(false);
     expect(schemaMayContainBytes(MlDsa87VerifyResponseSchema)).toBe(false);
   });
@@ -164,22 +164,22 @@ describe("@tearleads/core RPC wire fast paths", () => {
     expectOneWipedResponse(ok.responses);
     expect(decoded.$unknown).toBeUndefined();
 
-    // Nested message carrying unknown field #99 inside TouchSlicesResponse.dirtyRevisions[0] (field 2, tag 0x12).
+    // Nested message carrying unknown field #99 inside PlanOrderPlacementResponse.writes[0] (field 1, tag 0x0a).
     const nestedPayload = new Uint8Array([
-      0x12, 0x09, 0x08, 0x01, 0x10, 0x07, 0x9a, 0x06, 0x02, 0xde, 0xad,
+      0x0a, 0x08, 0x0a, 0x01, 0x61, 0x9a, 0x06, 0x02, 0xde, 0xad,
     ]);
     const nested = replayTransport(encodePayloadResponse(nestedPayload));
     const nestedDecoded = callCoreRpc(
       nested.transport,
-      "tearleads.viewmodels.v1.ViewModelService/TouchSlices",
+      "tearleads.viewmodels.v1.DocumentProjectorService/PlanOrderPlacement",
       PingResponseSchema,
-      TouchSlicesResponseSchema,
+      PlanOrderPlacementResponseSchema,
       { message: "hi" },
     );
-    expect(nestedDecoded.dirtyRevisions).toHaveLength(1);
-    expect(nestedDecoded.dirtyRevisions[0]?.revision).toBe(7n);
+    expect(nestedDecoded.writes).toHaveLength(1);
+    expect(nestedDecoded.writes[0]?.id).toBe("a");
     expect(nestedDecoded.$unknown).toBeUndefined();
-    expect(nestedDecoded.dirtyRevisions[0]?.$unknown).toBeUndefined();
+    expect(nestedDecoded.writes[0]?.$unknown).toBeUndefined();
     expectOneWipedResponse(nested.responses);
 
     // Multi-field envelope (payload + error) falls back to fromBinary and throws the error.

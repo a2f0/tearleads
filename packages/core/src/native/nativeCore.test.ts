@@ -8,7 +8,8 @@ import {
   NATIVE_SYMBOLS,
 } from "../generatedNativeAbi";
 import {
-  createClientEngineServiceClient,
+  CoreDatabaseFailureKind,
+  createClientPersistenceServiceClient,
   createCoreServiceClient,
   createIdentityClient,
   createPqcClient,
@@ -78,7 +79,7 @@ describe("@tearleads/core/native RPC transport and bulk crypto", () => {
     }
   });
 
-  test("native RPC transport matches WASM across core, PQC, identity, and client-engine services", () => {
+  test("native RPC transport matches WASM across core, PQC, identity, and client services", () => {
     const nativeTransport = createNativeCoreTransport();
     expect(nativeTransport.coreVersion()).toBe(
       defaultCoreTransport.coreVersion(),
@@ -90,10 +91,16 @@ describe("@tearleads/core/native RPC transport and bulk crypto", () => {
       wasmCore.ping({ message: "hello" }).message,
     );
 
-    const nativeEngine = createClientEngineServiceClient(nativeTransport);
-    const wasmEngine = createClientEngineServiceClient(defaultCoreTransport);
-    expect(nativeEngine.getEngineInfo({}).supportedPorts).toEqual(
-      wasmEngine.getEngineInfo({}).supportedPorts,
+    const locked = { messages: ["locked"], busyMessage: "locked" };
+    const nativeFailure =
+      createClientPersistenceServiceClient(
+        nativeTransport,
+      ).classifyDatabaseErrorChain(locked);
+    expect(nativeFailure.kind).toBe(CoreDatabaseFailureKind.BUSY);
+    expect(nativeFailure).toEqual(
+      createClientPersistenceServiceClient(
+        defaultCoreTransport,
+      ).classifyDatabaseErrorChain(locked),
     );
 
     const nativeId = createIdentityClient(nativeTransport);

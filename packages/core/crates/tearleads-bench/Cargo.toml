@@ -31,7 +31,6 @@ tearleads-native = { path = "../tearleads-native", default-features = false }
 tearleads-proto = { path = "../tearleads-proto", default-features = false }
 tearleads-sim = { path = "../tearleads-sim", default-features = false }
 tearleads-sqlite = { path = "../tearleads-sqlite" }
-tearleads-viewmodels = { path = "../tearleads-viewmodels" }
 
 # Mirrors `[workspace.lints]` except `unsafe_code = "deny"` so the isolated
 # `GlobalAlloc` forwarding shim in `alloc_tracker.rs` and the `tearleads-native`

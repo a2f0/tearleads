@@ -98,3 +98,17 @@ impl SliceRevision {
         Self(self.0.saturating_add(1))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::SliceId;
+
+    #[test]
+    fn a_slice_is_found_by_its_key_and_stands_at_its_index() {
+        for (index, slice) in SliceId::ALL.into_iter().enumerate() {
+            assert_eq!(slice.index(), index);
+            assert_eq!(SliceId::parse_key(slice.key()), Some(slice));
+        }
+        assert_eq!(SliceId::parse_key("unknown-slice"), None);
+    }
+}

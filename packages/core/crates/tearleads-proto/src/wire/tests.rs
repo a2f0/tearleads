@@ -4,20 +4,20 @@ use crate::viewmodels::v1::TransitionPdfPreviewResponse as PreviewAnswer;
 use crate::{UnknownVariant, WireEnum};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Storage {
-    OpfsWorker,
-    InMemory,
+enum Failure {
+    Busy,
+    Failed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Crypto {
-    WebCrypto,
-    NativeRust,
+enum Source {
+    Local,
+    Signed,
 }
 
 wire_enums! {
-    Storage = client::StorageBackend { OpfsWorker, InMemory; NativeSqlite };
-    Crypto = client::BulkCryptoBackend { WebCrypto, NativeRust } else "name a crypto backend";
+    Failure = client::DatabaseFailureKind { Busy, Failed; Unavailable };
+    Source = viewmodels::DocHistorySource { Local, Signed } else "name a history source";
 }
 
 /// What the macros return errors as: any type made from an [`UnknownVariant`].
@@ -30,13 +30,13 @@ impl From<UnknownVariant> for Refused {
     }
 }
 
-fn read_optional_crypto(raw: i32) -> Result<Option<Crypto>, Refused> {
-    let crypto = read_variant!(raw, client::BulkCryptoBackend {
+fn read_optional_source(raw: i32) -> Result<Option<Source>, Refused> {
+    let source = read_variant!(raw, viewmodels::DocHistorySource {
         Unspecified => None,
-        WebCrypto => Some(Crypto::WebCrypto),
-        NativeRust => Some(Crypto::NativeRust),
-    } else "unknown crypto backend");
-    Ok(crypto)
+        Local => Some(Source::Local),
+        Signed => Some(Source::Signed),
+    } else "unknown history source");
+    Ok(source)
 }
 
 #[derive(Debug, PartialEq)]
@@ -72,47 +72,47 @@ fn write_preview(preview: Preview) -> viewmodels::TransitionPdfPreviewResponse {
 #[test]
 fn an_enum_maps_to_the_wire_value_of_the_same_name() {
     for (rust, wire) in [
-        (Storage::OpfsWorker, client::StorageBackend::OpfsWorker),
-        (Storage::InMemory, client::StorageBackend::InMemory),
+        (Failure::Busy, client::DatabaseFailureKind::Busy),
+        (Failure::Failed, client::DatabaseFailureKind::Failed),
     ] {
         assert_eq!(rust.to_wire(), i32::from(wire));
-        assert_eq!(Storage::from_wire(wire.into()), Ok(rust));
+        assert_eq!(Failure::from_wire(wire.into()), Ok(rust));
     }
     assert_eq!(
-        Crypto::from_wire(Crypto::NativeRust.to_wire()),
-        Ok(Crypto::NativeRust)
+        Source::from_wire(Source::Signed.to_wire()),
+        Ok(Source::Signed)
     );
     assert_eq!(
-        Crypto::from_wire(Crypto::WebCrypto.to_wire()),
-        Ok(Crypto::WebCrypto)
+        Source::from_wire(Source::Local.to_wire()),
+        Ok(Source::Local)
     );
 }
 
 #[test]
 fn an_unknown_wire_value_is_refused_by_name() {
     // Unspecified, one the table refuses, and two that the schema does not know.
-    for raw in [0, client::StorageBackend::NativeSqlite.into(), 99, -1] {
+    for raw in [0, client::DatabaseFailureKind::Unavailable.into(), 99, -1] {
         assert_eq!(
-            Storage::from_wire(raw),
-            Err(UnknownVariant("invalid Storage"))
+            Failure::from_wire(raw),
+            Err(UnknownVariant("invalid Failure"))
         );
     }
     assert_eq!(
-        Crypto::from_wire(0),
-        Err(UnknownVariant("name a crypto backend"))
+        Source::from_wire(0),
+        Err(UnknownVariant("name a history source"))
     );
 }
 
 #[test]
 fn a_list_can_give_unspecified_a_value() {
-    assert_eq!(read_optional_crypto(0), Ok(None));
+    assert_eq!(read_optional_source(0), Ok(None));
     assert_eq!(
-        read_optional_crypto(Crypto::WebCrypto.to_wire()),
-        Ok(Some(Crypto::WebCrypto))
+        read_optional_source(Source::Local.to_wire()),
+        Ok(Some(Source::Local))
     );
     assert_eq!(
-        read_optional_crypto(99),
-        Err(Refused("unknown crypto backend"))
+        read_optional_source(99),
+        Err(Refused("unknown history source"))
     );
 }
 
