@@ -9,7 +9,7 @@ use super::doc_parse::{
     read_bundle_epoch,
 };
 use super::keys_parse::{
-    parse_bundle_sealed_keyring, parse_container_kek_levels, parse_container_path_checkpoints,
+    parse_bundle_sealed_keyring, parse_container_path_checkpoints,
     parse_container_projection_leaf_meta,
 };
 use super::policy_parse::{
@@ -165,7 +165,7 @@ fn authz_parse_indexes_bundles_orders_fallbacks_and_sorts_targets() {
 }
 
 #[test]
-fn keys_parse_validates_kek_levels_checkpoints_and_keyring() {
+fn keys_parse_validates_leaf_checkpoints_and_keyring() {
     let ctr = json!({
         "path": [
             { "manifestHash": "mh-r", "state": { "containerId": "ctr-r", "organizationId": "org-a", "epoch": 1 } },
@@ -180,23 +180,6 @@ fn keys_parse_validates_kek_levels_checkpoints_and_keyring() {
     assert_eq!(
         parse_container_projection_leaf_meta(ctr_ref).expect("leaf meta"),
         ("mh-l".to_owned(), "ep-l2".to_owned())
-    );
-    let levels = parse_container_kek_levels(ctr_ref).expect("kek levels");
-    assert_eq!(levels.leaf_container_id, "ctr-l");
-    assert_eq!(levels.leaf_epoch_id, "ep-l2");
-    assert_eq!(levels.leaf_epoch, 2);
-    assert_eq!(
-        levels.ancestor_refs().collect::<Vec<_>>(),
-        vec![("ctr-r", "ep-r1")]
-    );
-
-    let mut bad_ep = ctr.clone();
-    bad_ep["containerKeks"][1]["containerKeyEpoch"] = json!(u64::from(u32::MAX) + 1);
-    assert!(
-        parse_container_kek_levels(VerifiedContainerProjectionRef::from_verified(&bad_ep))
-            .expect_err("epoch overflow must fail")
-            .to_string()
-            .contains("exceeds u32")
     );
     assert!(
         parse_container_path_checkpoints(

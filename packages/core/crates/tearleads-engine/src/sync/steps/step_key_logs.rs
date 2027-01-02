@@ -26,7 +26,8 @@ use crate::sync::{SyncError, validate_path_segment};
 
 #[path = "step_key_logs_parse.rs"]
 mod parse;
-use parse::{RawKekLogEpochs, VerifiedContainerPathRef};
+use parse::RawKekLogEpochs;
+pub(in crate::sync) use parse::VerifiedContainerPathRef;
 
 /// Kind of key log fetched by [`KeyLogFetchStep`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

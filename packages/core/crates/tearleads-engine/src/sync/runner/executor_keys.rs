@@ -18,17 +18,18 @@ use crate::sync::mutations::wraps::{CallerUnwrapKeys, unwrap_container_kek_path_
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::projections::{
     ContainerKekRecoveryInput, fetch_container_kek_log, parse_container_kek_log_epochs,
-    recover_container_kek_epochs,
+    parse_optional_container_kek_keyring, recover_container_kek_epochs,
 };
 use crate::sync::runner::executor::{DefaultSyncLaneExecutor, VerifiedContainerProjection};
 use crate::sync::runner::executor_trust::fetch_and_verify_container_projection;
 use crate::sync::runner::parse::VerifiedContainerProjectionRef;
 pub(in crate::sync) use crate::sync::runner::parse::keys_parse::parse_attachment_access_material as build_attachment_access_material;
 use crate::sync::runner::parse::keys_parse::{
-    parse_bundle_sealed_keyring, parse_container_kek_levels, parse_container_path_checkpoints,
+    parse_bundle_sealed_keyring, parse_container_path_checkpoints,
     parse_container_projection_leaf_meta,
 };
 use crate::sync::steps::doc::step_doc_parse::ContentKeyBundleWire;
+use crate::sync::steps::step_key_logs::VerifiedContainerPathRef;
 use crate::sync::transport::http::SyncHttpClient;
 
 /// Options for fetching, verifying, and unwrapping one container's KEK chain.
@@ -141,10 +142,11 @@ where
     for (k, v) in unwrapped {
         let _ = known_keks.insert(k, v);
     }
-    let levels = parse_container_kek_levels(projection)?;
-    let cid = levels.leaf_container_id;
-    let leaf_ep_id = levels.leaf_epoch_id;
-    let leaf_ep = levels.leaf_epoch;
+    let path = VerifiedContainerPathRef::from_verified(projection.as_projection().as_raw());
+    let leaf = path.parse_leaf_kek_meta()?;
+    let cid = leaf.container_id;
+    let leaf_ep_id = leaf.epoch_id;
+    let leaf_ep = leaf.epoch;
     let leaf_kek = known_keks.get(leaf_ep_id).cloned().ok_or_else(|| {
         SyncError::Crypto(format!("failed to unwrap leaf KEK for container {cid}"))
     })?;
@@ -152,12 +154,12 @@ where
     if recover_history_from_log && leaf_ep > 1 {
         let mut parent_keks: tearleads_core::canonical::StringMap<(String, Zeroizing<[u8; 32]>)> =
             tearleads_core::canonical::StringMap::new();
-        for (anc_cid, anc_ep_id) in levels.ancestor_refs() {
+        path.for_each_ancestor_kek(|anc_cid, anc_ep_id| {
             if let Some(anc_kek) = known_keks.get(anc_ep_id) {
                 let _ =
                     parent_keks.insert(anc_ep_id.to_owned(), (anc_cid.to_owned(), anc_kek.clone()));
             }
-        }
+        });
         let log_epochs = fetch_container_kek_log(storage, client, cid, None, Some(leaf_ep))?;
         let parsed_epochs = parse_container_kek_log_epochs(&log_epochs)?;
         let recovered = recover_container_kek_epochs(
@@ -167,7 +169,7 @@ where
                 current_epoch: leaf_ep,
                 current_epoch_id: leaf_ep_id,
                 current_kek: &leaf_kek,
-                current_keyring: levels.leaf_keyring.as_ref(),
+                current_keyring: parse_optional_container_kek_keyring(leaf.keyring).as_ref(),
                 log_epochs: &parsed_epochs,
                 parent_keks_by_epoch_id: &parent_keks,
             },

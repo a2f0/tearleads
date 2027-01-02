@@ -29,23 +29,23 @@ impl<'a> RawKekLogEpochs<'a> {
 }
 
 /// Parsed leaf KEK level metadata extracted from a verified container path.
-pub(super) struct LeafKekLevelMeta<'a> {
-    pub(super) container_id: &'a str,
-    pub(super) epoch_id: &'a str,
-    pub(super) epoch: u32,
-    pub(super) keyring: Option<&'a Value>,
+pub(in crate::sync) struct LeafKekLevelMeta<'a> {
+    pub(in crate::sync) container_id: &'a str,
+    pub(in crate::sync) epoch_id: &'a str,
+    pub(in crate::sync) epoch: u32,
+    pub(in crate::sync) keyring: Option<&'a Value>,
 }
 
 /// Borrowed view over a verified container path projection inside
 /// `authorizingContainerPaths`.
 #[derive(Debug, Clone, Copy)]
 #[repr(transparent)]
-pub(super) struct VerifiedContainerPathRef<'a>(&'a Value);
+pub(in crate::sync) struct VerifiedContainerPathRef<'a>(&'a Value);
 
 impl<'a> VerifiedContainerPathRef<'a> {
     /// Wraps an already-verified container path projection JSON object.
     #[must_use]
-    pub(super) const fn from_verified(path_proj: &'a Value) -> Self {
+    pub(in crate::sync) const fn from_verified(path_proj: &'a Value) -> Self {
         Self(path_proj)
     }
 
@@ -82,7 +82,7 @@ impl<'a> VerifiedContainerPathRef<'a> {
     /// # Errors
     /// Returns [`SyncError::Protocol`] if `containerKeks` is missing/empty or
     /// any required leaf field is missing or out of range.
-    pub(super) fn parse_leaf_kek_meta(self) -> Result<LeafKekLevelMeta<'a>, SyncError> {
+    pub(in crate::sync) fn parse_leaf_kek_meta(self) -> Result<LeafKekLevelMeta<'a>, SyncError> {
         let keks = self
             .container_keks()
             .filter(|a| !a.is_empty())
@@ -103,7 +103,7 @@ impl<'a> VerifiedContainerPathRef<'a> {
 
     /// Visits every ancestor KEK level above the leaf that carries string
     /// `(containerId, containerKeyEpochId)` fields.
-    pub(super) fn for_each_ancestor_kek(self, mut visit: impl FnMut(&'a str, &'a str)) {
+    pub(in crate::sync) fn for_each_ancestor_kek(self, mut visit: impl FnMut(&'a str, &'a str)) {
         let Some(keks) = self.container_keks() else {
             return;
         };
