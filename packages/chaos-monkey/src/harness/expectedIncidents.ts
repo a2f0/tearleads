@@ -1,4 +1,5 @@
 import type { World } from "@tearleads/bob-and-alice/harness/world";
+import { installsOf } from "@tearleads/bob-and-alice/harness/worldHelpers";
 
 /**
  * Incidents that a run's own faults must cause on honest devices: reading an
@@ -51,7 +52,7 @@ export function unexpectedIncidents(
   expected: ExpectedIncidents,
 ): { readonly device: string; readonly incident: unknown }[] {
   return world.allUsers
-    .flatMap(({ devices }) => devices)
+    .flatMap(installsOf)
     .flatMap((device) =>
       device.incidents
         .filter((incident) => !expected.includes(incident))
