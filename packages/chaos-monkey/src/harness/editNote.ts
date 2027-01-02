@@ -33,8 +33,9 @@ async function editOffline(
 /**
  * Edits `document` as `actor`. An edit replaces the whole note with `line`,
  * except while an edit waits on some device, because it was refused or made
- * offline: then it adds the line, as the waiting edit itself does. Lines of two such edits merge whole, so the model can
- * say what the note must contain once the waiting one is sent.
+ * offline: then it adds the line, as the waiting edit itself does. Lines of two
+ * such edits merge whole, so the model can say what the note must contain once the
+ * waiting one is sent.
  */
 export async function editNote(
   world: World,

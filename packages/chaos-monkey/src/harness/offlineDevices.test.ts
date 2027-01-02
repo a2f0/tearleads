@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { applyOperation } from "./applyOperation";
 import type { ChaosOperation } from "./chaosOperations";
 import {
@@ -84,7 +84,10 @@ test("an edit made offline waits for its user if its folder moved to new readers
       kind: "moveFolder",
       parent: "Aux",
     });
+    const asked = spyOn(state.world.model, "hasMoved");
     await apply(RETURN);
+    expect(asked).toHaveBeenCalled();
+    asked.mockRestore();
     expect(lines(state)).toContain("bob");
     await apply(VERIFY);
   });

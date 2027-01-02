@@ -23,7 +23,10 @@ export const deviceHandlers: OperationHandlers<
       );
     },
     async run(state, operation) {
-      namedDevice(state, operation.device).device.setOnline(false);
+      const { device } = namedDevice(state, operation.device);
+      device.setOnline(false);
+      // Until the requests that it had already made are answered.
+      await device.idle();
     },
   },
   goOnline: {
