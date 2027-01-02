@@ -43,6 +43,7 @@ use crate::sync::steps::step_http::{
     run_step_machine_blocking,
 };
 use crate::sync::transport::http::{SessionContext, SyncHttpClient};
+use crate::sync::transport::lane_ports::SyncLanePorts;
 
 struct QueuedHttp(VecDeque<HttpResponse>);
 
@@ -117,7 +118,7 @@ fn blocking_step_runner_preserves_ambiguous_503_and_prep_exhausted_attempts() {
     let mut issued = false;
     let err1 = run_step_machine_blocking(
         &mut exec,
-        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+        &mut SyncLanePorts::new(
             &mut storage,
             &mut client1,
             &PureRustBulkCrypto,
@@ -161,7 +162,7 @@ fn blocking_step_runner_preserves_ambiguous_503_and_prep_exhausted_attempts() {
     let mut issued2 = false;
     let err2 = run_step_machine_blocking(
         &mut exec,
-        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+        &mut SyncLanePorts::new(
             &mut storage,
             &mut client2,
             &PureRustBulkCrypto,

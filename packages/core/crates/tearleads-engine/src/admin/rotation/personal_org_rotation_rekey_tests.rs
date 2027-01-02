@@ -20,7 +20,7 @@ use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
 use crate::sync::held_people_fixtures::has_seen_other_devices;
 use crate::sync::hex_lower;
 use crate::sync::http::{SessionContext, SyncHttpClient};
-use crate::sync::mutations::unwrap_container_kek_path_for_mutation;
+use crate::sync::mutations::{SyncLanePorts, unwrap_container_kek_path_for_mutation};
 use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
 use crate::sync::tests::sync_container_stale_projection_helpers::{World, folder_in, opened_with};
 use crate::sync::tests::sync_container_test_helpers::{
@@ -28,7 +28,6 @@ use crate::sync::tests::sync_container_test_helpers::{
 };
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
-use super::personal_org_rotation::RotationPorts;
 use super::personal_org_rotation_acks::{
     CommittedAckContext, CommittedRotationResponse, VerifiedRotationProjection,
 };
@@ -355,13 +354,13 @@ fn a_returned_ancestor_gets_a_new_key_before_a_granted_folder_below_it() {
             let mut admin_client = authed_mock_client(http, &clock);
             let mut rng = SplitMixRng(0xB10C);
             let mut held = HeldProjectionCitations::default();
-            let mut ports = RotationPorts {
-                storage: &mut team.here.storage,
-                client: &mut admin_client,
-                crypto: &PureRustBulkCrypto,
-                rng: &mut rng,
-                held: &mut held,
-            };
+            let mut ports = SyncLanePorts::new(
+                &mut team.here.storage,
+                &mut admin_client,
+                &PureRustBulkCrypto,
+                &mut rng,
+                &mut held,
+            );
             let mut proven = ProvenDeletions::default();
             renew_returned_ancestors(
                 &mut ports,

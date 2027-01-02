@@ -20,7 +20,8 @@ use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_MUTATION_STATE_STALE,
     ContainerMutationContext, ContainerProjectionWire, ContainerShareRecipient,
-    GroupPrincipalPolicyRef, SyncLanePorts, UserEncryptionTarget, rekey_container, share_container,
+    GroupPrincipalPolicyRef, PortTypes, SyncLanePorts, UserEncryptionTarget, rekey_container,
+    share_container,
 };
 use crate::sync::{SyncError, validate_path_segment};
 
@@ -139,20 +140,15 @@ pub struct FolderGroupPolicyCommitRequest<'a> {
 ///
 /// # Errors
 /// Returns [`SeedError`] on invalid IDs, policy signing failure, or HTTP error.
-pub fn admit_member_to_roster_online<S, HS, H, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, HS, C, K, R>,
-    admin_client: &mut SyncHttpClient<'_, H, K>,
+pub fn admit_member_to_roster_online<P: PortTypes, H>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
+    admin_client: &mut SyncHttpClient<'_, H, P::Clock>,
     state: &mut RosterOnlineMutationState<'_>,
     member: &RegisteredSeedMember,
     ctx: &mut RosterProvisioningContext<'_>,
 ) -> Result<bool, SeedError>
 where
-    S: StoragePort + ?Sized,
-    HS: HttpPort + ?Sized,
     H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     validate_path_segment(ctx.organization_id, "organizationId")?;
     let mut group_policies = state.mutation_ctx.group_policies.clone();
@@ -185,9 +181,9 @@ where
 ///
 /// # Errors
 /// Returns [`SeedError`] if the group is missing or the policy commit fails.
-pub fn grant_folder_group_with_policy_commit_online<S, H, HA, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
-    admin_client: &mut SyncHttpClient<'_, HA, K>,
+pub fn grant_folder_group_with_policy_commit_online<P: PortTypes, HA>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
+    admin_client: &mut SyncHttpClient<'_, HA, P::Clock>,
     state: &mut RosterOnlineMutationState<'_>,
     request: &FolderGroupPolicyCommitRequest<'_>,
     folder_projection: &mut Value,
@@ -195,12 +191,7 @@ pub fn grant_folder_group_with_policy_commit_online<S, H, HA, K, C, R>(
     roster_ctx: &mut RosterProvisioningContext<'_>,
 ) -> Result<bool, SeedError>
 where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
     HA: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let mut group_policies =
         merge_group_policies_with_named(state.mutation_ctx.group_policies, group_policies_by_name);
@@ -364,22 +355,15 @@ const MAX_SHARE_STALE_CONFLICTS: usize = 3;
 /// - On HTTP `409` `container_mutation_state_stale` or
 ///   `container_ancestor_rekeys_required`, refetches `folder_projection`,
 ///   re-checks idempotency, and retries up to [`MAX_SHARE_STALE_CONFLICTS`] times.
-pub(super) fn share_container_user_with_recovery<S, H, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(super) fn share_container_user_with_recovery<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     folder_id: &str,
     folder_projection: &mut Value,
     recipient: &UserEncryptionTarget,
     access: SeedFolderAccess,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<bool, SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<bool, SeedError> {
     let mut targets_with_recipient = ctx.user_targets.clone();
     let _ = targets_with_recipient.insert(recipient.user_id.clone(), recipient.clone());
     let effective_ctx = ContainerMutationContext {

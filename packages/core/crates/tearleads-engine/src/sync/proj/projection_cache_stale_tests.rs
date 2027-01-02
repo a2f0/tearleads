@@ -15,8 +15,8 @@ use tearleads_core::keying::KeyingVerificationCode;
 use crate::blobs::PureRustBulkCrypto;
 use crate::editing::move_container;
 use crate::sync::mutations::{
-    ContainerCreatePlan, build_metadata_document_create_plan, rebase_container_writer_projection,
-    replay_container_move_intent,
+    ContainerCreatePlan, SyncLanePorts, build_metadata_document_create_plan,
+    rebase_container_writer_projection, replay_container_move_intent,
 };
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_at,
@@ -88,7 +88,7 @@ fn fetch(
     let mut warmed = StringSet::new();
     run_step_machine_blocking(
         exec,
-        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+        &mut SyncLanePorts::new(
             &mut world.db,
             &mut authed_mock_client(&mut http, &clock),
             &PureRustBulkCrypto,

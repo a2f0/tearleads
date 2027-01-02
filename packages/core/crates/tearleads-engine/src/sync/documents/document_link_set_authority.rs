@@ -1,6 +1,5 @@
 //! Who may link a document into a folder, or take it out of one.
 
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::keying::enums::ContainerAccessLevel;
 
 use crate::sync::SyncError;
@@ -12,7 +11,7 @@ use crate::sync::documents::document_link_set_parse::{
     ParsedDocLinkState, folder_leaf_id, for_each_folder_write_group,
 };
 use crate::sync::mutations::{
-    ContainerProjectionWire, GroupPrincipalPolicyRef, assert_author_access_on_projection,
+    ContainerProjectionWire, GroupPrincipalPolicyRef, PortTypes, assert_author_access_on_projection,
 };
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_principal_signers::ReferencedGroupTarget;
@@ -54,21 +53,14 @@ impl Evidence {
     ///
     /// # Errors
     /// Returns the error of reading the groups.
-    pub(in crate::sync::documents) fn next<S, H, K, C, R>(
+    pub(in crate::sync::documents) fn next<P: PortTypes>(
         self,
-        ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+        ports: &mut MutationPorts<'_, '_, P>,
         document: &VerifiedLinkSetDocument,
         target: &VerifiedLinkSetContainer,
         organization_id: &str,
         now_iso: &str,
-    ) -> Result<Option<Self>, SyncError>
-    where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        R: RngPort + ?Sized,
-    {
+    ) -> Result<Option<Self>, SyncError> {
         match self {
             Self::Cached => Ok(Some(Self::Served)),
             Self::Served => {

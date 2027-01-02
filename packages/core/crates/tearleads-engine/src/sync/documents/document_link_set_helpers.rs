@@ -3,7 +3,7 @@
 //! local-intent replay.
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::document_runtime::list_intent_link_targets;
 use tearleads_client::repos::documents::{
@@ -40,24 +40,18 @@ use crate::sync::runner::executor_doc_adopt_move::extract_adopted_manifest_meta;
 use crate::sync::runner::executor_doc_purge::store_links_of_head;
 use crate::sync::steps::policy::step_projection_checkpoints::document_manifest_is_current;
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
+use crate::sync::transport::lane_ports::PortTypes;
 use crate::sync::transport::manifest_epoch::ManifestEpoch;
 
-pub(in crate::sync::documents) fn prepare_blob_rewraps<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+pub(in crate::sync::documents) fn prepare_blob_rewraps<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     target: BlobRewrapTarget<'_>,
     doc_proj: &VerifiedLinkSetDocument,
     current_linked: &[String],
     next_targets: &[VerifiedDocWrapTarget],
     collected_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     attachments: &mut LinkedAttachments,
-) -> Result<Value, SyncError>
-where
-    S: tearleads_client::ports::StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: tearleads_client::ports::BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<Value, SyncError> {
     let document_id = target.document_id.as_str();
     let LinkedAttachments { bound, proven } = attachments;
     let mut by_blob: tearleads_core::canonical::StringMap<(u32, Vec<Value>)> =
@@ -167,18 +161,11 @@ pub(in crate::sync) fn persist_link_set_local_ack<S: StoragePort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError`] only on transient network/5xx/storage failures.
-pub fn replay_document_placement_intent<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+pub fn replay_document_placement_intent<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     intent: &LocalIntentRecord,
     now_iso: &str,
-) -> Result<bool, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<bool, SyncError> {
     let targets = list_intent_link_targets(ports.storage, std::slice::from_ref(&intent.id))?
         .remove(&intent.id)
         .unwrap_or_default();
@@ -258,21 +245,14 @@ where
 }
 
 #[inline]
-fn apply_placement_link_set_ops<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+fn apply_placement_link_set_ops<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     intent: &LocalIntentRecord,
     links: &StringSet,
     unlinks: &mut StringSet,
     chosen_roles: &[(String, String)],
     now_iso: &str,
-) -> Result<(), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<(), SyncError> {
     let mut latest_linked: Option<Vec<String>> = None;
     for cid in links {
         check_captured_destination_role(ports.storage, chosen_roles, cid)?;

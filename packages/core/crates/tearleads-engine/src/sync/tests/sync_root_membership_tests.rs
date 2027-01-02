@@ -371,15 +371,9 @@ fn run_root_access_engine_step_case(
     scripted.extend(root_responses);
     let mut http = ScriptedHttp::new(scripted);
     engine.request_container_crawl(None);
-    let mut deps = SyncEngineDeps {
-        storage: &mut db,
-        http: &mut http,
-        ws: &mut ws,
-        blob_store: &mut blobs,
-        crypto: &crypto,
-        clock: &clock,
-        rng: &mut rng,
-    };
+    let mut deps = SyncEngineDeps::new(
+        &mut db, &mut http, &mut ws, &mut blobs, &crypto, &clock, &mut rng,
+    );
     let r1 = engine.step(&mut deps, &mut exec, T1).unwrap();
     assert_eq!(r1.lane_succeeded, Some(expected_step1_ok));
     assert_eq!(engine.held_citations().bundles.len(), 0);

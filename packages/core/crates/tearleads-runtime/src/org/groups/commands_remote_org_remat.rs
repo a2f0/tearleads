@@ -5,9 +5,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet};
-use tearleads_engine::admin::granted_folders::{
-    RenewAncestorPorts, renew_returned_ancestor, report_returned_folders,
-};
+use tearleads_engine::admin::granted_folders::{renew_returned_ancestor, report_returned_folders};
 use tearleads_engine::admin::group_commit::GrantedContainers;
 use tearleads_engine::admin::policy_journal::{AuthoredPrincipalMutation, JournalSubmitOutcome};
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
@@ -19,7 +17,7 @@ use tearleads_engine::sync::mutations::carried_rekey_stages_policy::{
 use tearleads_engine::sync::mutations::stale_levels::StaleLevels;
 use tearleads_engine::sync::mutations::{
     ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead, PinnedReciteScope,
-    VerifiedWriterProjection, match_acknowledged_mutations_by_container_id,
+    SyncLanePorts, VerifiedWriterProjection, match_acknowledged_mutations_by_container_id,
     parse_descendant_rekeys_required, persist_acknowledged_container_mutations_atomically,
     recite_pinned_descendants_best_effort,
 };
@@ -205,13 +203,13 @@ fn read_folders_to_rewrite<H: EngineHostCallbacks>(
             ..inputs.as_ctx(ports.signers)
         };
         if !renew_returned_ancestor(
-            &mut RenewAncestorPorts {
-                storage: ports.storage,
-                client: ports.client,
-                crypto: &PureRustBulkCrypto,
-                rng: ports.rng,
-                held: ports.held,
-            },
+            &mut SyncLanePorts::new(
+                ports.storage,
+                ports.client,
+                &PureRustBulkCrypto,
+                ports.rng,
+                ports.held,
+            ),
             folder,
             index,
             &before_ctx,

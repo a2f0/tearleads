@@ -21,9 +21,7 @@ use crate::sync::deletions::purge_world::{
 use crate::sync::deletions::purge_world_people::people_and_team;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::sync::proj::projections_citations::UsedHeldCitations;
-use crate::sync::projections::deletion::{
-    FolderDeletionProvePorts, FolderDeletions, GroupsNow, ProvenDeletions,
-};
+use crate::sync::projections::deletion::{FolderDeletions, GroupsNow, ProvenDeletions};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_test_helpers::{
@@ -31,6 +29,7 @@ use crate::sync::tests::sync_container_test_helpers::{
 };
 use crate::sync::tests::sync_folder_deletion_helpers::sign_deletion;
 use crate::sync::tests::sync_transport_tests::json_resp;
+use crate::sync::transport::lane_ports::SyncLanePorts;
 use crate::test_support::FixedClock;
 
 const MEMBERS: &str = "members";
@@ -104,13 +103,13 @@ fn check(
     let mut client = authed_mock_client(&mut http, &clock);
     let mut rng = SplitMixRng(0xDE2);
     let mut held = HeldProjectionCitations::default();
-    let mut del_ports = FolderDeletionProvePorts {
-        storage: &mut world.db,
-        client: &mut client,
-        crypto: &PureRustBulkCrypto,
-        rng: &mut rng,
-        held: &mut held,
-    };
+    let mut del_ports = SyncLanePorts::new(
+        &mut world.db,
+        &mut client,
+        &PureRustBulkCrypto,
+        &mut rng,
+        &mut held,
+    );
     let checked = FolderDeletions::new(proofs, UsedHeldCitations::default()).prove(
         &mut del_ports,
         &ctx,

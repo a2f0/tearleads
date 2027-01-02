@@ -25,8 +25,8 @@ use crate::sync::SyncError;
 use crate::sync::mutations::stale_levels::StaleLevels;
 use crate::sync::mutations::{
     ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef, MoveMode,
-    MovePlanOutcome, MovedContainerOutcome, build_container_move_plan, move_container,
-    rebase_container_writer_projection,
+    MovePlanOutcome, MovedContainerOutcome, SyncLanePorts, build_container_move_plan,
+    move_container, rebase_container_writer_projection,
 };
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::steps::repair::step_recipient_refresh_fixtures::{
@@ -151,7 +151,7 @@ fn run_move_against_mock(
     let mut rng = SplitMixRng(seed);
     let mut held = HeldProjectionCitations::default();
     let outcome = move_container(
-        &mut crate::sync::mutations::SyncLanePorts::new(
+        &mut SyncLanePorts::new(
             &mut team.here.storage,
             &mut client,
             &PureRustBulkCrypto,

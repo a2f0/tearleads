@@ -1,7 +1,7 @@
 //! Online seeded document creation and local SQLite persistence helpers.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, replace_document_container_links,
@@ -14,6 +14,7 @@ use crate::blobs::BlobStorePort;
 use crate::crdt::encode_base64;
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::SyncError;
+use crate::sync::mutations::PortTypes;
 
 use super::SeedError;
 use super::deterministic::derive_stable_document_id;
@@ -48,20 +49,15 @@ struct PreparedOnlineDoc<'a> {
 
 /// Creates the document `local_id` names unless this device, or the API, already
 /// has it, uploading its attachments. A permanently deleted one stays deleted.
-pub(super) fn seed_one_document_online<S, B, H, C, R, K, A>(
-    ctx: &mut OnlineSeedCtx<'_, '_, '_, S, B, H, C, R, K, A>,
+pub(super) fn seed_one_document_online<P: PortTypes, B, A>(
+    ctx: &mut OnlineSeedCtx<'_, '_, '_, P, B, A>,
     local_id: &str,
     doc_spec: &SeedDocument,
     container_id: &str,
     report: &mut SeedContinuityOnlineReport,
 ) -> Result<(), SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
     A: SeedAssetSource + ?Sized,
 {
     if let Some(existing) = get_document(ctx.exec.lane.storage, "documents", local_id)? {
@@ -133,20 +129,15 @@ where
     submit_and_persist_online_document(&mut ctx.exec, &document_id, &doc, &built, report)
 }
 
-fn submit_and_persist_online_document<S, B, H, C, R, K>(
-    exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
+fn submit_and_persist_online_document<P: PortTypes, B>(
+    exec: &mut OnlineDocExec<'_, '_, '_, P, B>,
     document_id: &str,
     doc: &PreparedOnlineDoc<'_>,
     built: &BuiltSeedDocument,
     report: &mut SeedContinuityOnlineReport,
 ) -> Result<(), SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
 {
     let initial_proj = current_container_projection(
         exec.lane.storage,
@@ -218,20 +209,15 @@ where
     }
 }
 
-fn handle_409_recovered_doc<S, B, H, C, R, K>(
-    exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
+fn handle_409_recovered_doc<P: PortTypes, B>(
+    exec: &mut OnlineDocExec<'_, '_, '_, P, B>,
     document_id: &str,
     container_projection: &Value,
     doc: &PreparedOnlineDoc<'_>,
     report: &mut SeedContinuityOnlineReport,
 ) -> Result<(), SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
 {
     let founding_check = if doc.doc_with_avatar.key == OWNER_SEED_DOCUMENT_KEY {
         FoundingContentCheck::OwnerSelfContact
@@ -281,19 +267,14 @@ where
     Ok(())
 }
 
-fn pin_purged_online_document<S, B, H, C, R, K>(
-    exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
+fn pin_purged_online_document<P: PortTypes, B>(
+    exec: &mut OnlineDocExec<'_, '_, '_, P, B>,
     document_id: &str,
     container_projection: &Value,
     report: &mut SeedContinuityOnlineReport,
 ) -> Result<(), SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
 {
     verify_and_pin_purged_online_document(
         exec.lane.storage,

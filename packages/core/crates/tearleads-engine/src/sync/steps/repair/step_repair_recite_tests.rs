@@ -28,7 +28,8 @@ use crate::test_support::{FixedClock, TestRng};
 
 use crate::sync::SyncError;
 use crate::sync::mutations::{
-    MAX_RECITES_PER_PASS, derive_container_manifest_from_state, rebase_container_writer_projection,
+    MAX_RECITES_PER_PASS, SyncLanePorts, derive_container_manifest_from_state,
+    rebase_container_writer_projection,
 };
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
@@ -61,7 +62,7 @@ fn run_step_with_http<H: HttpPort>(
     );
     run_step_machine_blocking(
         exec,
-        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+        &mut SyncLanePorts::new(
             &mut fx.world.db,
             &mut client,
             &PureRustBulkCrypto,
@@ -97,7 +98,7 @@ fn step_repair_recites_pinned_descendants_and_charges_spent_budget() {
         );
         let _ = run_step_machine_blocking(
             &mut exec,
-            &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            &mut SyncLanePorts::new(
                 &mut fx.world.db,
                 &mut client,
                 &PureRustBulkCrypto,
@@ -406,14 +407,14 @@ fn folder_for_wrapping_syncs_step_spent_with_tape_budget_floor() {
     let clock = FixedClock(5_000);
     let mut client = authed_mock_client(&mut http, &clock);
     let (mut rng, mut held) = (SplitMixRng(0xF01D), HeldProjectionCitations::default());
-    let mut ports = MutationPorts {
-        exec: &mut exec,
-        storage: &mut fx.world.db,
-        client: &mut client,
-        crypto: &PureRustBulkCrypto,
-        rng: &mut rng,
-        held: &mut held,
-    };
+    let mut ports = MutationPorts::new(
+        &mut exec,
+        &mut fx.world.db,
+        &mut client,
+        &PureRustBulkCrypto,
+        &mut rng,
+        &mut held,
+    );
     let _ = ports
         .folder_for_wrapping(fx.leaf_stale.clone(), NOW)
         .unwrap();

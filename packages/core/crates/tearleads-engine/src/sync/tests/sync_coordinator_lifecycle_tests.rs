@@ -49,15 +49,15 @@ fn coordinator_pauses_fail_closed_when_unread_or_org_unresolved_and_replay() {
     engine.request_document_sync("loc-unlinked".to_owned(), "doc-unlinked".to_owned());
     let mut http_no_sess = ScriptedHttp::new(vec![]);
     {
-        let mut no_sess_deps = SyncEngineDeps {
-            storage: &mut db,
-            http: &mut http_no_sess,
-            ws: &mut ws,
-            blob_store: &mut blob_store,
-            crypto: &crypto,
-            clock: &clock,
-            rng: &mut rng,
-        };
+        let mut no_sess_deps = SyncEngineDeps::new(
+            &mut db,
+            &mut http_no_sess,
+            &mut ws,
+            &mut blob_store,
+            &crypto,
+            &clock,
+            &mut rng,
+        );
         let r_unauth = engine
             .step(&mut no_sess_deps, &mut exec, "2026-04-01T00:00:00Z")
             .unwrap();
@@ -83,15 +83,15 @@ fn coordinator_pauses_fail_closed_when_unread_or_org_unresolved_and_replay() {
         200,
         &test_lane_page_resp("docs:ctr-missing", &json!([]), &json!([])),
     )]);
-    let mut deps = SyncEngineDeps {
-        storage: &mut db,
-        http: &mut http,
-        ws: &mut ws,
-        blob_store: &mut blob_store,
-        crypto: &crypto,
-        clock: &clock,
-        rng: &mut rng,
-    };
+    let mut deps = SyncEngineDeps::new(
+        &mut db,
+        &mut http,
+        &mut ws,
+        &mut blob_store,
+        &crypto,
+        &clock,
+        &mut rng,
+    );
 
     // 1. While Unread, structural AND document lanes MUST park fail-closed.
     engine.request_document_lane_crawl("ctr-missing".to_owned());
@@ -206,15 +206,15 @@ fn coordinator_authenticate_pins_actor_and_logout_enters_terminal_logged_out_sta
         ),
         json_resp(200, &json!({ "ok": true })),
     ]);
-    let mut deps = SyncEngineDeps {
-        storage: &mut db,
-        http: &mut http,
-        ws: &mut ws,
-        blob_store: &mut blob_store,
-        crypto: &crypto,
-        clock: &clock,
-        rng: &mut rng,
-    };
+    let mut deps = SyncEngineDeps::new(
+        &mut db,
+        &mut http,
+        &mut ws,
+        &mut blob_store,
+        &crypto,
+        &clock,
+        &mut rng,
+    );
     let wrong_opt = engine
         .authenticate(
             &mut deps,
@@ -310,15 +310,15 @@ fn coordinator_step_surfaces_realtime_connect_error_and_clears_on_recovery() {
 
     // Tick 1 at 100_000: POST /auth/ws-ticket fails (400) -> surfaced in report + primary_attention!
     let clock1 = FixedClock(100_000);
-    let mut deps1 = SyncEngineDeps {
-        storage: &mut db,
-        http: &mut http,
-        ws: &mut ws,
-        blob_store: &mut blob_store,
-        crypto: &crypto,
-        clock: &clock1,
-        rng: &mut rng,
-    };
+    let mut deps1 = SyncEngineDeps::new(
+        &mut db,
+        &mut http,
+        &mut ws,
+        &mut blob_store,
+        &crypto,
+        &clock1,
+        &mut rng,
+    );
     let r1 = engine
         .step(&mut deps1, &mut exec, "2026-04-01T00:00:00Z")
         .unwrap();
@@ -331,15 +331,15 @@ fn coordinator_step_surfaces_realtime_connect_error_and_clears_on_recovery() {
 
     // Tick 2 after 1s reconnect backoff at 101_000: ticket minting succeeds -> refusal clears!
     let clock2 = FixedClock(101_000);
-    let mut deps2 = SyncEngineDeps {
-        storage: &mut db,
-        http: &mut http,
-        ws: &mut ws,
-        blob_store: &mut blob_store,
-        crypto: &crypto,
-        clock: &clock2,
-        rng: &mut rng,
-    };
+    let mut deps2 = SyncEngineDeps::new(
+        &mut db,
+        &mut http,
+        &mut ws,
+        &mut blob_store,
+        &crypto,
+        &clock2,
+        &mut rng,
+    );
     let r2 = engine
         .step(&mut deps2, &mut exec, "2026-04-01T00:00:01Z")
         .unwrap();

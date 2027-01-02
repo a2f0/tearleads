@@ -51,6 +51,7 @@ use crate::sync::steps::step_http::{
 use crate::sync::steps::step_machine_repair_tests::{
     seed_queued_doc, seed_typed_places_from_projection,
 };
+use crate::sync::transport::lane_ports::SyncLanePorts;
 use crate::sync::trust::served_organization_tests::{DOCUMENT, document_in};
 
 struct GroupRemovalWorld {
@@ -150,7 +151,7 @@ pub(in crate::sync) fn run_doc_or_attach_step(
     let mut client = authed_mock_client(http, &CLOCK);
     let mut rng = SplitMixRng(0x6900);
     let mut held = HeldProjectionCitations::default();
-    let mut ports = crate::sync::transport::lane_ports::SyncLanePorts::new(
+    let mut ports = SyncLanePorts::new(
         storage,
         &mut client,
         &PureRustBulkCrypto,

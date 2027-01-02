@@ -27,7 +27,7 @@ use crate::sync::mutations::{
     CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED, CODE_CARRIED_REKEY_STAGE_NOT_FOUND,
     CODE_CARRIED_REKEY_STAGE_STALE, CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH,
     CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, MAX_ROTATION_CONTAINER_REKEYS,
-    MAX_STAGED_CARRIED_REKEYS, MAX_STAGED_CARRIED_REKEYS_CHUNK,
+    MAX_STAGED_CARRIED_REKEYS, MAX_STAGED_CARRIED_REKEYS_CHUNK, SyncLanePorts,
     match_acknowledged_mutations_by_container_id, rekey_container,
 };
 use crate::test_support::TestRng;
@@ -379,13 +379,7 @@ fn rekey_container_auto_stages_257_carried_descendants_across_5_chunks() {
     let mut client = authed_mock_client(&mut http, &env.clock);
 
     let rotated = rekey_container(
-        &mut crate::sync::mutations::SyncLanePorts::new(
-            &mut env.db,
-            &mut client,
-            &crypto,
-            &mut rng,
-            &mut env.held,
-        ),
+        &mut SyncLanePorts::new(&mut env.db, &mut client, &crypto, &mut rng, &mut env.held),
         crate::sync::mutations::ContainerProjectionWire::from_wire(&root.writer_projection),
         None,
         &ctx,

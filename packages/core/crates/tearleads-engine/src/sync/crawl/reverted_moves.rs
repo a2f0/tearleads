@@ -2,7 +2,7 @@
 //! shown where the server has it, and a notice says why.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::intent_ops::{
     AbandonContainerMoveInput, abandon_container_move_intent_cas,
@@ -18,7 +18,7 @@ use crate::sync::crawl::refused_moves::{is_woken, set_status};
 use crate::sync::documents::document_write::random_uuid_v4;
 use crate::sync::mutations::move_intent_replay::ContainerMoveReplayOutcome;
 use crate::sync::mutations::{
-    CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED, CODE_CONTAINER_PATH_TOO_DEEP,
+    CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED, CODE_CONTAINER_PATH_TOO_DEEP, PortTypes,
 };
 use crate::sync::runner::executor_trust::fetch_and_verify_container_projection;
 use crate::sync::steps::policy::step_projection_checkpoints::container_projection_is_current;
@@ -89,20 +89,13 @@ fn reverted_move_notice<R: RngPort + ?Sized>(
 /// it, wherever this device moved it from. Left in place, the circle would hide
 /// both folders. Reading the destination can have shown that the folder has
 /// moved on since, so that it is read again.
-pub(in crate::sync) fn revert_circular_move<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+pub(in crate::sync) fn revert_circular_move<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     organization_id: &str,
     intent: &LocalIntentRecord,
     mut projection: Value,
     now_iso: &str,
-) -> Result<ContainerMoveReplayOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<ContainerMoveReplayOutcome, SyncError> {
     if !container_projection_is_current(
         ports.storage,
         crate::sync::ServedProjectionRef::from_wire(&projection),

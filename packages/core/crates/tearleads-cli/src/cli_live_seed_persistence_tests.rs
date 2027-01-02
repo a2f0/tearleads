@@ -30,7 +30,8 @@ use tearleads_engine::auth::device_enrollment::{
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::deterministic::{derive_stable_document_id, seed_folder_id};
 use tearleads_engine::sync::mutations::{
-    ContainerMutationAuthor, ContainerMutationContext, MoveMode, create_container, move_container,
+    ContainerMutationAuthor, ContainerMutationContext, MoveMode, SyncLanePorts, create_container,
+    move_container,
 };
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::NativeClock;
@@ -246,7 +247,7 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
             let mut known_keks = acct.sync.executor.known_container_keks().clone();
             let mut held_citations = std::mem::take(&mut acct.sync.held_citations);
             let ctx = acct.sync.executor.mutation_context(&now_iso);
-            let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
+            let mut lane = SyncLanePorts::new(
                 mv_store.db_mut(),
                 client,
                 &PureRustBulkCrypto,
@@ -370,7 +371,7 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
                 signed_access_sink: None,
                 now_iso: &now_iso,
             };
-            let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
+            let mut lane = SyncLanePorts::new(
                 dev_store.db_mut(),
                 client,
                 &PureRustBulkCrypto,

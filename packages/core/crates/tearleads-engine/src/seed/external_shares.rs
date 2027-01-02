@@ -3,11 +3,10 @@
 //! and granting direct user access (`read` or `write`) to the primary owner.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::get_container;
 
 use crate::blobs::BlobStorePort;
-use crate::sync::mutations::{SyncLanePorts, UserEncryptionTarget};
+use crate::sync::mutations::{PortTypes, SyncLanePorts, UserEncryptionTarget};
 
 use super::SeedError;
 use super::calendar_resolve::resolve_seed_calendar_document;
@@ -65,20 +64,15 @@ pub struct ExternalShareOnlineTarget<'a> {
 ///
 /// # Errors
 /// Returns [`SeedError`] on container creation, document upload, or share error.
-pub fn seed_external_share_folders_online<S, B, H, C, R, K, A>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub fn seed_external_share_folders_online<P: PortTypes, B, A>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     blob_store: &mut B,
     asset_source: &mut A,
     target: &ExternalShareOnlineTarget<'_>,
     input: &mut SeedContinuityOnlineInput<'_>,
 ) -> Result<ExternalShareSeedReport, SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
     A: SeedAssetSource + ?Sized,
 {
     let timestamp_iso = input.mutation_ctx.now_iso.to_owned();
@@ -151,20 +145,15 @@ where
     Ok(report)
 }
 
-fn seed_peer_folder_documents<S, B, H, C, R, K, A>(
-    ctx: &mut OnlineSeedCtx<'_, '_, '_, S, B, H, C, R, K, A>,
+fn seed_peer_folder_documents<P: PortTypes, B, A>(
+    ctx: &mut OnlineSeedCtx<'_, '_, '_, P, B, A>,
     share_folder: &super::spec::SeedExternalShareFolder,
     target: &PeerFolderTarget<'_>,
     reference_date: &str,
     doc_report: &mut SeedContinuityOnlineReport,
 ) -> Result<usize, SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
     A: SeedAssetSource + ?Sized,
 {
     let no_assignee = |_: &str| -> Option<String> { None };
@@ -203,20 +192,13 @@ where
     Ok(docs.len())
 }
 
-fn ensure_peer_folder<S, H, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+fn ensure_peer_folder<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     folder_id: &str,
     display: ContainerDisplayTarget<'_>,
     input: &mut SeedContinuityOnlineInput<'_>,
     warmed_signers: &mut Option<crate::sync::WriterKeyMap>,
-) -> Result<Option<(bool, Value)>, SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<Option<(bool, Value)>, SeedError> {
     if let Some(existing) = get_container(lane.storage, folder_id)? {
         if existing.parent_id.as_deref() != Some(input.root_id) {
             return Ok(None);

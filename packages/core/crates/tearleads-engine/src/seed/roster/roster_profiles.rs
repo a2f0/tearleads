@@ -2,7 +2,7 @@
 //! Roster Profiles container, that gives a roster entry its name. A roster entry
 //! without one shows its user ID.
 
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::HttpPort;
 use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -10,6 +10,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use crate::admin::org_grants::update_organization_roster_profile;
 use crate::blobs::BlobStorePort;
 use crate::sync::http::SyncHttpClient;
+use crate::sync::mutations::PortTypes;
 
 use super::SeedError;
 use super::deterministic::derive_stable_document_id;
@@ -62,22 +63,17 @@ fn roster_profile_document(
 /// and binds it to their roster entry. A member whose entry already has a
 /// profile keeps it, so a rerun never undoes a rename, and one whose profile was
 /// permanently deleted stays unnamed.
-pub(super) fn seed_roster_profiles_online<S, B, H, HA, C, R, K, A>(
-    ctx: &mut OnlineSeedCtx<'_, '_, '_, S, B, H, C, R, K, A>,
-    admin_client: &mut SyncHttpClient<'_, HA, K>,
+pub(super) fn seed_roster_profiles_online<P: PortTypes, B, HA, A>(
+    ctx: &mut OnlineSeedCtx<'_, '_, '_, P, B, A>,
+    admin_client: &mut SyncHttpClient<'_, HA, P::Clock>,
     roster_members: &[ContinuityGroupMember],
     roster_ctx: &RosterProvisioningContext<'_>,
     report: &mut RosterSeedReport,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<(), SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
     HA: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
     A: SeedAssetSource + ?Sized,
 {
     let mut visited = StringSet::new();

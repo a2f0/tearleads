@@ -2,7 +2,6 @@
 //! encrypted for that folder.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::StringSet;
 
 use crate::sync::SyncError;
@@ -13,17 +12,11 @@ use crate::sync::steps::repair::step_repair::RepairDocumentAncestorsStep;
 use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
 use crate::sync::steps::step_http::run_step_machine_blocking_with_recite_tape;
 use crate::sync::transport::fields_parse::req_str;
+use crate::sync::transport::lane_ports::{PortTypes, SyncLanePorts};
 use crate::sync::trust::parse::trust_projection_parse::VerifiedPaths;
 use crate::sync::trust::people_with_newer_keys::MAX_WORKFLOW_HTTP_STEPS;
 
-impl<S, H, K, C, R> MutationPorts<'_, '_, S, H, K, C, R>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+impl<P: PortTypes> MutationPorts<'_, '_, P> {
     /// The verified `projection` of a folder with all keys on its path current.
     /// Sends nothing if they are. Nobody gets a new key whose devices are not the ones
     /// that the folders name.
@@ -89,13 +82,8 @@ where
             let tape_used = MAX_WORKFLOW_HTTP_STEPS.saturating_sub(remaining);
             step.spent = step.spent.with_at_least_requests(tape_used);
         }
-        let mut lane_ports = crate::sync::transport::lane_ports::SyncLanePorts::new(
-            self.storage,
-            self.client,
-            self.crypto,
-            self.rng,
-            self.held,
-        );
+        let mut lane_ports =
+            SyncLanePorts::new(self.storage, self.client, self.crypto, self.rng, self.held);
         let repaired = run_step_machine_blocking_with_recite_tape(
             self.exec,
             &mut lane_ports,

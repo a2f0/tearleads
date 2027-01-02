@@ -16,7 +16,7 @@ use tearleads_engine::sync::realtime::{RealtimeEffects, RealtimeOutcomeKind};
 use crate::auth::enrollment_retry::{EnrollmentRetry, EnrollmentRetryEvent};
 use crate::auth::session_renewal::SessionRenewal;
 use crate::host_bridge::{
-    EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort,
+    EngineHostCallbacks, FixedClock, HostBlobStore, HostPorts, HostRng, HostStoragePort,
 };
 use crate::org::personal_org_rotation_retry::{PersonalOrgRotationEvent, PersonalOrgRotationRetry};
 use crate::session_state::SyncHostDeps;
@@ -32,16 +32,8 @@ pub(crate) fn forget_names_on_logout<H: EngineHostCallbacks>(host: &H) {
     let _ = forget_kept_folder_names(&mut HostStoragePort::new(host));
 }
 
-type WsStepDeps<'a, 'h, H> = SyncEngineDeps<
-    'a,
-    HostStoragePort<'h, H>,
-    StepHttpPort,
-    EffectWebSocketPort,
-    HostBlobStore<'h, H>,
-    PureRustBulkCrypto,
-    FixedClock,
-    HostRng<'h, H>,
->;
+type WsStepDeps<'a, 'h, H> =
+    SyncEngineDeps<'a, HostPorts<'h, 'h, H>, EffectWebSocketPort, HostBlobStore<'h, H>>;
 
 impl WasmSyncRuntime {
     fn run_ws_step<'h, H: EngineHostCallbacks, T>(
@@ -57,15 +49,15 @@ impl WasmSyncRuntime {
         let mut blobs = HostBlobStore::new(host);
         let mut rng = HostRng::new(host);
         let clock = FixedClock(now_ms);
-        let mut deps = SyncEngineDeps {
-            storage: &mut storage,
-            http: &mut http,
-            ws: &mut ws,
-            blob_store: &mut blobs,
-            crypto: &PureRustBulkCrypto,
-            clock: &clock,
-            rng: &mut rng,
-        };
+        let mut deps = SyncEngineDeps::new(
+            &mut storage,
+            &mut http,
+            &mut ws,
+            &mut blobs,
+            &PureRustBulkCrypto,
+            &clock,
+            &mut rng,
+        );
         let out = op(&mut self.engine, &mut deps);
         let (next_state, ws_effects) = ws.into_parts();
         let mut effects = Vec::new();

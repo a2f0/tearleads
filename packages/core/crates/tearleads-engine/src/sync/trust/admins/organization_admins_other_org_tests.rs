@@ -23,8 +23,8 @@ use crate::test_support::{TestRng, open_chacha_db};
 
 use crate::sync::SyncError;
 use crate::sync::mutations::{
-    ContainerShareRecipient, GroupPrincipalPolicyRef, recite_container, recite_held_descendants,
-    rekey_container, verify_container_writer_projection,
+    ContainerShareRecipient, GroupPrincipalPolicyRef, SyncLanePorts, recite_container,
+    recite_held_descendants, rekey_container, verify_container_writer_projection,
 };
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::steps::policy::step_policy_warmup::GroupPolicyWarmupStep;
@@ -270,7 +270,7 @@ fn a_folder_that_is_read_again_names_no_group_of_another_organization() {
     let mut rng = SplitMixRng(9);
     let mut held = HeldProjectionCitations::default();
     let rekeyed = rekey_container(
-        &mut crate::sync::mutations::SyncLanePorts::new(
+        &mut SyncLanePorts::new(
             &mut install.db,
             &mut client,
             &PureRustBulkCrypto,

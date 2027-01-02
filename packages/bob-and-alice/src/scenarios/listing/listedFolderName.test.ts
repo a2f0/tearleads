@@ -33,12 +33,13 @@ async function metadataDocumentOf(
   alice: User,
   folder: Folder,
 ): Promise<string> {
-  const scout = await actual.newDevice(alice);
   let found: string | null = null;
-  editListedFolders(scout, ({ id, metadataDocumentId }) => {
-    if (id === folder.id && metadataDocumentId) found = metadataDocumentId;
-    return false;
-  });
+  const [scout] = await actual.newPreparedDevice(alice, (device) =>
+    editListedFolders(device, ({ id, metadataDocumentId }) => {
+      if (id === folder.id && metadataDocumentId) found = metadataDocumentId;
+      return false;
+    }),
+  );
   await scout.holdFolder(folder.id);
   await scout.idle();
   if (!found) throw scout.failure(`${folder.name} has no metadata document`);
@@ -110,17 +111,21 @@ for (const { by, lie } of CASES) {
         : await world.createFolder(bob, shared, "Named by Bob");
     const otherDocumentId = await metadataDocumentOf(world, alice, source);
 
-    const second = await world.newDevice(alice);
     let isLying = true;
-    const edited = editListedFolders(second, (folder) => {
-      if (!isLying || folder.id !== target.id) return false;
-      folder.metadataDocumentId = otherDocumentId;
-      return true;
-    });
-    const served =
-      lie === "listing and projection"
-        ? serveMetadataOf(second, source.id, target.id, () => isLying)
-        : null;
+    const [second, { edited, served }] = await world.newPreparedDevice(
+      alice,
+      (device) => ({
+        edited: editListedFolders(device, (folder) => {
+          if (!isLying || folder.id !== target.id) return false;
+          folder.metadataDocumentId = otherDocumentId;
+          return true;
+        }),
+        served:
+          lie === "listing and projection"
+            ? serveMetadataOf(device, source.id, target.id, () => isLying)
+            : null,
+      }),
+    );
     await second.holdFolder(target.id);
     await second.holdFolder(source.id);
     const name = await readFolderName(second, target.id);

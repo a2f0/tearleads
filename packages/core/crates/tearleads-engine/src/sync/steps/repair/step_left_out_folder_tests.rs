@@ -22,8 +22,8 @@ use crate::test_support::TestRng;
 
 use crate::sync::SyncError;
 use crate::sync::mutations::{
-    ContainerShareRecipient, MoveMode, move_container, projection_with_current_ancestors,
-    revoke_container,
+    ContainerShareRecipient, MoveMode, Ports, SyncLanePorts, move_container,
+    projection_with_current_ancestors, revoke_container,
 };
 use crate::sync::proj::projection_cache_stale_tests::document_in;
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
@@ -106,7 +106,7 @@ fn nothing_is_written_below_a_folder_that_cannot_get_a_new_key() {
         let mut client = authed_mock_client(http, &CLOCK);
         let mut rng = SplitMixRng(0xF0DE);
         let mut held = HeldProjectionCitations::default();
-        let mut lane_ports = crate::sync::mutations::SyncLanePorts::new(
+        let mut lane_ports = SyncLanePorts::new(
             &mut team.here.storage,
             &mut client,
             &PureRustBulkCrypto,
@@ -265,14 +265,16 @@ fn with_lane<H, T>(
     storage: &mut tearleads_sqlite::NativeSqliteConnection,
     http: &mut H,
     f: impl FnOnce(
-        &mut crate::sync::mutations::SyncLanePorts<
+        &mut SyncLanePorts<
             '_,
             '_,
-            tearleads_sqlite::NativeSqliteConnection,
-            H,
-            PureRustBulkCrypto,
-            crate::test_support::FixedClock,
-            SplitMixRng,
+            Ports<
+                tearleads_sqlite::NativeSqliteConnection,
+                H,
+                PureRustBulkCrypto,
+                crate::test_support::FixedClock,
+                SplitMixRng,
+            >,
         >,
     ) -> T,
 ) -> T
@@ -282,7 +284,7 @@ where
     let mut client = authed_mock_client(http, &CLOCK);
     let mut rng = SplitMixRng(0xF0DE);
     let mut held = HeldProjectionCitations::default();
-    let mut lane = crate::sync::mutations::SyncLanePorts::new(
+    let mut lane = SyncLanePorts::new(
         storage,
         &mut client,
         &PureRustBulkCrypto,

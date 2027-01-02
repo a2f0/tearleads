@@ -1,12 +1,12 @@
 //! Idempotent container/note/grant helpers for remote sync-refusal seeding.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::{get_container, list_child_containers};
 use tearleads_client::repos::documents::get_document;
 use zeroize::Zeroizing;
 
-use crate::sync::mutations::{ContainerMutationContext, SyncLanePorts};
+use crate::sync::mutations::{ContainerMutationContext, PortTypes, SyncLanePorts};
 
 use super::SeedError;
 use super::container_metadata::{
@@ -63,19 +63,12 @@ pub(super) struct RemoteRefusalFolderTarget<'a> {
 /// local container (or recovers from a `409` conflict on a fresh DB) by
 /// fetching and cryptographically verifying its writer projection rather than
 /// unconditionally re-posting `/containers/with-metadata-document`.
-pub(super) fn ensure_remote_refusal_folder<S, H, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(super) fn ensure_remote_refusal_folder<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     target: &mut RemoteRefusalFolderTarget<'_>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<Value, SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<Value, SeedError> {
     let display_name =
         if let Some(parent_id) = projection_leaf_container_id(target.parent_projection) {
             unique_child_folder_name(lane.storage, parent_id, target.desired_name)?
@@ -161,19 +154,12 @@ pub(super) struct RemoteRefusalNoteTarget<'a> {
     pub(super) ts: &'a str,
 }
 
-pub(super) fn ensure_remote_refusal_note<S, H, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(super) fn ensure_remote_refusal_note<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     target: &RemoteRefusalNoteTarget<'_>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<String, SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<String, SeedError> {
     let local_id = derive_seed_local_id(
         target.signing_private_key,
         SYNC_REFUSALS_NAMESPACE,

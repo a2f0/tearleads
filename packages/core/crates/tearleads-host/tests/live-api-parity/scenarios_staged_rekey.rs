@@ -17,8 +17,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, unreachable_pub)]
 
 use tearleads_core::canonical::StringSet;
-use tearleads_engine::sync::mutations::MAX_ROTATION_CONTAINER_REKEYS;
 use tearleads_engine::sync::mutations::workflows::rekey_container;
+use tearleads_engine::sync::mutations::{MAX_ROTATION_CONTAINER_REKEYS, SyncLanePorts};
 
 use super::harness::{LiveClient, NOW_ISO, ProvisionData};
 
@@ -121,7 +121,7 @@ pub fn run_staged_carried_rekeys_exceeding_inline_cap_scenario(provision: &Provi
             .unwrap();
         let ctx = alice.executor.mutation_context(&NOW_ISO);
         let mut known = alice.executor.known_container_keks().clone();
-        let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
+        let mut lane = SyncLanePorts::new(
             alice.store.db_mut(),
             &mut client,
             &alice.crypto,

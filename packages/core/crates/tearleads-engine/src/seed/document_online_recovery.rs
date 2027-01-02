@@ -8,7 +8,7 @@
 
 use loro::LoroDoc;
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, replace_document_container_links,
@@ -31,7 +31,7 @@ use crate::materializer::{DocumentMaterializationInput, materialize_document_pro
 use crate::sync::SyncError;
 use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::manifest_epoch::ManifestEpoch;
-use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
+use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef, PortTypes};
 use tearleads_client::projectors::RawFieldValue;
 
 use super::SeedError;
@@ -91,22 +91,15 @@ struct RecoveredDocMeta<'a> {
 /// verifies the remote `DocumentWriterProjection`, pulls & verifies every remote
 /// update inside a savepoint, validates the founding update's author and fixture
 /// content (rolling back cleanly on mismatch), and persists local SQLite state.
-pub(super) fn recover_409_online_document<S, H, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(super) fn recover_409_online_document<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     target: &OnlineDocRecoveryTarget<'_>,
     founding_check: &FoundingContentCheck<'_>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     warmed_signers: &mut Option<crate::sync::WriterKeyMap>,
     now_iso: &str,
-) -> Result<RecoveredOnlineDocument, SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<RecoveredOnlineDocument, SeedError> {
     let doc_projection = fetch_document_projection_warming_into(
         lane.storage,
         lane.client,
