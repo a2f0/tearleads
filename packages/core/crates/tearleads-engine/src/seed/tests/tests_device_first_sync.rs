@@ -348,7 +348,7 @@ fn device_first_sync_upgrades_unqueued_v1_contacts_copy_and_preserves_queued_v1_
             .unwrap();
         if pre_queued {
             let queued = crate::editing::container_move::build_create_intent(
-                "existing-v1-create".to_owned(),
+                "existing-v1-create",
                 &copy_id,
                 "root-1",
                 false,

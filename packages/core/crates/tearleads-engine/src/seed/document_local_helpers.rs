@@ -153,7 +153,7 @@ pub(super) fn ensure_local_container_create_intent<S: StoragePort + ?Sized>(
         timestamp_iso,
     );
     let intent_id = random_uuid_v4(&mut rng)?;
-    let intent = build_create_intent(intent_id, &container.id, parent_id, false, timestamp_iso);
+    let intent = build_create_intent(&intent_id, &container.id, parent_id, false, timestamp_iso);
     upsert_local_intent(storage, &intent)?;
     Ok(())
 }

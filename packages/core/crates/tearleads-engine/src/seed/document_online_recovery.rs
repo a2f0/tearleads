@@ -11,8 +11,7 @@ use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, replace_document_container_links,
-    upsert_document,
+    DocumentRecord, get_document, replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, HistoryUpdateState, get_history_checkpoint,
@@ -354,23 +353,20 @@ fn persist_recovered_document_rows<S: StoragePort + ?Sized>(
     upsert_document(
         tx,
         &DocumentRecord {
-            app_kind: "documents".to_owned(),
-            local_id: target.local_id.to_owned(),
             document_id: Some(target.document_id.to_owned()),
             access_epoch: meta.manifest_epoch.get(),
             access_state_hash: Some(meta.manifest_hash.to_owned()),
-            effective_access_level: meta.effective_access_level.to_owned(),
             last_commit_lsn,
             pending_base_version: Some(version_vector.to_owned()),
-            pull_continuation: None,
             peer_salt: existing_doc.and_then(|doc| doc.peer_salt),
             committed_version: Some(version_vector.to_owned()),
-            recovery_generation: 0,
-            recovery_document_id: None,
             snapshot_end_version: version_vector.to_owned(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: now_iso.to_owned(),
+            ..DocumentRecord::new(
+                "documents",
+                target.local_id,
+                meta.effective_access_level,
+                now_iso,
+            )
         },
     )?;
     let prev_rev = get_history_checkpoint(tx, "documents", target.local_id)?.map(|c| c.revision);

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
+    LocalIntentHold, LocalIntentLane, LocalIntentRecord, upsert_local_intent,
 };
 use tearleads_proto::engine::v1 as pb;
 
@@ -263,24 +263,15 @@ fn seed_container_create_intent(handle: u64, id: &str, hold: LocalIntentHold) {
     let guard = entry.instance.lock().unwrap();
     let inst = guard.as_ref().unwrap();
     let rec = LocalIntentRecord {
-        id: id.to_owned(),
-        lane: LocalIntentLane::ContainerCreate,
-        intent_type: "container.create".to_owned(),
-        subject_id: format!("c-{id}"),
-        local_id: None,
-        target_container_id: "root-1".to_owned(),
-        source_container_id: None,
-        replace_linked_containers: false,
-        remote_container_id: None,
-        remote_metadata_document_id: None,
-        remote_metadata_access_state_hash: None,
-        sync_status: LocalIntentSyncStatus::Pending,
         hold,
-        failure_code: None,
-        last_error: None,
-        last_attempted_at: None,
-        created_at: "2026-04-01T00:00:00.000Z".to_owned(),
-        updated_at: "2026-04-01T00:00:00.000Z".to_owned(),
+        ..LocalIntentRecord::new(
+            id,
+            LocalIntentLane::ContainerCreate,
+            "container.create",
+            &format!("c-{id}"),
+            "root-1",
+            "2026-04-01T00:00:00.000Z",
+        )
     };
     inst.host.with_db_for_test(|db| {
         upsert_local_intent(db, &rec).unwrap();

@@ -223,7 +223,7 @@ fn what_waits_for_a_move_of_its_folder_renews_no_key() {
         let mut case = Removed::new();
         let nested = Nested::new(&case, &BELOW_SUB, |folder| folder);
         let (id, from, at) = ("move".to_owned(), "ctr-root".to_owned(), NOW.to_owned());
-        let waiting = new_container_move_intent(id, SUB, HOME, from, false, at, NOW);
+        let waiting = new_container_move_intent(&id, SUB, HOME, from, false, at, NOW);
         upsert_local_intent(&mut case.world.db, &waiting).unwrap();
         seed_container(&mut case.world.db, BELOW_SUB[0], "org-1", Some(SUB), false);
         seed_container(

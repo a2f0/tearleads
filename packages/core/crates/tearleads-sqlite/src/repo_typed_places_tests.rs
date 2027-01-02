@@ -297,7 +297,7 @@ fn abandon_container_move_advances_typed_places_only_when_user_chose_place() {
         keep_typed_places(&mut conn, DOCS, "note-abandon").unwrap();
 
         let mv = new_container_move_intent(
-            "mv-1".to_owned(),
+            "mv-1",
             "plans",
             "shared",
             "root".to_owned(),

@@ -75,23 +75,15 @@ pub(crate) fn build_doc_record_core(
         return next;
     }
     DocumentRecord {
-        app_kind: "documents".to_owned(),
-        local_id: local_id.to_owned(),
         document_id,
-        access_epoch: 1,
-        access_state_hash: None,
-        effective_access_level: effective_access_level.unwrap_or("admin").to_owned(),
-        last_commit_lsn: None,
-        pending_base_version: None,
-        pull_continuation: None,
         peer_salt: new_row_salt,
-        committed_version: None,
-        recovery_generation: 0,
-        recovery_document_id: None,
         snapshot_end_version: end_vv.to_owned(),
-        restored_from_backup: false,
-        sync_failure: DocumentSyncFailure::None,
-        updated_at: now_iso.to_owned(),
+        ..DocumentRecord::new(
+            "documents",
+            local_id,
+            effective_access_level.unwrap_or("admin"),
+            now_iso,
+        )
     }
 }
 

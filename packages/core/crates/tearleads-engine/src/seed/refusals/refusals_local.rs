@@ -10,7 +10,7 @@ use tearleads_client::repos::history::{
     append_history_updates, get_history_checkpoint, save_history_checkpoint_cas,
 };
 use tearleads_client::repos::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
+    LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::dates::format_epoch_ms_iso;
@@ -231,24 +231,21 @@ fn seed_refused_document_moves<S: StoragePort + ?Sized>(
         upsert_local_intent(
             storage,
             &LocalIntentRecord {
-                id: intent_id.clone(),
-                lane: LocalIntentLane::DocumentPlacement,
-                intent_type: "document.move".to_owned(),
-                subject_id: remote_doc_id,
                 local_id: Some(local_id.clone()),
-                target_container_id: target_container_id.clone(),
                 source_container_id: Some(input.target_folder_id.to_owned()),
                 replace_linked_containers: true,
-                remote_container_id: None,
-                remote_metadata_document_id: None,
-                remote_metadata_access_state_hash: None,
                 sync_status: LocalIntentSyncStatus::Unavailable,
-                hold: LocalIntentHold::None,
                 failure_code: Some(spec.failure_code.to_owned()),
                 last_error: Some(spec.last_error.to_owned()),
                 last_attempted_at: Some(ts.to_owned()),
-                created_at: ts.to_owned(),
-                updated_at: ts.to_owned(),
+                ..LocalIntentRecord::new(
+                    &intent_id,
+                    LocalIntentLane::DocumentPlacement,
+                    "document.move",
+                    &remote_doc_id,
+                    &target_container_id,
+                    ts,
+                )
             },
         )?;
         replace_intent_link_targets(
@@ -331,27 +328,15 @@ pub(super) fn create_offline_loro_note<S: StoragePort + ?Sized>(
     upsert_document(
         storage,
         &DocumentRecord {
-            app_kind: "documents".to_owned(),
-            local_id: local_id.clone(),
             document_id: spec.remote_document_id.map(str::to_owned),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "admin".to_owned(),
-            last_commit_lsn: None,
             pending_base_version: if spec.keep_queued_update {
                 Some(empty_vv.clone())
             } else {
                 Some(end_vv.clone())
             },
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
             snapshot_end_version: end_vv.clone(),
-            restored_from_backup: false,
             sync_failure: spec.sync_failure.clone(),
-            updated_at: ts.to_owned(),
+            ..DocumentRecord::new("documents", &local_id, "admin", ts)
         },
     )?;
 

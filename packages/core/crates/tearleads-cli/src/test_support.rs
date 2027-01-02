@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError, RngPort};
 use tearleads_client::repos::containers::ContainerRecord;
-use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure};
+use tearleads_client::repos::documents::DocumentRecord;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::{derive_identity_key_pairs, seed_phrase_from_entropy};
 use tearleads_engine::sync::hex_lower;
@@ -467,19 +467,9 @@ pub(crate) fn local_folder(
     now: &str,
 ) -> ContainerRecord {
     ContainerRecord {
-        id: id.to_owned(),
-        organization_id: organization_id.to_owned(),
-        parent_id: None,
-        metadata_document_id: None,
-        system_slot: None,
         display_name: Some(display_name.to_owned()),
-        icon: None,
-        effective_access_level: "write".to_owned(),
         root_lane_member: true,
-        local_created_at: now.to_owned(),
-        local_updated_at: now.to_owned(),
-        server_created_at: None,
-        server_updated_at: None,
+        ..ContainerRecord::new(id, organization_id, "write", now)
     }
 }
 
@@ -491,23 +481,9 @@ pub(crate) fn local_document(
     now: &str,
 ) -> DocumentRecord {
     DocumentRecord {
-        app_kind: "documents".to_owned(),
-        local_id: local_id.to_owned(),
         document_id: Some(document_id.to_owned()),
-        access_epoch: 1,
-        access_state_hash: None,
-        effective_access_level: "admin".to_owned(),
-        last_commit_lsn: None,
-        pending_base_version: None,
-        pull_continuation: None,
-        peer_salt: None,
-        committed_version: None,
-        recovery_generation: 0,
-        recovery_document_id: None,
         snapshot_end_version,
-        restored_from_backup: false,
-        sync_failure: DocumentSyncFailure::None,
-        updated_at: now.to_owned(),
+        ..DocumentRecord::new("documents", local_id, "admin", now)
     }
 }
 

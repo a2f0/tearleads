@@ -52,18 +52,9 @@ pub(crate) fn container_record(
     access: &str,
 ) -> ContainerRecord {
     ContainerRecord {
-        id: id.to_owned(),
-        organization_id: "org-1".to_owned(),
         parent_id: parent_id.map(str::to_owned),
-        metadata_document_id: None,
-        system_slot: None,
         display_name: Some(name.to_owned()),
-        icon: None,
-        effective_access_level: access.to_owned(),
         root_lane_member: parent_id.is_none(),
-        local_created_at: "2026-01-01T00:00:00.000Z".to_owned(),
-        local_updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
-        server_created_at: None,
-        server_updated_at: None,
+        ..ContainerRecord::new(id, "org-1", access, "2026-01-01T00:00:00.000Z")
     }
 }

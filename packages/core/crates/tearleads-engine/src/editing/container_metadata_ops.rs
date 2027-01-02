@@ -7,9 +7,7 @@ use tearleads_client::persistence::projections::{
 };
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{ContainerRecord, get_container};
-use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
-};
+use tearleads_client::repos::documents::{DocumentRecord, get_document, upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
     append_history_updates, save_history_checkpoint_cas,
@@ -62,23 +60,16 @@ pub(super) fn build_next_meta_record(
         return prev;
     }
     DocumentRecord {
-        app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
-        local_id: container.id.clone(),
         document_id: container.metadata_document_id.clone(),
-        access_epoch: 1,
-        access_state_hash: None,
-        effective_access_level: container.effective_access_level.clone(),
-        last_commit_lsn: None,
         pending_base_version: Some(end_vv.to_owned()),
-        pull_continuation: None,
         peer_salt: new_row_salt,
-        committed_version: None,
-        recovery_generation: 0,
-        recovery_document_id: None,
         snapshot_end_version: end_vv.to_owned(),
-        restored_from_backup: false,
-        sync_failure: DocumentSyncFailure::None,
-        updated_at: now_iso.to_owned(),
+        ..DocumentRecord::new(
+            CONTAINER_METADATA_APP_KIND,
+            &container.id,
+            &container.effective_access_level,
+            now_iso,
+        )
     }
 }
 

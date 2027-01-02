@@ -4,7 +4,7 @@
 use loro::LoroDoc;
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document_projection, list_document_container_links,
+    DocumentRecord, get_document_projection, list_document_container_links,
     replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::history::{
@@ -125,24 +125,16 @@ fn build_initial_document_record(
     end_vv: &str,
 ) -> DocumentRecord {
     DocumentRecord {
-        app_kind: options.app_kind.clone(),
-        local_id: options.local_id.clone(),
         document_id: options.document_id.clone(),
-        access_epoch: 1,
-        access_state_hash: None,
-        effective_access_level: normalize_effective_access_level(&options.effective_access_level)
-            .to_owned(),
-        last_commit_lsn: None,
         pending_base_version: Some(pending_base_version.to_owned()),
-        pull_continuation: None,
         peer_salt: options.peer_salt.clone(),
-        committed_version: None,
-        recovery_generation: 0,
-        recovery_document_id: None,
         snapshot_end_version: end_vv.to_owned(),
-        restored_from_backup: false,
-        sync_failure: DocumentSyncFailure::None,
-        updated_at: options.now_iso.clone(),
+        ..DocumentRecord::new(
+            &options.app_kind,
+            &options.local_id,
+            normalize_effective_access_level(&options.effective_access_level),
+            &options.now_iso,
+        )
     }
 }
 

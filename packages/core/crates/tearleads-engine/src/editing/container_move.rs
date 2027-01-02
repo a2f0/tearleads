@@ -59,7 +59,7 @@ pub(super) fn ancestor_chain_len(
 }
 
 pub(crate) fn build_create_intent(
-    intent_id: String,
+    intent_id: &str,
     container_id: &str,
     parent_id: &str,
     await_parent_listing: bool,
@@ -74,24 +74,15 @@ pub(crate) fn build_create_intent(
         LocalIntentHold::None
     };
     LocalIntentRecord {
-        id: intent_id,
-        lane: LocalIntentLane::ContainerCreate,
-        intent_type: "container.create".to_owned(),
-        subject_id: container_id.to_owned(),
-        local_id: None,
-        target_container_id: parent_id.to_owned(),
-        source_container_id: None,
-        replace_linked_containers: false,
-        remote_container_id: None,
-        remote_metadata_document_id: None,
-        remote_metadata_access_state_hash: None,
-        sync_status: LocalIntentSyncStatus::Pending,
         hold,
-        failure_code: None,
-        last_error: None,
-        last_attempted_at: None,
-        created_at: now_iso.to_owned(),
-        updated_at: now_iso.to_owned(),
+        ..LocalIntentRecord::new(
+            intent_id,
+            LocalIntentLane::ContainerCreate,
+            "container.create",
+            container_id,
+            parent_id,
+            now_iso,
+        )
     }
 }
 
@@ -151,7 +142,7 @@ fn persist_container_move_savepoint<S: StoragePort + ?Sized>(
         // The way back to `original_source` is queued too: that is only where the
         // server had the folder, and it may have made the move since.
         let move_intent = new_container_move_intent(
-            spec.next_intent_id,
+            &spec.next_intent_id,
             spec.container_id,
             spec.target_parent_id,
             original_source,

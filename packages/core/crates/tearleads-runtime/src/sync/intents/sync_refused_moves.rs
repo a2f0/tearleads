@@ -414,7 +414,6 @@ mod tests {
 
     #[test]
     fn move_retry_state_is_isolated_from_adoption_backoff_and_prunes_on_replace_or_cancel() {
-        use tearleads_client::repos::intents::LocalIntentHold;
         use tearleads_engine::sync::coordinator::SyncEngineConfig;
 
         let mut rt = WasmSyncRuntime::new(SyncEngineConfig {
@@ -423,26 +422,14 @@ mod tests {
             user_id: "user-1".to_owned(),
             device_id: "dev-1".to_owned(),
         });
-        let first = LocalIntentRecord {
-            id: "intent-1".to_owned(),
-            lane: LocalIntentLane::ContainerMove,
-            subject_id: "folder-1".to_owned(),
-            intent_type: "container.move".to_owned(),
-            local_id: None,
-            source_container_id: None,
-            target_container_id: "target-a".to_owned(),
-            replace_linked_containers: false,
-            remote_container_id: None,
-            remote_metadata_document_id: None,
-            remote_metadata_access_state_hash: None,
-            sync_status: LocalIntentSyncStatus::Pending,
-            failure_code: None,
-            last_error: None,
-            last_attempted_at: None,
-            hold: LocalIntentHold::None,
-            created_at: "2026-04-01T00:00:00.000Z".to_owned(),
-            updated_at: "2026-04-01T00:00:00.000Z".to_owned(),
-        };
+        let first = LocalIntentRecord::new(
+            "intent-1",
+            LocalIntentLane::ContainerMove,
+            "container.move",
+            "folder-1",
+            "target-a",
+            "2026-04-01T00:00:00.000Z",
+        );
         let _ = rt.record_refused_move_retry(&first, 1_000, None);
         assert_eq!(rt.earliest_adoption_retry_after(), None);
 

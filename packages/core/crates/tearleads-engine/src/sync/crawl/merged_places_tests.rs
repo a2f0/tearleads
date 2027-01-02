@@ -37,21 +37,14 @@ type Case<'a> = (
 );
 
 fn add_folder(db: &mut NativeSqliteConnection, id: &str, parent: Option<&str>, on_server: bool) {
-    let on_server = on_server.then(|| NOW.to_owned());
+    let listed_at = on_server.then(|| NOW.to_owned());
     let folder = ContainerRecord {
-        id: id.to_owned(),
-        organization_id: if on_server.is_some() { "org-1" } else { "" }.to_owned(),
         parent_id: parent.map(str::to_owned),
-        metadata_document_id: None,
-        system_slot: None,
         display_name: Some(id.to_owned()),
-        icon: None,
-        effective_access_level: "admin".to_owned(),
         root_lane_member: parent.is_none(),
-        local_created_at: NOW.to_owned(),
-        local_updated_at: NOW.to_owned(),
-        server_created_at: on_server.clone(),
-        server_updated_at: on_server,
+        server_created_at: listed_at.clone(),
+        server_updated_at: listed_at,
+        ..ContainerRecord::new(id, if on_server { "org-1" } else { "" }, "admin", NOW)
     };
     upsert_container(db, &folder).unwrap();
 }

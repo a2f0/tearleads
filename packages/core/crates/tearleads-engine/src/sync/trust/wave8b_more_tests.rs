@@ -167,7 +167,7 @@ fn upload_pending_skips_list_bindings_when_all_fresh_and_lists_when_requeued() {
     replace_document_container_links(deps.storage, "doc-up", &["ctr-1"], now).unwrap();
     let (id, at) = ("m".to_owned(), now.to_owned());
     let waiting =
-        new_container_move_intent(id, "ctr-1", "ctr-2", "ctr-0".to_owned(), false, at, now);
+        new_container_move_intent(&id, "ctr-1", "ctr-2", "ctr-0".to_owned(), false, at, now);
     upsert_local_intent(deps.storage, &waiting).unwrap();
     fresh_step.phase = UploadPhase::StartRound;
     let SyncStepProgress::Done(

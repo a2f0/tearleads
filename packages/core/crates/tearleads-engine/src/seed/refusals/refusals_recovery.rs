@@ -9,7 +9,7 @@ use tearleads_client::repos::history::{
     append_history_updates,
 };
 use tearleads_client::repos::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
+    LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
 };
 
 use crate::crdt::{
@@ -191,49 +191,34 @@ fn seed_detached_pending_move<S: StoragePort + ?Sized>(
     upsert_container(
         storage,
         &ContainerRecord {
-            id: pending_move_id.clone(),
-            organization_id: detached_org.to_owned(),
             parent_id: Some(missing_parent_id.clone()),
-            system_slot: None,
-            metadata_document_id: None,
-            effective_access_level: "admin".to_owned(),
             display_name: Some("Detached Pending Folder Move".to_owned()),
-            icon: None,
-            root_lane_member: false,
-            local_created_at: ts.to_owned(),
-            local_updated_at: ts.to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
+            ..ContainerRecord::new(&pending_move_id, detached_org, "admin", ts)
         },
     )?;
     upsert_local_intent(
         storage,
         &LocalIntentRecord {
-            id: derive_seed_uuid(key, SYNC_REFUSALS_NAMESPACE, "intent/detached-folder-move")?,
-            lane: LocalIntentLane::ContainerMove,
-            intent_type: "container.move".to_owned(),
-            subject_id: pending_move_id.clone(),
-            local_id: None,
-            target_container_id: missing_parent_id,
             source_container_id: Some(derive_seed_uuid(
                 key,
                 SYNC_REFUSALS_NAMESPACE,
                 "folder/detached-old-root",
             )?),
-            replace_linked_containers: false,
-            remote_container_id: None,
-            remote_metadata_document_id: None,
-            remote_metadata_access_state_hash: None,
             sync_status: LocalIntentSyncStatus::Blocked,
-            hold: LocalIntentHold::None,
             failure_code: Some("missing_local_container".to_owned()),
             last_error: Some(
                 "Container move intent references a missing destination parent container"
                     .to_owned(),
             ),
             last_attempted_at: Some(ts.to_owned()),
-            created_at: ts.to_owned(),
-            updated_at: ts.to_owned(),
+            ..LocalIntentRecord::new(
+                &derive_seed_uuid(key, SYNC_REFUSALS_NAMESPACE, "intent/detached-folder-move")?,
+                LocalIntentLane::ContainerMove,
+                "container.move",
+                &pending_move_id,
+                &missing_parent_id,
+                ts,
+            )
         },
     )?;
     Ok(pending_move_id)

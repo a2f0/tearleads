@@ -7,7 +7,7 @@ use tearleads_client::repos::containers::{
 };
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
+    LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     list_local_intents_by_lane_status, upsert_local_intent,
 };
 
@@ -249,26 +249,14 @@ pub(crate) fn document_lane(
 fn seed_pending_move_intent(db: &mut impl StoragePort, container_id: &str) {
     upsert_local_intent(
         db,
-        &LocalIntentRecord {
-            id: format!("intent-move-{container_id}"),
-            lane: LocalIntentLane::ContainerMove,
-            intent_type: "container.move".to_owned(),
-            subject_id: container_id.to_owned(),
-            local_id: None,
-            target_container_id: "ctr-dest".to_owned(),
-            source_container_id: None,
-            replace_linked_containers: false,
-            remote_container_id: None,
-            remote_metadata_document_id: None,
-            remote_metadata_access_state_hash: None,
-            sync_status: LocalIntentSyncStatus::Pending,
-            hold: LocalIntentHold::None,
-            failure_code: None,
-            last_error: None,
-            last_attempted_at: None,
-            created_at: "2026-04-01T00:00:00Z".to_owned(),
-            updated_at: "2026-04-01T00:00:00Z".to_owned(),
-        },
+        &LocalIntentRecord::new(
+            &format!("intent-move-{container_id}"),
+            LocalIntentLane::ContainerMove,
+            "container.move",
+            container_id,
+            "ctr-dest",
+            "2026-04-01T00:00:00Z",
+        ),
     )
     .unwrap();
 }
