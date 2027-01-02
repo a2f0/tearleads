@@ -10,8 +10,8 @@ import type { Tearleads } from "../../Tearleads";
 import {
   EngineRemoteWorkflowError,
   generateEngineClaimToken,
-  readNonEmptyString,
   readRecordField,
+  readTextField,
   runEngineRemoteAuthWorkflow,
 } from "../engineRemoteWorkflow";
 import { ensureAuthenticatedEngineSyncSession } from "./engineAuthSessionHelpers";
@@ -258,12 +258,10 @@ export async function beginEngineTwoFactorSetup(
     );
     return {
       setup: {
-        otpauthUri:
-          readNonEmptyString(readRecordField(data, "otpauthUri")) ?? "",
-        secret: readNonEmptyString(readRecordField(data, "secret")) ?? "",
+        otpauthUri: readTextField(data, "otpauthUri") ?? "",
+        secret: readTextField(data, "secret") ?? "",
       },
-      setupChallenge:
-        readNonEmptyString(readRecordField(data, "setupChallenge")) ?? "",
+      setupChallenge: readTextField(data, "setupChallenge") ?? "",
     };
   } catch (error: unknown) {
     mapTwoFactorWorkflowError(error);
@@ -295,9 +293,7 @@ export async function enableEngineTwoFactor(
         totpCode: input.code,
       }),
     );
-    const deviceToken = readNonEmptyString(
-      readRecordField(data, "deviceToken"),
-    );
+    const deviceToken = readTextField(data, "deviceToken");
     if (
       deviceToken &&
       sameSignIn() &&

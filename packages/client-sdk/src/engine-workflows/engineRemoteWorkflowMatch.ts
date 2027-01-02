@@ -64,6 +64,14 @@ export function readNonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
+/** The text that `record` has under `key`, or null when it has none. */
+export function readTextField(
+  record: Readonly<Record<string, unknown>>,
+  key: string,
+): string | null {
+  return readNonEmptyString(readRecordField(record, key));
+}
+
 export function generateEngineClaimToken(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);

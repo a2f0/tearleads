@@ -1,15 +1,11 @@
-import type {
-  EngineRemoteAuthWorkflowInput,
-  EngineRemoteDeviceActorInput,
-} from "@tearleads/core/engine-wasm";
 import type { UserDeviceDescriptor } from "@tearleads/crypto";
 import { errorMessage as unknownErrorMessage } from "../../data/shared/errorMessage";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import {
   EngineRemoteWorkflowError,
-  readNonEmptyString,
   readRecordField,
+  readTextField,
   runEngineRemoteAuthWorkflow,
 } from "../engineRemoteWorkflow";
 import { WorkflowTimeoutError } from "../engineWorkflowTimeout";
@@ -18,7 +14,7 @@ import {
   mapDeviceDescriptorInput,
 } from "./engineAuthSessionHelpers";
 import {
-  offerDeviceActor,
+  bindDeviceChange,
   parseEngineDeviceDescriptor,
   resolveRootPublicKeys,
 } from "./engineDeviceIdentityHelpers";
@@ -97,29 +93,22 @@ export async function listEngineDevices(
       Boolean(entry && typeof entry === "object" && !Array.isArray(entry)),
     )
     .map((row) => ({
-      addedAt: readNonEmptyString(readRecordField(row, "addedAt")) ?? "",
+      addedAt: readTextField(row, "addedAt") ?? "",
       descriptor: parseEngineDeviceDescriptor(
         readRecordField(row, "descriptor"),
       ),
-      deviceId: readNonEmptyString(readRecordField(row, "deviceId")) ?? "",
+      deviceId: readTextField(row, "deviceId") ?? "",
       isThisInstall: readRecordField(row, "isCurrentDevice") === true,
-      label: readNonEmptyString(readRecordField(row, "label")),
+      label: readTextField(row, "label"),
     }));
 }
 
-interface DeviceMutationCredentials {
-  readonly actor: EngineRemoteDeviceActorInput;
-  readonly rootRecoveryPublicKeyBase64: string;
-  readonly rootSigningPublicKeyBase64: string;
-  readonly userId: string;
-}
+type DeviceChange = NonNullable<ReturnType<typeof bindDeviceChange>>;
 
 async function runDeviceMutation<TSuccess>(
   client: EngineClient,
   tearleads: Tearleads,
-  buildInput: (
-    creds: DeviceMutationCredentials,
-  ) => EngineRemoteAuthWorkflowInput,
+  buildInput: Parameters<DeviceChange>[0],
   onSuccess: (data: Readonly<Record<string, unknown>>) => TSuccess,
 ): Promise<
   | TSuccess
@@ -130,35 +119,15 @@ async function runDeviceMutation<TSuccess>(
       readonly status: "unavailable";
     }
 > {
-  const userId = tearleads.session.userId;
-  const identitySnapshot = tearleads.identity.snapshot;
-  const rootPub = resolveRootPublicKeys(tearleads.identity);
-  if (!userId || !rootPub) {
+  const runChange = bindDeviceChange(client, tearleads);
+  if (!runChange) {
     return {
       reason: "Managing devices requires a signed-in identity.",
       status: "unavailable",
     };
   }
   try {
-    const actor = await offerDeviceActor(identitySnapshot);
-    const data = await runWithOptionalEngineRootIdentity(
-      client,
-      identitySnapshot,
-      actor.kind === "root",
-      () => tearleads.identity.snapshot === identitySnapshot,
-      (hooks) =>
-        runEngineRemoteAuthWorkflow(
-          client,
-          buildInput({
-            actor,
-            rootRecoveryPublicKeyBase64: rootPub.rootRecoveryPublicKeyBase64,
-            rootSigningPublicKeyBase64: rootPub.rootSigningPublicKeyBase64,
-            userId,
-          }),
-          hooks,
-        ),
-    );
-    return onSuccess(data);
+    return onSuccess(await runChange(buildInput));
   } catch (error: unknown) {
     const refusal = error instanceof EngineRemoteWorkflowError ? error : null;
     if (refusal?.status === 404) return { status: "not_active" };

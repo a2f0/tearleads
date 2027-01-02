@@ -5,8 +5,7 @@ import type { Tearleads } from "../../Tearleads";
 import {
   EngineRemoteWorkflowError,
   generateEngineClaimToken,
-  readNonEmptyString,
-  readRecordField,
+  readTextField,
   runEngineRemoteAuthWorkflow,
 } from "../engineRemoteWorkflow";
 import {
@@ -65,6 +64,31 @@ function endSignInOnceLeft(input: EngineSignIn): () => void {
   };
 }
 
+/**
+ * Starts a workflow with the engine's sync signed out and the root keys of
+ * `identity` open, where it has any. Nothing starts once `isCurrent` says no.
+ */
+export function startSignedOutWithRootKeys(
+  client: EngineClient,
+  apiBaseUrl: string,
+  identity: Tearleads["identity"]["snapshot"],
+  isCurrent: () => boolean,
+) {
+  return {
+    beforeStart: async () => {
+      if (!isCurrent()) return;
+      await ensureUnauthenticatedEngineSyncActive(
+        client,
+        apiBaseUrl,
+        identity.signingFingerprint,
+      );
+      if (!isCurrent()) return;
+      await ensureEngineRootIdentity(client, identity, isCurrent);
+    },
+    mayStart: isCurrent,
+  };
+}
+
 export interface EngineSignIn {
   readonly addDevice?: boolean | undefined;
   readonly apiBaseUrl: string;
@@ -119,19 +143,12 @@ export async function signInWithEngine(
           ...(input.userId ? { userId: input.userId } : {}),
         },
         {
-          beforeStart: async () => {
-            if (!input.isCurrent()) return;
-            await ensureUnauthenticatedEngineSyncActive(
-              client,
-              input.apiBaseUrl,
-              signingFingerprint,
-            );
-            if (!input.isCurrent()) return;
-            await ensureEngineRootIdentity(client, identitySnapshot, () =>
-              input.isCurrent(),
-            );
-          },
-          mayStart: () => input.isCurrent(),
+          ...startSignedOutWithRootKeys(
+            client,
+            input.apiBaseUrl,
+            identitySnapshot,
+            () => input.isCurrent(),
+          ),
           onStarted: () => {
             started = true;
             stopWatching ??= endSignInOnceLeft(input);
@@ -147,9 +164,7 @@ export async function signInWithEngine(
           input.isCurrent(),
         )
       : await startLogin();
-    const enrollmentError = readNonEmptyString(
-      readRecordField(data, "enrollmentError"),
-    );
+    const enrollmentError = readTextField(data, "enrollmentError");
     if (enrollmentError) {
       tearleads.logError(
         "Failed to enroll device after sign-in",
