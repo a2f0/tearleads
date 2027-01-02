@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { preparingAnswer } from "./preparingServer";
+import { until } from "./until";
 import { World } from "./world";
 import { createFoldersBatch, primary } from "./worldHelpers";
 
@@ -46,11 +47,14 @@ test("a device waits for its queued work only while it has a network", async () 
   const device = primary((await twoFolders()).alice);
   const isRefreshing = async () => {
     const reply = await device.engine.dispatch({ method: "syncStatus" });
-    return reply.kind === "syncStatus" && reply.status.rootRefreshInProgress;
+    return (
+      reply.kind === "syncStatus" && reply.status.rootRefreshInProgress === true
+    );
   };
   const tree = await device.tree();
   device.setOnline(false);
   const refreshed = tree.refresh().catch(() => false);
+  await until(isRefreshing, "the refresh to be queued");
   await device.idle(5_000);
   expect(await isRefreshing()).toBe(true);
 
