@@ -89,13 +89,23 @@ fn an_answer_to_something_else_than_the_change_is_refused() {
         assert_refused(read(&rekey.head, &with(&good, field, value)), why, field);
     }
 
-    // A folder with its first key has no keyring. One that has a keyring keeps it.
+    // A change that makes no new key keeps the keyring of the folder, or that it has none.
+    let mut no_keyring = rekey.head.clone();
+    let _ = no_keyring
+        .body
+        .as_object_mut()
+        .unwrap()
+        .remove("keyringHash");
+    no_keyring.previous_keyring = None;
+    let why = "added a keyring to an unchanged epoch";
+    assert_refused(read(&no_keyring, &good), why, "added");
+
     let good = change_ack(&folder.request, None);
     let added = with(&good, "/containerKek/keyringHash", other_hash());
     assert_refused(
         read(&folder.head, &added),
         "must be null exactly at epoch 1",
-        "added",
+        "added to the first key",
     );
     let mut had_keyring = folder.head.clone();
     had_keyring.previous_keyring = Some(rekey.request["keyring"].clone());
@@ -141,7 +151,7 @@ fn a_folder_that_does_not_follow_from_its_signed_changes_is_refused() {
     let mut good = plan.writer_projection;
     let rekey = make_rekey_plan(&mut rng, &good, &ctx, &keks);
     let _ = accept_change(&mut good, &rekey.request);
-    // The server can send bundles along that the folder does not show itself.
+    // Keeps the root folder known where a case below takes it off the path.
     let history = [good["path"][0].clone()];
     let read = |folder: &Value| {
         let folder = ContainerProjectionWire::from_wire(folder);
@@ -205,6 +215,15 @@ fn a_folder_that_does_not_follow_from_its_signed_changes_is_refused() {
     ] {
         assert_refused(read(&with(&good, field, value)), why, field);
     }
+
+    let wraps = good["containerKeks"][1]["wraps"].as_array().unwrap();
+    let above = wraps
+        .iter()
+        .position(|wrap| wrap["recipientKind"] == "container")
+        .unwrap();
+    let field = format!("/containerKeks/1/wraps/{above}/recipientKeyEpochId");
+    let other = with(&good, &field, json!("key-other"));
+    assert_refused(read(&other), "parent wrap for ctr-folder disagrees", &field);
 
     // The server leaves one of the recipients out, and gives the hash that fits.
     let mut fewer = good.clone();
