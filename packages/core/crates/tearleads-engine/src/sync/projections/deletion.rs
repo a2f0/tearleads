@@ -7,7 +7,7 @@
 //! the deleted folder nor of one above it.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::container_attribution::record_container_verified_attribution;
 use tearleads_core::canonical::{StringMap, StringSet};
@@ -15,23 +15,22 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::deletion_parse::VerifiedFolderDeletionRef;
 pub(in crate::sync) use super::deletion_parse::decode_deletion;
-use super::deletion_standing::{
-    DeletionStandingPorts, DeletionStandingTarget, signer_is_still_admin,
-};
+use super::deletion_standing::{DeletionStandingTarget, signer_is_still_admin};
 use crate::sync::SyncError;
 use crate::sync::deletions::purge_parse::parse_verified_deletion_proof;
 use crate::sync::executor::DefaultSyncLaneExecutor;
-use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::projection_signers::Signatures;
-use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
+use crate::sync::mutations::{
+    ContainerMutationContext, GroupPrincipalPolicyRef, PortTypes, SyncLanePorts,
+};
 use crate::sync::proj::projections_citations::{DecodedContainerProjectionItem, UsedHeldCitations};
-use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::provenance::access_records::record_verified_signature_folders;
 use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::step_projection_checkpoints::{
     lineage::manifest_descends_from_checkpoint, map_checkpoint_err,
 };
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
+use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
 use crate::sync::transport::remote_reset::run_sync_savepoint;
 
 /// A folder that the server says was deleted.
@@ -102,42 +101,6 @@ impl ProvenDeletions {
     }
 }
 
-/// I/O ports and citation cache required by [`FolderDeletions::prove`].
-pub struct FolderDeletionProvePorts<
-    'a,
-    'c,
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-> {
-    /// Local SQLite storage port.
-    pub storage: &'a mut S,
-    /// Authenticated sync HTTP client.
-    pub client: &'a mut SyncHttpClient<'c, H, K>,
-    /// Bulk AEAD/hash crypto port.
-    pub crypto: &'a C,
-    /// CSPRNG port.
-    pub rng: &'a mut R,
-    /// Verified held projection citation cache.
-    pub held: &'a mut HeldProjectionCitations,
-}
-
-impl<
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-> std::fmt::Debug for FolderDeletionProvePorts<'_, '_, S, H, K, C, R>
-{
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FolderDeletionProvePorts")
-            .finish_non_exhaustive()
-    }
-}
-
 /// The proofs that came with an answer. Nothing has verified them.
 #[derive(Debug, Default)]
 pub struct FolderDeletions {
@@ -166,20 +129,13 @@ impl FolderDeletions {
     /// Returns [`SyncError::Keying`] if a proof is not valid or contradicts what this
     /// device has verified, which is recorded as a security incident, or another
     /// [`SyncError`] if something cannot be read.
-    pub fn prove<S, H, K, C, R>(
+    pub fn prove<P: PortTypes>(
         self,
-        ports: &mut FolderDeletionProvePorts<'_, '_, S, H, K, C, R>,
+        ports: &mut SyncLanePorts<'_, '_, P>,
         ctx: &ContainerMutationContext<'_>,
         groups_now: Option<GroupsNow<'_>>,
         proven: &mut ProvenDeletions,
-    ) -> Result<(), SyncError>
-    where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        R: RngPort + ?Sized,
-    {
+    ) -> Result<(), SyncError> {
         let Self {
             mut proofs,
             used_citations,
@@ -202,27 +158,19 @@ impl FolderDeletions {
             );
             // What was just stored for the folder before does not excuse an older proof.
             step.rollback.judge_from(exec.trust_commit_epoch(), false);
-            let mut lane_ports = crate::sync::transport::lane_ports::SyncLanePorts::new(
-                ports.storage,
-                ports.client,
-                ports.crypto,
-                ports.rng,
-                ports.held,
-            );
-            let proof =
-                run_step_machine_blocking(&mut exec, &mut lane_ports, ctx.now_iso, |d, i| {
-                    step.step(d, i, &mut warmed_users)
-                })?;
+            let proof = run_step_machine_blocking(&mut exec, ports, ctx.now_iso, |d, i| {
+                step.step(d, i, &mut warmed_users)
+            })?;
             if let Some(groups_now) = groups_now {
                 let parsed_proof = parse_verified_deletion_proof(&proof)?;
-                let mut standing_ports = DeletionStandingPorts {
-                    exec: &mut exec,
-                    storage: ports.storage,
-                    client: ports.client,
-                    crypto: ports.crypto,
-                    rng: ports.rng,
-                    held: ports.held,
-                };
+                let mut standing_ports = MutationPorts::new(
+                    &mut exec,
+                    ports.storage,
+                    ports.client,
+                    ports.crypto,
+                    ports.rng,
+                    ports.held_citations,
+                );
                 let target = DeletionStandingTarget {
                     folder: &folder,
                     proof: &parsed_proof,

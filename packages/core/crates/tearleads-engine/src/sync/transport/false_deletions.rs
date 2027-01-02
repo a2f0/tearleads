@@ -8,10 +8,7 @@
 use std::collections::VecDeque;
 use tearleads_core::canonical::StringSet;
 
-use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpPort, HttpResponse, PortError, RngPort, StoragePort,
-    WebSocketPort,
-};
+use tearleads_client::ports::{HttpResponse, PortError, StoragePort, WebSocketPort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::false_deletions::{
     list_contradicted_deletions, settle_contradicted_deletions,
@@ -39,6 +36,7 @@ use crate::sync::transport::coordinator_lanes::SyncLaneKind;
 use crate::sync::transport::coordinator_types::{
     DocumentSyncTarget, SyncEngineDeps, SyncLaneExecutor, SyncLanePorts,
 };
+use crate::sync::transport::lane_ports::PortTypes;
 use crate::sync::trust::root_founders::{Founder, NEEDS_TWO_FACTORS};
 use crate::sync::trust::served_organization::{
     FALSE_ORGANIZATION_ACCEPTED, ORGANIZATION_UNDECIDED,
@@ -86,18 +84,11 @@ impl DoubtfulDeletionState {
 }
 
 /// Runs one blocking contradicted-deletion check across `target.organizations`.
-pub(in crate::sync) fn run_doubtful_check<S, H, C, K, R>(
+pub(in crate::sync) fn run_doubtful_check<P: PortTypes>(
     exec: &mut DefaultSyncLaneExecutor,
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    ports: &mut SyncLanePorts<'_, '_, P>,
     target: DoubtfulCheckTarget<'_>,
-) -> Result<(), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<(), SyncError> {
     let mut machine =
         DocumentSyncStepMachine::new(target.app_kind, target.local_id, target.document_id)
             .with_doubtful_deletion_orgs(target.organizations);
@@ -151,22 +142,17 @@ impl SyncEngine {
 
     /// Executes a document or metadata-document lane, filtering contradicted
     /// deletion checks to unblocked organizations so paused orgs are never queried.
-    pub(in crate::sync) fn run_document_or_doubtful<S, H, W, B, C, K, R, E>(
+    pub(in crate::sync) fn run_document_or_doubtful<P: PortTypes, W, B, E>(
         &mut self,
-        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        deps: &mut SyncEngineDeps<'_, P, W, B>,
         executor: &mut E,
         target: DocumentSyncTarget<'_>,
         check_doc_keys_pause: bool,
     ) -> Result<bool, SyncError>
     where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
         W: WebSocketPort + ?Sized,
         B: BlobStorePort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
-        E: SyncLaneExecutor<S, H, B, C, K, R> + ?Sized,
+        E: SyncLaneExecutor<P, B> + ?Sized,
     {
         let DocumentSyncTarget {
             app_kind,

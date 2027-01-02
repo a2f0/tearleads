@@ -82,6 +82,14 @@ it. Local and concurrent workflows never replay by position. The
 [answered-workflow runner](../../packages/core/crates/tearleads-runtime/src/remote/commands_answered_workflow.rs)
 finds each answer by the request it belongs to.
 
+A realtime message can make the device forget a folder or document at any time,
+also while a workflow waits for an answer. Folder deletes, purges, and the replay
+of a queued local change therefore go by the copies that the device held when they
+began, and forget what the message named once they are done
+([`PinnedProjections`](../../packages/core/crates/tearleads-engine/src/sync/runner/executor_cache_eviction.rs)).
+Going by an older copy is safe, because the server refuses a change that cites
+what is out of date.
+
 [`SyncHttpSlotConcurrency.tla`](../../formal/tla/document-sync/SyncHttpSlotConcurrency.md)
 checks that every waiting caller gets its turn while background demand never
 ends, and

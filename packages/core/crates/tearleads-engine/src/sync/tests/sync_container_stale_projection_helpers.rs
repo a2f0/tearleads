@@ -24,7 +24,7 @@ use crate::sync::crypto_kek_wrap::unwrap_container_kek_from_wrap;
 use crate::sync::mutations::{
     ChildContainerCreateInput, ContainerCreatePlan, ContainerMutationContext,
     ContainerProjectionWire, ContainerRotationPlanInput, ContainerShareRecipient,
-    GroupPrincipalPolicyRef, MoveMode, MovedContainerOutcome, SyncLanePorts,
+    GroupPrincipalPolicyRef, MoveMode, MovedContainerOutcome, Ports, SyncLanePorts,
     build_child_container_create_plan, build_container_rekey_plan, create_container,
     move_container, rebase_container_writer_projection, rekey_container,
     repair_document_ancestors_standalone, revoke_container, share_container,
@@ -133,11 +133,7 @@ pub(crate) fn replay_move(
     lane: &mut SyncLanePorts<
         '_,
         '_,
-        NativeSqliteConnection,
-        impl HttpPort,
-        PureRustBulkCrypto,
-        FixedClock,
-        impl RngPort,
+        Ports<NativeSqliteConnection, impl HttpPort, PureRustBulkCrypto, FixedClock, impl RngPort>,
     >,
     [container_id, destination_id]: [&str; 2],
     ctx: &ContainerMutationContext<'_>,
@@ -168,7 +164,7 @@ fn revoke_bob(world_rng: &mut TestRng, alice: &UserActor, bob: &UserActor, proj:
     let clock = FixedClock(1_000);
     let mut client = authed_mock_client(&mut http, &clock);
     let mut held = HeldProjectionCitations::default();
-    let mut lane = crate::sync::mutations::SyncLanePorts::new(
+    let mut lane = SyncLanePorts::new(
         &mut db,
         &mut client,
         &PureRustBulkCrypto,
@@ -323,7 +319,7 @@ pub(crate) fn run(
     let known: &mut StringMap<Zeroizing<[u8; 32]>> = &mut StringMap::new();
     let aes = &PureRustBulkCrypto;
     let client = &mut authed_mock_client(&mut http, &clock);
-    let mut lane = crate::sync::mutations::SyncLanePorts::new(db, client, aes, rng, held);
+    let mut lane = SyncLanePorts::new(db, client, aes, rng, held);
     let result = match op {
         Op::Share(p) => {
             let id = p["containerId"].as_str().unwrap();

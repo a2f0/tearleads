@@ -30,6 +30,7 @@ use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, make_root_plan,
 };
 use crate::sync::tests::sync_transport_tests::json_resp;
+use crate::sync::transport::lane_ports::SyncLanePorts;
 use crate::sync::trust::organization_admins_folder_fixtures::{LOCAL, accepted, served};
 use crate::test_support::TestRng;
 
@@ -149,7 +150,7 @@ impl Edited {
         let mut machine = DocumentSyncStepMachine::new("documents", LOCAL, &id);
         run_step_machine_blocking(
             &mut device.lane,
-            &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            &mut SyncLanePorts::new(
                 &mut device.db,
                 &mut authed_mock_client(&mut http, &CLOCK),
                 &PureRustBulkCrypto,

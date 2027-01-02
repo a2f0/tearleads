@@ -6,13 +6,13 @@ use tearleads_client::repos::display_identities::{
     short_display_id,
 };
 use tearleads_client::repos::org_read_model::{
-    ApplyOrgReadModelInput, OrgDirectoryUserRow, OrgDirectoryUserStatus, OrgReadModelMode,
-    OrgReadModelStateRow, apply_org_read_model_response,
+    ApplyOrgReadModelInput, OrgDirectoryUserRow, OrgDirectoryUserStatus, OrgReadModelStateRow,
+    apply_org_read_model_response,
 };
 use tearleads_client::repos::own_device_labels::{OwnDeviceLabelRecord, replace_own_device_labels};
 
 use crate::NativeSqliteConnection;
-use crate::repo_org_read_model_tests::dir_user as org_dir_user;
+use crate::repo_org_read_model_tests::{dir_user as org_dir_user, sample_read_model_snapshot};
 use crate::test_support::{open_db, query_with};
 
 const ORG: &str = "00000000-0000-4000-8000-000000000001";
@@ -91,26 +91,16 @@ fn seed_org_directory(conn: &mut NativeSqliteConnection) {
            ) VALUES ('ctr-roster', ?1, NULL, ?2, 'read', 1, '2026-04-01T00:00:00Z', '2026-04-01T00:00:00Z')"#,
         vec![SqlValue::Text(ORG.to_owned()), SqlValue::Text(roster_slot)],
     );
+    let snapshot = sample_read_model_snapshot(ORG);
     let _ = apply_org_read_model_response(
         conn,
         &ApplyOrgReadModelInput {
-            organization_id: ORG.to_owned(),
             requester_user_id: SELF_UID.to_owned(),
             is_org_admin: false,
-            requested_cursor: None,
-            mode: OrgReadModelMode::Snapshot,
             state: OrgReadModelStateRow {
-                organization_id: ORG.to_owned(),
-                cursor: "cur-1".to_owned(),
                 profile_document_id: None,
-                member_group_id: "grp-members".to_owned(),
-                member_group_state_hash: "sh-mem".to_owned(),
-                organization_state_hash: "sh-org".to_owned(),
-                organization_state_version: 1,
-                organization_key_epoch: 1,
-                organization_key_fingerprint: "fp-org".to_owned(),
                 organization_member_count: 4,
-                updated_at: "2026-04-01T00:00:01Z".to_owned(),
+                ..snapshot.state.clone()
             },
             directory_users: Some(vec![
                 dir_user(SELF_UID, OrgDirectoryUserStatus::Active, Some("doc-self")),
@@ -120,8 +110,8 @@ fn seed_org_directory(conn: &mut NativeSqliteConnection) {
             ]),
             groups: Some(vec![]),
             replaced_memberships: vec![],
-            deleted_group_ids: vec![],
             grants: Some(vec![]),
+            ..snapshot
         },
     )
     .unwrap();
@@ -209,17 +199,7 @@ fn resolve_display_identities_ranks_canonical_rows_and_filters_placeholders() {
         CAROL_UID.to_owned(),
         UNKNOWN_UID.to_owned(),
     ];
-    let resolved = resolve_display_identities(
-        &mut conn,
-        &DisplayIdentityQuery {
-            organization_id: Some(ORG),
-            identity_trust_domain: Some(DOMAIN),
-            requester_user_id: Some(SELF_UID),
-            user_ids: &user_ids,
-            device_ids: &[],
-        },
-    )
-    .unwrap();
+    let resolved = resolve_users(&mut conn, SELF_UID, &user_ids);
 
     assert_eq!(resolved.users.len(), 5);
     assert!(resolved.users[0].is_self);
@@ -332,6 +312,19 @@ fn seed_doc_projection(
     );
 }
 
+/// Checks that the directory has no name for Ada, so a lookup shows the short ID.
+#[track_caller]
+fn assert_ada_is_unnamed(conn: &mut NativeSqliteConnection) {
+    assert!(
+        !load_org_directory_display_names(conn, ORG)
+            .unwrap()
+            .contains_key(ADA_UID)
+    );
+    let resolved = resolve_users(conn, SELF_UID, &[ADA_UID.to_owned()]);
+    assert_eq!(resolved.users[0].display_name, None);
+    assert_eq!(resolved.users[0].fallback_label, short_display_id(ADA_UID));
+}
+
 #[test]
 fn resolve_display_identities_ignores_non_contact_profile_documents() {
     let mut conn = open_db();
@@ -344,14 +337,7 @@ fn resolve_display_identities_ignores_non_contact_profile_documents() {
         "note",
         "Secret Note Title",
     );
-    assert!(
-        !load_org_directory_display_names(&mut conn, ORG)
-            .unwrap()
-            .contains_key(ADA_UID)
-    );
-    let resolved = resolve_users(&mut conn, SELF_UID, &[ADA_UID.to_owned()]);
-    assert_eq!(resolved.users[0].display_name, None);
-    assert_eq!(resolved.users[0].fallback_label, short_display_id(ADA_UID));
+    assert_ada_is_unnamed(&mut conn);
 }
 
 #[test]
@@ -375,14 +361,22 @@ fn resolve_display_identities_ignores_contact_outside_roster_profiles_root() {
         "contact",
         "Personal Contact Spoof",
     );
-    assert!(
-        !load_org_directory_display_names(&mut conn, ORG)
-            .unwrap()
-            .contains_key(ADA_UID)
-    );
-    let resolved = resolve_users(&mut conn, SELF_UID, &[ADA_UID.to_owned()]);
-    assert_eq!(resolved.users[0].display_name, None);
-    assert_eq!(resolved.users[0].fallback_label, short_display_id(ADA_UID));
+    assert_ada_is_unnamed(&mut conn);
+}
+
+fn own_device_label(
+    device_id: &str,
+    label: Option<&str>,
+    descriptor_json: Option<&str>,
+) -> OwnDeviceLabelRecord {
+    OwnDeviceLabelRecord {
+        identity_trust_domain: DOMAIN.to_owned(),
+        user_id: SELF_UID.to_owned(),
+        device_id: device_id.to_owned(),
+        label: label.map(str::to_owned),
+        descriptor_json: descriptor_json.map(str::to_owned),
+        updated_at: "2026-04-02T00:00:00Z".to_owned(),
+    }
 }
 
 #[test]
@@ -408,22 +402,12 @@ fn resolve_display_identities_resolves_own_device_labels_and_signer_fallbacks() 
         DOMAIN,
         SELF_UID,
         &[
-            OwnDeviceLabelRecord {
-                identity_trust_domain: DOMAIN.to_owned(),
-                user_id: SELF_UID.to_owned(),
-                device_id: DEV_THIS.to_owned(),
-                label: Some("MacBook Pro".to_owned()),
-                descriptor_json: None,
-                updated_at: "2026-04-02T00:00:00Z".to_owned(),
-            },
-            OwnDeviceLabelRecord {
-                identity_trust_domain: DOMAIN.to_owned(),
-                user_id: SELF_UID.to_owned(),
-                device_id: DEV_OTHER.to_owned(),
-                label: None,
-                descriptor_json: Some(r#"{"os":"macOS","platform":"desktop"}"#.to_owned()),
-                updated_at: "2026-04-02T00:00:00Z".to_owned(),
-            },
+            own_device_label(DEV_THIS, Some("MacBook Pro"), None),
+            own_device_label(
+                DEV_OTHER,
+                None,
+                Some(r#"{"os":"macOS","platform":"desktop"}"#),
+            ),
         ],
     )
     .unwrap();
@@ -470,14 +454,11 @@ fn resolve_display_identities_resolves_own_device_labels_and_signer_fallbacks() 
 
 #[test]
 fn format_own_device_label_rejects_numeric_descriptor_values() {
-    let rec = OwnDeviceLabelRecord {
-        identity_trust_domain: DOMAIN.to_owned(),
-        user_id: SELF_UID.to_owned(),
-        device_id: DEV_OTHER.to_owned(),
-        label: None,
-        descriptor_json: Some(r#"{"platform":"desktop","version":1}"#.to_owned()),
-        updated_at: "2026-04-02T00:00:00Z".to_owned(),
-    };
+    let rec = own_device_label(
+        DEV_OTHER,
+        None,
+        Some(r#"{"platform":"desktop","version":1}"#),
+    );
     assert_eq!(
         tearleads_client::repos::own_device_labels::format_own_device_label(&rec),
         None

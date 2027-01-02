@@ -1,8 +1,6 @@
 //! The lanes that [`crate::sync::runner::executor::DefaultSyncLaneExecutor`] runs for the
 //! coordinator, over a client that blocks.
 
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-
 use crate::blobs::BlobStorePort;
 
 use crate::sync::SyncError;
@@ -14,20 +12,13 @@ use crate::sync::transport::coordinator_types::{
     AttachmentSyncTarget, DocumentSyncTarget, SyncLaneExecutor, SyncLanePorts,
 };
 use crate::sync::transport::false_deletions::{DoubtfulCheckTarget, run_doubtful_check};
+use crate::sync::transport::lane_ports::PortTypes;
 use crate::sync::transport::signed_reads::{SignedReadOutcome, SignedReadStep};
 
-impl<S, H, B, C, K, R> SyncLaneExecutor<S, H, B, C, K, R> for DefaultSyncLaneExecutor
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    B: BlobStorePort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+impl<P: PortTypes, B: BlobStorePort + ?Sized> SyncLaneExecutor<P, B> for DefaultSyncLaneExecutor {
     fn sync_document(
         &mut self,
-        mut ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        mut ports: SyncLanePorts<'_, '_, P>,
         target: DocumentSyncTarget<'_>,
     ) -> Result<(), SyncError> {
         execute_document_sync(self, &mut ports, target)
@@ -35,7 +26,7 @@ where
 
     fn check_doubtful_deletions(
         &mut self,
-        mut ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        mut ports: SyncLanePorts<'_, '_, P>,
         target: DoubtfulCheckTarget<'_>,
     ) -> Result<(), SyncError> {
         run_doubtful_check(self, &mut ports, target)
@@ -43,7 +34,7 @@ where
 
     fn read_signed_state(
         &mut self,
-        mut ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        mut ports: SyncLanePorts<'_, '_, P>,
         step: &mut SignedReadStep,
         now_iso: &str,
     ) -> Result<SignedReadOutcome, SyncError> {
@@ -58,7 +49,7 @@ where
 
     fn sync_attachments(
         &mut self,
-        mut ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        mut ports: SyncLanePorts<'_, '_, P>,
         blob_store: &mut B,
         target: AttachmentSyncTarget<'_>,
     ) -> Result<(), SyncError> {

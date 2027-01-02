@@ -1,11 +1,11 @@
 //! Online Continuity seeding stages for owner self-contact, Trash items,
 //! roster groups/profiles, and top-level root/contact documents.
 
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::HttpPort;
 
 use crate::blobs::BlobStorePort;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::GroupPrincipalPolicyRef;
+use crate::sync::mutations::{GroupPrincipalPolicyRef, PortTypes};
 
 use super::SeedError;
 use super::container_metadata::ensure_trash_container_online;
@@ -27,19 +27,14 @@ use super::runner_online::{OnlineAccountResolver, OnlineSeedCtx, SeedContinuityO
 use super::runner_online_docs::seed_one_document_online;
 use super::spec::SeedAssetSource;
 
-pub(super) fn seed_trash_documents_online<S, B, H, C, R, K, A>(
-    ctx: &mut OnlineSeedCtx<'_, '_, '_, S, B, H, C, R, K, A>,
+pub(super) fn seed_trash_documents_online<P: PortTypes, B, A>(
+    ctx: &mut OnlineSeedCtx<'_, '_, '_, P, B, A>,
     resolver: &OnlineAccountResolver<'_>,
     report: &mut SeedContinuityOnlineReport,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<(), SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
     A: SeedAssetSource + ?Sized,
 {
     let trash_docs = trash_seed_documents(&ctx.assets.spec)?;
@@ -83,22 +78,17 @@ where
 
 /// Gives each group member an account, a roster entry, and a name on it, and
 /// creates the groups.
-pub(super) fn seed_roster_online<S, B, H, HA, C, R, K, A, M>(
-    ctx: &mut OnlineSeedCtx<'_, '_, '_, S, B, H, C, R, K, A>,
-    admin_client: &mut SyncHttpClient<'_, HA, K>,
+pub(super) fn seed_roster_online<P: PortTypes, B, HA, A, M>(
+    ctx: &mut OnlineSeedCtx<'_, '_, '_, P, B, A>,
+    admin_client: &mut SyncHttpClient<'_, HA, P::Clock>,
     registrar: &mut M,
     roster_ctx: &mut RosterProvisioningContext<'_>,
     merged_group_policies: &mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<RosterSeedReport, SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
     HA: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
     A: SeedAssetSource + ?Sized,
     M: MemberRegistrar + ?Sized,
 {
@@ -199,8 +189,8 @@ where
     Ok(report)
 }
 
-pub(super) fn seed_root_documents_online<S, B, H, C, R, K, A>(
-    ctx: &mut OnlineSeedCtx<'_, '_, '_, S, B, H, C, R, K, A>,
+pub(super) fn seed_root_documents_online<P: PortTypes, B, A>(
+    ctx: &mut OnlineSeedCtx<'_, '_, '_, P, B, A>,
     root_docs: &[SeedDocument],
     contacts_container_id: &str,
     resolver: &OnlineAccountResolver<'_>,
@@ -208,12 +198,7 @@ pub(super) fn seed_root_documents_online<S, B, H, C, R, K, A>(
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<(), SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
     A: SeedAssetSource + ?Sized,
 {
     let root_total = root_docs.len();

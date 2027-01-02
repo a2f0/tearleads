@@ -30,6 +30,7 @@ use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::policy::step_projection_checkpoints::accept_container_projection;
 use crate::sync::steps::repair::step_repair::RepairDocumentAncestorsStep;
 use crate::sync::steps::step_http::run_step_machine_blocking;
+use crate::sync::transport::lane_ports::SyncLanePorts;
 use crate::sync::{SyncError, hex_lower};
 
 pub(in crate::sync) fn lane_of(user: &UserActor) -> DefaultSyncLaneExecutor {
@@ -126,7 +127,7 @@ fn repair(learned: Learned, served: &[usize]) -> CarriedRekey {
     let mut announced = false;
     let result = run_step_machine_blocking(
         &mut exec,
-        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+        &mut SyncLanePorts::new(
             &mut world.db,
             &mut authed_mock_client(&mut http, &clock),
             &PureRustBulkCrypto,

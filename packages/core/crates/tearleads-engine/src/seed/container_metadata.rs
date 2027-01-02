@@ -23,7 +23,8 @@ use crate::sync::document_push::{
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
-    ContainerMutationAuthor, ContainerMutationContext, CreatedContainerResult, create_container,
+    ContainerMutationAuthor, ContainerMutationContext, CreatedContainerResult, PortTypes,
+    create_container,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 
@@ -142,20 +143,13 @@ where
 ///
 /// # Errors
 /// Returns [`SeedError`] if the update cannot be stored, sealed or sent.
-pub fn push_created_container_display<S, H, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub fn push_created_container_display<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     created: &CreatedContainerResult,
     display: ContainerDisplayTarget<'_>,
     author: &ContainerMutationAuthor,
     now_iso: &str,
-) -> Result<DocumentPushOutcome, SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<DocumentPushOutcome, SeedError> {
     let container_id = &created.ack.container.head.container_id;
     let end_vv = queue_container_metadata_fields(
         lane.storage,
@@ -205,20 +199,13 @@ where
 
 /// Sends a new folder's display name and icon with [`push_created_container_display`],
 /// then updates the local SQLite `containers` row with them.
-pub(super) fn push_container_metadata_display_name<S, H, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(super) fn push_container_metadata_display_name<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     created: &CreatedContainerResult,
     display: ContainerDisplayTarget<'_>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<(), SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<(), SeedError> {
     let container_id = &created.ack.container.head.container_id;
     match push_created_container_display(
         lane,
@@ -267,20 +254,13 @@ where
 /// stale-parent conflicts, adopts concurrently claimed `systemSlotTaken`
 /// containers via parent-lane crawl, and falls back to verified recovery on
 /// already-exists `409`.
-pub(super) fn create_or_fetch_named_container<S, H, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(super) fn create_or_fetch_named_container<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     parent_projection: &mut Value,
     target: &NamedContainerTarget<'_>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<NamedContainerOutcome, SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<NamedContainerOutcome, SeedError> {
     let expected_parent_id = projection_leaf_container_id(parent_projection).map(str::to_owned);
     let spec = crate::sync::mutations::CreateContainerSpec {
         container_id: Some(target.container_id),

@@ -12,6 +12,7 @@ use tearleads_engine::sync::coordinator::{
     AttachmentSyncTarget, DocumentSyncTarget, SyncLanePorts,
 };
 use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::mutations::PortTypes;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions, SyncError};
 use tearleads_host::account_store::NativeAccountStore;
@@ -102,20 +103,13 @@ impl CliSyncSession {
     /// and a prefetched sibling batch fails with an item verification refusal
     /// before the primary projection commits, retries the primary item alone so
     /// a poisoned sibling cannot refuse it.
-    pub(crate) fn sync_doc_with_optional_isolation<S, H, K, C, R>(
+    pub(crate) fn sync_doc_with_optional_isolation<P: PortTypes>(
         &mut self,
-        ports: &mut CliSyncPorts<'_, '_, S, H, K, C, R>,
+        ports: &mut CliSyncPorts<'_, '_, P>,
         target: DocumentSyncTarget<'_>,
         prefetch: DocumentSyncPrefetchOptions,
         isolate_on_refusal: bool,
-    ) -> Result<DocumentSyncPassOutcome, SyncError>
-    where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        R: RngPort + ?Sized,
-    {
+    ) -> Result<DocumentSyncPassOutcome, SyncError> {
         let is_meta_batch = !prefetch.extra_prefetch_meta_containers.is_empty();
         let had_extras = is_meta_batch || !prefetch.extra_prefetch_doc_ids.is_empty();
         let pull_only = prefetch.pull_only;

@@ -2,7 +2,7 @@
 //! and attachment access-material construction helpers.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, delete_pending_attachment, list_pending_attachments,
 };
@@ -21,6 +21,7 @@ use crate::sync::attachments::{
 use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::document_pull::read_sendable_processed_cursor;
 use crate::sync::folder_key_currency::FolderPublicKey;
+use crate::sync::mutations::PortTypes;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::SeedError;
@@ -59,21 +60,14 @@ pub(super) fn build_initial_bind_state<S: StoragePort + ?Sized>(
     })
 }
 
-pub(super) fn advance_bind_state_after_refusal<S, H, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(super) fn advance_bind_state_after_refusal<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     target: &SeedAttachmentDocTarget<'_>,
     container_projection: &Value,
     intent: &DocumentAttachment,
     state: &mut BindAttemptState,
     input: &mut SeedContinuityOnlineInput<'_>,
-) -> Result<bool, SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<bool, SeedError> {
     let Some((next_vv, next_cursor, next_mh)) =
         reconcile_seed_doc_after_bind_refusal(lane, target, container_projection, intent, input)?
     else {
@@ -96,20 +90,13 @@ where
 /// checks whether the seed attachment slot is still unmodified and unbound.
 /// Returns `Ok(None)` when the slot was removed, renamed, replaced, edited, or
 /// bound remotely so the caller abandons the seed upload cleanly.
-pub(super) fn reconcile_seed_doc_after_bind_refusal<S, H, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(super) fn reconcile_seed_doc_after_bind_refusal<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     target: &SeedAttachmentDocTarget<'_>,
     container_projection: &Value,
     intent: &DocumentAttachment,
     input: &mut SeedContinuityOnlineInput<'_>,
-) -> Result<Option<(String, Option<String>, String)>, SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<Option<(String, Option<String>, String)>, SeedError> {
     let mut warmed = None;
     let doc_proj = fetch_document_projection_warming_into(
         lane.storage,

@@ -14,6 +14,7 @@ use crate::sync::steps::policy::step_projection_checkpoints::{
 };
 use crate::sync::steps::step_http::run_step_machine_blocking;
 use crate::sync::transport::http::SyncHttpClient;
+use crate::sync::transport::lane_ports::SyncLanePorts;
 
 /// Settles a document that the server says is gone. That answer is unsigned, so
 /// only a verified purge proof counts: it removes the local copy, or moves one
@@ -43,8 +44,7 @@ where
         document_id.to_owned(),
     );
     let mut warmed_users = StringSet::new();
-    let mut lane_ports =
-        crate::sync::transport::lane_ports::SyncLanePorts::new(storage, client, crypto, rng, held);
+    let mut lane_ports = SyncLanePorts::new(storage, client, crypto, rng, held);
     match run_step_machine_blocking(exec, &mut lane_ports, target.now_iso, |deps, incoming| {
         step.step(deps, incoming, &mut warmed_users)
     }) {

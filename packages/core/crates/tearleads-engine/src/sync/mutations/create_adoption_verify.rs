@@ -2,7 +2,7 @@
 //! for `container.create` local-intent replay.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::{ContainerRecord, get_container};
 use tearleads_client::repos::intent_ops::{
     AdoptionPlacementInput, RecordIntentErrorCas, SettleContainerCreateInput,
@@ -28,6 +28,7 @@ use super::wire_types::{
     is_already_purged_or_missing_doc_error,
 };
 use crate::sync::step_recipient_refresh::MutationPorts;
+use crate::sync::transport::lane_ports::PortTypes;
 
 /// Verified remote container identity and lineage facts extracted from a
 /// cryptographically verified `ContainerWriterProjection`.
@@ -189,21 +190,14 @@ fn record_adoption_read_error_and_retry<S: StoragePort + ?Sized>(
     Err(err)
 }
 
-fn settle_verified_adopted_container_create<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+fn settle_verified_adopted_container_create<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     container_id: &str,
     intent: &LocalIntentRecord,
     remote_proj: Value,
     verified: VerifiedAdoptableContainerCreate,
     now_iso: &str,
-) -> Result<ContainerCreateReplayOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<ContainerCreateReplayOutcome, SyncError> {
     ports
         .exec
         .insert_verified_container_projection(container_id.to_owned(), remote_proj);
@@ -287,21 +281,14 @@ fn park_adoption_refusal<S: StoragePort + ?Sized>(
 }
 
 /// What happens to `intent` if its folder, or the folder's document, could not be read.
-fn settle_failed_adoption_read<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+fn settle_failed_adoption_read<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     intent: &LocalIntentRecord,
     organization_id: &str,
     err: SyncError,
     is_gone: bool,
     now_iso: &str,
-) -> Result<ContainerCreateReplayOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<ContainerCreateReplayOutcome, SyncError> {
     if is_gone {
         return park_deleted_create_for_parent_crawl(ports.storage, intent, &err, now_iso);
     }
@@ -316,19 +303,12 @@ where
     )
 }
 
-pub(super) fn try_adopt_existing_container_create<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+pub(super) fn try_adopt_existing_container_create<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     container: &ContainerRecord,
     intent: &LocalIntentRecord,
     now_iso: &str,
-) -> Result<ContainerCreateReplayOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<ContainerCreateReplayOutcome, SyncError> {
     let expected_org_id = if container.organization_id.is_empty() {
         get_container(ports.storage, &intent.target_container_id)?
             .map(|p| p.organization_id)

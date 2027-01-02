@@ -123,7 +123,7 @@ pub use self::carried_rekey_stages::{
     upload_carried_rekey_stage_chunks,
 };
 pub use self::carried_rekeys::{
-    CarriedRekeyPorts, SubmittedContainerRotation, VerifiedWriterProjection, ancestor_projection,
+    SubmittedContainerRotation, VerifiedWriterProjection, ancestor_projection,
     check_served_descendant_placement, check_unread_people_of_folders, outdated_folder_above,
     path_container_ids, plan_carried_descendant_rekeys, rebase_container_writer_projection,
     submit_rotation_carrying_descendants,
@@ -166,7 +166,7 @@ pub use self::plan_share::{
 pub use self::purge_limits::purge_request_limit;
 pub(crate) use self::wire_types::is_stage_overtaken_conflict;
 pub(crate) use self::workflows_context::query_single_container_projection;
-pub use crate::sync::transport::lane_ports::SyncLanePorts;
+pub use crate::sync::transport::lane_ports::{PortTypes, Ports, SyncLanePorts};
 // Checks signatures only. Callers outside `sync` get
 // `step_projection_checkpoints::accept_container_projection` instead.
 #[cfg(test)]

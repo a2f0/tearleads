@@ -30,6 +30,7 @@ use crate::sync::mutations::build_new_document_plan;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::{CreatedDocumentResult, DefaultSyncLaneExecutor};
 use crate::sync::transport::http::SyncHttpClient;
+use crate::sync::transport::lane_ports::SyncLanePorts;
 
 /// Parameters for [`DefaultSyncLaneExecutor::create_document`].
 #[derive(Debug, Clone, Copy)]
@@ -319,13 +320,7 @@ impl DefaultSyncLaneExecutor {
             crate::sync::current_folder::document_access::ReadDocumentAccessStepMachine::new(
                 document_id.to_owned(),
             );
-        let mut ports = crate::sync::transport::lane_ports::SyncLanePorts::new(
-            storage,
-            client,
-            crypto,
-            rng,
-            held_citations,
-        );
+        let mut ports = SyncLanePorts::new(storage, client, crypto, rng, held_citations);
         crate::sync::steps::step_http::run_step_machine_blocking(
             self,
             &mut ports,

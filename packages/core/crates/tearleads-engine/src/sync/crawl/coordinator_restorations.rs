@@ -3,9 +3,7 @@
 //! A listing is unsigned, so a server could start a read with each one it sends.
 //! Every run that shows no folder therefore doubles the time to the next.
 
-use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort, WebSocketPort,
-};
+use tearleads_client::ports::{ClockPort, SqlQuery, SqlValue, StoragePort, WebSocketPort};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::document_runtime::list_document_attachment_repairs_requested;
 use tearleads_client::repos::documents::{find_document_by_server_id, get_document};
@@ -21,6 +19,7 @@ use crate::sync::coordinator_lanes::{SyncLaneKind, SyncLaneScheduler};
 use crate::sync::crawl::containers_types::ParentLaneCrawlOutcome;
 use crate::sync::realtime::RealtimeEffects;
 use crate::sync::transport::coordinator_types::SyncEngineDeps;
+use crate::sync::transport::lane_ports::PortTypes;
 
 impl SyncLaneScheduler {
     /// `(base_ms, max_ms)` local backoff bounds (`(2_000, 60_000)` on `wasm32`).
@@ -323,18 +322,13 @@ impl SyncEngine {
     }
 
     /// Requests what the folders of a run owe next.
-    pub(in crate::sync) fn pass_on_restored_containers<S, H, W, B, C, K, R>(
+    pub(in crate::sync) fn pass_on_restored_containers<P: PortTypes, W, B>(
         &mut self,
-        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        deps: &mut SyncEngineDeps<'_, P, W, B>,
         done: &ContainerRestorationOutcome,
     ) where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
         W: WebSocketPort + ?Sized,
         B: BlobStorePort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
     {
         self.wake_restored_container_lanes(&done.listed);
         self.request_listed_followups(&done.listed);

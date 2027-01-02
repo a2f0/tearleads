@@ -1,7 +1,6 @@
 //! Step-driven Sans-I/O port adapters (`StepHttpPort`, `EffectWebSocketPort`)
 //! and in-flight sync operation state for `tearleads-engine-wasm`.
 
-use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{
     HttpResponse, PortError, WebSocketFrame, WebSocketPort, WebSocketState,
@@ -9,6 +8,7 @@ use tearleads_client::ports::{
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::sync::containers::DocumentLaneBatchEntry;
 use tearleads_engine::sync::coordinator::SyncLaneKind;
+use tearleads_engine::sync::executor::PinnedProjections;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::signed_reads::SignedReadStep;
 use tearleads_engine::sync::step_attach::AttachmentSyncStepMachine;
@@ -89,8 +89,7 @@ pub(crate) struct IntentReplayOpState {
     pub(crate) pending_request_digest: [u8; 32],
     pub(crate) pending_request_mutating: bool,
     pub(crate) initial_held_citations: Box<HeldProjectionCitations>,
-    pub(crate) initial_doc_projection_cache: Option<(String, Option<Value>)>,
-    pub(crate) initial_cache_eviction_epoch: u64,
+    pub(crate) pinned_projections: Box<PinnedProjections>,
     pub(crate) initial_create_adopt_hydrated: bool,
     /// Key-epoch hints snapshotted when the intent replay started so mid-flight
     /// WS frames or disconnects cannot make replay diverge.

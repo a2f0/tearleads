@@ -3,7 +3,7 @@
 //! healed document push coordination.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{BulkCryptoPort, RngPort, StoragePort};
 use zeroize::Zeroizing;
 
 use crate::sync::SyncError;
@@ -38,6 +38,7 @@ use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
 use crate::sync::mutations::workflows::ContainerMutationContext;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::transport::coordinator_types::SyncLanePorts;
+use crate::sync::transport::lane_ports::PortTypes;
 
 /// Pure staleness decision over parsed document-projection bundle inputs.
 pub(in crate::sync) fn is_content_key_bundle_stale_input(
@@ -141,14 +142,8 @@ impl<'a> StaleHealPushSpec<'a> {
 /// checked, sealing the rotated DEK predecessor bridge, DEK keyring, and
 /// ML-DSA-87 writer-signed `DocumentContentKeyBundle`, and self-verifying before
 /// returning.
-fn plan_stale_document_content_key_heal_verified<
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
->(
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+fn plan_stale_document_content_key_heal_verified<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     doc_projection: &VerifiedStaleHealProjection,
     author: &ContainerMutationAuthor,
     caller_keys: &CallerUnwrapKeys,
@@ -267,14 +262,8 @@ enum PushHealPass {
 /// # Errors
 /// Returns [`SyncError`] on repair refusal (`ContainerKekRepairInaccessible`),
 /// crypto/healing failure, HTTP error, or SQLite failure.
-pub(crate) fn push_queued_document_updates_with_heal<
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
->(
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(crate) fn push_queued_document_updates_with_heal<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     spec: &StaleHealPushSpec<'_>,
     initial_doc_projection: Value,
     ctx: &ContainerMutationContext<'_>,
@@ -385,14 +374,8 @@ struct ActivePushMaterial {
     healed: Option<ResolvedStaleHealMaterial>,
 }
 
-fn resolve_active_push_material<
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
->(
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+fn resolve_active_push_material<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     document_id: DocumentId<'_>,
     doc_projection: &VerifiedStaleHealProjection,
     ctx: &ContainerMutationContext<'_>,

@@ -26,7 +26,7 @@ use crate::sync::mutations::projection_verify::{
     ContainerProjectionWire, verify_container_writer_projection,
 };
 use crate::sync::mutations::{
-    AccessEventSignInput, ContainerCreatePlan, build_metadata_document_create_plan,
+    AccessEventSignInput, ContainerCreatePlan, SyncLanePorts, build_metadata_document_create_plan,
     derive_container_manifest_from_state, rekey_container, sign_access_event,
 };
 use crate::test_support::{FixedClock, TestRng};
@@ -77,13 +77,7 @@ fn forged_direct_grants_on_rekey_leaf_and_mismatched_parent_kek_refused() {
     ));
     let mut http_unused = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
     let mut client = authed_mock_client(&mut http_unused, &env.clock);
-    let mut lane = crate::sync::mutations::SyncLanePorts::new(
-        &mut env.db,
-        &mut client,
-        &crypto,
-        &mut rng,
-        &mut env.held,
-    );
+    let mut lane = SyncLanePorts::new(&mut env.db, &mut client, &crypto, &mut rng, &mut env.held);
     assert!(matches!(
         rekey_container(
             &mut lane,

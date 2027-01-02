@@ -18,7 +18,7 @@ use tearleads_client::repos::typed_places::has_held_place;
 use tearleads_client::repos::waiting_moves::container_takes_nothing_yet;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::executor::{DefaultSyncLaneExecutor, PinnedProjections};
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::sync::intents::sync_intent_documents::select_local_document_create;
@@ -305,35 +305,19 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
     Ok(SelectedIntent::None)
 }
 
-pub(crate) fn snapshot_placement_doc_projection<S: StoragePort + ?Sized>(
-    exec: Option<&mut DefaultSyncLaneExecutor>,
+/// What `exec` holds as the replay of `work` begins. A move of a note does not go by a
+/// head of the note that is out of date by then.
+pub(crate) fn pin_replay_projections<S: StoragePort + ?Sized>(
+    exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     work: &ReplayWorkItem,
-) -> Option<(String, Option<Value>)> {
-    let ReplayWorkItem::Intent(intent) = work else {
-        return None;
-    };
-    if intent.lane != LocalIntentLane::DocumentPlacement {
-        return None;
+) -> PinnedProjections {
+    if let ReplayWorkItem::Intent(intent) = work
+        && intent.lane == LocalIntentLane::DocumentPlacement
+    {
+        exec.forget_stale_document_head(storage, &intent.subject_id);
     }
-    let proj = exec.and_then(|e| e.snapshot_fresh_doc_projection(storage, &intent.subject_id));
-    Some((intent.subject_id.clone(), proj))
-}
-
-pub(crate) fn apply_placement_doc_projection_snapshot(
-    exec: &mut DefaultSyncLaneExecutor,
-    snapshot: Option<&(String, Option<Value>)>,
-    initial_cache_eviction_epoch: u64,
-) {
-    if let Some((doc_id, proj)) = snapshot {
-        match proj {
-            Some(value) => {
-                exec.restore_verified_doc_projection_snapshot(doc_id.clone(), value.clone());
-            }
-            None => exec.remove_verified_doc_projection(doc_id),
-        }
-        exec.set_replay_eviction_since(Some(initial_cache_eviction_epoch));
-    }
+    exec.pin_projections()
 }
 
 fn parse_link_set_document_id(url: &str) -> Option<&str> {

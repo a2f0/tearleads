@@ -26,6 +26,7 @@ use crate::sync::steps::policy::step_projection_checkpoints::accept_container_pr
 use crate::sync::steps::repair::step_recipient_refresh_fixtures::CLOCK;
 use crate::sync::steps::repair::step_recipient_refresh_identity_tests::Here;
 use crate::sync::steps::step_http::run_step_machine_blocking;
+use crate::sync::transport::lane_ports::SyncLanePorts;
 use crate::sync::trust::held_people_fixtures::{
     FOLDER, Person, rekeyed_by, rekeyed_in, shared_by, two_danas,
 };
@@ -45,7 +46,7 @@ impl Here {
         let mut warmed = StringSet::new();
         run_step_machine_blocking(
             &mut self.lane,
-            &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            &mut SyncLanePorts::new(
                 &mut self.org.storage,
                 &mut authed_mock_client(&mut http, &CLOCK),
                 &PureRustBulkCrypto,

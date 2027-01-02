@@ -1,7 +1,6 @@
 //! Attachment blob content-key rewrapping helper for document link-set mutations.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::ML_KEM1024_PUBLIC_KEY_BYTES;
 use zeroize::Zeroizing;
@@ -17,6 +16,7 @@ use crate::sync::documents::document_link_set_parse::doc_authorizing_paths;
 use crate::sync::documents::document_stale_heal_support::VerifiedDocWrapTarget;
 use crate::sync::ids::{BlobId, DocumentId, OrganizationId};
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
+use crate::sync::transport::lane_ports::PortTypes;
 
 /// Document and organization scope for attachment blob rewrapping during link-set changes.
 #[derive(Clone, Copy)]
@@ -33,22 +33,15 @@ pub(in crate::sync) struct BlobRewrapState<'a> {
     pub(in crate::sync) hydrated_history: &'a mut bool,
 }
 
-pub(in crate::sync::documents) fn wrap_missing_blob_targets<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+pub(in crate::sync::documents) fn wrap_missing_blob_targets<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     target: BlobRewrapTarget<'_>,
     doc_proj: &VerifiedLinkSetDocument,
     attachment: &BoundAttachment,
     missing_targets: &[&VerifiedDocWrapTarget],
     retained_key: Option<&Zeroizing<[u8; 32]>>,
     state: &mut BlobRewrapState<'_>,
-) -> Result<Vec<Value>, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<Vec<Value>, SyncError> {
     let binding = attachment.listed();
     let raw_targets = binding
         .content_key_bundle

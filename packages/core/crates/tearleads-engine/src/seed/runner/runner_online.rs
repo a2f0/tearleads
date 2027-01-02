@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort};
 use tearleads_client::repos::org_read_model::OrgContainerGrantRow;
 use tearleads_core::canonical::StringMap;
 use zeroize::Zeroizing;
@@ -14,7 +14,7 @@ use crate::blobs::BlobStorePort;
 use crate::sync::WriterKeyMap;
 use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
+use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef, PortTypes};
 
 use super::SeedError;
 use super::calendar_resolve::format_utc_iso_date;
@@ -34,16 +34,8 @@ use super::spec::{LoadedContinuityAssets, SeedAssetSource, load_continuity_asset
 
 /// Shared sync/blob ports, mutable seeding input, and run timestamp threaded
 /// through online document, owner-merge, and attachment helpers.
-pub(super) struct OnlineDocExec<'a, 'c, 'in_a, S, B, H, C, R, K>
-where
-    S: StoragePort + ?Sized,
-    B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    pub(super) lane: SyncLanePorts<'a, 'c, S, H, C, K, R>,
+pub(super) struct OnlineDocExec<'a, 'c, 'in_a, P: PortTypes, B: ?Sized> {
+    pub(super) lane: SyncLanePorts<'a, 'c, P>,
     pub(super) blob_store: &'a mut B,
     pub(super) input: &'a mut SeedContinuityOnlineInput<'in_a>,
     pub(super) timestamp_iso: &'a str,
@@ -52,17 +44,8 @@ where
 
 /// Shared execution ports plus Continuity asset access threaded through online
 /// seeding stages.
-pub(super) struct OnlineSeedCtx<'a, 'c, 'in_a, S, B, H, C, R, K, A>
-where
-    S: StoragePort + ?Sized,
-    B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
-    A: SeedAssetSource + ?Sized,
-{
-    pub(super) exec: OnlineDocExec<'a, 'c, 'in_a, S, B, H, C, R, K>,
+pub(super) struct OnlineSeedCtx<'a, 'c, 'in_a, P: PortTypes, B: ?Sized, A: ?Sized> {
+    pub(super) exec: OnlineDocExec<'a, 'c, 'in_a, P, B>,
     pub(super) asset_source: &'a mut A,
     pub(super) assets: &'a LoadedContinuityAssets,
 }
@@ -173,6 +156,13 @@ pub struct SeedContinuityOnlineReport {
     pub roster: Option<RosterSeedReport>,
 }
 
+/// The client, the registrar and the context that a roster is set up with.
+pub type RosterSeeder<'a, 'c, 'r, H, K, M> = (
+    &'a mut SyncHttpClient<'c, H, K>,
+    &'a mut M,
+    &'a mut RosterProvisioningContext<'r>,
+);
+
 /// Seeds the Continuity dataset online against the Tearleads API over
 /// `StoragePort`, `BlobStorePort`, `HttpPort`, `BulkCryptoPort`, `RngPort`,
 /// `ClockPort`, and `SeedAssetSource`, with optional `--roster` provisioning
@@ -184,27 +174,18 @@ pub struct SeedContinuityOnlineReport {
 ///
 /// # Errors
 /// Returns [`SeedError`] on asset validation, HTTP/protocol, crypto, or storage error.
-pub fn seed_continuity_online_with_progress<S, B, H, HA, C, R, K, A, M>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub fn seed_continuity_online_with_progress<P: PortTypes, B, HA, A, M>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     blob_store: &mut B,
-    clock: &K,
+    clock: &P::Clock,
     asset_source: &mut A,
     mut input: SeedContinuityOnlineInput<'_>,
-    mut roster_opt: Option<(
-        &mut SyncHttpClient<'_, HA, K>,
-        &mut M,
-        &mut RosterProvisioningContext<'_>,
-    )>,
+    mut roster_opt: Option<RosterSeeder<'_, '_, '_, HA, P::Clock, M>>,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<SeedContinuityOnlineReport, SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
     HA: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
     A: SeedAssetSource + ?Sized,
     M: MemberRegistrar + ?Sized,
 {
@@ -336,22 +317,17 @@ fn rebind_online_input<'a>(
     }
 }
 
-fn seed_owner_root_and_trash_online<S, B, H, HA, C, R, K, A>(
-    ctx: &mut OnlineSeedCtx<'_, '_, '_, S, B, H, C, R, K, A>,
+fn seed_owner_root_and_trash_online<P: PortTypes, B, HA, A>(
+    ctx: &mut OnlineSeedCtx<'_, '_, '_, P, B, A>,
     contacts_container_id: &str,
     reference_date: &str,
-    folder_grants: &mut OnlineFolderGrantState<'_, '_, '_, HA, K>,
+    folder_grants: &mut OnlineFolderGrantState<'_, '_, '_, HA, P::Clock>,
     report: &mut SeedContinuityOnlineReport,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<(), SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
     HA: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
     A: SeedAssetSource + ?Sized,
 {
     let owner_contact_id = ctx.assets.spec.owner.as_ref().map(|o| o.id.as_str());

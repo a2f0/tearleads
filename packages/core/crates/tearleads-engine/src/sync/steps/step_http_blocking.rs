@@ -2,16 +2,15 @@
 //! [`crate::sync::transport::http::SyncHttpClient`].
 
 use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpPort, HttpRequest, HttpResponse, PortError,
-    ReciteCandidateSnapshot, RngPort, StoragePort,
+    HttpPort, HttpRequest, HttpResponse, PortError, ReciteCandidateSnapshot,
 };
 
 use crate::blobs::{BlobByteSource, BlobError, BlobStorePort};
 
-use super::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
+use super::{ConcreteStepPorts, StepHttpEnv, StepPorts, StepRuntimeDeps, SyncStepProgress};
 use crate::sync::SyncError;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
-use crate::sync::transport::lane_ports::SyncLanePorts;
+use crate::sync::transport::lane_ports::{PortTypes, SyncLanePorts};
 
 /// Tape-backed descendant-recitation candidate snapshot store bridged from [`HttpPort`].
 pub(in crate::sync) trait ReciteSnapshotTape {
@@ -30,9 +29,10 @@ impl<H: HttpPort + ?Sized> ReciteSnapshotTape for HttpTapeRef<'_, H> {
     }
 }
 
-type BlockingPorts<S, C, R> = ConcreteStepPorts<S, C, R>;
-type StepAdvance<'a, S, C, R> = dyn FnMut(
-        &mut StepRuntimeDeps<'_, BlockingPorts<S, C, R>>,
+type BlockingPorts<P> =
+    ConcreteStepPorts<<P as StepPorts>::Storage, <P as StepPorts>::Crypto, <P as StepPorts>::Rng>;
+type StepAdvance<'a, P> = dyn FnMut(
+        &mut StepRuntimeDeps<'_, BlockingPorts<P>>,
         Option<Result<HttpResponse, PortError>>,
         &mut dyn ReciteSnapshotTape,
     ) -> Result<Option<HttpRequest>, SyncError>
@@ -62,20 +62,15 @@ impl<B: BlobStorePort + ?Sized> BlobStorePort for BlobStoreRef<'_, B> {
 
 /// Drives any resumable sync step machine synchronously over a blocking
 /// [`crate::sync::transport::http::SyncHttpClient`] without a local blob store.
-pub(crate) fn run_step_machine_blocking<T, S, H, C, K, R, F>(
+pub(crate) fn run_step_machine_blocking<P: PortTypes, T, F>(
     exec: &mut DefaultSyncLaneExecutor,
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    ports: &mut SyncLanePorts<'_, '_, P>,
     now_iso: &str,
     mut advance: F,
 ) -> Result<T, SyncError>
 where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
     F: FnMut(
-        &mut StepRuntimeDeps<'_, BlockingPorts<S, C, R>>,
+        &mut StepRuntimeDeps<'_, BlockingPorts<P>>,
         Option<Result<HttpResponse, PortError>>,
     ) -> Result<SyncStepProgress<T>, SyncError>,
 {
@@ -87,20 +82,15 @@ where
 /// Drives any resumable sync step machine synchronously over
 /// [`crate::sync::transport::http::SyncHttpClient`], also exposing the port's
 /// [`ReciteSnapshotTape`] for tape-replay stability.
-pub(in crate::sync) fn run_step_machine_blocking_with_recite_tape<T, S, H, C, K, R, F>(
+pub(in crate::sync) fn run_step_machine_blocking_with_recite_tape<P: PortTypes, T, F>(
     exec: &mut DefaultSyncLaneExecutor,
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    ports: &mut SyncLanePorts<'_, '_, P>,
     now_iso: &str,
     advance: F,
 ) -> Result<T, SyncError>
 where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
     F: FnMut(
-        &mut StepRuntimeDeps<'_, BlockingPorts<S, C, R>>,
+        &mut StepRuntimeDeps<'_, BlockingPorts<P>>,
         Option<Result<HttpResponse, PortError>>,
         &mut dyn ReciteSnapshotTape,
     ) -> Result<SyncStepProgress<T>, SyncError>,
@@ -110,22 +100,17 @@ where
 
 /// Drives any resumable sync step machine synchronously over a blocking
 /// [`crate::sync::transport::http::SyncHttpClient`] with an attached [`BlobStorePort`].
-pub(in crate::sync) fn run_step_machine_blocking_with_blobs<T, S, H, B, C, K, R, F>(
+pub(in crate::sync) fn run_step_machine_blocking_with_blobs<P: PortTypes, T, B, F>(
     exec: &mut DefaultSyncLaneExecutor,
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    ports: &mut SyncLanePorts<'_, '_, P>,
     blob_store: &mut B,
     now_iso: &str,
     mut advance: F,
 ) -> Result<T, SyncError>
 where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
     B: BlobStorePort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
     F: FnMut(
-        &mut StepRuntimeDeps<'_, BlockingPorts<S, C, R>>,
+        &mut StepRuntimeDeps<'_, BlockingPorts<P>>,
         Option<Result<HttpResponse, PortError>>,
     ) -> Result<SyncStepProgress<T>, SyncError>,
 {
@@ -139,24 +124,17 @@ where
     )
 }
 
-fn run_step_machine_inner<T, S, H, C, K, R>(
+fn run_step_machine_inner<P: PortTypes, T>(
     exec: &mut DefaultSyncLaneExecutor,
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    ports: &mut SyncLanePorts<'_, '_, P>,
     blob_store: Option<&mut dyn BlobStorePort>,
     now_iso: &str,
     mut advance: impl FnMut(
-        &mut StepRuntimeDeps<'_, BlockingPorts<S, C, R>>,
+        &mut StepRuntimeDeps<'_, BlockingPorts<P>>,
         Option<Result<HttpResponse, PortError>>,
         &mut dyn ReciteSnapshotTape,
     ) -> Result<SyncStepProgress<T>, SyncError>,
-) -> Result<T, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<T, SyncError> {
     let mut output: Option<T> = None;
     run_step_machine_loop(
         exec,
@@ -175,20 +153,13 @@ where
 }
 
 #[inline(never)]
-fn run_step_machine_loop<S, H, C, K, R>(
+fn run_step_machine_loop<P: PortTypes>(
     exec: &mut DefaultSyncLaneExecutor,
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    ports: &mut SyncLanePorts<'_, '_, P>,
     mut blob_store: Option<&mut dyn BlobStorePort>,
     now_iso: &str,
-    step: &mut StepAdvance<'_, S, C, R>,
-) -> Result<(), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+    step: &mut StepAdvance<'_, P>,
+) -> Result<(), SyncError> {
     let SyncLanePorts {
         storage,
         client,
@@ -215,7 +186,7 @@ where
             let mut blob_ref = blob_store.as_deref_mut().map(BlobStoreRef);
             let prev_tape = exec.swap_transparency_tape(client.http_mut().take_transparency_tape());
             let step_res = {
-                let mut deps = StepRuntimeDeps::<BlockingPorts<S, C, R>> {
+                let mut deps = StepRuntimeDeps::<BlockingPorts<P>> {
                     exec,
                     storage,
                     blob_store: blob_ref.as_mut().map(|b| b as &mut dyn BlobStorePort),

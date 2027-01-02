@@ -20,22 +20,17 @@ use super::{
 type Ports<'p, 'c> = MutationPorts<
     'p,
     'c,
-    NativeSqliteConnection,
-    dyn HttpPort + 'c,
-    FixedClock,
-    PureRustBulkCrypto,
-    SplitMixRng,
+    crate::sync::mutations::Ports<
+        NativeSqliteConnection,
+        dyn HttpPort + 'c,
+        PureRustBulkCrypto,
+        FixedClock,
+        SplitMixRng,
+    >,
 >;
 
 pub(super) fn ports_of<'p, 'c>(l: &'p mut Lane<'_, 'c>) -> Ports<'p, 'c> {
-    MutationPorts {
-        exec: l.exec,
-        storage: l.db,
-        client: l.client,
-        crypto: &PureRustBulkCrypto,
-        rng: l.rng,
-        held: l.held,
-    }
+    MutationPorts::new(l.exec, l.db, l.client, &PureRustBulkCrypto, l.rng, l.held)
 }
 
 /// The folder that this device `held`, as something new is encrypted for it.

@@ -414,15 +414,15 @@ fn native_document_lane_keeps_restored_marker_until_a_page_is_applied() {
 
     // Tombstoned crawl skips HTTP (`pages_fetched == 0`, `applied_pages == 0`),
     // so the restored wake marker must NOT be consumed and doc-note stays backed off.
-    let mut deps = SyncEngineDeps {
-        storage: &mut db,
-        http: &mut http,
-        ws: &mut ws,
-        blob_store: &mut blobs,
-        crypto: &PureRustBulkCrypto,
-        clock: &clock,
-        rng: &mut rng,
-    };
+    let mut deps = SyncEngineDeps::new(
+        &mut db,
+        &mut http,
+        &mut ws,
+        &mut blobs,
+        &PureRustBulkCrypto,
+        &clock,
+        &mut rng,
+    );
     let report = engine.step(&mut deps, &mut exec, NOW).unwrap();
     assert_eq!(
         report.executed_lane_key.as_deref(),

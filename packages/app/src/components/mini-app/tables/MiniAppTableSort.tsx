@@ -75,6 +75,19 @@ interface MiniAppCompactSortLabels {
   reverse: string;
 }
 
+/** What a compact sort menu offers, and the words it uses for it. */
+interface MiniAppCompactSortWording<TKey extends string> {
+  keys: ReadonlyArray<TKey>;
+  labels: Readonly<Record<TKey, string>>;
+  leadingLabel: string;
+  sortLabels: MiniAppCompactSortLabels;
+}
+
+type MiniAppSortProps<TKey extends string> = {
+  onSort: (key: TKey) => void;
+  sort: MiniAppTableSortState<TKey>;
+};
+
 /**
  * The folded counterpart of {@link MiniAppTableSortButton}: a compact table has
  * a single summary column, so its per-column sort buttons have nowhere to live
@@ -84,14 +97,9 @@ interface MiniAppCompactSortLabels {
  * "Blob", "Reading"), so the header still reads as that column to a screen
  * reader even though its visible content is the sort control.
  */
-export function MiniAppCompactSortMenu<TKey extends string>(params: {
-  keys: ReadonlyArray<TKey>;
-  labels: Readonly<Record<TKey, string>>;
-  leadingLabel: string;
-  onSort: (key: TKey) => void;
-  sort: MiniAppTableSortState<TKey>;
-  sortLabels: MiniAppCompactSortLabels;
-}) {
+export function MiniAppCompactSortMenu<TKey extends string>(
+  params: MiniAppCompactSortWording<TKey> & MiniAppSortProps<TKey>,
+) {
   const { keys, labels, leadingLabel, onSort, sort, sortLabels } = params;
   const stateLabel =
     sort.direction === "asc" ? sortLabels.ascending : sortLabels.descending;
@@ -132,4 +140,16 @@ export function MiniAppCompactSortMenu<TKey extends string>(params: {
       />
     </>
   );
+}
+
+/**
+ * The {@link MiniAppCompactSortMenu} of one list: its keys and words are fixed,
+ * so its table and its grid pass only the sort state.
+ */
+export function miniAppCompactSortHeader<TKey extends string>(
+  wording: MiniAppCompactSortWording<TKey>,
+) {
+  return function MiniAppCompactSortHeader(props: MiniAppSortProps<TKey>) {
+    return <MiniAppCompactSortMenu {...wording} {...props} />;
+  };
 }

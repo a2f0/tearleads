@@ -40,6 +40,7 @@ use crate::sync::steps::step_http::{
 use crate::sync::steps::step_machine_repair_tests::{
     seed_typed_places_from_projection, seed_typed_places_from_query_response,
 };
+use crate::sync::transport::lane_ports::SyncLanePorts;
 use crate::sync::{SyncError, WriterKeyMap};
 
 const UPDATE: &str = "11111111-2222-4333-8444-555555555501";
@@ -249,7 +250,7 @@ impl Device {
         let clock = FixedClock(NOW_MS);
         let mut client = authed_mock_client(&mut http, &clock);
         let mut rng = SplitMixRng(0xA77);
-        let mut ports = crate::sync::transport::lane_ports::SyncLanePorts::new(
+        let mut ports = SyncLanePorts::new(
             &mut self.storage,
             &mut client,
             &PureRustBulkCrypto,

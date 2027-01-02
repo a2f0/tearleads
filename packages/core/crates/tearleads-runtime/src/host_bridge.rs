@@ -2,12 +2,19 @@
 //! `tearleads_client::ports::{StoragePort, ClockPort, RngPort}` and
 //! `tearleads_engine::blobs::BlobStorePort` with zero `unsafe`.
 
+use crate::sync::sync_effects::StepHttpPort;
 use tearleads_client::ports::{
     ClockPort, PortError, RngPort, SqlQuery, SqlQueryResult, StoragePort,
 };
 pub(crate) use tearleads_core::dates::format_epoch_ms_iso;
+use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::blobs::{BlobError, BlobStorePort};
+use tearleads_engine::sync::mutations::Ports;
 use zeroize::Zeroizing;
+
+/// The types of the host's ports.
+pub(crate) type HostPorts<'s, 'r, H> =
+    Ports<HostStoragePort<'s, H>, StepHttpPort, PureRustBulkCrypto, FixedClock, HostRng<'r, H>>;
 
 /// Synchronous host callbacks provided by either the `wasm32` Dedicated Worker
 /// framed host (`tearleads-engine-wasm`) or native Rust hosts (`tearleads-native`,

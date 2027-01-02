@@ -23,6 +23,7 @@ use crate::sync::steps::policy::step_projection_checkpoints::{
 };
 use crate::sync::steps::step_http::run_step_machine_blocking;
 use crate::sync::transport::http::SyncHttpClient;
+use crate::sync::transport::lane_ports::SyncLanePorts;
 use crate::sync::{ServedProjectionRef as ServedRef, SyncError};
 
 pub(in crate::sync) struct NoopRng;
@@ -150,13 +151,7 @@ fn run_projection_step<S: StoragePort + ?Sized, H: HttpPort + ?Sized, K: ClockPo
     mut run: ProjectionStepRun<'_>,
 ) -> Result<Value, SyncError> {
     let mut rng = NoopRng;
-    let mut ports = crate::sync::transport::lane_ports::SyncLanePorts::new(
-        storage,
-        client,
-        &PureRustBulkCrypto,
-        &mut rng,
-        held,
-    );
+    let mut ports = SyncLanePorts::new(storage, client, &PureRustBulkCrypto, &mut rng, held);
     run_step_machine_blocking(exec, &mut ports, run.now_iso, |deps, incoming| {
         if let (Some(slot), Some(Ok(answer))) = (run.answer_status.as_deref_mut(), &incoming) {
             *slot = answer.status;

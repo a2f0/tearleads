@@ -27,6 +27,7 @@ use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client,
 };
 use crate::sync::tests::sync_transport_tests::json_resp;
+use crate::sync::transport::lane_ports::SyncLanePorts;
 use crate::test_support::FixedClock;
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -62,7 +63,8 @@ fn a_head_that_leaves_the_folder_out_takes_the_note_away_with_one_request() {
     assert_eq!(device.evidence(&note), []);
     // Opening the note uses the head that the lane has read.
     let db = &mut device.world.db;
-    let kept = device.lane.snapshot_fresh_doc_projection(db, "doc-1");
+    device.lane.forget_stale_document_head(db, "doc-1");
+    let kept = device.lane.cached_verified_doc_projection("doc-1");
     let hash = "/documentManifest/manifestHash";
     assert_eq!(kept.unwrap().pointer(hash), note.head().pointer(hash));
 
@@ -440,7 +442,7 @@ fn a_run_looks_up_only_the_notes_that_it_asks_for() {
     let mut looked_up = None;
     let _ = run_step_machine_blocking(
         &mut device.lane,
-        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+        &mut SyncLanePorts::new(
             &mut storage,
             &mut authed_mock_client(&mut http, &FixedClock(2_000)),
             &PureRustBulkCrypto,

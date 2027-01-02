@@ -12,7 +12,7 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::tests::sync_container_test_helpers::authed_mock_client;
 
 use crate::sync::SyncError;
-use crate::sync::mutations::{ContainerShareRecipient, share_container};
+use crate::sync::mutations::{ContainerShareRecipient, Ports, SyncLanePorts, share_container};
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::steps::repair::step_left_out_folder_fixtures::{FOLDER, LeftOut};
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
@@ -30,7 +30,7 @@ fn share(left_out: &mut LeftOut) -> SyncError {
             target: &carol.target,
             access_level: "read",
         };
-        let mut ports = MutationPorts {
+        let mut ports: MutationPorts<'_, '_, Ports<_, _, _, _, _>> = MutationPorts {
             exec: &mut team.lane,
             storage: &mut team.here.storage,
             client: &mut authed_mock_client(http, &CLOCK),
@@ -41,7 +41,7 @@ fn share(left_out: &mut LeftOut) -> SyncError {
         ports.retry_with_current(SIGNED_AT, |ports| {
             let ctx = ports.exec.mutation_context(SIGNED_AT);
             share_container(
-                &mut crate::sync::mutations::SyncLanePorts::new(
+                &mut SyncLanePorts::new(
                     ports.storage,
                     ports.client,
                     ports.crypto,

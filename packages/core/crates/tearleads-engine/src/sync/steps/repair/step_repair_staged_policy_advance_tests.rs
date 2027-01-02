@@ -27,12 +27,12 @@ use crate::sync::mutations::carried_rekey_stages_submit::{
     StagedRotationContext, StagedRotationState, submit_staged_rotation_carrying_descendants,
 };
 use crate::sync::mutations::carried_rekeys::{
-    CarriedRekeyPorts, ServedDescendantRekeyInput, plan_served_descendant_rekeys_verified,
+    ServedDescendantRekeyInput, plan_served_descendant_rekeys_verified,
 };
 use crate::sync::mutations::{
     CODE_CARRIED_REKEY_STAGE_STALE, CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED,
-    ContainerShareRecipient, MAX_ROTATION_CONTAINER_REKEYS, build_container_rekey_plan,
-    rebase_container_writer_projection,
+    ContainerShareRecipient, MAX_ROTATION_CONTAINER_REKEYS, SyncLanePorts,
+    build_container_rekey_plan, rebase_container_writer_projection,
 };
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
@@ -157,14 +157,14 @@ fn staged_rotation_refreshes_advanced_group_policy_when_child_head_unchanged() {
     let mut client = authed_mock_client(&mut http, &CLOCK);
     let mut held = HeldProjectionCitations::default();
     let crypto = PureRustBulkCrypto;
-    let mut ports = MutationPorts {
-        exec: &mut team.lane,
-        storage: &mut team.here.storage,
-        client: &mut client,
-        crypto: &crypto,
-        rng: &mut rng,
-        held: &mut held,
-    };
+    let mut ports = MutationPorts::new(
+        &mut team.lane,
+        &mut team.here.storage,
+        &mut client,
+        &crypto,
+        &mut rng,
+        &mut held,
+    );
     let submitted = ports
         .retry_with_current_in(Some(ORG), SIGNED_AT, |ports| {
             let author = ports.exec.author_for_organization(ORG);
@@ -199,7 +199,7 @@ fn staged_rotation_refreshes_advanced_group_policy_when_child_head_unchanged() {
             ports
                 .exec
                 .with_org_mutation_context(&author, SIGNED_AT, |ctx, _| {
-                    let mut rekey_ports = CarriedRekeyPorts::new(
+                    let mut rekey_ports = SyncLanePorts::new(
                         ports.storage,
                         ports.client,
                         ports.crypto,
@@ -423,7 +423,7 @@ fn step_repair_refreshes_advanced_group_policy_when_staged_child_head_unchanged(
     let mut warmed = StringSet::new();
     let res = run_step_machine_blocking(
         &mut team.lane,
-        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+        &mut SyncLanePorts::new(
             &mut team.here.storage,
             &mut authed_mock_client(&mut http, &CLOCK),
             &PureRustBulkCrypto,

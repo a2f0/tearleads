@@ -2,12 +2,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::fs;
-
 use serde_json::json;
 use tearleads_client::ports::{PortError, SqlQuery, SqlValue, StoragePort as _};
 
-use crate::test_support::temp_dir;
+use crate::test_support::TempDb;
 use crate::{NativeSqliteConnection, NativeSqliteError, RowMode};
 
 fn assert_max_page_count_full(conn: &mut NativeSqliteConnection) {
@@ -60,17 +58,11 @@ fn memory_sqlite_full_from_max_page_count_classifies_as_storage_full() {
 
 #[test]
 fn persistent_encrypted_sqlite_full_classifies_as_storage_full() {
-    let dir = temp_dir("sqlite-full");
-    let db_path = dir.join("capped.db");
-    let key = [0x33_u8; 32];
-    {
-        let mut conn =
-            NativeSqliteConnection::open_persistent(db_path.to_str().unwrap(), &key).unwrap();
-        assert_max_page_count_full(&mut conn);
-        let rows = conn
-            .exec_json("SELECT count(*) FROM fill", None, RowMode::Array)
-            .unwrap();
-        assert_eq!(rows, vec![json!([0])]);
-    }
-    let _ = fs::remove_dir_all(&dir);
+    let db = TempDb::new("sqlite-full");
+    let mut conn = db.open(&[0x33_u8; 32]);
+    assert_max_page_count_full(&mut conn);
+    let rows = conn
+        .exec_json("SELECT count(*) FROM fill", None, RowMode::Array)
+        .unwrap();
+    assert_eq!(rows, vec![json!([0])]);
 }

@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
@@ -26,7 +26,7 @@ use super::projection_verify::{ContainerProjectionWire, DocumentProjectionWire};
 use super::wraps::CallerUnwrapKeys;
 use crate::sync::crawl::refused_folder::explain_refused_folder;
 use crate::sync::runner::executor_types::SignedAccessSideEffects;
-use crate::sync::transport::lane_ports::SyncLanePorts;
+use crate::sync::transport::lane_ports::{PortTypes, SyncLanePorts};
 use crate::sync::trust::parse::trust_projection_parse::DocumentProjectionWire as TrustDocumentProjectionWire;
 use crate::sync::trust::served_organization::ServedProjectionRef;
 
@@ -205,14 +205,7 @@ tearleads_core::debug_fields! { |it| ContainerMutationContext<'_> {
     signer_public_keys_count = it.signer_public_keys.len(), now_iso
 } }
 
-impl<S, H, C, K, R> SyncLanePorts<'_, '_, S, H, C, K, R>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+impl<P: PortTypes> SyncLanePorts<'_, '_, P> {
     /// Fetches one container and accepts it, like [`accept_container_projection`].
     pub(in crate::sync) fn fetch_container(
         &mut self,
