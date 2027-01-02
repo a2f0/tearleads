@@ -24,8 +24,8 @@ use crate::sync::containers::{
     crawl_container_parent_lane, query_container_parent_lanes,
 };
 use crate::test_support::{
-    FixedClock, TempTestDir, TestRng, open_chacha_db, read_document_head, seed_container,
-    seed_document_stub,
+    FixedClock, TempTestDir, TestRng, local_folder, open_chacha_db, read_document_head,
+    seed_container, seed_document_stub,
 };
 
 fn make_container_summary(
@@ -245,19 +245,9 @@ fn standalone_404_never_tears_down_container_without_parent_tombstone() {
     upsert_container(
         &mut db,
         &ContainerRecord {
-            id: "ctr-target".to_owned(),
-            organization_id: "org-1".to_owned(),
-            parent_id: None,
             metadata_document_id: Some("meta-target".to_owned()),
-            system_slot: None,
             display_name: None,
-            icon: None,
-            effective_access_level: "admin".to_owned(),
-            root_lane_member: true,
-            local_created_at: "2026-04-01T00:00:00Z".to_owned(),
-            local_updated_at: "2026-04-01T00:00:00Z".to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
+            ..local_folder("ctr-target")
         },
     )
     .unwrap();

@@ -1,11 +1,6 @@
 import { expect, test } from "bun:test";
-import {
-  cleanup,
-  fireEvent,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { recordClipboardWrites } from "../../../../test/helpers/clipboard";
 import {
   getPaneRoot,
   getPaneUserId,
@@ -24,7 +19,6 @@ import {
 } from "../../../../test/helpers/dual-pane/dualPaneRosterKit";
 import { openOrgManager } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import { createPeerIdentityLink } from "../../../../test/helpers/identity/identityLinkFixtures";
-import { mockClipboardWrites } from "../../../../test/helpers/identity/identityLinkResolverTestKit";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
@@ -35,12 +29,11 @@ import {
   installHappyDomUrlReset,
   setHappyDomUrl,
 } from "../../../../test/helpers/pane/happyDomUrlGuard";
+import { undoAfterEach } from "../../../../test/helpers/undoAfterEach";
 
+const restores = undoAfterEach();
 installHappyDomUrlReset(
-  () => {
-    cleanup();
-    globalThis.localStorage.clear();
-  },
+  () => globalThis.localStorage.clear(),
   () => resetMockServer(),
 );
 
@@ -76,14 +69,10 @@ test("local identity links onboard contacts and roster users; a mismatch never g
     name: "Copy identity link",
   });
   await waitFor(() => expect(copyLink.hasAttribute("disabled")).toBe(false));
-  const clipboard = mockClipboardWrites();
-  try {
-    await interact(() => fireEvent.click(copyLink));
-    await waitFor(() => expect(clipboard.writes).toHaveLength(1));
-  } finally {
-    clipboard.restore();
-  }
-  const [copied] = clipboard.writes;
+  const writes = recordClipboardWrites(restores);
+  await interact(() => fireEvent.click(copyLink));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  const [copied] = writes;
   if (!copied) throw new Error("Expected the copied identity link");
   expect(new URL(copied).pathname).toBe(new URL(bobLink).pathname);
   // One click, no rendered URL; the window status bar reports the copy.
@@ -146,35 +135,29 @@ test("local identity links onboard contacts and roster users; a mismatch never g
 test("org manager shares your own identity link from your roster row's kebab", async () => {
   const { alice } = await provisionIdentityLinkDualPane();
   const aliceLink = await createPeerIdentityLink(getPaneUserId(alice));
-  const clipboard = mockClipboardWrites();
-  try {
-    await openOrgManager(alice);
-    // The windowed directory has no standalone copy button; the row menu has it.
-    expect(
-      within(alice).queryByRole("button", { name: "Copy identity link" }),
-    ).toBeNull();
-    const roster = await within(alice).findByRole(
-      "table",
-      { name: "Roster" },
-      { timeout: 15_000 },
-    );
-    const [kebab, ...others] = await within(roster).findAllByRole("button", {
-      name: /^Actions for /u,
-    });
-    expect(others).toHaveLength(0);
-    if (!kebab) throw new Error("Expected the roster row's actions button");
-    await interact(() => fireEvent.click(kebab));
-    const copy = await screen.findByRole(
-      "button",
-      { name: "Copy identity link" },
-      { timeout: 15_000 },
-    );
-    await interact(() => fireEvent.click(copy));
-    await waitFor(() => expect(clipboard.writes).toHaveLength(1));
-    expect(new URL(clipboard.writes[0] ?? "").pathname).toBe(
-      new URL(aliceLink).pathname,
-    );
-  } finally {
-    clipboard.restore();
-  }
+  const writes = recordClipboardWrites(restores);
+  await openOrgManager(alice);
+  // The windowed directory has no standalone copy button; the row menu has it.
+  expect(
+    within(alice).queryByRole("button", { name: "Copy identity link" }),
+  ).toBeNull();
+  const roster = await within(alice).findByRole(
+    "table",
+    { name: "Roster" },
+    { timeout: 15_000 },
+  );
+  const [kebab, ...others] = await within(roster).findAllByRole("button", {
+    name: /^Actions for /u,
+  });
+  expect(others).toHaveLength(0);
+  if (!kebab) throw new Error("Expected the roster row's actions button");
+  await interact(() => fireEvent.click(kebab));
+  const copy = await screen.findByRole(
+    "button",
+    { name: "Copy identity link" },
+    { timeout: 15_000 },
+  );
+  await interact(() => fireEvent.click(copy));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(new URL(writes[0] ?? "").pathname).toBe(new URL(aliceLink).pathname);
 }, 120_000);

@@ -1,22 +1,17 @@
 import type { RestoreList } from "./undoAfterEach";
 
-/**
- * Collects what is written to the clipboard until the test ends, so a test can
- * assert the stored value reached it rather than the mask shown in its place.
- */
-export function recordClipboardWrites(restores: RestoreList): string[] {
+/** Gives the page this clipboard, or none at all, until the test ends. */
+export function installClipboard(
+  restores: RestoreList,
+  clipboard: Pick<Clipboard, "writeText"> | undefined,
+): void {
   const original = Object.getOwnPropertyDescriptor(
     Navigator.prototype,
     "clipboard",
   );
-  const written: string[] = [];
   Object.defineProperty(Navigator.prototype, "clipboard", {
     configurable: true,
-    get: () => ({
-      writeText: async (value: string) => {
-        written.push(value);
-      },
-    }),
+    get: () => clipboard,
   });
   restores.push(() => {
     if (original) {
@@ -24,6 +19,19 @@ export function recordClipboardWrites(restores: RestoreList): string[] {
     } else {
       Reflect.deleteProperty(Navigator.prototype, "clipboard");
     }
+  });
+}
+
+/**
+ * Collects what is written to the clipboard until the test ends, so a test can
+ * assert the stored value reached it rather than the mask shown in its place.
+ */
+export function recordClipboardWrites(restores: RestoreList): string[] {
+  const written: string[] = [];
+  installClipboard(restores, {
+    writeText: async (value) => {
+      written.push(value);
+    },
   });
   return written;
 }

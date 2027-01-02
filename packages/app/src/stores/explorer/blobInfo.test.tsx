@@ -52,10 +52,7 @@ function setupEngineMock() {
     listBlobInfoCalls.push(query);
     return { rows: [], totalCount: 0 };
   });
-  restorers.push(
-    () => clientSpy.mockRestore(),
-    () => listSpy.mockRestore(),
-  );
+  restorers.push(clientSpy, listSpy);
   return { listBlobInfoCalls, mockEngine };
 }
 

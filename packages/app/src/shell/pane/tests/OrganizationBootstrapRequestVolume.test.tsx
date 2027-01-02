@@ -21,6 +21,7 @@ import {
   cleanupPaneTestEnvironment,
   waitForPaneRuntimeToSettle,
 } from "../../../../test/helpers/pane/paneTestUtils";
+import { NO_POLICY_READS } from "../../../../test/helpers/pane/policyReadBudget";
 import type { ProxiedApiRequest } from "../../../../test/helpers/proxiedApiResponse";
 import { measureWorkflowRequests } from "../../../../test/helpers/workflowRequestBudget";
 
@@ -161,11 +162,10 @@ test(
           "PUT /auth/device-state": 0,
           "GET /auth/device-state/keys": 0,
           "GET /organizations/:organizationId/read-model": 0,
+          // Founding policy history is already held locally at registration.
+          ...NO_POLICY_READS,
           // Measured 1: policy warmer shares the read across post-auth creates.
           "GET /principals/organization/:organizationId/policy": 1,
-          "GET /principals/group/:groupId/policy": 0,
-          // Founding policy history is already held locally at registration.
-          "GET /principals/history": 0,
           // A new device's folders become known after its connection was
           // acknowledged, so they are listed at once while the catch-up
           // waits on the tree crawl. Its sweep then lists every lane the
@@ -244,12 +244,10 @@ test(
         total: 4,
         bodyBytes: { request: 275_000, response: 17_000 },
         byRequest: {
-          "GET /principals/organization/:organizationId/policy": 0,
-          "GET /principals/group/:groupId/policy": 0,
+          ...NO_POLICY_READS,
           // Provisioning seeds the organization profile document's signed
           // head, so discovery needs no projection or public history for it.
           "POST /documents/writer-projections/query": 0,
-          "GET /principals/history": 0,
           // One batched listing covers every lane of the new organization.
           "POST /containers/documents/query": 1,
           "GET /organizations/:organizationId/billing": 1,

@@ -10,10 +10,7 @@ use tearleads_client::repos::document_attribution::{
 use tearleads_client::repos::history::{get_history_checkpoint, list_history_tail_updates};
 use zeroize::Zeroizing;
 
-use crate::crdt::{
-    EngineCrdtError, decode_base64, encode_version_vector, import_updates,
-    list_version_vector_spans,
-};
+use crate::crdt::{EngineCrdtError, decode_base64, import_updates, list_version_vector_spans};
 
 use super::error::EditingError;
 use super::history::{DocumentHistoryViewer, HistoryVersionEntry, read_document_history_view};
@@ -84,66 +81,6 @@ pub fn read_local_founding_update_from_storage<S: StoragePort + ?Sized>(
         seed_tag,
         writer_user_id: None,
     }))
-}
-
-/// Outcome of reconstructing and verifying an update sequence in a scratch doc.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScratchHistoryVerification {
-    /// Base64 oplog version vector after replaying all updates.
-    pub end_version_vector: String,
-    /// Number of distinct timeline stops reconstructed.
-    pub stop_count: usize,
-    /// Final projected document view of the scratch reconstruction.
-    pub view: DocumentHistoryView,
-}
-
-/// Verifies that a remote update sequence reconstructs cleanly in a fresh
-/// scratch [`LoroDoc`] (validating blob checksums, rejecting obsolete
-/// encodings, reused op IDs, and unresolved pending dependencies) without
-/// mutating any active session or storage.
-///
-/// # Errors
-/// Returns [`EditingError::Crdt`] or [`EditingError::HistoryDependencyCycle`].
-pub fn verify_update_sequence_in_scratch<T: AsRef<[u8]>>(
-    updates: &[T],
-) -> Result<ScratchHistoryVerification, EditingError> {
-    let scratch = LoroDoc::new();
-    import_updates(&scratch, updates)?;
-    let end_version_vector = encode_version_vector(&scratch);
-    let view = read_document_history_view(&scratch);
-    let viewer = DocumentHistoryViewer::from_doc(scratch)?;
-    Ok(ScratchHistoryVerification {
-        end_version_vector,
-        stop_count: viewer.stops().len(),
-        view,
-    })
-}
-
-/// Verdict of comparing local durable history against a remote signed update
-/// sequence inside a scratch document (`DocumentHistoryVerification`).
-#[derive(Debug)]
-pub enum HistoryVerificationVerdict {
-    /// Every operation held by both local and signed histories matches identically.
-    Verified {
-        /// Head frontiers of the local document.
-        local_frontiers: Vec<HistoryVersionEntry>,
-        /// Head frontiers of the reconstructed signed document.
-        signed_frontiers: Vec<HistoryVersionEntry>,
-        /// `true` when the remote signed history contains ops missing locally.
-        server_ahead: bool,
-    },
-    /// At least one shared operation differs; carries a detached viewer over
-    /// the reconstructed signed history for inspection.
-    Mismatch {
-        /// Head frontiers of the local document.
-        local_frontiers: Vec<HistoryVersionEntry>,
-        /// Head frontiers of the reconstructed signed document.
-        signed_frontiers: Vec<HistoryVersionEntry>,
-        /// `true` when the remote signed history contains ops missing locally.
-        server_ahead: bool,
-        /// Detached timeline viewer over the signed reconstruction.
-        signed_viewer: Box<DocumentHistoryViewer>,
-    },
 }
 
 fn meet_vv(left: &VersionVector, right: &VersionVector) -> VersionVector {
@@ -260,24 +197,6 @@ pub struct DocumentHistoryVerifiedRange {
     pub writer_user_id: String,
 }
 
-/// Credits every operation of a raw history to the earliest accepted update
-/// that carried it, returning ranges ordered numerically by peer ID, then by
-/// start counter (`creditDocumentHistoryUpdates`).
-///
-/// Delegates directly to the pure Sans-I/O reducer in
-/// `tearleads_client::repos::document_attribution::reduce_verified_attribution_spans`
-/// so on-demand `verifyHistory` and the incremental SQLite ledger share one
-/// single source of truth.
-///
-/// # Errors
-/// Returns [`EngineCrdtError`] if any update's version vectors fail to decode
-/// or are inverted.
-pub fn credit_document_history_updates(
-    updates: &[CreditedHistoryUpdate],
-) -> Result<Vec<DocumentHistoryVerifiedRange>, EngineCrdtError> {
-    credit_document_history_updates_with_claims(updates, None)
-}
-
 /// Credits every operation of a raw history using optional verified `PeerClaim`
 /// authorship so `verifyHistory` matches the incremental SQLite attribution
 /// ledger (`"authored"`, `"relayed"`, or `"direct"`).
@@ -380,36 +299,5 @@ pub fn compare_local_and_signed_docs(
         server_ahead,
         local_frontiers,
         signed_frontiers,
-    }
-}
-
-/// Compares `local_doc` against `remote_updates` replayed into a fresh scratch
-/// [`LoroDoc`] on the meet of their operation logs, without mutating
-/// `local_doc` (`compareDocumentHistories`).
-///
-/// # Errors
-/// Returns [`EditingError::Crdt`] if `remote_updates` cannot be imported into
-/// the scratch document.
-pub fn verify_remote_history_against_local<T: AsRef<[u8]>>(
-    local_doc: &LoroDoc,
-    remote_updates: &[T],
-) -> Result<HistoryVerificationVerdict, EditingError> {
-    let signed = LoroDoc::new();
-    import_updates(&signed, remote_updates)?;
-    let comparison = compare_local_and_signed_docs(local_doc, &signed);
-    if comparison.matches {
-        Ok(HistoryVerificationVerdict::Verified {
-            local_frontiers: comparison.local_frontiers,
-            signed_frontiers: comparison.signed_frontiers,
-            server_ahead: comparison.server_ahead,
-        })
-    } else {
-        let signed_viewer = Box::new(DocumentHistoryViewer::from_doc(signed)?);
-        Ok(HistoryVerificationVerdict::Mismatch {
-            local_frontiers: comparison.local_frontiers,
-            signed_frontiers: comparison.signed_frontiers,
-            server_ahead: comparison.server_ahead,
-            signed_viewer,
-        })
     }
 }

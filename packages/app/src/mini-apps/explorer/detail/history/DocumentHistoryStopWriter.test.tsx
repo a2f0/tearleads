@@ -1,15 +1,11 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { DocumentVerifiedAttributionSpan } from "@tearleads/client-sdk";
 import { cleanup, render } from "@testing-library/react";
+import { undoAfterEach } from "../../../../../test/helpers/undoAfterEach";
 import * as RowWriters from "../../../../stores/documents/useDocumentRowWriters";
 import { DocumentHistoryStopWriter } from "./DocumentHistoryStopWriter";
 
-const restorers: Array<() => void> = [];
-afterEach(() => {
-  cleanup();
-  for (const restore of restorers.splice(0)) restore();
-});
-
+const restorers = undoAfterEach();
 const STOP = {
   committedAt: 1_000,
   endCounter: 6,
@@ -43,7 +39,7 @@ function mount(
   const spy = spyOn(RowWriters, "useDocumentAttributionSpans").mockReturnValue(
     spans,
   );
-  restorers.push(() => spy.mockRestore());
+  restorers.push(spy);
   return render(
     <DocumentHistoryStopWriter
       resolveUserLabel={resolveUserLabel}

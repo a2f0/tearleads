@@ -50,15 +50,16 @@ export function readTrackerRowCell(
 
 /**
  * Folds the store's generic rows into typed views: shared row metadata plus
- * the caller's typed cells (built via {@link readTrackerRowCell}).
+ * the caller's typed cells, each read through the optimistic overlay.
  */
 export function toTrackerRows<Cells extends Record<string, string>>(
   rows: ReadonlyArray<DocumentRow>,
-  readRowCells: (row: DocumentRow) => Cells,
+  readCell: ReadTrackerRowCell,
+  toCells: (read: (field: string) => string, row: DocumentRow) => Cells,
 ): Array<TrackerRow & Cells> {
   return rows.map((row) => ({
     ...trackerRowMetadata(row),
-    ...readRowCells(row),
+    ...toCells((field) => readTrackerRowCell(row, readCell, field), row),
   }));
 }
 

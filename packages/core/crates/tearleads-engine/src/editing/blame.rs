@@ -13,16 +13,14 @@ use super::blame_oplog::{
     map_winner_key,
 };
 pub use super::blame_oplog::{inspect_field_history, inspect_row_history};
-pub use super::blame_text::{
-    extract_text_char_blame_source, summarize_document_blame, summarize_text_blame_from_doc,
-};
+pub use super::blame_text::summarize_text_blame_from_doc;
 pub use super::blame_tombstones::{inspect_deleted_regions, inspect_deleted_rows};
 pub use super::blame_types::{
-    CharacterOpId, DeletedRowTombstone, DeletedTextRegion, DocumentAttributionInterval,
-    DocumentBlameRange, DocumentBlameReport, DocumentCharacterBlame, DocumentCharacterBlameSummary,
+    DeletedRowTombstone, DeletedTextRegion, DocumentAttributionInterval, DocumentBlameRange,
+    DocumentBlameReport, DocumentCharacterBlame, DocumentCharacterBlameSummary,
     DocumentContributor, DocumentFieldBlame, DocumentRowBlame, DocumentTextBlameSummary,
     FieldEditor, FieldHistoryEntry, OpIdAttribution, PeerWriterAttribution, RowCellChange,
-    RowHistoryEntry, TextCharBlameSource,
+    RowHistoryEntry,
 };
 use super::error::EditingError;
 
@@ -135,16 +133,6 @@ fn upper_bound_start(list: &[&DocumentAttributionInterval], counter: i32) -> usi
         }
     }
     low
-}
-
-/// Resolves a single `(peer_id, counter)` op ID against attribution intervals.
-#[must_use]
-pub fn resolve_op_id_attribution(
-    segments: &[DocumentAttributionInterval],
-    peer_id: &str,
-    counter: i32,
-) -> Option<OpIdAttribution> {
-    OpIdResolver::new(segments).resolve(peer_id, counter)
 }
 
 /// Aggregates attribution intervals into per-signing-identity op counts,
@@ -288,18 +276,6 @@ fn summarize_field_blame_with_oplog(
         compare_canonical_strings(&l.field_key, &r.field_key)
     });
     out
-}
-
-/// Resolves structured field last-editor peers against `segments`, sorted by
-/// canonical field key (`summarizeFieldBlame`).
-#[must_use]
-pub fn summarize_field_blame(
-    field_editors: &[FieldEditor],
-    segments: &[DocumentAttributionInterval],
-) -> Vec<DocumentFieldBlame> {
-    let resolver = OpIdResolver::new(segments);
-    let by_peer = writer_by_peer_id(segments);
-    summarize_field_blame_with_oplog(field_editors, None, &resolver, &by_peer)
 }
 
 /// Computes full span-based text blame and counter-exact oplog field & row

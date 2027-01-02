@@ -7,10 +7,12 @@ use crate::crdt::document_shape::{
     upsert_document_row, write_structured_fields,
 };
 use crate::crdt::{create_document_with_peer_id, export_all_updates, import_updates};
+use crate::editing::blame::OpIdResolver;
+use crate::editing::blame_text::TextBlameAccumulator;
 use crate::editing::{
-    CharacterOpId, DocumentAttributionInterval, TextCharBlameSource, compute_document_blame_report,
+    DocumentAttributionInterval, DocumentTextBlameSummary, compute_document_blame_report,
     inspect_deleted_regions, inspect_deleted_rows, inspect_field_history, inspect_row_history,
-    summarize_document_blame, summarize_text_blame_from_doc,
+    summarize_text_blame_from_doc,
 };
 
 fn seg(peer: &str, start: i32, end: i32, user: &str) -> DocumentAttributionInterval {
@@ -44,24 +46,21 @@ fn upsert_cell(
     Ok(())
 }
 
-fn naive_char_blame(doc: &LoroDoc) -> Result<TextCharBlameSource, Box<dyn std::error::Error>> {
+/// The blame of every character on its own, each looked up by its cursor.
+fn naive_char_blame(
+    doc: &LoroDoc,
+    segments: &[DocumentAttributionInterval],
+) -> Result<DocumentTextBlameSummary, Box<dyn std::error::Error>> {
     let text = doc.get_text("text");
-    let content = text.to_string();
-    let mut code_points = Vec::new();
-    let mut op_ids = Vec::new();
-    for (idx, ch) in content.chars().enumerate() {
+    let resolver = OpIdResolver::new(segments);
+    let mut blame = TextBlameAccumulator::new();
+    for (idx, ch) in text.to_string().chars().enumerate() {
         let cursor = text.get_cursor(idx, Side::Right).ok_or("missing cursor")?;
         let id = cursor.id.ok_or("missing op id")?;
-        code_points.push(ch);
-        op_ids.push(CharacterOpId {
-            peer_id: id.peer.to_string(),
-            counter: id.counter,
-        });
+        let writer = resolver.resolve(&id.peer.to_string(), id.counter);
+        blame.push_span(idx, 1, &ch.to_string(), writer);
     }
-    Ok(TextCharBlameSource {
-        code_points,
-        op_ids,
-    })
+    Ok(blame.finish())
 }
 
 #[test]
@@ -106,9 +105,7 @@ fn span_text_blame_matches_naive_char_scan_across_emoji_interleaving_and_splits(
 
     let span_summary =
         summarize_text_blame_from_doc(&doc_a, &segments, None)?.ok_or("expected text blame")?;
-    let naive_source = naive_char_blame(&doc_a)?;
-    let naive_summary = summarize_document_blame(&naive_source, &segments);
-    assert_eq!(span_summary, naive_summary);
+    assert_eq!(span_summary, naive_char_blame(&doc_a, &segments)?);
     Ok(())
 }
 

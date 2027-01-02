@@ -11,6 +11,18 @@ export interface DirectCheckoutPlan {
   readonly currency: string;
 }
 
+/** What an attempt carries from its form's first frame to its last answer. */
+interface CheckoutAttempt {
+  readonly attempt: number;
+  readonly plan: DirectCheckoutPlan;
+  readonly emailComplete: boolean;
+}
+
+/** An attempt whose provider form is on the page. */
+interface MountedCheckout extends CheckoutAttempt {
+  readonly session: DirectCheckoutSession;
+}
+
 /**
  * The Org Manager's inline card checkout (`billing/useDirectCheckout.ts`).
  * Each `begin` numbers an attempt; the attempt's continuations (mount, form
@@ -36,38 +48,26 @@ export interface DirectCheckoutPlan {
  */
 export type DirectCheckoutMachineState =
   | { readonly kind: "idle"; readonly error: string | null }
-  | {
+  | (CheckoutAttempt & {
       readonly kind: "starting";
-      readonly attempt: number;
-      readonly plan: DirectCheckoutPlan;
-      readonly emailComplete: boolean;
       /** The provider form rendered; it can report this before `mounted`. */
       readonly formReady: boolean;
-    }
-  | {
+    })
+  | (MountedCheckout & {
       readonly kind: "collecting";
-      readonly attempt: number;
-      readonly plan: DirectCheckoutPlan;
-      readonly emailComplete: boolean;
       readonly formReady: boolean;
-      readonly session: DirectCheckoutSession;
       readonly error: string | null;
-    }
-  | {
-      readonly kind: "confirming";
-      readonly attempt: number;
-      readonly plan: DirectCheckoutPlan;
-      readonly emailComplete: boolean;
-      readonly session: DirectCheckoutSession;
-    }
-  | {
-      /** Stripe's hosted page for the form's plan is being opened. */
-      readonly kind: "opening-stripe";
-      readonly attempt: number;
-      readonly plan: DirectCheckoutPlan;
-      readonly emailComplete: boolean;
-      readonly session: DirectCheckoutSession;
-    };
+    })
+  | (MountedCheckout & { readonly kind: "confirming" })
+  /** Stripe's hosted page for the form's plan is being opened. */
+  | (MountedCheckout & { readonly kind: "opening-stripe" });
+
+/** What failed in an attempt, and the message to show for it. */
+interface AttemptFailure<Type extends string> {
+  readonly type: Type;
+  readonly attempt: number;
+  readonly error: string;
+}
 
 export type DirectCheckoutEvent =
   /** Subscribe: open the form for the plan the buyer chose. */
@@ -85,11 +85,7 @@ export type DirectCheckoutEvent =
   /** Every provider element rendered and accepts input. */
   | { readonly type: "form-ready"; readonly attempt: number }
   /** The provider form failed to load after mounting. */
-  | {
-      readonly type: "load-failed";
-      readonly attempt: number;
-      readonly error: string;
-    }
+  | AttemptFailure<"load-failed">
   /** The payment element mounted into the panel's host. */
   | {
       readonly type: "mounted";
@@ -97,19 +93,11 @@ export type DirectCheckoutEvent =
       readonly session: DirectCheckoutSession;
     }
   /** No host, or the provider form could not be mounted. */
-  | {
-      readonly type: "start-failed";
-      readonly attempt: number;
-      readonly error: string;
-    }
+  | AttemptFailure<"start-failed">
   /** Pay. */
   | { readonly type: "confirm" }
   /** Declined or thrown; the element stays mounted for corrections. */
-  | {
-      readonly type: "confirm-failed";
-      readonly attempt: number;
-      readonly error: string;
-    }
+  | AttemptFailure<"confirm-failed">
   /** The buyer chose another offered plan while the form is open. */
   | {
       readonly type: "plan-changed";
@@ -122,11 +110,7 @@ export type DirectCheckoutEvent =
    * page. Nothing was charged; the form shows a plan that no longer applies,
    * so it closes and the offer reloads.
    */
-  | {
-      readonly type: "plan-unavailable";
-      readonly attempt: number;
-      readonly error: string;
-    }
+  | AttemptFailure<"plan-unavailable">
   /** Paid, or cancelled by the provider: the session is spent. */
   | { readonly type: "confirmed"; readonly attempt: number }
   /** Pay on Stripe's hosted page instead, for the form's plan. */
@@ -134,11 +118,7 @@ export type DirectCheckoutEvent =
   /** The buyer is on Stripe's page; the inline form closes. */
   | { readonly type: "stripe-opened"; readonly attempt: number }
   /** Stripe's page could not be opened; the form stays for another try. */
-  | {
-      readonly type: "stripe-refused";
-      readonly attempt: number;
-      readonly error: string;
-    }
+  | AttemptFailure<"stripe-refused">
   /** Cancel, organization switch, disable, or unmount. */
   | { readonly type: "teardown" };
 
@@ -147,18 +127,31 @@ export const IDLE_DIRECT_CHECKOUT: DirectCheckoutMachineState = {
   error: null,
 };
 
-type ActiveKind = Exclude<DirectCheckoutMachineState["kind"], "idle">;
+type ActiveState = Exclude<DirectCheckoutMachineState, { kind: "idle" }>;
 
-function inAttempt<K extends ActiveKind>(
+function isAttempt(
+  state: DirectCheckoutMachineState,
+  attempt: number,
+): state is ActiveState {
+  return state.kind !== "idle" && state.attempt === attempt;
+}
+
+function inAttempt<K extends ActiveState["kind"]>(
   state: DirectCheckoutMachineState,
   attempt: number,
   ...kinds: K[]
 ): state is Extract<DirectCheckoutMachineState, { kind: K }> {
-  return (
-    state.kind !== "idle" &&
-    state.attempt === attempt &&
-    kinds.some((kind) => kind === state.kind)
-  );
+  return isAttempt(state, attempt) && kinds.some((kind) => kind === state.kind);
+}
+
+/** Leaves a form that is ready for the one way to pay that was chosen. */
+function startPaying(
+  state: DirectCheckoutMachineState,
+  kind: "confirming" | "opening-stripe",
+): DirectCheckoutMachineState {
+  if (state.kind !== "collecting" || !state.formReady) return state;
+  const { attempt, emailComplete, plan, session } = state;
+  return { kind, attempt, plan, emailComplete, session };
 }
 
 export function transitionDirectCheckout(
@@ -177,25 +170,9 @@ export function transitionDirectCheckout(
           }
         : state;
     case "confirm":
-      return state.kind === "collecting" && state.formReady
-        ? {
-            kind: "confirming",
-            attempt: state.attempt,
-            plan: state.plan,
-            emailComplete: state.emailComplete,
-            session: state.session,
-          }
-        : state;
+      return startPaying(state, "confirming");
     case "open-stripe":
-      return state.kind === "collecting" && state.formReady
-        ? {
-            kind: "opening-stripe",
-            attempt: state.attempt,
-            plan: state.plan,
-            emailComplete: state.emailComplete,
-            session: state.session,
-          }
-        : state;
+      return startPaying(state, "opening-stripe");
     case "teardown":
       return state === IDLE_DIRECT_CHECKOUT ? state : IDLE_DIRECT_CHECKOUT;
     default:
@@ -216,14 +193,7 @@ function transitionAttempt(
   const { attempt } = event;
   switch (event.type) {
     case "email-changed":
-      return inAttempt(
-        state,
-        attempt,
-        "starting",
-        "collecting",
-        "confirming",
-        "opening-stripe",
-      ) && state.emailComplete !== event.complete
+      return isAttempt(state, attempt) && state.emailComplete !== event.complete
         ? { ...state, emailComplete: event.complete }
         : state;
     case "confirm-failed":

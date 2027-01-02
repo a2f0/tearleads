@@ -1,18 +1,11 @@
 import { expect, test } from "../appTest";
+import { startNewDocumentOnPhone } from "../newDocument";
 
 for (const kind of ["Weight", "Blood Pressure"] as const) {
   test(`${kind} graph fits phone and tablet widths and plots dated readings`, async ({
     page,
   }, testInfo) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/app/explorer");
-    const newDocument = page.getByRole("button", { name: "New Document" });
-    await expect(newDocument).toBeVisible({ timeout: 30_000 });
-    await newDocument.click();
-    await page
-      .getByRole("button", { name: new RegExp(kind, "u") })
-      .first()
-      .click();
+    await startNewDocumentOnPhone(page, new RegExp(kind, "u"));
     for (const [index, date] of [
       "2026-07-16T08:00",
       "2026-07-17T08:00",

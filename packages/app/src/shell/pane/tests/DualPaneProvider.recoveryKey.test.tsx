@@ -19,7 +19,6 @@ import {
 } from "../../../../test/helpers/dual-pane/dualPaneRecoveryKit";
 import {
   expectAppRuntimeSettled,
-  openOrgManagerAndExpectOrganizationName,
   provisionPrimaryPane,
   recoverSecondaryPaneFromPrimary,
 } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
@@ -115,7 +114,6 @@ test(
     // becomes available. Do not register that disposable local identity.
     let restoreRequestStartIndex = 0;
     await recoverSecondaryPaneFromPrimary({
-      errorMessage: "Secondary pane did not restore the primary identity.",
       onAfterRestore: () => {
         expect(
           within(secondaryPane).queryAllByText(/Recovery key restored$/u),
@@ -124,16 +122,10 @@ test(
       onBeforeRestore: () => {
         restoreRequestStartIndex = listProxiedApiRequests().length;
       },
+      organizationName: DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME,
       primaryPane,
       primaryUserId,
       secondaryPane,
-    });
-
-    await openOrgManagerAndExpectOrganizationName({
-      errorMessage:
-        "Recovered Org Manager did not resolve the personal organization name.",
-      organizationName: DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME,
-      pane: secondaryPane,
     });
 
     await openExplorer(secondaryPane);

@@ -1,9 +1,9 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   type EngineSliceStateMap,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import {
   closeMemoryEngineHost,
   createSliceHostConfig,
@@ -12,6 +12,7 @@ import {
   openMemoryEngineHost,
   stubDeviceFirstContainerContents,
 } from "../../../test/helpers/engine/engineSliceTestHarness";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import {
   type EngineHostContextValue,
   useOptionalEngineHost,
@@ -21,14 +22,7 @@ import { ContactsProvider, useContacts } from "./ContactsProvider";
 import type { ContactsStore } from "./contactStore";
 import * as ContactsStoreHook from "./useContactsStoreForContainer";
 
-const restorers: Array<() => void> = [];
-
-afterEach(() => {
-  cleanup();
-  for (const restore of restorers.splice(0)) {
-    restore();
-  }
-});
+const restorers = undoAfterEach();
 
 function createLegacyContactsStoreStub(
   getSnapshot: () => ReturnType<ContactsStore["getSnapshot"]>,
@@ -66,10 +60,7 @@ function stubContactsLegacyProviders(input: {
     ContactsStoreHook,
     "useContactsStoreForContainer",
   ).mockReturnValue(input.contactsStore);
-  restorers.push(
-    () => sysContainersSpy.mockRestore(),
-    () => contactsStoreSpy.mockRestore(),
-  );
+  restorers.push(sysContainersSpy, contactsStoreSpy);
 }
 
 function renderContactsSliceProbe(

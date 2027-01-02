@@ -1,81 +1,71 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import {
-  BloodPressureQuickAdd,
-  type BloodPressureQuickReading,
-} from "../../blood-pressure/BloodPressureQuickAdd";
-import {
-  WeightQuickAdd,
-  type WeightQuickEntry,
-} from "../../weight/WeightQuickAdd";
+import type { ReactNode } from "react";
+import { BloodPressureQuickAdd } from "../../blood-pressure/BloodPressureQuickAdd";
+import { WeightQuickAdd } from "../../weight/WeightQuickAdd";
 
 afterEach(() => {
   cleanup();
   setSystemTime();
 });
 
-test("weight quick add saves a local time and refreshes it for the next entry", () => {
-  const added: WeightQuickEntry[] = [];
-  const view = render(
-    <WeightQuickAdd
-      controlsDisabled={false}
-      onAddEntry={(entry) => {
-        added.push(entry);
-        return Promise.resolve("e-new");
-      }}
-      onPendingChange={() => undefined}
-      unit="lb"
-    />,
-  );
+/** Adds two entries five minutes apart through the form with these labels. */
+function expectFreshTimes(
+  renderForm: (onAdd: (entry: { measuredAt: string }) => void) => ReactNode,
+  noun: string,
+  filled: Readonly<Record<string, string>>,
+) {
+  const added: string[] = [];
+  const view = render(renderForm((entry) => added.push(entry.measuredAt)));
+  const openForm = () => {
+    fireEvent.click(view.getByRole("button", { name: `Add ${noun}` }));
+    return (view.getByLabelText("Quick add measured at") as HTMLInputElement)
+      .value;
+  };
 
   setSystemTime(new Date(2026, 8, 25, 14, 7));
-  fireEvent.click(view.getByRole("button", { name: "Add Entry" }));
-  expect(
-    (view.getByLabelText("Quick add measured at") as HTMLInputElement).value,
-  ).toBe("2026-09-25T14:07");
-  fireEvent.change(view.getByLabelText("Quick add weight"), {
-    target: { value: "178.5" },
-  });
-  fireEvent.click(view.getByRole("button", { name: "Save Entry" }));
-  expect(added[0]?.measuredAt).toBe("2026-09-25T14:07");
+  expect(openForm()).toBe("2026-09-25T14:07");
+  for (const [label, value] of Object.entries(filled)) {
+    fireEvent.change(view.getByLabelText(label), { target: { value } });
+  }
+  fireEvent.click(view.getByRole("button", { name: `Save ${noun}` }));
+  expect(added).toEqual(["2026-09-25T14:07"]);
 
   setSystemTime(new Date(2026, 8, 25, 14, 12));
-  fireEvent.click(view.getByRole("button", { name: "Add Entry" }));
-  expect(
-    (view.getByLabelText("Quick add measured at") as HTMLInputElement).value,
-  ).toBe("2026-09-25T14:12");
+  expect(openForm()).toBe("2026-09-25T14:12");
+}
+
+test("weight quick add saves a local time and refreshes it for the next entry", () => {
+  expectFreshTimes(
+    (onAdd) => (
+      <WeightQuickAdd
+        controlsDisabled={false}
+        onAddRow={(entry) => {
+          onAdd(entry);
+          return Promise.resolve("e-new");
+        }}
+        onPendingChange={() => undefined}
+        unit="lb"
+      />
+    ),
+    "Entry",
+    { "Quick add weight": "178.5" },
+  );
 });
 
 test("blood pressure quick add saves a local time and refreshes it for the next reading", () => {
-  const added: BloodPressureQuickReading[] = [];
-  const view = render(
-    <BloodPressureQuickAdd
-      controlsDisabled={false}
-      onAddReading={(reading) => {
-        added.push(reading);
-        return Promise.resolve("r-new");
-      }}
-      onPendingChange={() => undefined}
-    />,
+  expectFreshTimes(
+    (onAdd) => (
+      <BloodPressureQuickAdd
+        controlsDisabled={false}
+        onAddRow={(reading) => {
+          onAdd(reading);
+          return Promise.resolve("r-new");
+        }}
+        onPendingChange={() => undefined}
+      />
+    ),
+    "Reading",
+    { "Quick add diastolic": "80", "Quick add systolic": "120" },
   );
-
-  setSystemTime(new Date(2026, 8, 25, 14, 7));
-  fireEvent.click(view.getByRole("button", { name: "Add Reading" }));
-  expect(
-    (view.getByLabelText("Quick add measured at") as HTMLInputElement).value,
-  ).toBe("2026-09-25T14:07");
-  fireEvent.change(view.getByLabelText("Quick add systolic"), {
-    target: { value: "120" },
-  });
-  fireEvent.change(view.getByLabelText("Quick add diastolic"), {
-    target: { value: "80" },
-  });
-  fireEvent.click(view.getByRole("button", { name: "Save Reading" }));
-  expect(added[0]?.measuredAt).toBe("2026-09-25T14:07");
-
-  setSystemTime(new Date(2026, 8, 25, 14, 12));
-  fireEvent.click(view.getByRole("button", { name: "Add Reading" }));
-  expect(
-    (view.getByLabelText("Quick add measured at") as HTMLInputElement).value,
-  ).toBe("2026-09-25T14:12");
 });

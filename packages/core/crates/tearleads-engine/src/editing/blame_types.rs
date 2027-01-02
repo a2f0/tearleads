@@ -51,24 +51,6 @@ pub struct DocumentContributor {
     pub op_count: u64,
 }
 
-/// Single Unicode code point's inserting op ID (`TextCharOpId`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CharacterOpId {
-    /// Decimal Loro peer ID string.
-    pub peer_id: String,
-    /// Inserting op counter.
-    pub counter: i32,
-}
-
-/// Extracted code points + inserting op IDs for a `LoroText` container.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextCharBlameSource {
-    /// Unicode scalar values of the prose in document order.
-    pub code_points: Vec<char>,
-    /// Inserting `(peer_id, counter)` for each entry of `code_points`.
-    pub op_ids: Vec<CharacterOpId>,
-}
-
 /// Live character count rollup for one signing identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentCharacterBlame {

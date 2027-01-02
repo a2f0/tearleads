@@ -18,7 +18,7 @@ use crate::sync::transport::fields_parse::{
 };
 
 /// What a refusal calls an answer about attachments.
-pub(super) const ATTACHMENT: &str = "attachment wire payload";
+const ATTACHMENT: &str = "attachment wire payload";
 
 pub(super) fn parse_attachment_summary(
     entry: &Value,

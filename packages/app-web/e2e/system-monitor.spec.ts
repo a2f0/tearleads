@@ -1,30 +1,6 @@
-import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
-import { openWindowedDesktop } from "./windowedDesktop";
-
-function visiblePane(page: Page): Locator {
-  return page.locator(".pane:not(.pane-hidden)").first();
-}
-
-async function showSystemMonitorTab(
-  pane: Locator,
-  tabName: "Environment" | "Status",
-): Promise<void> {
-  if ((await pane.getByRole("tab", { name: "Logs" }).count()) === 0) {
-    await pane.getByRole("button", { name: "Menu", exact: true }).click();
-    await pane
-      .page()
-      .locator(".menu")
-      .getByRole("button", { name: "System Monitor" })
-      .click();
-  }
-
-  const tab = pane.getByRole("tab", { name: tabName });
-  await expect(tab).toBeVisible();
-  if ((await tab.getAttribute("aria-selected")) !== "true") {
-    await tab.click();
-  }
-}
+import { showSystemMonitorTab } from "./systemMonitor";
+import { openWindowedDesktop, visiblePane } from "./windowedDesktop";
 
 // The Environment and Status tabs wrap their tables in `.pane-content`, whose
 // `overflow: hidden` suits the desktop pane but used to clip the monitor's tab

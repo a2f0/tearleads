@@ -7,17 +7,17 @@ import type {
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { act } from "react";
 import {
+  expectConfirmationCancelClosesDialog,
+  expectConfirmationEscapeRestoresFocus,
+  expectNoticeClearedOnStopChange,
+  VIEW,
+} from "../../../../../test/helpers/document-history/documentHistoryCopyControl";
+import {
   DocumentContext,
   DocumentReadOnlyContext,
   DocumentWriteScopeContext,
 } from "../../../../stores/documents/DocumentsProvider";
 import { EXPLORER_LABELS } from "../../labels";
-import {
-  expectConfirmationCancelClosesDialog,
-  expectConfirmationEscapeRestoresFocus,
-  expectNoticeClearedOnStopChange,
-  VIEW,
-} from "./DocumentHistoryCopy.testFixtures";
 import { DocumentHistoryRestore } from "./DocumentHistoryRestore";
 
 afterEach(cleanup);

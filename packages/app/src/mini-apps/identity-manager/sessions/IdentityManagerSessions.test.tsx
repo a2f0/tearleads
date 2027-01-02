@@ -64,11 +64,14 @@ function mockLayout(mode: "routed" | "windowed", width: number) {
   });
 }
 
-function renderSessions(sessions: ReadonlyArray<UserSession> = [SESSION]) {
+function renderSessions(
+  sessions: ReadonlyArray<UserSession> = [SESSION],
+  loadingSessions = false,
+) {
   return render(
     <SessionsSection
       handleEndSession={async () => undefined}
-      loadingSessions={false}
+      loadingSessions={loadingSessions}
       mutatingSessionId={null}
       onOpenSessionDetail={() => undefined}
       sessionError={null}
@@ -135,6 +138,26 @@ test("active sessions render two-line summaries on narrow mobile layouts", () =>
       "--mini-app-virtual-row-height",
     ),
   ).toBe("56px");
+});
+
+// A cell that spans more columns than there are headings gives the table more
+// columns, and the headings no longer reach its right edge.
+test("the row of a loading session list spans exactly the headings", () => {
+  for (const [mode, width, headings] of [
+    ["routed", 390, 2],
+    ["windowed", 640, 4],
+  ] as const) {
+    mockLayout(mode, width);
+    const view = renderSessions([], true);
+
+    expect(view.getAllByRole("columnheader")).toHaveLength(headings);
+    expect(
+      view
+        .getByRole("cell", { name: "Loading sessions..." })
+        .getAttribute("colspan"),
+    ).toBe(String(headings));
+    view.unmount();
+  }
 });
 
 test("active sessions stay single-line on wide layouts", () => {

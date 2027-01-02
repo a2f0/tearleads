@@ -1,9 +1,36 @@
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../appTest";
 import { enableTrayApps } from "../trayApps";
 import {
   openWindowedDesktop,
   switchToWindowedDesktop,
 } from "../windowedDesktop";
+
+/** The desktop's launcher, focused, with its menu open. */
+async function openLauncherByKeyboard(page: Page): Promise<Locator> {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openWindowedDesktop(page);
+  const launcher = page
+    .locator(".pane:not(.pane-hidden) .pane-footer-menu-button")
+    .first();
+  await expect(launcher).toBeVisible({ timeout: 30_000 });
+  await launcher.focus();
+  await page.keyboard.press("Enter");
+  return launcher;
+}
+
+/** Explorer in the tablet layout of a wide screen. */
+async function openTabletExplorer(page: Page) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/app/explorer");
+
+  const pane = page.locator(".routed-pane--tablet");
+  await expect(pane).toBeVisible({ timeout: 30_000 });
+  const main = pane.locator(".routed-pane-main");
+  const searchBox = main.getByRole("searchbox", { name: "Search this folder" });
+  await expect(searchBox).toBeVisible({ timeout: 30_000 });
+  return { main, pane, searchBox };
+}
 
 test("bottom launcher searches, closes with Escape and returns focus to Menu", async ({
   page,
@@ -38,14 +65,7 @@ test("bottom launcher searches, closes with Escape and returns focus to Menu", a
 test("desktop launcher supports keyboard selection, dismissal and taskbar state", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await openWindowedDesktop(page);
-  const launcher = page
-    .locator(".pane:not(.pane-hidden) .pane-footer-menu-button")
-    .first();
-  await expect(launcher).toBeVisible({ timeout: 30_000 });
-  await launcher.focus();
-  await page.keyboard.press("Enter");
+  const launcher = await openLauncherByKeyboard(page);
   const explorer = page
     .locator(".menu")
     .getByRole("button", { name: "Explorer", exact: true });
@@ -90,14 +110,7 @@ test("desktop launcher supports keyboard selection, dismissal and taskbar state"
 test("Tab leaves a popover through its trigger without cycling through a closed portal", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await openWindowedDesktop(page);
-  const launcher = page
-    .locator(".pane:not(.pane-hidden) .pane-footer-menu-button")
-    .first();
-  await expect(launcher).toBeVisible({ timeout: 30_000 });
-  await launcher.focus();
-  await page.keyboard.press("Enter");
+  await openLauncherByKeyboard(page);
   await expect(page.locator(".menu")).toBeVisible();
   await page.keyboard.press("Tab");
   await expect(page.locator(".menu")).toHaveCount(0);
@@ -177,14 +190,7 @@ test("keyboard shortcuts tray opens via click and ?, fits the viewport, and rest
 test("pinned tablet left drawer bounces Tab back and forth with the main right content pane", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/app/explorer");
-
-  const pane = page.locator(".routed-pane--tablet");
-  await expect(pane).toBeVisible({ timeout: 30_000 });
-  const main = pane.locator(".routed-pane-main");
-  const searchBox = main.getByRole("searchbox", { name: "Search this folder" });
-  await expect(searchBox).toBeVisible({ timeout: 30_000 });
+  const { main, pane, searchBox } = await openTabletExplorer(page);
 
   // Show Explorer's internal sidebar and pin the left navigation drawer.
   await page.getByRole("button", { name: "Show Sidebar" }).click();
@@ -269,14 +275,7 @@ test("pinned tablet left drawer bounces Tab back and forth with the main right c
 test("ArrowLeft and ArrowRight navigate Back and Forward outside editable and horizontal controls", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/app/explorer");
-
-  const pane = page.locator(".routed-pane--tablet");
-  await expect(pane).toBeVisible({ timeout: 30_000 });
-  const main = pane.locator(".routed-pane-main");
-  const searchBox = main.getByRole("searchbox", { name: "Search this folder" });
-  await expect(searchBox).toBeVisible({ timeout: 30_000 });
+  const { pane } = await openTabletExplorer(page);
 
   // Navigate Explorer -> Settings -> Favorites using the pinned rail.
   await page.getByRole("button", { name: "Expand navigation rail" }).click();

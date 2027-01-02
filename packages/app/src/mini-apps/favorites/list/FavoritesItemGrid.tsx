@@ -1,9 +1,3 @@
-import type {
-  ContainerItemRow,
-  ContainerItemSort,
-  ContainerItemSortKey,
-} from "@tearleads/client-sdk";
-import type { MouseEvent, Ref } from "react";
 import {
   MiniAppItemGrid,
   MiniAppItemGridHeader,
@@ -13,7 +7,6 @@ import { useKeyboardGridNavigation } from "../../../components/mini-app/keyboard
 import { MiniAppTableFrame } from "../../../components/mini-app/MiniAppTable";
 import { getMiniAppVirtualFrameStyle } from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { classNames } from "../../../components/shared/classNames";
-import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAvatarUrls";
 import { ItemCompactSortHeader } from "../../shared/explorer-items/ItemCompactSortHeader";
 import {
   getSharedItemDisplayName,
@@ -22,31 +15,10 @@ import {
 import { FAVORITES_LABELS } from "../labels";
 import { getFavoriteItemRowKey } from "../model/favoritesItemModel";
 import { getFavoritesListStatus } from "./FavoritesListStatus";
+import type { FavoritesListProps } from "./favoritesListProps";
 
-export interface FavoritesItemGridProps {
-  readonly avatarUrlByLocalId: AvatarUrlById;
+interface FavoritesItemGridProps extends FavoritesListProps {
   readonly columns: number;
-  readonly contextRowKey: string | null;
-  readonly currentSelfContactLocalId: string | null | undefined;
-  readonly currentSigningFingerprint: string | null | undefined;
-  readonly currentUserId: string | null | undefined;
-  readonly error: string | null;
-  readonly frame: HTMLDivElement | null;
-  readonly frameRef: Ref<HTMLDivElement>;
-  readonly isLoading: boolean;
-  readonly onItemContextMenu: (
-    event: MouseEvent<HTMLElement>,
-    row: ContainerItemRow,
-  ) => void;
-  readonly onOpenExplorer: () => void;
-  readonly onOpenItem: (row: ContainerItemRow) => void;
-  readonly onSort: (key: ContainerItemSortKey) => void;
-  readonly resetKey: string;
-  readonly rowHeight: number;
-  readonly rowOffset: number;
-  readonly rows: ReadonlyArray<ContainerItemRow>;
-  readonly sort: ContainerItemSort;
-  readonly totalCount: number;
 }
 
 export function FavoritesItemGrid(params: FavoritesItemGridProps) {

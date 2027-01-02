@@ -2,60 +2,65 @@ import { useMemo } from "react";
 import type { RowWriterResolver } from "../../../stores/documents/useDocumentRowWriters";
 import { DocumentRowDetail, type RowDetailField } from "../DocumentRowDetail";
 import { useDocumentRowPlace } from "../DocumentRowPlace";
-import { TrackerReadActions } from "./TrackerReadActions";
+import type { TrackerReadTableProps } from "./TrackerDocument";
+import {
+  type TrackerDetailLabel,
+  TrackerReadActions,
+} from "./TrackerReadActions";
 import { type TrackerReadColumn, TrackerReadTable } from "./TrackerReadTable";
-import type { TrackerIndexRow } from "./trackerIndexColumns";
+import type {
+  TrackerColumnContext,
+  TrackerIndexRow,
+} from "./trackerIndexColumns";
 import { resolveTrackerRowWriter, type TrackerRow } from "./trackerRows";
 
+/**
+ * The index view of a tracker: every row of the document as one row of a single
+ * sortable table.
+ *
+ * The details are rendered beside the table rather than inside a row, because
+ * the table frame is a scroll container *and* a containing block: an absolutely
+ * positioned backdrop mounted inside it would be clipped to the frame and
+ * scroll away with the rows.
+ */
 export function TrackerIndexTable<
   Row extends TrackerRow,
   IndexRow extends TrackerIndexRow<Row>,
->(params: {
-  actionsAriaLabel: (row: IndexRow) => string;
-  ariaLabel: string;
-  buildRows: (rows: ReadonlyArray<Row>) => ReadonlyArray<IndexRow>;
-  columnStorageKey: string;
-  columnWidthsStorageKey: string;
-  currentAuthorId: string | null;
-  detailFields: (
-    row: Row,
-    resolveRowWriter?: RowWriterResolver | undefined,
-  ) => ReadonlyArray<RowDetailField>;
-  detailLabel: string;
-  detailTitle: (row: IndexRow) => string;
-  directAriaLabel: (row: IndexRow) => string;
-  emptyLabel: string;
-  entries: ReadonlyArray<Row>;
-  getColumns: (context: {
-    currentAuthorId: string | null;
-    resolveRowWriter?: RowWriterResolver | undefined;
-  }) => ReadonlyArray<TrackerReadColumn<IndexRow>>;
-  onEnterEdit?: ((id: string) => void) | undefined;
-  resolveRowWriter?: RowWriterResolver | undefined;
-  showFieldValues?: boolean | undefined;
-  sortMenuLabel: string;
-}) {
+>(
+  params: TrackerReadTableProps<Row> & {
+    buildRows: (rows: ReadonlyArray<Row>) => ReadonlyArray<IndexRow>;
+    columnStorageKey: string;
+    columnWidthsStorageKey: string;
+    detailFields: (
+      row: Row,
+      resolveRowWriter?: RowWriterResolver | undefined,
+    ) => ReadonlyArray<RowDetailField>;
+    detailLabel: TrackerDetailLabel;
+    /** What a row's details are headed by, when not by its number. */
+    detailTitle?: ((row: IndexRow) => string) | undefined;
+    emptyLabel: string;
+    getColumns: (
+      context: TrackerColumnContext,
+    ) => ReadonlyArray<TrackerReadColumn<IndexRow>>;
+    /** What the rows are called together, as in "Readings". */
+    listLabel: string;
+    /** What one row is called, as in "Reading". */
+    rowLabel: string;
+  },
+) {
   const {
-    actionsAriaLabel,
-    ariaLabel,
     buildRows,
-    columnStorageKey,
-    columnWidthsStorageKey,
     currentAuthorId,
-    detailFields,
     detailLabel,
-    detailTitle,
-    directAriaLabel,
-    emptyLabel,
-    entries,
     getColumns,
+    listLabel,
     onEnterEdit,
     resolveRowWriter,
-    showFieldValues,
-    sortMenuLabel,
   } = params;
+  const rowName = (row: IndexRow) => `${params.rowLabel} ${row.index + 1}`;
+  const detailTitle = params.detailTitle ?? rowName;
   const { openRow, openRowId } = useDocumentRowPlace();
-  const rows = useMemo(() => buildRows(entries), [buildRows, entries]);
+  const rows = useMemo(() => buildRows(params.rows), [buildRows, params.rows]);
   const columns = useMemo(
     () => getColumns({ currentAuthorId, resolveRowWriter }),
     [currentAuthorId, getColumns, resolveRowWriter],
@@ -66,26 +71,25 @@ export function TrackerIndexTable<
     <>
       <TrackerReadTable
         actionsLabel="Actions"
-        ariaLabel={ariaLabel}
+        ariaLabel={listLabel}
         columns={columns}
-        columnStorageKey={columnStorageKey}
-        columnWidthsStorageKey={columnWidthsStorageKey}
+        columnStorageKey={params.columnStorageKey}
+        columnWidthsStorageKey={params.columnWidthsStorageKey}
         defaultSortColumnId="ordinal"
-        emptyLabel={emptyLabel}
+        emptyLabel={params.emptyLabel}
         renderActions={(row) => (
           <TrackerReadActions
-            actionsAriaLabel={actionsAriaLabel(row)}
             detailLabel={detailLabel}
-            directAriaLabel={directAriaLabel(row)}
             onEnterEdit={
               onEnterEdit ? () => onEnterEdit(row.entry.id) : undefined
             }
             onOpenDetails={(opener) => openRow(row.entry.id, opener)}
+            rowName={rowName(row)}
           />
         )}
         rowKey={(row) => row.entry.id}
         rows={rows}
-        sortMenuLabel={sortMenuLabel}
+        sortMenuLabel={`Sort ${listLabel.toLowerCase()}`}
       />
       {detailRow ? (
         <DocumentRowDetail
@@ -96,7 +100,7 @@ export function TrackerIndexTable<
             resolveRowWriter,
           )}
           currentAuthorId={currentAuthorId}
-          fields={[...detailFields(detailRow.entry, resolveRowWriter)]}
+          fields={[...params.detailFields(detailRow.entry, resolveRowWriter)]}
           title={detailTitle(detailRow)}
           updatedAt={detailRow.entry.updatedAt}
           updatedBy={resolveTrackerRowWriter(
@@ -104,7 +108,7 @@ export function TrackerIndexTable<
             detailRow.entry.updatedBy,
             resolveRowWriter,
           )}
-          {...(showFieldValues === undefined ? {} : { showFieldValues })}
+          showFieldValues={detailLabel === "Details"}
         />
       ) : null}
     </>

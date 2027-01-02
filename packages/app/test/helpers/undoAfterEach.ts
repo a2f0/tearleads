@@ -5,7 +5,7 @@ type Undo = (() => Promise<void> | void) | { readonly mockRestore: () => void };
 
 /** Where a helper leaves what the test that called it has to undo. */
 export interface RestoreList {
-  readonly push: (...restores: Array<() => void>) => void;
+  readonly push: (...undo: Undo[]) => void;
 }
 
 /**
@@ -32,7 +32,7 @@ export async function undoAll(steps: readonly Undo[]): Promise<void> {
  * After each test of a file, unmounts what the test rendered, then undoes what
  * it pushed here. Takes spies and functions.
  */
-export function undoAfterEach(): { push: (...undo: Undo[]) => void } {
+export function undoAfterEach(): RestoreList {
   const pending: Undo[] = [];
   afterEach(() => undoAll([...pending.splice(0), cleanup]));
   return {

@@ -22,7 +22,8 @@ use crate::crdt::document_shape::{
 use crate::crdt::{
     create_document_with_peer_id, encode_base64, export_updates_since, import_updates,
 };
-use crate::editing::replace_document_attachment;
+use crate::editing::DocumentSessionEdit;
+use crate::editing::session_ops::apply_edit_to_doc;
 use crate::sync::attachments::AttachmentAccessMaterial;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_http::SyncStepProgress;
@@ -85,14 +86,17 @@ fn merged_note(replacements: &[Replacement]) -> LoroDoc {
     let updates: Vec<Vec<u8>> = replacements
         .iter()
         .map(|replacement| {
-            let copy = create_document_with_peer_id(replacement.writer).unwrap();
+            let mut copy = create_document_with_peer_id(replacement.writer).unwrap();
             import_updates(&copy, &[&before]).unwrap();
             copy.get_text(DOCUMENT_TEXT_KEY)
                 .insert(0, replacement.typed)
                 .unwrap();
             copy.commit();
-            replace_document_attachment(&copy, &entry(replacement.name, replacement.bytes))
-                .unwrap();
+            let edit = DocumentSessionEdit::ReplaceAttachment {
+                attachment: entry(replacement.name, replacement.bytes),
+                settle_deferred_initial_update: false,
+            };
+            let _ = apply_edit_to_doc(&mut copy, &edit).unwrap();
             export_updates_since(&copy, None).unwrap()
         })
         .collect();

@@ -1,15 +1,8 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
+import { boxOf } from "../domMeasure";
 import { attachToNewNote } from "../notes/noteAttachments";
 import { twoPagePdf } from "../pdfFixtures";
-
-async function boxOf(locator: Locator) {
-  const box = await locator.boundingBox();
-  if (!box) {
-    throw new Error("Expected a rendered box.");
-  }
-  return box;
-}
 
 async function switchView(page: Page, name: string) {
   await page.getByRole("button", { name, exact: true }).click();

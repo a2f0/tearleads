@@ -76,98 +76,50 @@ export const IDLE_DOCUMENT_HISTORY_COPY: DocumentHistoryCopyState = {
   status: "idle",
 };
 
-function encodeCopyState(state: DocumentHistoryCopyState): {
-  currentIndex: number | undefined;
-  currentRun: number;
-  currentVersionTime: string | undefined;
-  status: DocHistoryCopyStatus;
-} {
-  switch (state.status) {
-    case "idle":
-      return {
-        currentIndex: undefined,
-        currentRun: 0,
-        currentVersionTime: undefined,
-        status: DocHistoryCopyStatus.IDLE,
-      };
-    case "confirming":
-      return {
-        currentIndex: state.index,
-        currentRun: 0,
-        currentVersionTime: state.versionTime ?? undefined,
-        status: DocHistoryCopyStatus.CONFIRMING,
-      };
-    case "saving":
-      return {
-        currentIndex: state.index ?? undefined,
-        currentRun: state.run,
-        currentVersionTime: undefined,
-        status: DocHistoryCopyStatus.SAVING,
-      };
-    case "saved":
-      return {
-        currentIndex: state.index ?? undefined,
-        currentRun: 0,
-        currentVersionTime: undefined,
-        status: DocHistoryCopyStatus.SAVED,
-      };
-    case "refused":
-      return {
-        currentIndex: state.index ?? undefined,
-        currentRun: 0,
-        currentVersionTime: undefined,
-        status: DocHistoryCopyStatus.REFUSED,
-      };
-  }
+const COPY_STATUS: Readonly<
+  Record<DocumentHistoryCopyState["status"], DocHistoryCopyStatus>
+> = {
+  confirming: DocHistoryCopyStatus.CONFIRMING,
+  idle: DocHistoryCopyStatus.IDLE,
+  refused: DocHistoryCopyStatus.REFUSED,
+  saved: DocHistoryCopyStatus.SAVED,
+  saving: DocHistoryCopyStatus.SAVING,
+};
+
+const COPY_EVENT_KIND: Readonly<
+  Record<DocumentHistoryCopyEvent["type"], DocHistoryCopyEventKind>
+> = {
+  cancelled: DocHistoryCopyEventKind.CANCELLED,
+  confirmed: DocHistoryCopyEventKind.CONFIRMED,
+  finished: DocHistoryCopyEventKind.FINISHED,
+  requested: DocHistoryCopyEventKind.REQUESTED,
+  "scope-changed": DocHistoryCopyEventKind.SCOPE_CHANGED,
+  "stop-shown": DocHistoryCopyEventKind.STOP_SHOWN,
+  withdrawn: DocHistoryCopyEventKind.WITHDRAWN,
+};
+
+function encodeCopyState(state: DocumentHistoryCopyState) {
+  return {
+    currentIndex:
+      state.status === "idle" ? undefined : (state.index ?? undefined),
+    currentRun: state.status === "saving" ? state.run : 0,
+    currentVersionTime:
+      state.status === "confirming"
+        ? (state.versionTime ?? undefined)
+        : undefined,
+    status: COPY_STATUS[state.status],
+  };
 }
 
-function encodeCopyEvent(event: DocumentHistoryCopyEvent): {
-  eventHasCopy: boolean;
-  eventIndex: number | undefined;
-  eventKind: DocHistoryCopyEventKind;
-  eventRun: number;
-  eventVersionTime: string | undefined;
-} {
-  const base = {
-    eventHasCopy: false,
-    eventIndex: undefined,
-    eventRun: 0,
-    eventVersionTime: undefined,
+function encodeCopyEvent(event: DocumentHistoryCopyEvent) {
+  return {
+    eventHasCopy: event.type === "finished" && event.copy !== null,
+    eventIndex: "index" in event ? (event.index ?? undefined) : undefined,
+    eventKind: COPY_EVENT_KIND[event.type],
+    eventRun: "run" in event ? event.run : 0,
+    eventVersionTime:
+      event.type === "requested" ? (event.versionTime ?? undefined) : undefined,
   };
-  switch (event.type) {
-    case "requested":
-      return {
-        ...base,
-        eventIndex: event.index,
-        eventKind: DocHistoryCopyEventKind.REQUESTED,
-        eventVersionTime: event.versionTime ?? undefined,
-      };
-    case "cancelled":
-      return { ...base, eventKind: DocHistoryCopyEventKind.CANCELLED };
-    case "confirmed":
-      return {
-        ...base,
-        eventKind: DocHistoryCopyEventKind.CONFIRMED,
-        eventRun: event.run,
-      };
-    case "finished":
-      return {
-        ...base,
-        eventHasCopy: event.copy !== null,
-        eventKind: DocHistoryCopyEventKind.FINISHED,
-        eventRun: event.run,
-      };
-    case "stop-shown":
-      return {
-        ...base,
-        eventIndex: event.index ?? undefined,
-        eventKind: DocHistoryCopyEventKind.STOP_SHOWN,
-      };
-    case "withdrawn":
-      return { ...base, eventKind: DocHistoryCopyEventKind.WITHDRAWN };
-    case "scope-changed":
-      return { ...base, eventKind: DocHistoryCopyEventKind.SCOPE_CHANGED };
-  }
 }
 
 function resolveSavedCopy(

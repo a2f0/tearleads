@@ -1,15 +1,9 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../appTest";
+import { boxOf } from "../domMeasure";
+import { createRootFolder } from "../newDocument";
 
 const ITEMS_LABEL = /^Items in /u;
-
-async function boxOf(locator: Locator) {
-  const box = await locator.boundingBox();
-  if (!box) {
-    throw new Error("Expected a rendered box.");
-  }
-  return box;
-}
 
 async function rowGeometry(row: Locator) {
   return row.evaluate((element) => ({
@@ -26,32 +20,15 @@ async function switchView(page: Page, name: string) {
   await page.getByRole("button", { name, exact: true }).click();
 }
 
-// Creating a folder opens it, so each one starts again from the root listing.
-async function createRootFolders(page: Page, names: ReadonlyArray<string>) {
-  for (const name of names) {
-    await page.goto("/app/explorer");
-    const create = page.getByRole("button", {
-      name: "Create Child Folder",
-      exact: true,
-    });
-    await expect(create).toBeEnabled({ timeout: 30_000 });
-    await create.click();
-    const dialog = page.getByRole("dialog", { name: "Create Child Folder" });
-    await dialog.getByRole("textbox", { name: "Container name" }).fill(name);
-    await dialog.getByRole("button", { name: "Create", exact: true }).click();
-    await expect(
-      page.getByRole("button", { name: `Folder actions: ${name}` }),
-    ).toBeVisible({ timeout: 30_000 });
-  }
-}
-
 test("the Explorer item list switches between small rows, large rows, and a grid", async ({
   page,
 }) => {
   // Eight app loads: one per folder, then a visit and a reload at each width.
   test.setTimeout(90_000);
   // Enough items beside Contacts for a phone grid to wrap onto a second line.
-  await createRootFolders(page, ["Alpha", "Bravo", "Charlie", "Delta"]);
+  for (const name of ["Alpha", "Bravo", "Charlie", "Delta"]) {
+    await createRootFolder(page, name);
+  }
 
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });

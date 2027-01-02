@@ -12,7 +12,6 @@ import { openExplorer } from "../../../../test/helpers/dual-pane/dualPaneExplore
 import { readPaneExplorerDocumentIdentity } from "../../../../test/helpers/dual-pane/dualPaneRecoveryKit";
 import {
   expectAppRuntimeSettled,
-  openOrgManagerAndExpectOrganizationName,
   provisionPrimaryPane,
   recoverSecondaryPaneFromPrimary,
 } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
@@ -101,17 +100,10 @@ test(
     );
 
     await recoverSecondaryPaneFromPrimary({
-      errorMessage: "Recovered pane did not restore the primary identity.",
+      organizationName: DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME,
       primaryPane,
       primaryUserId,
       secondaryPane: recoveredPane,
-    });
-
-    await openOrgManagerAndExpectOrganizationName({
-      errorMessage:
-        "Recovered Org Manager did not resolve the personal organization.",
-      organizationName: DEFAULT_PERSONAL_ORGANIZATION_PROFILE_NAME,
-      pane: recoveredPane,
     });
     await openExplorer(recoveredPane);
     await waitForCondition(

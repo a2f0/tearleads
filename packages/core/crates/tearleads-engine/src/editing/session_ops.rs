@@ -14,7 +14,7 @@ use crate::crdt::document_shape::{
 };
 
 use super::error::EditingError;
-use super::session_ops_validate::{validate_attachment, validate_edit_plan};
+use super::session_ops_validate::validate_edit_plan;
 use super::session_types::{
     DocumentSessionEdit, TextSpliceEncoding, write_stored_document_icon_no_commit,
 };
@@ -258,22 +258,6 @@ pub(super) fn replace_attachment_no_commit(
         return Ok(true);
     }
     add_attachments_no_commit(doc, std::slice::from_ref(attachment))
-}
-
-/// Replaces an existing attachment slot's metadata in place while preserving
-/// its `order`, or inserts a new slot with the next monotonic `order`, and
-/// commits once.
-///
-/// # Errors
-/// Returns [`EditingError::Crdt`] or [`EditingError::InvalidInput`].
-pub fn replace_document_attachment(
-    doc: &LoroDoc,
-    attachment: &DocumentAttachment,
-) -> Result<(), EditingError> {
-    validate_attachment(attachment)?;
-    let _ = replace_attachment_no_commit(doc, attachment)?;
-    doc.commit();
-    Ok(())
 }
 
 fn remove_attachments_no_commit(doc: &LoroDoc, slot_ids: &[String]) -> Result<bool, EditingError> {

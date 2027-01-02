@@ -2,14 +2,14 @@ use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::documents::{get_document, get_document_projection, upsert_document};
 use tearleads_client::repos::search::search_documents_hybrid;
 
-use super::editing_sessions_tests::seed_container;
 use crate::editing::{
     ApplySessionEditRequest, DocumentSession, DocumentSessionCommitMode, DocumentSessionEdit,
     DocumentSessionManager, OpenDocumentSessionOptions, SessionSearchIndexEvent,
-    SessionSearchIndexState, TextSpliceEncoding, read_index_backfill_progress,
-    run_index_backfill_batch, transition_session_search_index,
+    SessionSearchIndexState, TextSpliceEncoding, run_index_backfill_batch_with_cursor,
+    transition_session_search_index,
 };
-use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{TempTestDir, TestRng, local_folder, open_chacha_db};
+use tearleads_client::repos::containers::upsert_container;
 
 fn open_note_in_manager(
     mgr: &mut DocumentSessionManager,
@@ -45,7 +45,7 @@ fn open_note_fixture(
     let dir = TempTestDir::new(name);
     let mut conn = open_chacha_db(&dir, "deferred.db", key_byte);
     let mut rng = TestRng(key_byte);
-    seed_container(&mut conn, "c-1")?;
+    upsert_container(&mut conn, &local_folder("c-1"))?;
     let mut mgr = DocumentSessionManager::new();
     open_note_in_manager(&mut mgr, &mut conn, &mut rng, local_id, 7, initial_text)?;
     Ok((dir, conn, rng, mgr))
@@ -230,9 +230,7 @@ fn ungraceful_session_drop_is_recovered_by_index_backfill_and_peer_recovery_pres
     assert!(mgr.has_deferred_search_indexes());
     drop(mgr);
 
-    let progress = read_index_backfill_progress(&mut conn)?;
-    assert_eq!((progress.search_total, progress.search_indexed), (1, 0));
-    let batch = run_index_backfill_batch(&mut conn, 16)?;
+    let batch = run_index_backfill_batch_with_cursor(&mut conn, 16, None)?;
     assert!(batch.done && batch.processed_documents == 1);
     assert_eq!(
         search_documents_hybrid(&mut conn, "crashrecoveredword", 10)?,

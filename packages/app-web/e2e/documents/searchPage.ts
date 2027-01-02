@@ -1,6 +1,11 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect } from "../appTest";
-import { openWindowedDesktop } from "../windowedDesktop";
+import { settleAnimations } from "../domMeasure";
+import {
+  appWindow,
+  openFromFooterMenu,
+  openWindowedDesktop,
+} from "../windowedDesktop";
 
 /** Where a spec opens Search: the phone or tablet shell, or a window. */
 export type SearchHost = "phone" | "tablet" | "window";
@@ -14,20 +19,6 @@ export const SEARCH_VIEWPORTS: Record<
   window: { height: 900, width: 1280 },
 };
 
-export async function settleAnimations(page: Page): Promise<void> {
-  await page.evaluate(() =>
-    Promise.all(
-      document
-        .getAnimations()
-        .filter(
-          (animation) =>
-            animation.effect?.getComputedTiming().endTime !== Infinity,
-        )
-        .map((animation) => animation.finished.catch(() => undefined)),
-    ),
-  );
-}
-
 export async function openSearch(
   page: Page,
   host: SearchHost,
@@ -36,15 +27,8 @@ export async function openSearch(
   let scope: Locator;
   if (host === "window") {
     await openWindowedDesktop(page);
-    await page.locator(".pane-footer-menu-button").first().click();
-    await page
-      .locator(".menu")
-      .getByRole("button", { name: "Search", exact: true })
-      .click();
-    scope = page
-      .locator(".pane:not(.pane-hidden)")
-      .first()
-      .getByRole("region", { name: "Search", exact: true });
+    await openFromFooterMenu(page, "Search");
+    scope = appWindow(page, "Search");
   } else {
     await page.goto("/app/search");
     scope = page.locator(".routed-pane-main");

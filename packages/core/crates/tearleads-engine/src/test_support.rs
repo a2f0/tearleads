@@ -269,6 +269,25 @@ pub(crate) fn staged_pending_attachment(
     }
 }
 
+/// A folder at the top of `org-1` that this device made and has not sent yet.
+pub(crate) fn local_folder(id: &str) -> ContainerRecord {
+    ContainerRecord {
+        id: id.to_owned(),
+        organization_id: "org-1".to_owned(),
+        parent_id: None,
+        metadata_document_id: None,
+        system_slot: None,
+        display_name: Some(id.to_owned()),
+        icon: None,
+        effective_access_level: "admin".to_owned(),
+        root_lane_member: true,
+        local_created_at: "2026-04-01T00:00:00Z".to_owned(),
+        local_updated_at: "2026-04-01T00:00:00Z".to_owned(),
+        server_created_at: None,
+        server_updated_at: None,
+    }
+}
+
 pub(crate) fn seed_container(
     db: &mut impl StoragePort,
     id: &str,
@@ -279,19 +298,13 @@ pub(crate) fn seed_container(
     upsert_container(
         db,
         &ContainerRecord {
-            id: id.to_owned(),
             organization_id: org_id.to_owned(),
             parent_id: parent_id.map(str::to_owned),
-            system_slot: None,
             metadata_document_id: Some(format!("meta-{id}")),
-            effective_access_level: "admin".to_owned(),
-            display_name: Some(id.to_owned()),
-            icon: None,
             root_lane_member,
-            local_created_at: "2026-04-01T00:00:00Z".to_owned(),
-            local_updated_at: "2026-04-01T00:00:00Z".to_owned(),
             server_created_at: Some("2026-04-01T00:00:00Z".to_owned()),
             server_updated_at: Some("2026-04-01T00:00:00Z".to_owned()),
+            ..local_folder(id)
         },
     )
     .unwrap();
@@ -306,19 +319,11 @@ pub(crate) fn seed_unlisted_container(
     upsert_container(
         db,
         &ContainerRecord {
-            id: id.to_owned(),
-            organization_id: "org-1".to_owned(),
             parent_id: parent_id.map(str::to_owned),
             metadata_document_id: Some(format!("meta-{id}")),
-            system_slot: None,
             display_name: None,
-            icon: None,
-            effective_access_level: "admin".to_owned(),
             root_lane_member: parent_id.is_none(),
-            local_created_at: "2026-04-01T00:00:00Z".to_owned(),
-            local_updated_at: "2026-04-01T00:00:00Z".to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
+            ..local_folder(id)
         },
     )
     .unwrap();

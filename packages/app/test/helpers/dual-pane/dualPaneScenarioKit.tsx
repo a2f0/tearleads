@@ -148,38 +148,37 @@ export async function restoreSameIdentityIntoBrowserPane(input: {
   );
 }
 
+/**
+ * Restores the primary pane's identity in the second pane by its recovery key,
+ * then opens Org Manager there, which has to name the organization.
+ */
 export async function recoverSecondaryPaneFromPrimary(input: {
-  readonly errorMessage: string;
   readonly onAfterRestore?: () => void;
   readonly onBeforeRestore?: () => void;
+  readonly organizationName: string;
   readonly primaryPane: HTMLElement;
   readonly primaryUserId: string;
   readonly secondaryPane: HTMLElement;
 }): Promise<void> {
+  const { organizationName, secondaryPane } = input;
   const recoveryKey = await downloadPaneRecoveryKey(input.primaryPane);
-  await generatePaneKeyPairFromMenu(input.secondaryPane);
+  await generatePaneKeyPairFromMenu(secondaryPane);
   input.onBeforeRestore?.();
-  await restorePaneRecoveryKey(input.secondaryPane, recoveryKey);
+  await restorePaneRecoveryKey(secondaryPane, recoveryKey);
   input.onAfterRestore?.();
   await waitForCondition(
-    () => getPaneUserId(input.secondaryPane) === input.primaryUserId,
-    input.errorMessage,
+    () => getPaneUserId(secondaryPane) === input.primaryUserId,
+    "The second pane did not restore the primary identity.",
     DUAL_PANE_TEST_TIMEOUT_MS,
   );
-}
 
-export async function openOrgManagerAndExpectOrganizationName(input: {
-  readonly errorMessage: string;
-  readonly organizationName: string;
-  readonly pane: HTMLElement;
-}): Promise<void> {
-  await openOrgManager(input.pane);
+  await openOrgManager(secondaryPane);
   await waitForCondition(
     () =>
-      within(input.pane)
+      within(secondaryPane)
         .queryByRole("combobox", { name: "Organizations" })
-        ?.textContent?.includes(input.organizationName) === true,
-    input.errorMessage,
+        ?.textContent?.includes(organizationName) === true,
+    `The recovered Org Manager did not show "${organizationName}".`,
     DUAL_PANE_TEST_TIMEOUT_MS,
   );
 }

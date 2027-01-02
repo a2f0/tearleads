@@ -17,10 +17,10 @@ import {
   waitForSinglePaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
+import { holdTestApiRequests } from "../../../../test/helpers/msw/heldRequests";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import {
@@ -209,26 +209,16 @@ function listDocumentPurges() {
 test(
   "an unaccepted roster-profile move cannot retire personal Me",
   async () => {
-    const release = Promise.withResolvers<void>();
     let profileDocumentId: string | null = null;
-    let heldRequests = 0;
-    useTestApiAppHandlers({
-      holdRequest: (request) => {
-        const path = new URL(request.url).pathname;
-        if (
-          profileDocumentId &&
-          request.method === "POST" &&
-          [
-            `/documents/${profileDocumentId}/link`,
-            `/documents/${profileDocumentId}/unlink`,
-          ].includes(path)
-        ) {
-          heldRequests += 1;
-          return release.promise;
-        }
-        return undefined;
-      },
-    });
+    const moves = holdTestApiRequests(
+      (request, path) =>
+        profileDocumentId !== null &&
+        request.method === "POST" &&
+        [
+          `/documents/${profileDocumentId}/link`,
+          `/documents/${profileDocumentId}/unlink`,
+        ].includes(path),
+    );
     try {
       const f = await prepareRegisteredContacts();
       const beforeSelf = await readDocumentState(
@@ -257,11 +247,11 @@ test(
         .dispatch({ method: "syncNow" })
         .catch(() => undefined);
       await waitFor(
-        () => expect(heldRequests).toBeGreaterThan(0),
+        () => expect(moves.heldCount()).toBeGreaterThan(0),
         WAIT_OPTIONS,
       );
       expect(listDocumentPurges()).toEqual([]);
-      release.resolve();
+      moves.release();
       await waitFor(
         () =>
           expect(
@@ -290,8 +280,7 @@ test(
       expect(afterProfile?.documentKind).toBe(beforeProfile?.documentKind);
       expect(afterProfile?.fields).toEqual(beforeProfile?.fields);
     } finally {
-      profileDocumentId = null;
-      release.resolve();
+      moves.release();
     }
   },
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,

@@ -1,9 +1,8 @@
-//! Edge-case tests for container metadata tail reconstruction,
-//! `LocalProjectionCoordinator` stale-link pruning, and `list_recovery_folders`
-//! organization scoping.
+//! Edge-case tests for container metadata tail reconstruction, and for the
+//! organizations that `list_recovery_folders` covers.
 
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
-use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
+use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
 use tearleads_client::repos::documents::{
     DocumentRecord, replace_document_container_links, upsert_document,
 };
@@ -11,19 +10,18 @@ use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
     append_history_updates, save_history_checkpoint_cas,
 };
-use tearleads_core::canonical::StringMap;
 
 use crate::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector, export_all_updates,
     export_updates_since,
 };
+use crate::editing::local_projection_queries::container_node_from_record;
 use crate::editing::{
-    CONTAINER_METADATA_APP_KIND, ContainerProjectionDelta, DocumentSessionManager,
-    LocalProjectionCoordinator, OpenDocumentSessionOptions, ProjectionDocumentSummary,
-    list_recovery_folders, load_container_projection_nodes, set_container_primary_document,
+    CONTAINER_METADATA_APP_KIND, DocumentSessionManager, OpenDocumentSessionOptions,
+    list_recovery_folders, set_container_primary_document,
 };
 use crate::sync::RecordWriter;
-use crate::test_support::{TempTestDir, TestRng, open_chacha_db, synced_document};
+use crate::test_support::{TempTestDir, TestRng, local_folder, open_chacha_db, synced_document};
 
 fn insert_container(
     conn: &mut tearleads_sqlite::NativeSqliteConnection,
@@ -34,19 +32,12 @@ fn insert_container(
     upsert_container(
         conn,
         &ContainerRecord {
-            id: id.to_owned(),
             organization_id: org.to_owned(),
-            parent_id: None,
             metadata_document_id: Some(format!("meta-{id}")),
-            system_slot: None,
             display_name: Some(name.to_owned()),
-            icon: None,
-            effective_access_level: "admin".to_owned(),
-            root_lane_member: true,
-            local_created_at: "2026-04-01T00:00:00Z".to_owned(),
-            local_updated_at: "2026-04-01T00:00:00Z".to_owned(),
             server_created_at: Some("2026-04-01T00:00:00Z".to_owned()),
             server_updated_at: Some("2026-04-01T00:00:00Z".to_owned()),
+            ..local_folder(id)
         },
     )?;
     Ok(())
@@ -127,13 +118,14 @@ fn metadata_tail_rows_preserved_by_primary_doc_container_load_and_recovery()
     }
     seed_metadata_checkpoint_and_tail(&mut conn)?;
 
-    // 1. load_container_projection_nodes reads primaryDocumentId from settled tail!
-    let nodes = load_container_projection_nodes(&mut conn)?;
-    let node = nodes
-        .iter()
-        .find(|n| n.id == "c-tail")
-        .ok_or("missing node")?;
+    // 1. The node has the primary document from the settled tail.
+    let record = get_container(&mut conn, "c-tail")?.ok_or("missing container")?;
+    let node = container_node_from_record(&mut conn, &record)?;
     assert_eq!(node.primary_document_id.as_deref(), Some("srv-1"));
+    assert!(node.metadata_ready);
+    insert_container(&mut conn, "c-unread", "org-1", "Unread")?;
+    let unread = get_container(&mut conn, "c-unread")?.ok_or("missing container")?;
+    assert!(!container_node_from_record(&mut conn, &unread)?.metadata_ready);
 
     // 2. set_container_primary_document with SAME peer_id (801) reconstructs tail,
     // preserves "icon", advances past peer 801's counter, and wins LWW with "srv-2"!
@@ -246,75 +238,6 @@ fn list_recovery_folders_scopes_by_active_accessible_and_detached_orgs()
         .collect();
     assert_eq!(detached_only, vec!["c-detached"]);
     Ok(())
-}
-
-fn summary(local_id: &str, doc_id: &str, container_id: &str) -> ProjectionDocumentSummary {
-    ProjectionDocumentSummary {
-        local_id: local_id.to_owned(),
-        document_id: Some(doc_id.to_owned()),
-        container_id: Some(container_id.to_owned()),
-        organization_id: Some("org-1".to_owned()),
-        document_kind: "note".to_owned(),
-        icon: None,
-        title: local_id.to_owned(),
-        updated_at: "2026-04-01T00:00:00Z".to_owned(),
-        access_state_hash: None,
-        effective_access_level: "admin".to_owned(),
-        hydrated: true,
-    }
-}
-
-#[test]
-fn apply_reconciled_prunes_stale_links_when_documents_drop_out_of_delta() {
-    let mut coord = LocalProjectionCoordinator::new();
-    let rev = coord.document_revision();
-
-    // Seed c-1 with doc-a (linked only in c-1) and doc-shared (linked in c-1 and c-2).
-    assert!(coord.apply_reconciled(ContainerProjectionDelta {
-        container_id: "c-1".to_owned(),
-        document_summaries: vec![
-            summary("l-a", "srv-a", "c-1"),
-            summary("l-shared", "srv-shared", "c-1"),
-        ],
-        linked_container_ids_by_document_id: StringMap::from([
-            ("srv-a".to_owned(), vec!["c-1".to_owned()]),
-            (
-                "srv-shared".to_owned(),
-                vec!["c-1".to_owned(), "c-2".to_owned()],
-            ),
-        ]),
-        captured_revision: rev,
-    }));
-    assert!(coord.apply_reconciled(ContainerProjectionDelta {
-        container_id: "c-2".to_owned(),
-        document_summaries: vec![summary("l-shared", "srv-shared", "c-2")],
-        linked_container_ids_by_document_id: StringMap::from([(
-            "srv-shared".to_owned(),
-            vec!["c-1".to_owned(), "c-2".to_owned()],
-        )]),
-        captured_revision: rev,
-    }));
-
-    // Reconcile c-1 as now empty: srv-a must be removed completely, and srv-shared
-    // must drop "c-1" while retaining "c-2"!
-    assert!(coord.apply_reconciled(ContainerProjectionDelta {
-        container_id: "c-1".to_owned(),
-        document_summaries: Vec::new(),
-        linked_container_ids_by_document_id: StringMap::new(),
-        captured_revision: rev,
-    }));
-    let snap = coord.snapshot();
-    assert!(
-        !snap
-            .linked_container_ids_by_document_id
-            .contains_key("srv-a")
-    );
-    assert_eq!(
-        snap.linked_container_ids_by_document_id
-            .get("srv-shared")
-            .cloned(),
-        Some(vec!["c-2".to_owned()])
-    );
 }
 
 #[test]

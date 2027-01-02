@@ -1,23 +1,8 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Locator } from "@playwright/test";
 import { expect, test } from "../appTest";
 import { controlPixels } from "../controlPixels";
 import { themeForeground } from "../themeForeground";
-import { openWindowedDesktop } from "../windowedDesktop";
-
-async function openSettingsFromTray(page: Page) {
-  await openWindowedDesktop(page);
-  const pane = page.locator(".pane:not(.pane-hidden)").first();
-  await pane
-    .getByRole("list", { name: "System tray" })
-    .getByRole("button", { name: "Switch to iPad / mobile layout" })
-    .click({ button: "right" });
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = pane.getByRole("region", { name: "Settings", exact: true });
-  await expect(
-    settings.getByRole("tab", { name: "System tray" }),
-  ).toHaveAttribute("aria-selected", "true");
-  return settings;
-}
+import { openSettingsFromTray } from "../trayApps";
 
 test("previews fit full tile height without changing desktop tile sizes", async ({
   page,

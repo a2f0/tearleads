@@ -27,16 +27,14 @@ const ENTRY = {
 function shownWriters(resolveRowWriter?: RowWriterResolver) {
   render(
     <TrackerReadCard
-      actionsAriaLabel="Entry 1 actions"
       cells={[]}
       currentAuthorId="user-alice"
       detailFields={[]}
       detailLabel="Attribution"
-      detailTitle="Entry 1"
-      directAriaLabel="Entry 1 attribution"
       index={0}
       resolveRowWriter={resolveRowWriter}
       row={ENTRY}
+      rowLabel="Entry"
     />,
     { wrapper: DocumentRowPlace },
   );
@@ -76,4 +74,30 @@ test("a card names the signed writers instead of the one in the entry", () => {
     "2026-07-16 08:00 by you",
     "2026-07-16 08:30 by user-eve",
   ]);
+});
+
+test.each([
+  { detailLabel: "Attribution", shown: 0 },
+  { detailLabel: "Details", shown: 1 },
+] as const)("a card shows its values only in its details: %o", (params) => {
+  render(
+    <TrackerReadCard
+      cells={[]}
+      currentAuthorId="user-alice"
+      detailFields={[{ label: "Weight", value: "180 lb", writerUserId: null }]}
+      detailLabel={params.detailLabel}
+      index={0}
+      row={ENTRY}
+      rowLabel="Entry"
+    />,
+    { wrapper: DocumentRowPlace },
+  );
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `Entry 1 ${params.detailLabel.toLowerCase()}`,
+    }),
+  );
+
+  expect(screen.getByRole("region", { name: "Entry 1" })).toBeTruthy();
+  expect(screen.queryAllByText("180 lb")).toHaveLength(params.shown);
 });

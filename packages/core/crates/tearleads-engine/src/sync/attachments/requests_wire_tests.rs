@@ -9,7 +9,8 @@ use super::{
 };
 use crate::blobs::{PureRustBulkCrypto, SliceBlobSource};
 use crate::sync::attachments::{
-    BlobEncryptionPlan, MultipartStageStatusWire, prepare_blob_encryption,
+    BlobAttachmentSummaryWire, BlobEncryptionPlan, MultipartStageStatusWire,
+    prepare_blob_encryption, verify_blob_attachment_detach_ack,
 };
 
 const BYTES: [u8; 150] = [9; 150];
@@ -194,4 +195,38 @@ fn a_request_names_the_document_version_that_it_relies_on() {
     assert_eq!(request(None), version);
     let both = json!({ "documentVersionVector": "version", "processedThroughUpdateId": "u-1" });
     assert_eq!(request(Some("u-1")), both);
+}
+
+#[test]
+fn a_detach_counts_only_for_the_binding_that_was_detached() {
+    let text = str::to_owned;
+    let binding = BlobAttachmentSummaryWire {
+        binding_id: text("binding-1"),
+        blob_id: text("blob-1"),
+        slot_id: text("slot-1"),
+        previous_binding_id: None,
+        document_manifest_hash: text("doc-hash"),
+        binding_event: Value::Null,
+        write_header: Value::Null,
+        blob_kek_targets: Value::Null,
+        write_authorization: Value::Null,
+        content_key_bundle: Value::Null,
+        content_key_epoch: 1,
+        bytes_missing: false,
+    };
+    let ack = json!({
+        "bindingId": "binding-1",
+        "blobId": "blob-1",
+        "documentId": "doc-1",
+        "slotId": "slot-1",
+    });
+    assert!(verify_blob_attachment_detach_ack(&ack, &binding, "doc-1").is_ok());
+    for other in [json!("another"), Value::Null] {
+        let fields = ["bindingId", "blobId", "documentId", "slotId"];
+        let fields = fields.map(|field| (field, other.clone()));
+        for (field, changed) in with_each_changed(&ack, &fields) {
+            let refused = verify_blob_attachment_detach_ack(&changed, &binding, "doc-1");
+            assert!(refused.is_err(), "{field} {other}");
+        }
+    }
 }

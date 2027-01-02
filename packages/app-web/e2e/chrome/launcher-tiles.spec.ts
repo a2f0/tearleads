@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../appTest";
 import { installTestVisualViewport } from "../testVisualViewport";
 
@@ -12,6 +12,18 @@ async function openLoadedExplorer(page: Page) {
   await expect(
     page.getByRole("searchbox", { name: "Search this folder" }),
   ).toBeVisible({ timeout: 20_000 });
+}
+
+/** Opens the launcher over Explorer. Its search box takes the focus. */
+async function openLauncher(page: Page): Promise<Locator> {
+  await openLoadedExplorer(page);
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  const sheet = page.locator(".routed-pane-sheet");
+  await expect(sheet).toHaveAttribute("data-open", "true");
+  await expect(
+    sheet.getByRole("searchbox", { name: "Search apps" }),
+  ).toBeFocused();
+  return sheet;
 }
 
 for (const { name, width, height, moveToBottom } of [
@@ -79,14 +91,7 @@ test("phone launcher rises above a software keyboard into the room left", async 
   // A phone browser keeps the layout viewport when its keyboard opens and
   // shrinks only the visual viewport, which this stand-in reports.
   const { setKeyboardHeight } = await installTestVisualViewport(page);
-  await openLoadedExplorer(page);
-  await page.getByRole("button", { name: "Menu", exact: true }).click();
-
-  const sheet = page.locator(".routed-pane-sheet");
-  await expect(sheet).toHaveAttribute("data-open", "true");
-  await expect(
-    sheet.getByRole("searchbox", { name: "Search apps" }),
-  ).toBeFocused();
+  const sheet = await openLauncher(page);
   const pane = await sheet.locator("xpath=..").boundingBox();
   if (!pane) throw new Error("Expected the routed pane.");
 
@@ -126,12 +131,8 @@ test("iPhone SE launcher does not double keyboard spacing when layout resizes or
   await page.setViewportSize({ width: 375, height: 667 });
   const { setViewport } = await installTestVisualViewport(page);
 
-  await openLoadedExplorer(page);
-  await page.getByRole("button", { name: "Menu", exact: true }).click();
-  const sheet = page.locator(".routed-pane-sheet");
+  const sheet = await openLauncher(page);
   const search = sheet.getByRole("searchbox", { name: "Search apps" });
-  await expect(sheet).toHaveAttribute("data-open", "true");
-  await expect(search).toBeFocused();
 
   // Visual viewport shrinks for a 260px keyboard and pans down 80px.
   await setViewport(407, 80);

@@ -1,19 +1,13 @@
-//! SQLite queries and mutations for container projection nodes (`metadata_ready`),
-//! `require_hydrated` Explorer document summaries, and `set_container_primary_document`.
+//! SQLite queries for folders as [`ProjectionContainerNode`]s, and the row readers
+//! that the modules of `editing` share.
 
 use loro::{LoroDoc, LoroValue, ValueOrContainer};
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
+use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_client::repos::documents::get_document;
-use tearleads_client::repos::refused_roots::without_refused_roots;
-use tearleads_client::repos::tombstone_holds::{
-    list_shown_document_container_links, shown_links_sql,
-};
-use tearleads_core::canonical::StringSet;
 
 use crate::crdt::{EngineCrdtError, empty_version_vector};
-use crate::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 use crate::sync::SyncError;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
@@ -22,34 +16,7 @@ use super::session_types::{CONTAINER_METADATA_APP_KIND, normalize_effective_acce
 
 pub(super) const CONTAINER_METADATA_MAP_KEY: &str = "container";
 
-/// Summary projection of one document in a container or Explorer view.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProjectionDocumentSummary {
-    /// Stable local document identifier.
-    pub local_id: String,
-    /// Server document identifier when synced.
-    pub document_id: Option<String>,
-    /// Selected primary container identifier (`None` when orphaned).
-    pub container_id: Option<String>,
-    /// Fallback owning organization identifier when orphaned.
-    pub organization_id: Option<String>,
-    /// Stored document kind.
-    pub document_kind: String,
-    /// Normalized custom icon slug, if any.
-    pub icon: Option<String>,
-    /// Projected display title.
-    pub title: String,
-    /// ISO-8601 updated timestamp.
-    pub updated_at: String,
-    /// Current access state hash, if known.
-    pub access_state_hash: Option<String>,
-    /// Effective access level (`read`, `write`, `admin`).
-    pub effective_access_level: String,
-    /// `false` for unhydrated remote discovery shells (`document_id IS NOT NULL && snapshot_end_version == ""`).
-    pub hydrated: bool,
-}
-
-/// Materialized container node for the device-first local projection snapshot.
+/// What a change of a folder answers about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectionContainerNode {
     /// Stable container identifier.
@@ -74,50 +41,6 @@ pub struct ProjectionContainerNode {
     pub root_lane_member: bool,
     /// `false` for a remote folder whose metadata document has not been downloaded yet.
     pub metadata_ready: bool,
-}
-
-/// Snapshot delta loaded for one container from SQLite.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContainerProjectionDelta {
-    /// Container identifier.
-    pub container_id: String,
-    /// Ordered document summaries in `container_id`.
-    pub document_summaries: Vec<ProjectionDocumentSummary>,
-    /// Full linked container IDs per server `document_id`.
-    pub linked_container_ids_by_document_id: tearleads_core::canonical::StringMap<Vec<String>>,
-    /// Coordinator `document_revision` captured when this delta began loading.
-    pub captured_revision: u64,
-}
-
-/// Discovered remote document target produced by the primer (`DiscoveredDocumentTarget`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DiscoveredDocumentTarget {
-    /// Owning container identifier.
-    pub container_id: String,
-    /// Server document identifier.
-    pub document_id: String,
-    /// Local document identifier.
-    pub local_id: String,
-    /// `true` when the local document is an unhydrated shell awaiting its initial pull.
-    pub needs_initial_pull: bool,
-}
-
-/// Observable read snapshot of [`super::local_projection::LocalProjectionCoordinator`].
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct LocalProjectionSnapshot {
-    /// Whether the container tree has been hydrated from SQLite.
-    pub ready: bool,
-    /// Whether initial container summaries hydration has triggered.
-    pub hydrated_container_summaries: bool,
-    /// Currently selected active container ID, if any.
-    pub active_container_id: Option<String>,
-    /// Materialized container tree nodes.
-    pub containers: Vec<ProjectionContainerNode>,
-    /// Cached per-container document summaries.
-    pub document_summaries_by_container_id:
-        tearleads_core::canonical::StringMap<Vec<ProjectionDocumentSummary>>,
-    /// Merged linked container IDs per server `document_id`.
-    pub linked_container_ids_by_document_id: tearleads_core::canonical::StringMap<Vec<String>>,
 }
 
 pub(super) fn query_rows<S: StoragePort + ?Sized>(
@@ -151,7 +74,7 @@ fn default_container_name(parent_id: Option<&str>) -> &'static str {
 /// `true` when local-only (`metadata_document_id` is `None`), or when the
 /// `container-metadata` row has a non-empty Loro frontier.
 #[must_use]
-pub fn compute_container_metadata_ready(
+pub(super) fn compute_container_metadata_ready(
     metadata_document_id: Option<&str>,
     metadata_snapshot_end_version: Option<&str>,
 ) -> bool {
@@ -253,147 +176,5 @@ pub(super) fn container_node_from_record<S: StoragePort + ?Sized>(
             .to_owned(),
         root_lane_member: rec.root_lane_member || rec.parent_id.is_none(),
         metadata_ready,
-    })
-}
-
-/// Loads all local containers as [`ProjectionContainerNode`]s with accurate
-/// `metadata_ready` and `primary_document_id` state.
-///
-/// # Errors
-/// Returns [`EditingError::Repo`] if SQLite reads fail.
-pub fn load_container_projection_nodes<S: StoragePort + ?Sized>(
-    storage: &mut S,
-) -> Result<Vec<ProjectionContainerNode>, EditingError> {
-    let records = list_all_containers(storage)?;
-    let records = without_refused_roots(storage, records)?;
-    let mut nodes = Vec::with_capacity(records.len());
-    for rec in &records {
-        nodes.push(container_node_from_record(storage, rec)?);
-    }
-    Ok(nodes)
-}
-
-fn decode_summary_row(row: &SqlRow) -> Option<ProjectionDocumentSummary> {
-    let local_id = col_non_empty_str(row, "local_id")?;
-    let document_id = col_non_empty_str(row, "document_id");
-    let snapshot_end_version = col_str(row, "snapshot_end_version").unwrap_or_default();
-    let hydrated = !(document_id.is_some() && snapshot_end_version.is_empty());
-    let level = col_str(row, "effective_access_level").unwrap_or_else(|| "read".to_owned());
-    Some(ProjectionDocumentSummary {
-        local_id,
-        document_id,
-        container_id: col_non_empty_str(row, "container_id"),
-        organization_id: col_non_empty_str(row, "organization_id"),
-        document_kind: col_str(row, "document_kind").unwrap_or_else(|| "note".to_owned()),
-        icon: col_non_empty_str(row, "icon"),
-        title: col_str(row, "title").unwrap_or_default(),
-        updated_at: col_str(row, "updated_at").unwrap_or_default(),
-        access_state_hash: col_non_empty_str(row, "access_state_hash"),
-        effective_access_level: normalize_effective_access_level(&level).to_owned(),
-        hydrated,
-    })
-}
-
-/// What a document summary shows of a document `d` and of its `stored` row.
-const SUMMARY_SQL: &str = r#"SELECT
-      d.local_id, d.document_id, d.container_id, d.organization_id,
-      d.document_kind, d.icon, d.title, d.updated_at,
-      stored.access_state_hash, stored.effective_access_level,
-      COALESCE(stored.snapshot_end_version, '') AS snapshot_end_version
-    FROM "document_projection" d
-    LEFT JOIN "documents" stored
-      ON stored.app_kind = 'documents' AND stored.local_id = d.local_id"#;
-
-/// Leaves out documents that this device knows of but has not read yet, if `required`.
-const fn hydrated_filter(required: bool) -> &'static str {
-    if required {
-        "AND NOT (stored.document_id IS NOT NULL AND stored.snapshot_end_version = '')"
-    } else {
-        ""
-    }
-}
-
-/// Loads one document summary by `local_id`, optionally requiring hydrated
-/// content (`require_hydrated = true` excludes unhydrated remote shells).
-///
-/// # Errors
-/// Returns [`EditingError::Repo`] on SQLite query failure.
-pub fn load_document_summary<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    local_id: &str,
-    require_hydrated: bool,
-) -> Result<Option<ProjectionDocumentSummary>, EditingError> {
-    let filter = hydrated_filter(require_hydrated);
-    let rows = query_rows(
-        storage,
-        &format!(
-            "{SUMMARY_SQL}
-               WHERE d.local_id = ?1 {filter}
-               LIMIT 1"
-        ),
-        vec![SqlValue::Text(local_id.to_owned())],
-    )?;
-    Ok(rows.first().and_then(decode_summary_row))
-}
-
-/// Queries document summaries placed in `container_id` (primary or by a link
-/// that is shown), applying `require_hydrated` Explorer filtering and excluding
-/// hidden system kinds.
-///
-/// # Errors
-/// Returns [`EditingError::Repo`] on SQLite query failure.
-pub fn query_container_document_summaries<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    container_id: &str,
-    require_hydrated: bool,
-    captured_revision: u64,
-) -> Result<ContainerProjectionDelta, EditingError> {
-    let hydrated_sql = hydrated_filter(require_hydrated);
-    let links = shown_links_sql();
-    let rows = query_rows(
-        storage,
-        &format!(
-            "{SUMMARY_SQL}
-               WHERE d.document_kind <> ?2
-                 AND (
-                   d.container_id = ?1
-                   OR (
-                     d.document_id IS NOT NULL
-                     AND EXISTS (
-                       SELECT 1 FROM {links} l
-                       WHERE l.document_id = d.document_id AND l.container_id = ?1
-                     )
-                   )
-                 )
-                 {hydrated_sql}
-               ORDER BY d.updated_at DESC, d.local_id ASC"
-        ),
-        vec![
-            SqlValue::Text(container_id.to_owned()),
-            SqlValue::Text(ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned()),
-        ],
-    )?;
-
-    let mut document_summaries = Vec::with_capacity(rows.len());
-    let mut linked_container_ids_by_document_id = tearleads_core::canonical::StringMap::new();
-    let mut server_doc_ids = StringSet::new();
-    for row in &rows {
-        if let Some(summary) = decode_summary_row(row) {
-            if let Some(ref doc_id) = summary.document_id {
-                server_doc_ids.insert(doc_id.clone());
-            }
-            document_summaries.push(summary);
-        }
-    }
-    for doc_id in server_doc_ids {
-        let links = list_shown_document_container_links(storage, &doc_id)?;
-        linked_container_ids_by_document_id.insert(doc_id, links);
-    }
-
-    Ok(ContainerProjectionDelta {
-        container_id: container_id.to_owned(),
-        document_summaries,
-        linked_container_ids_by_document_id,
-        captured_revision,
     })
 }

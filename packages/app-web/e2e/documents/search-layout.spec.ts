@@ -1,11 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../appTest";
-import {
-  openSearch,
-  SEARCH_VIEWPORTS,
-  type SearchHost,
-  settleAnimations,
-} from "./searchPage";
+import { settleAnimations } from "../domMeasure";
+import { openSearch, SEARCH_VIEWPORTS, type SearchHost } from "./searchPage";
 
 /*
  * Search renders a toolbar above its results or empty-state panel. Before any

@@ -1,7 +1,8 @@
-import { afterEach, expect, test } from "bun:test";
-import { ROUTED_TABLET_QUERY } from "@tearleads/windowing";
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { expect, test } from "bun:test";
+import { fireEvent, render } from "@testing-library/react";
+import { mockPhoneRoutedLayout } from "../../../../test/helpers/compactTableFold";
 import { makeEntry } from "../../../../test/helpers/trackers/trackerRowFixtures";
+import { undoAfterEach } from "../../../../test/helpers/undoAfterEach";
 import { WeightReadTable } from "../../weight/WeightReadTable";
 
 /**
@@ -15,46 +16,7 @@ import { WeightReadTable } from "../../weight/WeightReadTable";
  * (primary, secondary, and the dropped ordinal).
  */
 
-const originalMatchMediaDescriptor = Object.getOwnPropertyDescriptor(
-  globalThis.window ?? {},
-  "matchMedia",
-);
-
-afterEach(() => {
-  cleanup();
-  if (typeof window === "undefined") {
-    return;
-  }
-
-  document.documentElement.removeAttribute("data-navigation-mode");
-  if (originalMatchMediaDescriptor) {
-    Object.defineProperty(window, "matchMedia", originalMatchMediaDescriptor);
-    return;
-  }
-
-  Object.defineProperty(window, "matchMedia", {
-    configurable: true,
-    value: undefined,
-  });
-});
-
-function mockPhoneLayout() {
-  document.documentElement.setAttribute("data-navigation-mode", "routed");
-  Object.defineProperty(window, "matchMedia", {
-    configurable: true,
-    value: (query: string) => ({
-      addEventListener: () => undefined,
-      addListener: () => undefined,
-      dispatchEvent: () => false,
-      // The tablet query missing is what makes this the phone tier.
-      matches: query !== ROUTED_TABLET_QUERY,
-      media: query,
-      onchange: null,
-      removeEventListener: () => undefined,
-      removeListener: () => undefined,
-    }),
-  });
-}
+const restores = undoAfterEach();
 
 const entries = [
   makeEntry({
@@ -69,11 +31,11 @@ const entries = [
 ];
 
 function renderFoldedWeightTable() {
-  mockPhoneLayout();
+  restores.push(mockPhoneRoutedLayout());
   return render(
     <WeightReadTable
       currentAuthorId="user-alice"
-      entries={entries}
+      rows={entries}
       onEnterEdit={() => undefined}
     />,
   );

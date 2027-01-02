@@ -32,6 +32,7 @@ import {
   cleanupPaneTestEnvironment,
   waitForPaneRuntimeToSettle,
 } from "../../../../test/helpers/pane/paneTestUtils";
+import { NO_POLICY_READS } from "../../../../test/helpers/pane/policyReadBudget";
 import { measureWorkflowRequests } from "../../../../test/helpers/workflowRequestBudget";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
@@ -92,9 +93,7 @@ async function measureUnchangedReconnect(
         "POST /containers/parent-lanes/query": 1,
         // Owed once for the folders this pane wrote to.
         "POST /containers/documents/query": 1,
-        "GET /principals/organization/:organizationId/policy": 0,
-        "GET /principals/group/:groupId/policy": 0,
-        "GET /principals/history": 0,
+        ...NO_POLICY_READS,
         "POST /containers/writer-projections/query": 0,
         // Each listed head is one this device's creates authored and cached.
         "POST /documents/writer-projections/query": 0,

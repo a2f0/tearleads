@@ -1,5 +1,5 @@
 //! Bounded incremental FTS5 search, calendar, and container-search lazy
-//! backfill coordinator (`run_index_backfill_batch`).
+//! backfill ([`run_index_backfill_batch_with_cursor`]).
 
 use tearleads_client::persistence::projections::{
     DOCUMENT_SEARCH_MAX_TITLE_CHARS, normalize_document_search_text,
@@ -28,13 +28,10 @@ use crate::projectors::{
 use crate::sync::SyncError;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
-pub use super::backfill_queries::{
-    CALENDAR_INDEXABLE_DOCUMENT_KINDS, IndexBackfillProgress, is_calendar_indexable_kind,
-};
+pub use super::backfill_queries::{CALENDAR_INDEXABLE_DOCUMENT_KINDS, is_calendar_indexable_kind};
 use super::backfill_queries::{
     RESOLVED_CONTAINER_NAME_SQL, SEARCH_ORPHANS_SQL, StaleDocumentCandidate, calendar_orphans_sql,
     count_remaining_stale_containers, count_remaining_stale_documents, list_stale_documents,
-    read_progress_rows,
 };
 use super::error::EditingError;
 use super::local_projection_queries::{col_str, query_rows};
@@ -43,8 +40,7 @@ use super::local_projection_queries::{col_str, query_rows};
 /// `BACKFILL_BATCH_SIZE` (`16`).
 pub const DEFAULT_BACKFILL_BATCH_LIMIT: usize = 16;
 
-/// Result returned by [`run_index_backfill_batch`] and
-/// [`run_index_backfill_batch_with_cursor`].
+/// Result returned by [`run_index_backfill_batch_with_cursor`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct IndexBackfillBatchResult {
     /// Number of stale/missing documents rebuilt in this batch.
@@ -65,17 +61,6 @@ pub struct IndexBackfillBatchResult {
     pub next_document_cursor: Option<String>,
     /// `true` iff both `remaining_documents == 0` and `remaining_containers == 0`.
     pub done: bool,
-}
-
-/// Reads exact coverage and orphan counts across document search, document
-/// calendar, and container search indexes without mutating SQLite.
-///
-/// # Errors
-/// Returns [`EditingError::Repo`] if any SQLite query fails.
-pub fn read_index_backfill_progress<S: StoragePort + ?Sized>(
-    storage: &mut S,
-) -> Result<IndexBackfillProgress, EditingError> {
-    Ok(read_progress_rows(storage)?)
 }
 
 fn prune_document_orphans_bounded<S: StoragePort + ?Sized>(
@@ -268,19 +253,6 @@ pub(super) fn is_backfill_document_decode_error(err: &EditingError) -> bool {
                     | SyncError::Repo(RepoError::CorruptRow(_))
             )
     )
-}
-
-/// Executes one bounded incremental backfill batch from the start of the
-/// stale-document ordering across `document_search_content`,
-/// `document_calendar_index`, and `container_search_content`.
-///
-/// # Errors
-/// Returns [`EditingError`] on SQLite query failure.
-pub fn run_index_backfill_batch<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    batch_limit: usize,
-) -> Result<IndexBackfillBatchResult, EditingError> {
-    run_index_backfill_batch_with_cursor(storage, batch_limit, None)
 }
 
 /// Executes one bounded incremental backfill batch resuming after

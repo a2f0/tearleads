@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
+import { cellsUnder } from "../../../test/helpers/tableLayout";
 import { makeEntry } from "../../../test/helpers/trackers/trackerRowFixtures";
 import { WeightReadTable } from "./WeightReadTable";
 import type { WeightEntryRow } from "./weightEntries";
@@ -23,25 +24,10 @@ function renderWeightTable(entries: WeightEntryRow[]) {
   return render(
     <WeightReadTable
       currentAuthorId="user-alice"
-      entries={entries}
+      rows={entries}
       onEnterEdit={() => undefined}
     />,
   );
-}
-
-/**
- * Every body row's cell under the named column, found by the column's accessible
- * name rather than by position, so switching another column on or off does not
- * silently move which cell an assertion reads.
- */
-function cellsUnder(view: ReturnType<typeof render>, name: string) {
-  const index = view
-    .getAllByRole("columnheader")
-    .indexOf(view.getByRole("columnheader", { name }));
-  return view
-    .getAllByRole("row")
-    .slice(1)
-    .map((row) => row.querySelectorAll("td")[index]?.textContent);
 }
 
 test("weight sorts across units by what was weighed, not by the figure", () => {

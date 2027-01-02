@@ -1,7 +1,11 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
-import { BACKUP_AGREEMENT_LABEL } from "../createFirstIdentity";
-import { agreeToLegalTerms } from "../legalTermsAgreement";
+import {
+  BACKUP_AGREEMENT_LABEL,
+  nameFirstIdentity,
+} from "../createFirstIdentity";
+import { boxOf, overflowOf, waitForFonts } from "../domMeasure";
+import { openIdentityManagerWindow } from "../windowedDesktop";
 
 /*
  * The prompt a new identity backs up its recovery key in, laid out by the
@@ -14,28 +18,12 @@ import { agreeToLegalTerms } from "../legalTermsAgreement";
  * agreement and the Continue button below a tablet's or a desktop's screen.
  */
 
-async function boxOf(locator: Locator) {
-  const box = await locator.boundingBox();
-  if (!box) {
-    throw new Error("Expected a rendered box.");
-  }
-  return {
-    bottom: box.y + box.height,
-    height: box.height,
-    left: box.x,
-    right: box.x + box.width,
-    top: box.y,
-    width: box.width,
-  };
-}
-
 /** The prompt's parts, found inside its own box within `scope`. */
 async function findPrompt(page: Page, scope: Locator | Page = page) {
   const panel = scope.locator(".recovery-key-backup-confirmation").first();
   const agreement = panel.getByLabel(BACKUP_AGREEMENT_LABEL);
   await expect(agreement).toBeVisible({ timeout: 30_000 });
-  // Measure the settled layout: a late web font would rewrap the copy.
-  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await waitForFonts(page);
   const menu = panel.getByRole("list", { name: "Recovery key actions" });
   return {
     agreement,
@@ -55,22 +43,7 @@ type Prompt = Awaited<ReturnType<typeof findPrompt>>;
 
 /** Creates a new identity in `scope` up to its backup prompt. */
 async function createIdentityToPrompt(page: Page, scope: Locator | Page) {
-  await scope
-    .getByRole("button", { name: "Create new identity", exact: true })
-    .first()
-    .click();
-  await agreeToLegalTerms(
-    scope
-      .getByRole("checkbox", {
-        name: "I agree to the Terms of Service and Privacy Policy",
-      })
-      .first(),
-  );
-  const name = scope
-    .getByRole("textbox", { name: "What should we call you?" })
-    .first();
-  await name.fill("Bob");
-  await name.press("Enter");
+  await nameFirstIdentity(scope);
   return findPrompt(page, scope);
 }
 
@@ -88,11 +61,6 @@ async function revealKey(page: Page, prompt: Prompt) {
   await prompt.panel.getByRole("button", { name: "View Recovery Key" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(prompt.passphrase).toBeVisible();
-}
-
-/** How far a box's content reaches past its scrollport, in px. */
-function overflowOf(locator: Locator): Promise<number> {
-  return locator.evaluate((node) => node.scrollHeight - node.clientHeight);
 }
 
 /** `inner` lies within `outer`'s box, borders allowed for. */
@@ -216,15 +184,7 @@ test.describe("desktop window", () => {
   // follows the window, not the screen.
   test("sets the revealed key beside the agreement", async ({ page }) => {
     test.setTimeout(60_000);
-    await page.goto("/app/identity-manager/recovery-key");
-    await page
-      .getByRole("button", { name: "Switch to windowed layout" })
-      .first()
-      .click();
-    const window = page.getByRole("region", {
-      exact: true,
-      name: "Identity Manager",
-    });
+    const window = await openIdentityManagerWindow(page);
     const prompt = await createIdentityToPrompt(page, window);
     await expectSideBySide(prompt);
     await expectRevealFillsFrame(page, prompt);

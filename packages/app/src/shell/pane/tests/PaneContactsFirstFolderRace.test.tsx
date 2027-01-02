@@ -13,11 +13,9 @@ import {
   downloadPaneRecoveryKey,
   restorePaneRecoveryKey,
 } from "../../../../test/helpers/dual-pane/dualPaneRecoveryKit";
+import { holdTestApiRequests } from "../../../../test/helpers/msw/heldRequests";
 import { listProxiedApiRequests } from "../../../../test/helpers/msw/proxiedApi";
-import {
-  MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
-} from "../../../../test/helpers/msw/server";
+import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { requestPath } from "../../../../test/helpers/pane/dualPaneRequestSummary";
 import {
   CREATE_WITH_METADATA_PATH,
@@ -95,25 +93,13 @@ test(
     // The first launch's upload is slow to reach the API, and the device
     // goes away with it in flight.
     let holdUploads = true;
-    let heldUploads = 0;
-    const held = Promise.withResolvers<void>();
-    releaseHeldUpload = () => {
-      holdUploads = false;
-      held.resolve();
-    };
-    useTestApiAppHandlers({
-      holdRequest: (request) => {
-        if (
-          !holdUploads ||
-          request.method !== "POST" ||
-          new URL(request.url).pathname !== CREATE_WITH_METADATA_PATH
-        ) {
-          return undefined;
-        }
-        heldUploads += 1;
-        return held.promise;
-      },
-    });
+    const uploads = holdTestApiRequests(
+      (request, path) =>
+        holdUploads &&
+        request.method === "POST" &&
+        path === CREATE_WITH_METADATA_PATH,
+    );
+    releaseHeldUpload = uploads.release;
     const start = listProxiedApiRequests().length;
 
     // A first launch makes Contacts before the account exists, on the slot
@@ -150,7 +136,7 @@ test(
     // copy: the same folder, moved to the slot every install uploads.
     await registerPaneFromIdentityManager(firstLaunch.pane);
     await waitForCondition(
-      () => heldUploads > 0,
+      () => uploads.heldCount() > 0,
       "The first launch did not upload its Contacts.",
       CONTACTS_TIMEOUT_MS,
     );

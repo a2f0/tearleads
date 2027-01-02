@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../appTest";
-import { openWindowedDesktop } from "../windowedDesktop";
+import { createNote } from "../newDocument";
+import { openExplorerWindow } from "../windowedDesktop";
 
 /*
  * "Attach Existing" on a note in the Explorer opens the blob browser as a
@@ -15,17 +16,6 @@ const PIXEL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
   "base64",
 );
-
-async function createNote(scope: Page | Locator): Promise<Locator> {
-  await scope
-    .getByRole("button", { name: "New Document" })
-    .first()
-    .click({ timeout: 30_000 });
-  await scope.getByRole("button", { name: "Note", exact: true }).click();
-  const editor = scope.getByRole("textbox", { name: "Notes editor" });
-  await expect(editor).toBeEditable({ timeout: 30_000 });
-  return editor;
-}
 
 /** A note holding an image, so the picker has a blob to offer the next note. */
 async function createNoteWithImage(scope: Page | Locator): Promise<void> {
@@ -78,13 +68,7 @@ test("a window's Back from a note skips the blob picker it attached from", async
   page,
 }) => {
   test.setTimeout(90_000);
-  await openWindowedDesktop(page);
-  await page.locator(".pane-footer-menu-button").first().click();
-  await page
-    .locator(".menu")
-    .getByRole("button", { name: "Explorer", exact: true })
-    .click();
-  const window = page.locator(".window").first();
+  const window = await openExplorerWindow(page);
   const back = window.getByRole("button", { name: "Back", exact: true });
   await createNoteWithImage(window);
   await back.click();
