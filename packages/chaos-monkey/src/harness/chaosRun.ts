@@ -60,7 +60,7 @@ function explain(error: unknown): string {
   if (error instanceof AggregateError) {
     return error.errors.map(explain).sort().join("\n");
   }
-  return error instanceof Error ? error.message : String(error);
+  return Bun.stripANSI(error instanceof Error ? error.message : String(error));
 }
 
 function recordFailure(
@@ -89,13 +89,15 @@ function recordFailure(
 async function run(
   world: World,
   cleanups: Array<() => void | Promise<void>>,
-  plan: (state: ChaosState) => () => ChaosOperation | null,
+  plan: (
+    state: ChaosState,
+  ) => () => ChaosOperation | null | Promise<ChaosOperation>,
 ): Promise<readonly ChaosOperation[]> {
   const start = performance.now();
   const state = await createChaosState(world, cleanups);
   const next = plan(state);
   const applied: ChaosOperation[] = [];
-  for (let operation = next(); operation; operation = next()) {
+  for (let operation = await next(); operation; operation = await next()) {
     applied.push(operation);
     try {
       if (!(await applyOperation(state, operation))) applied.pop();

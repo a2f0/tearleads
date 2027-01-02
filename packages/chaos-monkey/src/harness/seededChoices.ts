@@ -1,6 +1,6 @@
 import { canApply } from "./applyOperation";
 import type { ChaosOperation } from "./chaosOperations";
-import type { ChaosState } from "./chaosState";
+import { type ChaosState, canOpenNote } from "./chaosState";
 
 /** Deterministic 32-bit PRNG (Mulberry32) so any seed replays identically. */
 function createSeededRng(seed: number): () => number {
@@ -15,7 +15,7 @@ function createSeededRng(seed: number): () => number {
 
 interface Choice {
   readonly weight: number;
-  readonly choose: () => ChaosOperation;
+  readonly choose: () => ChaosOperation | Promise<ChaosOperation>;
 }
 
 /** One moment of a seeded run: what there is, and how to pick from it. */
@@ -175,34 +175,48 @@ function groupChoices(turn: Turn): readonly Choice[] {
 /** Any install of any user; each user is as likely as the next. */
 function anyDevice({ pick, state }: Turn) {
   const user = pick(state.users);
-  return { device: pick(user.devices).label, user };
+  return { device: pick(user.devices), user };
+}
+
+/** An edit by any device that can show the note, or else by Alice's first. */
+async function chooseEdit(turn: Turn): Promise<ChaosOperation> {
+  const { line, pick, state } = turn;
+  const { model } = state.world;
+  const [document, note] = pick([...state.documents]);
+  const { device, user } = anyDevice(turn);
+  const kind = "editDocument";
+  if (!(await canOpenNote(state, user, device, note))) {
+    const { name } = state.alice;
+    return { device: name, document, kind, line: line(name, "edit") };
+  }
+  const tag = model.canWrite(user.userId, note.documentId)
+    ? "edit"
+    : "refused-edit";
+  return {
+    device: device.label,
+    document,
+    kind,
+    line: line(user.name, tag),
+  };
 }
 
 function deviceChoices(turn: Turn): readonly Choice[] {
-  const { line, pick, state } = turn;
   return [
     {
-      choose: () => {
-        const [document, { documentId }] = pick([...state.documents]);
-        const { device, user } = anyDevice(turn);
-        const mayWrite = state.world.model.canWrite(user.userId, documentId);
-        return {
-          device,
-          document,
-          kind: "editDocument",
-          line: line(user.name, mayWrite ? "edit" : "refused-edit"),
-        };
-      },
+      choose: () => chooseEdit(turn),
       weight: 5,
     },
     {
-      choose: () => ({ device: anyDevice(turn).device, kind: "restartDevice" }),
+      choose: () => ({
+        device: anyDevice(turn).device.label,
+        kind: "restartDevice",
+      }),
       weight: 2,
     },
     ...oneOf(
       turn,
       1,
-      state.users.map(({ name }) => ({ kind: "newDevice", user: name })),
+      turn.state.users.map(({ name }) => ({ kind: "newDevice", user: name })),
     ),
   ];
 }
@@ -216,7 +230,7 @@ function faultChoices(turn: Turn): readonly Choice[] {
     { choose: () => ({ kind: "rotateCursorKey" }), weight: 3 },
     {
       choose: () => ({
-        device: anyDevice(turn).device,
+        device: anyDevice(turn).device.label,
         kind: "dropRealtimeHub",
       }),
       weight: 2,
@@ -247,7 +261,7 @@ function faultChoices(turn: Turn): readonly Choice[] {
 export function createSeededChooser(
   state: ChaosState,
   seed: number,
-): (step: number) => ChaosOperation {
+): (step: number) => ChaosOperation | Promise<ChaosOperation> {
   const next = createSeededRng(seed);
   let edits = 0;
   return (step) => {

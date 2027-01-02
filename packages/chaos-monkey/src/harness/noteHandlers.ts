@@ -1,5 +1,6 @@
 import {
   type ChaosState,
+  canOpenNote,
   findDevice,
   MAX_DEVICES_PER_USER,
   named,
@@ -7,7 +8,7 @@ import {
   namedUser,
 } from "./chaosState";
 import { editNote } from "./editNote";
-import type { OperationHandlers } from "./operationHandler";
+import { type OperationHandlers, SKIPPED } from "./operationHandler";
 
 /** The folders that `document` is in, or none if the run has no such note. */
 function placesOf(
@@ -49,18 +50,10 @@ export const noteHandlers: OperationHandlers<
     canApply: (state, { device, document }) =>
       state.documents.has(document) && findDevice(state, device) !== null,
     async run(state, operation) {
-      const { alice, documents, world } = state;
-      const note = named(documents, operation.document);
+      const note = named(state.documents, operation.document);
       const { device, user } = namedDevice(state, operation.device);
-      const holdsNote =
-        world.model.canRead(user.userId, note.documentId) ||
-        (await device.sdk.documents.findLocalIdByDocumentId(note.documentId));
-      // Nobody can edit a note they never had, so Alice edits it instead.
-      if (holdsNote) {
-        await editNote(world, user, note, operation.line, device);
-      } else {
-        await editNote(world, alice, note, operation.line);
-      }
+      if (!(await canOpenNote(state, user, device, note))) return SKIPPED;
+      return editNote(state.world, user, note, operation.line, device);
     },
   },
   linkDocument: {

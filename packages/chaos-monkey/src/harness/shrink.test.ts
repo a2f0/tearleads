@@ -71,6 +71,9 @@ test("two failed assertions are two kinds, also once shortened", () => {
   expect(failureKind(leak)).toEndWith("toEqual(expected) leaked");
   expect(failureKind(message({ lost: 1 }))).not.toBe(failureKind(leak));
   expect(failureKind(headline(leak))).toBe(failureKind(leak));
+  const red = (text: string) => `\u001b[31m${text}\u001b[0m`;
+  const colored = Bun.stripANSI(leak).split("\n").map(red).join("\n");
+  expect(failureKind(colored)).toBe(failureKind(leak));
 });
 
 test("the same failure is one kind on any device and with any text", () => {

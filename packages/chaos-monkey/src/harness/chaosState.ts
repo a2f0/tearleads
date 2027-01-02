@@ -90,6 +90,19 @@ export function namedDevice(
   return found;
 }
 
+/** Whether `device` can show `note`. Nobody can edit a note they never had. */
+export async function canOpenNote(
+  { world }: ChaosState,
+  user: User,
+  device: Device,
+  { documentId }: SharedDocument,
+): Promise<boolean> {
+  if (world.model.canRead(user.userId, documentId)) return true;
+  return Boolean(
+    await device.sdk.documents.findLocalIdByDocumentId(documentId),
+  );
+}
+
 /** What `name` stands for. Callers ask only for what `canApply` has checked. */
 export function named<Value>(
   values: ReadonlyMap<string, Value>,

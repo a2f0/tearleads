@@ -34,10 +34,12 @@ export async function shrink<Item>(
  * failed assertions begin alike, so theirs also names the fields that differed.
  */
 export function headline(message: string): string {
-  const line = message.split("\n").find((each) => each.trim() !== "") ?? "";
+  // A terminal gets its assertion messages in color.
+  const plain = Bun.stripANSI(message);
+  const line = plain.split("\n").find((each) => each.trim() !== "") ?? "";
   const short = line.replace(/^((?:"(?:[^"\\]|\\.)*"|[^"])*?) \(.*$/, "$1");
   if (!line.startsWith("expect(")) return short;
-  const fields = [...message.matchAll(/^[-+]\s+"(\w+)":/gm)].map(
+  const fields = [...plain.matchAll(/^[-+]\s+"(\w+)":/gm)].map(
     ([, name]) => name,
   );
   return [short, ...new Set(fields)].join(" ");

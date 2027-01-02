@@ -3,9 +3,10 @@ import type { ChaosOperation } from "./chaosOperations";
 import type { ChaosState } from "./chaosState";
 import { faultHandlers } from "./faultHandlers";
 import { noteHandlers } from "./noteHandlers";
-import type {
-  AnyOperationHandler,
-  OperationHandlers,
+import {
+  type AnyOperationHandler,
+  type OperationHandlers,
+  SKIPPED,
 } from "./operationHandler";
 import { sendRestoredEdits } from "./restoredEdits";
 
@@ -40,7 +41,8 @@ export async function applyOperation(
   operation: ChaosOperation,
 ): Promise<boolean> {
   if (!canApply(state, operation)) return false;
-  await handlerOf(operation).run(state, operation);
+  const outcome = await handlerOf(operation).run(state, operation);
+  if (outcome === SKIPPED) return false;
   for (const document of state.documents.values()) {
     await sendRestoredEdits(state.world, document);
   }

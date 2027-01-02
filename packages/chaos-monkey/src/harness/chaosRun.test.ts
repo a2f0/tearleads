@@ -65,6 +65,13 @@ test("a replay skips what names nobody and nothing it has", async () => {
       { device: "bob-device-2", kind: "restartDevice" },
       { document: "note-1", folder: "Shared", kind: "unlinkDocument" },
       { folder: "Aux", kind: "revokeUser", user: "bob" },
+      // Carol never had this note, and nobody edits it in her place.
+      {
+        device: "carol",
+        document: "note-1",
+        kind: "editDocument",
+        line: "c\n",
+      },
     ]),
   );
   expect(applied).toEqual([{ kind: "verify" }]);

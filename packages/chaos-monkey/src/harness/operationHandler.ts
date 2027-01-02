@@ -5,6 +5,9 @@ import type {
 } from "./chaosOperations";
 import type { ChaosState } from "./chaosState";
 
+/** What `run` gives for an operation that turned out to mean nothing. */
+export const SKIPPED = Symbol("skipped");
+
 /** What one kind of operation needs, and what it does. */
 export interface OperationHandler<Kind extends OperationKind> {
   /** Whether the operation means anything in `state`. */
