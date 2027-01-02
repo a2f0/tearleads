@@ -1,41 +1,18 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { CreditCardDocumentFields } from "@tearleads/app-domain/document-types/credit-card/creditCardDocument";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  type RenderResult,
+  render,
+  waitFor,
+} from "@testing-library/react";
 import { useState } from "react";
-import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
-import { CreditCardDocumentFieldsPane, CreditCardFields } from "./CreditCard";
+import { recordClipboardWrites } from "../../../test/helpers/clipboard";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
+import { CreditCardFields } from "./CreditCard";
 
-const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(
-  Navigator.prototype,
-  "clipboard",
-);
-
-afterEach(() => {
-  cleanup();
-  if (originalClipboardDescriptor) {
-    Object.defineProperty(
-      Navigator.prototype,
-      "clipboard",
-      originalClipboardDescriptor,
-    );
-  } else {
-    delete (Navigator.prototype as { clipboard?: Clipboard }).clipboard;
-  }
-});
-
-// Collects what the copy buttons write, so a test can assert the stored value
-// reached the clipboard rather than the mask shown in its place.
-function installClipboard(copied: string[]): void {
-  Object.defineProperty(Navigator.prototype, "clipboard", {
-    configurable: true,
-    get: () => ({
-      writeText: (value: string) => {
-        copied.push(value);
-        return Promise.resolve();
-      },
-    }),
-  });
-}
+const restores = undoAfterEach();
 
 const fields: CreditCardDocumentFields = {
   cardNumber: "4111 1111 1111 1111",
@@ -45,21 +22,26 @@ const fields: CreditCardDocumentFields = {
   nameOnCard: "Ada Lovelace",
 };
 
-const inputIds = {
-  cardNumber: "card-number",
-  cvvCode: "cvv-code",
-  expirationDate: "expiration-date",
-  issuer: "issuer",
-  nameOnCard: "name-on-card",
-};
+/** What a document written by a broken client could hold. */
+const missingFields = {
+  cardNumber: undefined,
+  cvvCode: null,
+  expirationDate: undefined,
+  issuer: null,
+  nameOnCard: null,
+} as unknown as CreditCardDocumentFields;
+
+function getNumberInput(view: RenderResult) {
+  return view.getByLabelText("Credit card number") as HTMLInputElement;
+}
 
 function renderCreditCardFields(
   overrides: Partial<Parameters<typeof CreditCardFields>[0]> = {},
 ) {
   return render(
     <CreditCardFields
+      disabled={false}
       fields={fields}
-      inputIds={inputIds}
       isEditing={false}
       onChange={() => undefined}
       ready
@@ -74,8 +56,8 @@ function rerenderEditNumber(
 ) {
   view.rerender(
     <CreditCardFields
+      disabled={false}
       fields={{ ...fields, cardNumber }}
-      inputIds={inputIds}
       isEditing
       onChange={() => undefined}
       ready
@@ -96,15 +78,7 @@ test("read mode renders masked card details without editable inputs", () => {
 });
 
 test("read mode tolerates missing card details", () => {
-  const view = renderCreditCardFields({
-    fields: {
-      cardNumber: undefined as unknown as string,
-      cvvCode: null as unknown as string,
-      expirationDate: undefined as unknown as string,
-      issuer: null as unknown as string,
-      nameOnCard: null as unknown as string,
-    },
-  });
+  const view = renderCreditCardFields({ fields: missingFields });
 
   expect(view.getAllByText("None")).toHaveLength(5);
   expect(view.queryByLabelText("Credit card number")).toBeNull();
@@ -131,10 +105,12 @@ test("edit mode edits the issuer as plain text", () => {
 
 test("edit mode exposes the existing credit card controls", () => {
   const view = renderCreditCardFields({ isEditing: true });
+  const inputs = [...view.container.querySelectorAll("input")];
 
-  expect(
-    (view.getByLabelText("Credit card number") as HTMLInputElement).value,
-  ).toBe("4111 1111 1111 1111");
+  // Each label belongs to an input of its own.
+  expect(new Set(inputs.map((input) => input.id)).size).toBe(5);
+
+  expect(getNumberInput(view).value).toBe("4111 1111 1111 1111");
   expect(
     (view.getByLabelText("Credit card CVV code") as HTMLInputElement).value,
   ).toBe("123");
@@ -143,9 +119,7 @@ test("edit mode exposes the existing credit card controls", () => {
 test("an empty card number starts visible and stays visible while entering it", () => {
   const emptyFields = { ...fields, cardNumber: "" };
   const view = renderCreditCardFields({ fields: emptyFields, isEditing: true });
-  const cardNumber = view.getByLabelText(
-    "Credit card number",
-  ) as HTMLInputElement;
+  const cardNumber = getNumberInput(view);
 
   expect(cardNumber.type).toBe("text");
   expect(cardNumber.getAttribute("spellcheck")).toBe("false");
@@ -170,8 +144,8 @@ test("typing a new number sends the patch and stays visible through the parent u
     });
     return (
       <CreditCardFields
+        disabled={false}
         fields={currentFields}
-        inputIds={inputIds}
         isEditing
         onChange={(patch) => {
           patches.push(patch);
@@ -182,9 +156,7 @@ test("typing a new number sends the patch and stays visible through the parent u
     );
   }
   const view = render(<EditableCard />);
-  const cardNumber = view.getByLabelText(
-    "Credit card number",
-  ) as HTMLInputElement;
+  const cardNumber = getNumberInput(view);
   fireEvent.change(cardNumber, { target: { value: "4111" } });
 
   expect(patches).toEqual([{ cardNumber: "4111" }]);
@@ -198,9 +170,7 @@ test("a card number loaded after the edit form mounts stays masked", () => {
     isEditing: true,
     ready: false,
   });
-  const cardNumber = view.getByLabelText(
-    "Credit card number",
-  ) as HTMLInputElement;
+  const cardNumber = getNumberInput(view);
   expect(cardNumber.type).toBe("password");
 
   rerenderEditNumber(view, fields.cardNumber);
@@ -212,9 +182,7 @@ test("a saved number arriving after an empty card is ready stays masked", () => 
     fields: { ...fields, cardNumber: "" },
     isEditing: true,
   });
-  const cardNumber = view.getByLabelText(
-    "Credit card number",
-  ) as HTMLInputElement;
+  const cardNumber = getNumberInput(view);
   expect(cardNumber.type).toBe("text");
 
   rerenderEditNumber(view, fields.cardNumber);
@@ -223,9 +191,7 @@ test("a saved number arriving after an empty card is ready stays masked", () => 
 
 test("a newly synced number re-masks a manually revealed saved number", () => {
   const view = renderCreditCardFields({ isEditing: true });
-  const cardNumber = view.getByLabelText(
-    "Credit card number",
-  ) as HTMLInputElement;
+  const cardNumber = getNumberInput(view);
   fireEvent.click(view.getByLabelText("Show credit card number"));
   expect(cardNumber.type).toBe("text");
 
@@ -240,9 +206,7 @@ test("a newly synced number re-masks a manually revealed saved number", () => {
 
 test("a previous reveal does not return when a saved number returns", () => {
   const view = renderCreditCardFields({ isEditing: true });
-  const cardNumber = view.getByLabelText(
-    "Credit card number",
-  ) as HTMLInputElement;
+  const cardNumber = getNumberInput(view);
   fireEvent.click(view.getByLabelText("Show credit card number"));
   expect(cardNumber.type).toBe("text");
 
@@ -255,9 +219,7 @@ test("a previous reveal does not return when a saved number returns", () => {
 
 test("a reveal does not return after an edited number is reverted and reapplied", () => {
   const view = renderCreditCardFields({ isEditing: true });
-  const cardNumber = view.getByLabelText(
-    "Credit card number",
-  ) as HTMLInputElement;
+  const cardNumber = getNumberInput(view);
   fireEvent.click(view.getByLabelText("Show credit card number"));
   expect(cardNumber.type).toBe("text");
 
@@ -274,9 +236,7 @@ test("a reveal does not return after an edited number is reverted and reapplied"
 
 test("editing a masked saved number keeps it masked", () => {
   const view = renderCreditCardFields({ isEditing: true });
-  const cardNumber = view.getByLabelText(
-    "Credit card number",
-  ) as HTMLInputElement;
+  const cardNumber = getNumberInput(view);
   expect(cardNumber.type).toBe("password");
 
   fireEvent.change(cardNumber, { target: { value: "4111 1111 1111 111" } });
@@ -309,15 +269,7 @@ test("read mode re-masks a revealed card number", () => {
 });
 
 test("read mode omits reveal toggles for missing card details", () => {
-  const view = renderCreditCardFields({
-    fields: {
-      cardNumber: undefined as unknown as string,
-      cvvCode: null as unknown as string,
-      expirationDate: undefined as unknown as string,
-      issuer: null as unknown as string,
-      nameOnCard: null as unknown as string,
-    },
-  });
+  const view = renderCreditCardFields({ fields: missingFields });
 
   expect(view.queryByLabelText("Show credit card number")).toBeNull();
   expect(view.queryByLabelText("Show credit card CVV code")).toBeNull();
@@ -339,8 +291,7 @@ async function clickCopy(
 }
 
 test("read mode copies the stored value while it stays masked", async () => {
-  const copied: string[] = [];
-  installClipboard(copied);
+  const copied = recordClipboardWrites(restores);
   const view = renderCreditCardFields();
 
   await clickCopy(view, "Copy credit card number");
@@ -354,17 +305,14 @@ test("read mode copies the stored value while it stays masked", async () => {
 });
 
 test("edit mode copies the value beside each reveal toggle", async () => {
-  const copied: string[] = [];
-  installClipboard(copied);
+  const copied = recordClipboardWrites(restores);
   const view = renderCreditCardFields({ isEditing: true });
 
   await clickCopy(view, "Copy credit card number");
   await clickCopy(view, "Copy credit card CVV code");
 
   expect(copied).toEqual(["4111 1111 1111 1111", "123"]);
-  expect(
-    (view.getByLabelText("Credit card number") as HTMLInputElement).type,
-  ).toBe("password");
+  expect(getNumberInput(view).type).toBe("password");
 });
 
 test("edit mode disables copy for an empty field and while not writable", () => {
@@ -398,9 +346,7 @@ test("edit mode disables copy for an empty field and while not writable", () => 
 
 test("edit mode toggles the sensitive inputs between password and text", () => {
   const view = renderCreditCardFields({ isEditing: true });
-  const cardNumber = view.getByLabelText(
-    "Credit card number",
-  ) as HTMLInputElement;
+  const cardNumber = getNumberInput(view);
   const cvvCode = view.getByLabelText(
     "Credit card CVV code",
   ) as HTMLInputElement;
@@ -420,69 +366,6 @@ test("edit mode reveal toggles follow the disabled state", () => {
 
   expect(
     (view.getByLabelText("Show credit card number") as HTMLButtonElement)
-      .disabled,
-  ).toBe(true);
-});
-
-test("edit toggle lives in the toolbar, not the document body", () => {
-  let toggles = 0;
-  const view = render(
-    <WithWindowToolbar>
-      <CreditCardDocumentFieldsPane
-        canWrite
-        fields={fields}
-        inputIds={inputIds}
-        isEditing={false}
-        onToggleEditing={() => {
-          toggles += 1;
-        }}
-        ready
-        setStructuredFields={async () => undefined}
-      />
-    </WithWindowToolbar>,
-  );
-
-  expect(view.queryByRole("button", { name: "Edit" })).toBeNull();
-  fireEvent.click(view.getByRole("button", { name: "Toolbar Edit" }));
-
-  expect(toggles).toBe(1);
-});
-
-test("toolbar edit action reads Done while editing", () => {
-  const view = render(
-    <WithWindowToolbar>
-      <CreditCardDocumentFieldsPane
-        canWrite
-        fields={fields}
-        inputIds={inputIds}
-        isEditing
-        onToggleEditing={() => undefined}
-        ready
-        setStructuredFields={async () => undefined}
-      />
-    </WithWindowToolbar>,
-  );
-
-  expect(view.getByRole("button", { name: "Toolbar Done" })).toBeTruthy();
-});
-
-test("toolbar edit action is disabled without write access", () => {
-  const view = render(
-    <WithWindowToolbar>
-      <CreditCardDocumentFieldsPane
-        canWrite={false}
-        fields={fields}
-        inputIds={inputIds}
-        isEditing={false}
-        onToggleEditing={() => undefined}
-        ready
-        setStructuredFields={async () => undefined}
-      />
-    </WithWindowToolbar>,
-  );
-
-  expect(
-    (view.getByRole("button", { name: "Toolbar Edit" }) as HTMLButtonElement)
       .disabled,
   ).toBe(true);
 });

@@ -1,38 +1,24 @@
 import { afterEach, expect, test } from "bun:test";
-import { fireEvent, waitFor, within } from "@testing-library/react";
+import { fireEvent, waitFor } from "@testing-library/react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
-import { renderLifecyclePane } from "../../../test/helpers/pane/paneLifecycleTestUtils";
+import {
+  createDocumentInExplorer,
+  findEnabledTextbox,
+  getReadRowText,
+} from "../../../test/helpers/pane/documentRestart";
 import {
   cleanupPaneTestEnvironment,
-  createTestHostConfig,
-  generateIdentityAndWaitForDb,
-  getPaneStatusText,
-  openExplorer,
-  openExplorerNewStructuredDocumentRoute,
   PANE_ASYNC_TEST_TIMEOUT_MS,
-  renderPane,
-  waitForPersistedPaneLocalIdentity,
 } from "../../../test/helpers/pane/paneTestUtils";
-import { createPersistedPaneStorage } from "../../../test/helpers/persistedPaneStorage";
-import { hasPendingPageDocumentWrites } from "../../providers/db/pageDocumentWrites";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 test(
   "Explorer edits the two eyes independently and displays the saved notation",
   async () => {
-    const storage = createPersistedPaneStorage();
-    const localIdentityNamespace = "eyeglass-prescription-reopen";
-    const hostConfig = createTestHostConfig({
-      localIdentityNamespace,
-    }).withOverrides(storage.hostOverrides());
-    const { view } = renderLifecyclePane(hostConfig);
-    await generateIdentityAndWaitForDb(view);
-    const explorer = await openExplorer(view);
-    const panel = within(explorer);
-    await openExplorerNewStructuredDocumentRoute(explorer);
-    fireEvent.click(
-      panel.getByRole("button", { name: "Eyeglass Prescription" }),
+    const { panel, reopen } = await createDocumentInExplorer(
+      "Eyeglass Prescription",
+      "eyeglass-prescription-reopen",
     );
 
     for (const [name, value] of [
@@ -40,44 +26,16 @@ test(
       ["Right (OD) Sphere", "+1.00"],
       ["Left (OS) Sphere", "PL"],
     ] as const) {
-      const input = await waitFor(() => {
-        const control = panel.getByRole<HTMLInputElement>("textbox", { name });
-        expect(control.disabled).toBe(false);
-        return control;
-      });
+      const input = await findEnabledTextbox(panel, name);
       expect(input.getAttribute("spellcheck")).toBe("false");
       fireEvent.change(input, { target: { value } });
       await waitFor(() => expect(input.value).toBe(value));
     }
     fireEvent.click(panel.getByRole("button", { name: "Done" }));
-    await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
-    await waitForPersistedPaneLocalIdentity(localIdentityNamespace);
-    view.unmount();
-    await waitFor(() => expect(storage.closedEngineClients.size).toBe(1), {
-      timeout: PANE_ASYNC_TEST_TIMEOUT_MS,
-    });
-    const reopened = renderPane({ hostConfig });
-    await waitFor(
-      () =>
-        expect(getPaneStatusText(reopened)).toMatch(/sqlite worker:\s*ready/u),
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-    );
-    const restarted = await openExplorer(reopened);
-    fireEvent.click(
-      await within(restarted).findByRole("button", {
-        name: "Eyeglass Prescription Alex Rivera",
-      }),
-    );
-    const restored = within(restarted);
+    const restored = await reopen("Eyeglass Prescription Alex Rivera");
     await waitFor(() => {
-      expect(
-        restored.getByText("Right (OD) Sphere").closest(".mini-app-row")
-          ?.textContent,
-      ).toContain("+1.00");
-      expect(
-        restored.getByText("Left (OS) Sphere").closest(".mini-app-row")
-          ?.textContent,
-      ).toContain("PL");
+      expect(getReadRowText(restored, "Right (OD) Sphere")).toContain("+1.00");
+      expect(getReadRowText(restored, "Left (OS) Sphere")).toContain("PL");
     });
   },
   PANE_ASYNC_TEST_TIMEOUT_MS,

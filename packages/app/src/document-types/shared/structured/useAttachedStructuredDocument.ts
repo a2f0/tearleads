@@ -33,7 +33,7 @@ type DocumentAttachmentSlotsProps = Parameters<
   typeof DocumentAttachmentSlots
 >[0];
 
-interface AttachedStructuredDocument<Fields> {
+export interface AttachedStructuredDocument<Fields> {
   readonly canWrite: boolean;
   readonly fields: Fields;
   readonly isEditing: boolean;

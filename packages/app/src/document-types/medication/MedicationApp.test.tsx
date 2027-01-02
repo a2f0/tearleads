@@ -1,20 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
-import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
-import { renderLifecyclePane } from "../../../test/helpers/pane/paneLifecycleTestUtils";
+import {
+  createDocumentInExplorer,
+  fillTextbox,
+} from "../../../test/helpers/pane/documentRestart";
 import {
   cleanupPaneTestEnvironment,
-  createTestHostConfig,
-  generateIdentityAndWaitForDb,
-  getPaneStatusText,
-  openExplorer,
-  openExplorerNewStructuredDocumentRoute,
   PANE_ASYNC_TEST_TIMEOUT_MS,
-  renderPane,
-  waitForPersistedPaneLocalIdentity,
 } from "../../../test/helpers/pane/paneTestUtils";
-import { createPersistedPaneStorage } from "../../../test/helpers/persistedPaneStorage";
-import { hasPendingPageDocumentWrites } from "../../providers/db/pageDocumentWrites";
 
 afterEach(async () => {
   cleanup();
@@ -24,30 +18,17 @@ afterEach(async () => {
 test(
   "Explorer keeps prescribed directions apart from a logged dose across a restart",
   async () => {
-    const storage = createPersistedPaneStorage();
-    const localIdentityNamespace = "medication-reopen";
-    const hostConfig = createTestHostConfig({
-      localIdentityNamespace,
-    }).withOverrides(storage.hostOverrides());
-    const { view } = renderLifecyclePane(hostConfig);
-    await generateIdentityAndWaitForDb(view);
-    const explorer = await openExplorer(view);
-    const panel = within(explorer);
-    await openExplorerNewStructuredDocumentRoute(explorer);
-    fireEvent.click(panel.getByRole("button", { name: "Medication" }));
+    const { panel, reopen } = await createDocumentInExplorer(
+      "Medication",
+      "medication-reopen",
+    );
 
     for (const [name, value] of [
       ["Medication", "Lisinopril"],
       ["Strength", "10 mg"],
       ["Directions", "Take 1 tablet by mouth once daily"],
     ] as const) {
-      const input = await waitFor(() => {
-        const control = panel.getByRole<HTMLInputElement>("textbox", { name });
-        expect(control.disabled).toBe(false);
-        return control;
-      });
-      fireEvent.change(input, { target: { value } });
-      await waitFor(() => expect(input.value).toBe(value));
+      await fillTextbox(panel, name, value);
     }
 
     fireEvent.click(panel.getByRole("button", { name: "Log Dose" }));
@@ -68,26 +49,7 @@ test(
     fireEvent.click(save);
     await panel.findByDisplayValue("Half tablet");
     fireEvent.click(panel.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
-    await waitForPersistedPaneLocalIdentity(localIdentityNamespace);
-    view.unmount();
-    await waitFor(() => expect(storage.closedEngineClients.size).toBe(1), {
-      timeout: PANE_ASYNC_TEST_TIMEOUT_MS,
-    });
-
-    const reopened = renderPane({ hostConfig });
-    await waitFor(
-      () =>
-        expect(getPaneStatusText(reopened)).toMatch(/sqlite worker:\s*ready/u),
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-    );
-    const restarted = await openExplorer(reopened);
-    fireEvent.click(
-      await within(restarted).findByRole("button", {
-        name: "Lisinopril 10 mg",
-      }),
-    );
-    const restored = within(restarted);
+    const restored = await reopen("Lisinopril 10 mg");
     await waitFor(() => {
       const log = restored.getByRole("table", { name: "Intake Log" });
       expect(log.textContent).toContain("2026-07-16 08:30");

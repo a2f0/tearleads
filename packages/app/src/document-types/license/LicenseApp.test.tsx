@@ -12,20 +12,15 @@ import {
 } from "@testing-library/react";
 import { useState } from "react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
-import { renderLifecyclePane } from "../../../test/helpers/pane/paneLifecycleTestUtils";
+import {
+  createDocumentInExplorer,
+  findEnabledTextbox,
+  getReadRowText,
+} from "../../../test/helpers/pane/documentRestart";
 import {
   cleanupPaneTestEnvironment,
-  createTestHostConfig,
-  generateIdentityAndWaitForDb,
-  getPaneStatusText,
-  openExplorer,
-  openExplorerNewStructuredDocumentRoute,
   PANE_ASYNC_TEST_TIMEOUT_MS,
-  renderPane,
-  waitForPersistedPaneLocalIdentity,
 } from "../../../test/helpers/pane/paneTestUtils";
-import { createPersistedPaneStorage } from "../../../test/helpers/persistedPaneStorage";
-import { hasPendingPageDocumentWrites } from "../../providers/db/pageDocumentWrites";
 import { LicenseFields } from "./LicenseApp";
 
 afterEach(async () => {
@@ -161,25 +156,12 @@ test("read mode shows option labels and skips other variants' empty fields", () 
 test(
   "Explorer records a hunting license with a PDF and reads it back after a restart",
   async () => {
-    const storage = createPersistedPaneStorage();
-    const localIdentityNamespace = "license-reopen";
-    const hostConfig = createTestHostConfig({
-      localIdentityNamespace,
-    }).withOverrides(storage.hostOverrides());
-    const { view } = renderLifecyclePane(hostConfig);
-    await generateIdentityAndWaitForDb(view);
-    const explorer = await openExplorer(view);
-    const panel = within(explorer);
-    await openExplorerNewStructuredDocumentRoute(explorer);
-    fireEvent.click(panel.getByRole("button", { name: "License or Permit" }));
+    const { panel, reopen } = await createDocumentInExplorer(
+      "License or Permit",
+      "license-reopen",
+    );
 
-    const issuedIn = await waitFor(() => {
-      const control = panel.getByRole<HTMLInputElement>("textbox", {
-        name: "Issued In",
-      });
-      expect(control.disabled).toBe(false);
-      return control;
-    });
+    const issuedIn = await findEnabledTextbox(panel, "Issued In");
     fireEvent.change(issuedIn, { target: { value: "Montana" } });
     fireEvent.click(panel.getByRole("combobox", { name: "License type" }));
     fireEvent.click(
@@ -200,31 +182,11 @@ test(
     await panel.findByText("license.pdf");
     fireEvent.click(panel.getByRole("button", { name: "Done" }));
     expect(await panel.findByText("PDF document")).toBeTruthy();
-    await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
-    await waitForPersistedPaneLocalIdentity(localIdentityNamespace);
-    view.unmount();
-    await waitFor(() => expect(storage.closedEngineClients.size).toBe(1), {
-      timeout: PANE_ASYNC_TEST_TIMEOUT_MS,
-    });
-
-    const reopened = renderPane({ hostConfig });
-    await waitFor(
-      () =>
-        expect(getPaneStatusText(reopened)).toMatch(/sqlite worker:\s*ready/u),
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-    );
-    const restarted = await openExplorer(reopened);
-    fireEvent.click(
-      await within(restarted).findByRole("button", {
-        name: "Montana Hunting License",
-      }),
-    );
-    const restored = within(restarted);
+    const restored = await reopen("Montana Hunting License");
     await waitFor(() => {
-      expect(
-        restored.getByText("Privileges and Stamps").closest(".mini-app-row")
-          ?.textContent,
-      ).toContain("Deer archery");
+      expect(getReadRowText(restored, "Privileges and Stamps")).toContain(
+        "Deer archery",
+      );
       expect(restored.getByText("license.pdf")).toBeTruthy();
     });
   },

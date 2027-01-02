@@ -6,7 +6,7 @@ import { useDocumentDraft } from "../../stores/documents/useDocumentDraft";
 import { FileDocument } from "./file/FileDocument";
 import type { FileDocumentExtraField } from "./file/fileDocumentReadFields";
 
-interface DocumentTypeContentProps {
+export interface DocumentTypeContentProps {
   containerId: string | null;
   initialEditing?: boolean | undefined;
   localId: string;
@@ -15,6 +15,14 @@ interface DocumentTypeContentProps {
 type DocumentsProviderComponent = ComponentType<
   Parameters<typeof DocumentsProvider>[0]
 >;
+
+/** A kind in PascalCase, for its app's display name. */
+export function getKindName(kind: StoredDocumentKind): string {
+  return kind
+    .split("_")
+    .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1)}`)
+    .join("");
+}
 
 export function createDocumentTypeApp(
   initialDocumentKind: StoredDocumentKind | undefined,
@@ -66,10 +74,6 @@ export function createFileDocumentTypeApp(
   }
 
   const App = createDocumentTypeApp(initialDocumentKind, FileDocumentType);
-  const kindName = initialDocumentKind
-    .split("_")
-    .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1)}`)
-    .join("");
-  App.displayName = `${kindName}DocumentApp`;
+  App.displayName = `${getKindName(initialDocumentKind)}DocumentApp`;
   return App;
 }
