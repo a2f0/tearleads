@@ -11,7 +11,11 @@ import type {
   EngineDocumentSessionEvent,
 } from "./engineDocumentSessionMachine";
 import { normalizeInitialFields } from "./engineDocumentStoreHelpers";
-import type { EngineDocumentStoreState } from "./engineDocumentStoreState";
+import {
+  type EngineDocumentStoreState,
+  hasInitialContent,
+  hasInputToStore,
+} from "./engineDocumentStoreState";
 import { fileDocumentWhenFolderIsKnown } from "./engineUnfiledDocuments";
 import { takeTypedTextAlong } from "./engineUnstoredDocument";
 
@@ -80,12 +84,27 @@ function openFailureOf(
   return createsLater ? "unstored" : "missing";
 }
 
+type Creation = "later" | "never" | "now";
+
+/** The engine was closed on purpose, and nothing written here is lost by it. */
+function isHarmlessClose(
+  error: unknown,
+  state: EngineDocumentStoreState,
+  creation: Creation,
+): boolean {
+  return (
+    isEngineClosedError(error) &&
+    !hasInputToStore(state) &&
+    !(creation === "now" && hasInitialContent(state.config))
+  );
+}
+
 /** Whether this opening creates a missing document, or a first write is to. */
 function creationNow({
   config,
   engineSession,
   sessionState,
-}: EngineDocumentStoreState): "later" | "never" | "now" {
+}: EngineDocumentStoreState): Creation {
   const { creating, reopening } =
     sessionState.status === "opening" ? sessionState : {};
   if (reopening || config.creation === "never") return "never";
@@ -156,7 +175,7 @@ export async function runEngineOpenSessionEffect(input: {
   } catch (error) {
     const cause = openFailureOf(error, creation === "later");
     if (cause === "refused" && isCurrent()) taken.onRefused();
-    if (cause !== "unstored" && !isEngineClosedError(error)) {
+    if (cause !== "unstored" && !isHarmlessClose(error, state, creation)) {
       state.runtime.util.logError?.(
         "Failed to open engine document session",
         error,

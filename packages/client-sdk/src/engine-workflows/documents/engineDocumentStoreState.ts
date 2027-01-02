@@ -110,6 +110,15 @@ export function unsavedReasonOf(
     : unsavedFieldsReason(state.typedFields);
 }
 
+/** Whether something was written here that the engine may not hold. */
+export function hasInputToStore(state: EngineDocumentStoreState): boolean {
+  return (
+    state.queuedWriteCount > 0 ||
+    state.typedText.status !== "none" ||
+    unsavedReasonOf(state) !== null
+  );
+}
+
 /** What was typed here and could not be stored. */
 export function unsavedInputOf(
   state: EngineDocumentStoreState,
@@ -119,6 +128,21 @@ export function unsavedInputOf(
     structuredFields: unsavedFieldPatch(state.typedFields),
     text: state.typedText.status === "unsaved" ? state.typedText.text : null,
   };
+}
+
+/** Whether the document is to hold something from the start. */
+export function hasInitialContent(
+  options: Pick<
+    EngineDocumentStoreOptions,
+    "initialRows" | "initialStructuredFields" | "initialText"
+  >,
+): boolean {
+  const fields = Object.values(options.initialStructuredFields ?? {});
+  return (
+    Boolean(options.initialText) ||
+    (options.initialRows ?? []).length > 0 ||
+    fields.some((value) => value !== undefined)
+  );
 }
 
 export function creationOf(
@@ -132,12 +156,7 @@ export function creationOf(
   >,
 ): EngineDocumentSessionConfig["creation"] {
   if (options.createIfMissing === false) return "never";
-  const fields = Object.values(options.initialStructuredFields ?? {});
-  const hasContent =
-    Boolean(options.initialText) ||
-    (options.initialRows ?? []).length > 0 ||
-    fields.some((value) => value !== undefined);
-  return options.createOnFirstWrite && !hasContent
+  return options.createOnFirstWrite && !hasInitialContent(options)
     ? "on-first-write"
     : "on-opening";
 }

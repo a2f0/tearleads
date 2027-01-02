@@ -22,7 +22,7 @@ import {
   createEngineDocumentStoreMethods,
 } from "./engineDocumentStoreMutations";
 import type { EngineDocumentOpsContext } from "./engineDocumentStoreOps";
-import { unsavedReasonOf } from "./engineDocumentStoreState";
+import { hasInputToStore, unsavedReasonOf } from "./engineDocumentStoreState";
 import {
   type EngineDocumentTypedFieldsEvent,
   transitionEngineDocumentTypedFields,
@@ -357,10 +357,7 @@ export function getOrCreateEngineDocumentStore(
     hasUnsavedLocalEdits: () =>
       state.unsavedLocalEdits || unsavedReasonOf(state) !== null,
     isBlank: () =>
-      state.sessionState.status === "unstored" &&
-      state.queuedWriteCount === 0 &&
-      state.typedText.status === "none" &&
-      unsavedReasonOf(state) === null,
+      state.sessionState.status === "unstored" && !hasInputToStore(state),
     joinOpen(next) {
       const { status } = state.sessionState;
       if (status === "idle" || status === "unstored") {
