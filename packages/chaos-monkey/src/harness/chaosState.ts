@@ -20,6 +20,8 @@ export interface ChaosState {
   /** Everyone but Alice, who owns the root that all folders are in. */
   readonly peers: readonly User[];
   readonly users: readonly User[];
+  /** Everybody's own root, by user. An added device may not know it yet. */
+  readonly rootIds: ReadonlyMap<string, string>;
   readonly folders: Map<string, Folder>;
   readonly groups: Map<string, TrackedGroup>;
   readonly documents: Map<string, SharedDocument>;
@@ -55,6 +57,7 @@ export async function createChaosState(
   const aux = await world.createFolder(alice, world.root(alice), "Aux");
   const note = await world.createDocument(alice, shared, "seed-0\n");
   await world.shareWithUser(alice, shared, bob);
+  const users = [alice, bob, carol];
   return {
     alice,
     cleanups,
@@ -69,7 +72,8 @@ export async function createChaosState(
     groups: new Map(),
     peers: [bob, carol],
     purged: { documents: new Map(), folders: new Map() },
-    users: [alice, bob, carol],
+    rootIds: new Map(users.map((user) => [user.name, world.root(user).id])),
+    users,
     world,
   };
 }

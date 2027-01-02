@@ -86,6 +86,7 @@ test("the first device can go too, and one can remove itself", async () => {
   await withPhone(async (state, apply) => {
     await apply(
       { by: PHONE, device: "bob", kind: "removeDevice" },
+      { device: PHONE, kind: "dropRealtimeHub" },
       edit(PHONE, "from the phone\n"),
       VERIFY,
       ADD_PHONE,

@@ -296,12 +296,12 @@ function deviceChoices(turn: Turn): readonly Choice[] {
     },
     ...oneOf(
       turn,
-      1,
+      2,
       turn.state.users.map(({ name }) => ({ kind: "newDevice", user: name })),
     ),
     ...oneOf(
       turn,
-      2,
+      3,
       turn.state.users.flatMap(({ devices }) => {
         const names = devices.map(({ label }) => label);
         return pairs(names, names, (by, device) => ({
