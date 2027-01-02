@@ -14,10 +14,10 @@ use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::crypto_kek::{
     compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
-    wrap_container_kek_for_parent,
 };
 use crate::sync::crypto_records::derive_document_content_key_commitment;
 use crate::sync::ids::{ContainerId, DocumentId};
+use crate::sync::mutations::{ParentContainerWrapTarget, build_container_parent_wrap};
 use crate::sync::projections::{
     ContainerKekRecoveryInput, DocumentDekRecoveryInput, fetch_container_kek_log,
     fetch_document_dek_log, parse_container_kek_log_epochs, parse_document_dek_log_epochs,
@@ -304,8 +304,18 @@ fn container_kek_log_recovers_via_bridge_and_wrap_backstop() {
     let eid3 = compute_container_kek_material_id("ctr-kat-1", 3, &k3).unwrap();
     let parent_kek = [0x10_u8; 32];
     let parent_eid = compute_container_kek_material_id("ctr-parent", 1, &parent_kek).unwrap();
-    let (wrap_kem, wrap_ct) =
-        wrap_container_kek_for_parent(&mut rng, "ctr-parent", &parent_kek, &k2).unwrap();
+    // The wrap as this engine sends it, so that the log is read by the names it
+    // is written with.
+    let parent_pair = derive_container_kek_wrapping_key_pair("ctr-parent", &parent_kek).unwrap();
+    let parent = ParentContainerWrapTarget {
+        container_id: "ctr-parent",
+        key_epoch_id: &parent_eid,
+        key_epoch_hash: "parent-epoch-hash",
+        public_key_b64: &encode_canonical_base64(&parent_pair.public_key),
+    };
+    let (parent_wrap, _) =
+        build_container_parent_wrap(&mut rng, TS_KEK_EPOCH_ID_2, "manifest-hash", &parent, &k2)
+            .unwrap();
 
     let kek_log_resp = json!({
         "containerId": "ctr-kat-1",
@@ -315,11 +325,7 @@ fn container_kek_log_recovers_via_bridge_and_wrap_backstop() {
                 "containerKeyEpoch": 2,
                 "containerKeyEpochId": TS_KEK_EPOCH_ID_2,
                 "parentContainerKeyEpochId": parent_eid,
-                "wraps": [{
-                    "recipientType": "parent_container",
-                    "kemCipherText": wrap_kem,
-                    "wrappedKey": wrap_ct,
-                }],
+                "wraps": [parent_wrap],
                 "bridge": {
                     "predecessorContainerKeyEpochId": TS_KEK_EPOCH_ID_1,
                     "iv": "ZIVLtujIFitIO6t+",
