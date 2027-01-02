@@ -56,11 +56,7 @@ pub(in crate::sync) enum PullPhase {
     WarmVerifyClaimAuthors {
         warmup: PeerChainWarmupStep,
     },
-    HydrateKeksForCurrentDek {
-        state: Box<DekRecoveryState>,
-        sub: Box<HydrateContainerKeksStep>,
-    },
-    HydrateKeksForDekLog {
+    HydrateKeks {
         state: Box<DekRecoveryState>,
         sub: Box<HydrateContainerKeksStep>,
     },
@@ -94,17 +90,18 @@ pub(in crate::sync) struct DrainPullPagesStep {
 tearleads_core::debug_fields! { DrainPullPagesStep { local_id, document_id, .. } }
 
 impl DrainPullPagesStep {
+    /// Reads what this device lacks. The methods below change what is asked for.
     #[must_use]
     pub(in crate::sync) fn pull_all(
-        app_kind: String,
-        local_id: String,
-        document_id: String,
+        app_kind: &str,
+        local_id: &str,
+        document_id: &str,
         doc_projection: Value,
     ) -> Self {
         Self {
-            app_kind,
-            local_id,
-            document_id,
+            app_kind: app_kind.to_owned(),
+            local_id: local_id.to_owned(),
+            document_id: document_id.to_owned(),
             doc_projection,
             extra_pull_targets: Vec::new(),
             recovery_start_vvs: Vec::new(),
@@ -117,80 +114,49 @@ impl DrainPullPagesStep {
         }
     }
 
+    /// From before the changes that started at these versions.
     #[must_use]
-    pub(in crate::sync) fn recovery_pull(
-        app_kind: String,
-        local_id: String,
-        document_id: String,
-        doc_projection: Value,
-        recovery_start_vvs: Vec<String>,
-    ) -> Self {
-        let mut step = Self::pull_all(app_kind, local_id, document_id, doc_projection);
-        step.recovery_start_vvs = recovery_start_vvs;
-        step
+    pub(in crate::sync) fn recovering(mut self, start_vvs: Vec<String>) -> Self {
+        self.recovery_start_vvs = start_vvs;
+        self
     }
 
+    /// Together with the first pages of these documents.
     #[must_use]
-    pub(in crate::sync) fn pull_all_with_batch(
-        app_kind: String,
-        local_id: String,
-        document_id: String,
-        doc_projection: Value,
-        extra_pull_targets: Vec<(String, String, String)>,
-    ) -> Self {
-        let mut step = Self::pull_all(app_kind, local_id, document_id, doc_projection);
-        step.extra_pull_targets = extra_pull_targets;
-        step
+    pub(in crate::sync) fn with_batch(mut self, targets: Vec<(String, String, String)>) -> Self {
+        self.extra_pull_targets = targets;
+        self
     }
 
+    /// The whole signed history, and stores nothing.
     #[must_use]
-    pub(in crate::sync) fn verify_raw(
-        app_kind: String,
-        local_id: String,
-        document_id: String,
-        doc_projection: Value,
+    pub(in crate::sync) fn verifying(mut self) -> Self {
+        self.verify = Some(Box::default());
+        self
+    }
+
+    /// Goes on from `response`, which came with a push.
+    #[must_use]
+    pub(in crate::sync) fn after_response(
+        mut self,
+        base_frontier: DocumentPullFrontier,
+        sent_cursor: Option<String>,
+        response: DocumentSyncResponseWire,
     ) -> Self {
-        let mut step = Self::pull_all(app_kind, local_id, document_id, doc_projection);
-        step.verify = Some(Box::default());
-        step
+        self.phase = PullPhase::PreparePage(Box::new(PullPageContext {
+            base_frontier,
+            sent_cursor,
+            response,
+            is_first_page: true,
+            page_count: 0,
+            held: HeldPeople::default(),
+            warmed_claim_authors: false,
+        }));
+        self
     }
 
     pub(in crate::sync) fn take_verify_scratch(&mut self) -> Option<Box<VerifyScratchState>> {
         self.verify.take()
-    }
-
-    #[must_use]
-    pub(in crate::sync) fn from_initial_response(
-        app_kind: String,
-        local_id: String,
-        document_id: String,
-        doc_projection: Value,
-        base_frontier: DocumentPullFrontier,
-        sent_cursor: Option<String>,
-        initial_response: DocumentSyncResponseWire,
-    ) -> Self {
-        Self {
-            app_kind,
-            local_id,
-            document_id,
-            doc_projection,
-            extra_pull_targets: Vec::new(),
-            recovery_start_vvs: Vec::new(),
-            verify: None,
-            warmed_claim_users: StringSet::new(),
-            committed_frontier: CommittedFrontierState::Passive,
-            pulled_multiple_pages: false,
-            refetched_projection: false,
-            phase: PullPhase::PreparePage(Box::new(PullPageContext {
-                base_frontier,
-                sent_cursor,
-                response: initial_response,
-                is_first_page: true,
-                page_count: 0,
-                held: HeldPeople::default(),
-                warmed_claim_authors: false,
-            })),
-        }
     }
 
     #[inline(never)]
@@ -347,12 +313,9 @@ impl DrainPullPagesStep {
                     }
                 }
             }
-            PullPhase::HydrateKeksForCurrentDek { state, sub } => {
-                self.step_hydrate_current_keks(deps, state, sub, incoming)
+            PullPhase::HydrateKeks { state, sub } => {
+                self.step_hydrate_keks(deps, state, sub, incoming)
             }
-            PullPhase::HydrateKeksForDekLog { state, sub } => Ok(self
-                .step_hydrate_log_keks(deps, state, sub, incoming)?
-                .map(SyncStepProgress::NeedHttp)),
             PullPhase::FetchDekLog { state, sub } => {
                 self.step_fetch_dek_log(deps, state, sub, incoming)
             }
@@ -458,3 +421,7 @@ impl DrainPullPagesStep {
         Ok(Some(req))
     }
 }
+
+#[cfg(test)]
+#[path = "step_doc_pull_tests.rs"]
+mod tests;

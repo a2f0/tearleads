@@ -8,28 +8,23 @@ use tearleads_client::ports::HttpResponse;
 use tearleads_client::repos::org_identity_pins::upsert_org_observed_identity_pin;
 use tearleads_client::schema::ensure_all_client_tables;
 use tearleads_sqlite::NativeSqliteConnection;
-use zeroize::Zeroizing;
 
 use super::*;
-use crate::blobs::PureRustBulkCrypto;
 use crate::sync::device_chain::{SyncUserDeviceChainParams, sync_user_device_chain_for_org};
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps};
+use crate::sync::step_http::StepHttpEnv;
 use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, make_session, pin_fixture_root_identity,
 };
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
-use crate::test_support::{FixedClock, TestRng};
+use crate::test_support::{FixedClock, TestRng, author_with_keys, step_deps};
 
 const ORIGIN: &str = "https://api.tearleads.test";
 const ORG_A: &str = "org-a";
 const NOW_ISO: &str = "2026-06-01T00:00:00.000Z";
-
-type TestPorts = ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>;
 
 fn setup_scope_env() -> (
     NativeSqliteConnection,
@@ -40,13 +35,7 @@ fn setup_scope_env() -> (
     let mut db = NativeSqliteConnection::open_memory().unwrap();
     ensure_all_client_tables(&mut db, 1_765_000_000_000).unwrap();
     let fx = build_device_chain_fixture();
-    let author = ContainerMutationAuthor {
-        organization_id: ORG_A.to_owned(),
-        signer_user_id: "self-user".to_owned(),
-        signer_device_id: "self-dev".to_owned(),
-        signer_public_key: Vec::new(),
-        signer_secret_key: Zeroizing::new(Vec::new()),
-    };
+    let author = author_with_keys(ORG_A, "self-user", "self-dev", (Vec::new(), Vec::new()));
     let mut exec = DefaultSyncLaneExecutor::new(
         author,
         CallerUnwrapKeys::default(),
@@ -101,21 +90,18 @@ fn drive_step(
 ) -> ChainSyncProgress {
     let mut rng = TestRng(0x33);
     let mut held = HeldProjectionCitations::default();
-    let mut deps = StepRuntimeDeps::<TestPorts> {
+    let mut deps = step_deps(
         exec,
-        storage: db,
-        blob_store: None,
-        crypto: &PureRustBulkCrypto,
-        rng: &mut rng,
-        held_citations: &mut held,
-        editing_sessions: None,
-        env: StepHttpEnv {
+        db,
+        &mut rng,
+        &mut held,
+        StepHttpEnv {
             api_origin: ORIGIN,
             bearer_token: Some("tok-test"),
             now_ms: 100_000,
             now_iso: NOW_ISO,
         },
-    };
+    );
     step.step_with_deps(&mut deps, incoming).unwrap()
 }
 

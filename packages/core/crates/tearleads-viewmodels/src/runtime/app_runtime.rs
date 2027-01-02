@@ -125,16 +125,6 @@ const fn next_generation(generation: u32) -> u32 {
     }
 }
 
-const fn has_active_or_opening_engine(status: AppRuntimeStatus) -> bool {
-    matches!(
-        status,
-        AppRuntimeStatus::OpeningEngine
-            | AppRuntimeStatus::RestoringSession
-            | AppRuntimeStatus::Bootstrapping
-            | AppRuntimeStatus::Ready
-    )
-}
-
 const fn stay(snap: AppRuntimeSnapshot) -> AppRuntimeTransition {
     AppRuntimeTransition {
         status: snap.status,
@@ -145,200 +135,81 @@ const fn stay(snap: AppRuntimeSnapshot) -> AppRuntimeTransition {
     }
 }
 
-const fn move_to(
-    status: AppRuntimeStatus,
-    generation: u32,
-    effect: AppRuntimeEffect,
-    use_event_error: bool,
-) -> AppRuntimeTransition {
-    AppRuntimeTransition {
-        status,
-        generation,
-        effect,
-        use_event_error,
-        changed: true,
-    }
-}
-
-const fn transition_async_completion(
-    snap: AppRuntimeSnapshot,
-    event: AppRuntimeEvent,
-) -> AppRuntimeTransition {
-    match event {
-        AppRuntimeEvent::EngineOpened { generation }
-            if matches!(snap.status, AppRuntimeStatus::OpeningEngine)
-                && generation == snap.generation =>
-        {
-            move_to(
-                AppRuntimeStatus::RestoringSession,
-                snap.generation,
-                AppRuntimeEffect::RestoreSession,
-                false,
-            )
-        }
-        AppRuntimeEvent::EngineOpenFailed { generation }
-            if matches!(snap.status, AppRuntimeStatus::OpeningEngine)
-                && generation == snap.generation =>
-        {
-            move_to(
-                AppRuntimeStatus::Error,
-                snap.generation,
-                AppRuntimeEffect::None,
-                true,
-            )
-        }
-        AppRuntimeEvent::SessionRestored { generation }
-            if matches!(snap.status, AppRuntimeStatus::RestoringSession)
-                && generation == snap.generation =>
-        {
-            move_to(
-                AppRuntimeStatus::Bootstrapping,
-                snap.generation,
-                AppRuntimeEffect::BootstrapSystem,
-                false,
-            )
-        }
-        AppRuntimeEvent::SessionRestoreFailed { generation }
-            if matches!(snap.status, AppRuntimeStatus::RestoringSession)
-                && generation == snap.generation =>
-        {
-            move_to(
-                AppRuntimeStatus::Error,
-                snap.generation,
-                AppRuntimeEffect::CloseEngine,
-                true,
-            )
-        }
-        AppRuntimeEvent::BootstrapCompleted { generation }
-            if matches!(snap.status, AppRuntimeStatus::Bootstrapping)
-                && generation == snap.generation =>
-        {
-            move_to(
-                AppRuntimeStatus::Ready,
-                snap.generation,
-                AppRuntimeEffect::None,
-                false,
-            )
-        }
-        AppRuntimeEvent::BootstrapFailed { generation }
-            if matches!(snap.status, AppRuntimeStatus::Bootstrapping)
-                && generation == snap.generation =>
-        {
-            move_to(
-                AppRuntimeStatus::Error,
-                snap.generation,
-                AppRuntimeEffect::CloseEngine,
-                true,
-            )
-        }
-        _ => stay(snap),
-    }
-}
-
-/// Pure, exhaustive state transition for the top-level application runtime.
+/// Pure state transition for the top-level application runtime.
 #[must_use]
 pub const fn transition_app_runtime(
     snap: AppRuntimeSnapshot,
     event: AppRuntimeEvent,
 ) -> AppRuntimeTransition {
-    match event {
-        AppRuntimeEvent::Lock => {
-            if matches!(snap.status, AppRuntimeStatus::Locked) {
-                stay(snap)
-            } else {
-                let effect = if has_active_or_opening_engine(snap.status) {
-                    AppRuntimeEffect::CloseEngine
-                } else {
-                    AppRuntimeEffect::None
-                };
-                move_to(
-                    AppRuntimeStatus::Locked,
-                    next_generation(snap.generation),
-                    effect,
-                    false,
-                )
-            }
+    use AppRuntimeEffect as Effect;
+    use AppRuntimeEvent as Event;
+    use AppRuntimeStatus as Status;
+
+    let current = snap.generation;
+    let next = next_generation(current);
+    let close = match snap.status {
+        Status::Locked | Status::Keyless | Status::Error => Effect::None,
+        Status::OpeningEngine
+        | Status::RestoringSession
+        | Status::Bootstrapping
+        | Status::Ready => Effect::CloseEngine,
+    };
+    let (status, generation, effect) = match (snap.status, event) {
+        (Status::Locked, Event::Unlock { has_identity: true })
+        | (Status::Keyless, Event::IdentitySelected)
+        | (Status::Error, Event::Retry { has_identity: true }) => {
+            (Status::OpeningEngine, next, Effect::OpenEngine)
         }
-        AppRuntimeEvent::Unlock { has_identity } => {
-            if !matches!(snap.status, AppRuntimeStatus::Locked) {
-                stay(snap)
-            } else if has_identity {
-                move_to(
-                    AppRuntimeStatus::OpeningEngine,
-                    next_generation(snap.generation),
-                    AppRuntimeEffect::OpenEngine,
-                    false,
-                )
-            } else {
-                move_to(
-                    AppRuntimeStatus::Keyless,
-                    snap.generation,
-                    AppRuntimeEffect::None,
-                    false,
-                )
-            }
+        (
+            Status::Locked,
+            Event::Unlock {
+                has_identity: false,
+            },
+        ) => (Status::Keyless, current, Effect::None),
+        (
+            Status::Error,
+            Event::Retry {
+                has_identity: false,
+            },
+        ) => (Status::Keyless, next, Effect::None),
+
+        (Status::Locked, _) | (Status::Keyless, Event::IdentityCleared) => return stay(snap),
+        (_, Event::Lock) => (Status::Locked, next, close),
+        (_, Event::IdentityCleared) => (Status::Keyless, next, close),
+        (_, Event::IdentitySwitched) => (Status::OpeningEngine, next, Effect::OpenEngine),
+
+        // What an earlier generation started no longer counts when it ends.
+        (Status::OpeningEngine, Event::EngineOpened { generation }) if generation == current => {
+            (Status::RestoringSession, current, Effect::RestoreSession)
         }
-        AppRuntimeEvent::IdentitySelected => {
-            if matches!(snap.status, AppRuntimeStatus::Keyless) {
-                move_to(
-                    AppRuntimeStatus::OpeningEngine,
-                    next_generation(snap.generation),
-                    AppRuntimeEffect::OpenEngine,
-                    false,
-                )
-            } else {
-                stay(snap)
-            }
+        (Status::RestoringSession, Event::SessionRestored { generation })
+            if generation == current =>
+        {
+            (Status::Bootstrapping, current, Effect::BootstrapSystem)
         }
-        AppRuntimeEvent::IdentitySwitched => {
-            if matches!(snap.status, AppRuntimeStatus::Locked) {
-                stay(snap)
-            } else {
-                move_to(
-                    AppRuntimeStatus::OpeningEngine,
-                    next_generation(snap.generation),
-                    AppRuntimeEffect::OpenEngine,
-                    false,
-                )
-            }
+        (Status::Bootstrapping, Event::BootstrapCompleted { generation })
+            if generation == current =>
+        {
+            (Status::Ready, current, Effect::None)
         }
-        AppRuntimeEvent::IdentityCleared => match snap.status {
-            AppRuntimeStatus::Locked | AppRuntimeStatus::Keyless => stay(snap),
-            AppRuntimeStatus::Error => move_to(
-                AppRuntimeStatus::Keyless,
-                next_generation(snap.generation),
-                AppRuntimeEffect::None,
-                false,
-            ),
-            AppRuntimeStatus::OpeningEngine
-            | AppRuntimeStatus::RestoringSession
-            | AppRuntimeStatus::Bootstrapping
-            | AppRuntimeStatus::Ready => move_to(
-                AppRuntimeStatus::Keyless,
-                next_generation(snap.generation),
-                AppRuntimeEffect::CloseEngine,
-                false,
-            ),
-        },
-        AppRuntimeEvent::Retry { has_identity } => {
-            if !matches!(snap.status, AppRuntimeStatus::Error) {
-                stay(snap)
-            } else if has_identity {
-                move_to(
-                    AppRuntimeStatus::OpeningEngine,
-                    next_generation(snap.generation),
-                    AppRuntimeEffect::OpenEngine,
-                    false,
-                )
-            } else {
-                move_to(
-                    AppRuntimeStatus::Keyless,
-                    next_generation(snap.generation),
-                    AppRuntimeEffect::None,
-                    false,
-                )
-            }
+        (Status::OpeningEngine, Event::EngineOpenFailed { generation })
+            if generation == current =>
+        {
+            (Status::Error, current, Effect::None)
         }
-        other => transition_async_completion(snap, other),
+        (Status::RestoringSession, Event::SessionRestoreFailed { generation })
+        | (Status::Bootstrapping, Event::BootstrapFailed { generation })
+            if generation == current =>
+        {
+            (Status::Error, current, Effect::CloseEngine)
+        }
+        _ => return stay(snap),
+    };
+    AppRuntimeTransition {
+        status,
+        generation,
+        effect,
+        use_event_error: matches!(status, Status::Error),
+        changed: true,
     }
 }

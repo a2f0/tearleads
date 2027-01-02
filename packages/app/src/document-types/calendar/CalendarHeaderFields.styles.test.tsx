@@ -4,10 +4,16 @@ import { join } from "node:path";
 import { cleanup, render } from "@testing-library/react";
 import { CalendarHeaderFields } from "./CalendarDocumentParts";
 
-const structuredDocumentCss = readFileSync(
-  join(import.meta.dir, "../shared/structured/StructuredDocument.css"),
-  "utf8",
-);
+const structuredDocumentCss = [
+  readFileSync(
+    join(import.meta.dir, "../shared/structured/StructuredDocument.css"),
+    "utf8",
+  ),
+  readFileSync(
+    join(import.meta.dir, "../shared/structured/StructuredDocumentFields.css"),
+    "utf8",
+  ),
+].join("\n");
 const calendarDocumentCss = readFileSync(
   join(import.meta.dir, "CalendarDocument.css"),
   "utf8",

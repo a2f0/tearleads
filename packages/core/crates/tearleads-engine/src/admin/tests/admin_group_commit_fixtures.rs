@@ -24,12 +24,12 @@ use crate::admin::policy_mutations::{
     PrincipalProjectionEntry, PrincipalSigner, build_initial_group_policy,
     build_initial_organization_policy, build_projection_member, compute_authored_policy_head,
 };
-use crate::sync::mutations::{CallerUnwrapKeys, ContainerMutationAuthor, UserEncryptionTarget};
+use crate::sync::mutations::{CallerUnwrapKeys, UserEncryptionTarget};
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::tests::sync_container_test_helpers::UserActor;
 use crate::sync::{SyncError, hex_lower};
-use crate::test_support::{TempTestDir, open_chacha_db};
+use crate::test_support::{TempTestDir, author_with_keys, open_chacha_db};
 
 pub(crate) use super::admin_roster_vouching_fixtures::{
     ADMIN_GRP as ADMINS, ALICE, CAROL, MEMBER_GRP as MEMBERS, ORG_ID as ORG,
@@ -167,13 +167,15 @@ impl User {
     /// This user, signing for containers with the root key.
     pub(crate) fn actor(&self) -> UserActor {
         UserActor {
-            author: ContainerMutationAuthor {
-                organization_id: ORG.to_owned(),
-                signer_user_id: self.id.to_owned(),
-                signer_device_id: "root".to_owned(),
-                signer_public_key: self.signing_public_key.clone(),
-                signer_secret_key: Zeroizing::new(self.signing_secret_key.clone()),
-            },
+            author: author_with_keys(
+                ORG,
+                self.id,
+                "root",
+                (
+                    self.signing_public_key.clone(),
+                    self.signing_secret_key.clone(),
+                ),
+            ),
             target: self.target.clone(),
             kem_sk: Zeroizing::new(self.secret_key.clone()),
         }

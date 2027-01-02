@@ -62,7 +62,7 @@ use crate::sync::mutations::{
 };
 use crate::sync::projections_wire::to_served_access_manifest_bundle;
 use crate::sync::sealing::{EpochKey, SealBridgeInput};
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, author_with_keys};
 
 pub(super) const BOB_ID: &str = "88888888-8888-4888-8888-888888888888";
 const BOB_DEV_ID: &str = "99999999-9999-4999-8999-999999999999";
@@ -609,13 +609,12 @@ fn build_export_proj_batch(
 pub(super) fn build_export_test_world(rng: &mut TestRng) -> ExportTestWorld {
     let alice = build_user_world(0x21, ALICE_ID, DEV_A_ID, Some(DEV_B_ID));
     let bob = build_user_world(0x31, BOB_ID, BOB_DEV_ID, None);
-    let author = ContainerMutationAuthor {
-        organization_id: ORG_ID.to_owned(),
-        signer_user_id: ALICE_ID.to_owned(),
-        signer_device_id: alice.dev_signer_id.clone(),
-        signer_public_key: alice.dev_pub.clone(),
-        signer_secret_key: Zeroizing::new(alice.dev_sec.clone()),
-    };
+    let author = author_with_keys(
+        ORG_ID,
+        ALICE_ID,
+        &alice.dev_signer_id,
+        (alice.dev_pub.clone(), alice.dev_sec.clone()),
+    );
     let alice_target = UserEncryptionTarget {
         user_id: ALICE_ID.to_owned(),
         user_device_state_hash: alice.head_state_hash.clone(),

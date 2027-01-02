@@ -223,7 +223,7 @@ fn a_database_error_ends_a_batch_and_leaves_no_folder_out() {
                 inner: &mut world.db,
                 id: unreadable,
             },
-            &ProjectionTarget::ContainerBatch {
+            &ProjectionTarget::Containers {
                 primary_id: ROOT.to_owned(),
                 extra_ids: vec![ALONG.to_owned()],
             },

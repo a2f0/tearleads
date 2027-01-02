@@ -8,6 +8,7 @@ use tearleads_core::canonical::StringMap;
 use crate::crdt::create_document_with_peer_id;
 use crate::crdt::document_shape::{
     DocumentRowAttribution, list_document_rows, replace_document_row, upsert_document_row,
+    write_structured_fields,
 };
 
 use super::merge_rows_by_id_three_way;
@@ -209,15 +210,20 @@ fn merge_rows_by_id_clears_removed_fields_and_merges_shared_non_seed_rows() {
     assert_eq!(r2.fields.get("priority").map(String::as_str), Some("high"));
 }
 
+/// Writes `fields` as one change.
+fn write_fields<const N: usize>(doc: &loro::LoroDoc, fields: [(&str, &str); N]) {
+    let fields = fields.map(|(name, value)| (name.to_owned(), Some(value.to_owned())));
+    write_structured_fields(doc, &StringMap::from_pairs(fields)).unwrap();
+    doc.commit();
+}
+
 #[test]
 fn build_owner_merge_plan_orders_tail_causally_when_clock_moves_backwards() {
     use tearleads_client::repos::history::{
         DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
     };
 
-    use crate::crdt::document_shape::{
-        RawFieldValue, read_raw_structured_fields, write_structured_fields,
-    };
+    use crate::crdt::document_shape::{RawFieldValue, read_raw_structured_fields};
     use crate::crdt::{
         encode_base64, encode_version_vector, export_updates_since, get_import_blob_metadata,
         import_updates,
@@ -230,27 +236,14 @@ fn build_owner_merge_plan_orders_tail_causally_when_clock_moves_backwards() {
     // writes `seed-owner:` (`b2`) whose cross-peer dependency lives in
     // `dependency_version_vector`, NOT `partial_start_version_vector`.
     let doc1 = create_document_with_peer_id(77).unwrap();
-    write_structured_fields(
-        &doc1,
-        &StringMap::from_pairs([
-            ("firstName".to_owned(), Some("Alex".to_owned())),
-            ("isSelf".to_owned(), Some("1".to_owned())),
-        ]),
-    )
-    .unwrap();
-    doc1.commit();
+    write_fields(&doc1, [("firstName", "Alex"), ("isSelf", "1")]);
     let vv1 = encode_version_vector(&doc1);
     let b1 = export_updates_since(&doc1, None).unwrap();
     let m1 = get_import_blob_metadata(&b1).unwrap();
 
     let doc2 = create_document_with_peer_id(99).unwrap();
     import_updates(&doc2, &[zeroize::Zeroizing::new(b1.clone())]).unwrap();
-    write_structured_fields(
-        &doc2,
-        &StringMap::from_pairs([("lastName".to_owned(), Some("Reyes".to_owned()))]),
-    )
-    .unwrap();
-    doc2.commit();
+    write_fields(&doc2, [("lastName", "Reyes")]);
     let b2 = export_updates_since(&doc2, Some(&vv1)).unwrap();
     let m2 = get_import_blob_metadata(&b2).unwrap();
 
@@ -295,15 +288,7 @@ fn build_owner_merge_plan_orders_tail_causally_when_clock_moves_backwards() {
         .expect("cross-peer causal ordering must avoid UnresolvedDependencies")
         .expect("plan");
     let target = create_document_with_peer_id(88).unwrap();
-    write_structured_fields(
-        &target,
-        &StringMap::from_pairs([
-            ("firstName".to_owned(), Some("Maya".to_owned())),
-            ("lastName".to_owned(), Some("Reyes".to_owned())),
-        ]),
-    )
-    .unwrap();
-    target.commit();
+    write_fields(&target, [("firstName", "Maya"), ("lastName", "Reyes")]);
     replay_owner_merge_plan(&target, &plan).unwrap();
     assert_eq!(
         read_raw_structured_fields(&target).get("firstName"),

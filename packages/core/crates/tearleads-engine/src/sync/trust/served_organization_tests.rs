@@ -265,7 +265,7 @@ fn a_folder_served_in_another_organization_takes_its_groups_with_it() {
         let (policy, _, _) = make_group_policy(&mut TestRng(78), "grp-theirs", &[STRANGER]);
         let mut staged = StagedGroupPolicyWarmup::default();
         let _ = staged.policies.insert("grp-theirs".to_owned(), policy);
-        let target = ProjectionTarget::ContainerBatch {
+        let target = ProjectionTarget::Containers {
             primary_id: "asked".to_owned(),
             extra_ids: vec!["along".to_owned()],
         };

@@ -8,7 +8,6 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_core::canonical::{StringMap, device_signer_name};
 use tearleads_core::keying::base64::decode_canonical_base64;
-use zeroize::Zeroizing;
 
 use crate::admin::tests::admin_group_commit_fixtures::{ORG, SIGNED_AT};
 use crate::admin::tests::admin_roster_vouching_fixtures::ORIGIN;
@@ -24,14 +23,14 @@ use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, build_device_chain_fixture_of,
 };
 use crate::sync::tests::sync_transport_tests::json_resp;
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, author_with_keys};
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use crate::sync::keys::crypto::derive_user_encryption_key_pair;
 use crate::sync::mutations::{
-    ContainerMutationAuthor, ContainerRotationPlanInput, ContainerShareRecipient,
-    GroupPrincipalPolicyRef, build_container_rekey_plan, unwrap_container_kek_path_for_mutation,
+    ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef,
+    build_container_rekey_plan, unwrap_container_kek_path_for_mutation,
 };
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::runner::executor_trust::{
@@ -59,13 +58,15 @@ impl Person {
     fn of(who: DeviceChainFixture, organization: &str) -> Self {
         let device = &who.link1["addedDeviceKeys"][0];
         let text = |field: &str| device[field].as_str().unwrap();
-        let author = ContainerMutationAuthor {
-            organization_id: organization.to_owned(),
-            signer_user_id: who.user_id.to_owned(),
-            signer_device_id: device_signer_name(text("deviceId"), &who.hash1).unwrap(),
-            signer_public_key: decode_canonical_base64(text("signingPublicKey")).unwrap(),
-            signer_secret_key: Zeroizing::new(who.dev_sign_priv.clone()),
-        };
+        let author = author_with_keys(
+            organization,
+            who.user_id,
+            &device_signer_name(text("deviceId"), &who.hash1).unwrap(),
+            (
+                decode_canonical_base64(text("signingPublicKey")).unwrap(),
+                who.dev_sign_priv.clone(),
+            ),
+        );
         let key = derive_user_encryption_key_pair(&who.ep1_secret).unwrap();
         let actor = UserActor {
             author,

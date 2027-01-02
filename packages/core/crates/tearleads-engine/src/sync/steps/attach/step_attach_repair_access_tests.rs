@@ -32,7 +32,8 @@ use crate::test_support::SyncPage;
 
 use super::repair_tests::{
     BROKEN_BINDING, BROKEN_BLOB, PAYLOAD, bind_ack_resp, broken_listing, dummy_summary,
-    multipart_stage_resp, run_repair_pass, writable_repair_note,
+    durable_repairs, mark_durable_repair, multipart_stage_resp, run_repair_pass,
+    writable_repair_note,
 };
 use super::{replace_loro_slots, run_attach_machine};
 use crate::sync::SyncError;
@@ -227,13 +228,7 @@ fn unread_write_group_on_stale_access_refresh_completes_repair() {
 #[test]
 fn repair_held_by_waiting_move_preserves_held_state_and_repair_retry() {
     let (mut note, _wf, proj, mut blobs) = writable_repair_note();
-    mark_document_attachment_repair_requested(
-        &mut note.device.storage,
-        "documents",
-        note.device.local_id,
-        SIGNED_AT,
-    )
-    .unwrap();
+    mark_durable_repair(&mut note, SIGNED_AT);
     // Clear verified typed places so `outgoing_attachments` holds writes back.
     let _ = note
         .device
@@ -278,12 +273,7 @@ fn repair_held_by_waiting_move_preserves_held_state_and_repair_retry() {
         machine.needs_repair_retry(),
         "held repair must preserve check_repair for resume after move"
     );
-    assert_eq!(
-        list_document_attachment_repairs_requested(&mut note.device.storage, "documents", 10)
-            .unwrap()
-            .len(),
-        1
-    );
+    assert_eq!(durable_repairs(&mut note).len(), 1);
 }
 
 #[test]
@@ -422,13 +412,7 @@ fn attachment_document_changed_requeues_repair_and_completes_after_doc_sync() {
 #[test]
 fn persistent_attachment_document_changed_stops_at_refresh_limit_and_preserves_retry() {
     let (mut note, _wf, proj, mut blobs) = writable_repair_note();
-    mark_document_attachment_repair_requested(
-        &mut note.device.storage,
-        "documents",
-        note.device.local_id,
-        SIGNED_AT,
-    )
-    .unwrap();
+    mark_durable_repair(&mut note, SIGNED_AT);
     let mut doc_syncs = 0usize;
     let run = run_repair_pass(&mut note, &mut blobs, &proj, |req| {
         if req.url.ends_with(&format!("/documents/{DOC}/attachments")) {
@@ -455,10 +439,5 @@ fn persistent_attachment_document_changed_stops_at_refresh_limit_and_preserves_r
         run.needs_retry,
         "refresh exhaustion under edit contention must stay retryable"
     );
-    assert_eq!(
-        list_document_attachment_repairs_requested(&mut note.device.storage, "documents", 10)
-            .unwrap()
-            .len(),
-        1
-    );
+    assert_eq!(durable_repairs(&mut note).len(), 1);
 }

@@ -108,12 +108,8 @@ const fn stay_transition(snap: SystemBootstrapSnapshot) -> SystemBootstrapTransi
     }
 }
 
-const fn simple_transition(
-    status: SystemBootstrapStatus,
-    has_completed: bool,
-    use_event_run: bool,
-    use_event_error: bool,
-) -> SystemBootstrapTransition {
+/// Enters `status` without an attempt, and without anything that an attempt waits for.
+const fn enter(status: SystemBootstrapStatus, has_completed: bool) -> SystemBootstrapTransition {
     SystemBootstrapTransition {
         status,
         has_completed,
@@ -121,8 +117,8 @@ const fn simple_transition(
         has_busy_retry_pending: false,
         busy_retry_pending: false,
         wake_pending: false,
-        use_event_run,
-        use_event_error,
+        use_event_run: false,
+        use_event_error: false,
         changed: true,
     }
 }
@@ -142,80 +138,7 @@ const fn bootstrap_waiting(snap: SystemBootstrapSnapshot) -> SystemBootstrapTran
     if matches!(snap.status, SystemBootstrapStatus::Waiting) && !snap.has_attempt {
         return stay_transition(snap);
     }
-    simple_transition(
-        SystemBootstrapStatus::Waiting,
-        bootstrap_completed(snap),
-        false,
-        false,
-    )
-}
-
-const fn transition_waiting_attempt_event(
-    snap: SystemBootstrapSnapshot,
-    event: SystemBootstrapEvent,
-    same_run: bool,
-) -> SystemBootstrapTransition {
-    match event {
-        SystemBootstrapEvent::BusyPauseEnded
-            if matches!(snap.status, SystemBootstrapStatus::Waiting)
-                && snap.has_attempt
-                && same_run
-                && snap.busy_retry_pending =>
-        {
-            SystemBootstrapTransition {
-                status: SystemBootstrapStatus::Waiting,
-                has_completed: snap.has_completed,
-                has_attempt: true,
-                has_busy_retry_pending: true,
-                busy_retry_pending: false,
-                wake_pending: snap.wake_pending,
-                use_event_run: false,
-                use_event_error: false,
-                changed: true,
-            }
-        }
-        SystemBootstrapEvent::ContactsPersisted => {
-            let matching = match snap.status {
-                SystemBootstrapStatus::Running => same_run,
-                SystemBootstrapStatus::Waiting => snap.has_attempt && same_run,
-                _ => false,
-            };
-            if !matching || snap.wake_pending {
-                stay_transition(snap)
-            } else {
-                SystemBootstrapTransition {
-                    status: snap.status,
-                    has_completed: snap.has_completed,
-                    has_attempt: matches!(snap.status, SystemBootstrapStatus::Waiting),
-                    has_busy_retry_pending: snap.busy_retry_pending,
-                    busy_retry_pending: snap.busy_retry_pending,
-                    wake_pending: true,
-                    use_event_run: false,
-                    use_event_error: false,
-                    changed: true,
-                }
-            }
-        }
-        SystemBootstrapEvent::WakeConsumed
-            if matches!(snap.status, SystemBootstrapStatus::Waiting)
-                && snap.has_attempt
-                && same_run
-                && snap.wake_pending =>
-        {
-            SystemBootstrapTransition {
-                status: SystemBootstrapStatus::Waiting,
-                has_completed: snap.has_completed,
-                has_attempt: true,
-                has_busy_retry_pending: false,
-                busy_retry_pending: false,
-                wake_pending: false,
-                use_event_run: true,
-                use_event_error: false,
-                changed: true,
-            }
-        }
-        _ => stay_transition(snap),
-    }
+    enter(SystemBootstrapStatus::Waiting, bootstrap_completed(snap))
 }
 
 /// Pure transition for system container bootstrap.
@@ -225,99 +148,73 @@ pub const fn transition_system_bootstrap(
     event: SystemBootstrapEvent,
     same_run: bool,
 ) -> SystemBootstrapTransition {
-    let is_current_run = matches!(snap.status, SystemBootstrapStatus::Running) && same_run;
+    use SystemBootstrapEvent as Event;
+    use SystemBootstrapStatus as Status;
+    use SystemBootstrapTransition as Transition;
+
+    let has_completed = snap.has_completed;
+    let is_current_run = matches!(snap.status, Status::Running) && same_run;
+    let attempt_waits = matches!(snap.status, Status::Waiting) && snap.has_attempt && same_run;
     match event {
-        SystemBootstrapEvent::Disable => {
-            if matches!(snap.status, SystemBootstrapStatus::Idle) {
-                stay_transition(snap)
-            } else {
-                simple_transition(SystemBootstrapStatus::Idle, false, false, false)
-            }
+        Event::Disable if !matches!(snap.status, Status::Idle) => enter(Status::Idle, false),
+        Event::InputMissing if !matches!(snap.status, Status::Running) => bootstrap_waiting(snap),
+        Event::RunSuperseded {
+            input_missing: true,
+        } if is_current_run => bootstrap_waiting(snap),
+        Event::TargetComplete if !matches!(snap.status, Status::Ready) => {
+            enter(Status::Ready, true)
         }
-        SystemBootstrapEvent::InputMissing => {
-            if matches!(snap.status, SystemBootstrapStatus::Running) {
-                stay_transition(snap)
-            } else {
-                bootstrap_waiting(snap)
-            }
-        }
-        SystemBootstrapEvent::TargetComplete => {
-            if matches!(snap.status, SystemBootstrapStatus::Ready) {
-                stay_transition(snap)
-            } else {
-                simple_transition(SystemBootstrapStatus::Ready, true, false, false)
-            }
-        }
-        SystemBootstrapEvent::RunStarted => {
-            if is_current_run {
-                stay_transition(snap)
-            } else {
-                simple_transition(
-                    SystemBootstrapStatus::Running,
-                    bootstrap_completed(snap),
-                    true,
-                    false,
-                )
-            }
-        }
-        SystemBootstrapEvent::RunSucceeded => {
-            if is_current_run {
-                simple_transition(SystemBootstrapStatus::Ready, true, false, false)
-            } else {
-                stay_transition(snap)
-            }
-        }
-        SystemBootstrapEvent::RunIncomplete if is_current_run => SystemBootstrapTransition {
-            status: SystemBootstrapStatus::Waiting,
-            has_completed: snap.has_completed,
+        Event::RunSucceeded if is_current_run => enter(Status::Ready, true),
+        Event::RunStarted if !is_current_run => Transition {
+            use_event_run: true,
+            ..enter(Status::Running, bootstrap_completed(snap))
+        },
+        Event::RunIncomplete if is_current_run => Transition {
             has_attempt: true,
-            has_busy_retry_pending: false,
-            busy_retry_pending: false,
             wake_pending: snap.wake_pending,
             use_event_run: true,
-            use_event_error: false,
-            changed: true,
+            ..enter(Status::Waiting, has_completed)
         },
-        SystemBootstrapEvent::RunBusy if is_current_run => SystemBootstrapTransition {
-            status: SystemBootstrapStatus::Waiting,
-            has_completed: snap.has_completed,
+        Event::RunBusy if is_current_run => Transition {
             has_attempt: true,
             has_busy_retry_pending: true,
             busy_retry_pending: true,
             wake_pending: snap.wake_pending,
             use_event_run: true,
-            use_event_error: false,
-            changed: true,
+            ..enter(Status::Waiting, has_completed)
         },
-        SystemBootstrapEvent::RunAccountUnknown if is_current_run => simple_transition(
-            SystemBootstrapStatus::AwaitingAccount,
-            snap.has_completed,
-            true,
-            false,
-        ),
+        Event::RunAccountUnknown if is_current_run => Transition {
+            use_event_run: true,
+            ..enter(Status::AwaitingAccount, has_completed)
+        },
         // Only the pause the state is in may end it: a timer left over from
         // an earlier pause carries another run.
-        SystemBootstrapEvent::AccountPauseEnded
-            if matches!(snap.status, SystemBootstrapStatus::AwaitingAccount) && same_run =>
-        {
-            simple_transition(
-                SystemBootstrapStatus::Waiting,
-                snap.has_completed,
-                false,
-                false,
-            )
+        Event::AccountPauseEnded if matches!(snap.status, Status::AwaitingAccount) && same_run => {
+            enter(Status::Waiting, has_completed)
         }
-        SystemBootstrapEvent::RunFailed if is_current_run => simple_transition(
-            SystemBootstrapStatus::Error,
-            snap.has_completed,
-            false,
-            true,
-        ),
-        SystemBootstrapEvent::RunSuperseded { input_missing }
-            if is_current_run && input_missing =>
-        {
-            bootstrap_waiting(snap)
+        Event::RunFailed if is_current_run => Transition {
+            use_event_error: true,
+            ..enter(Status::Error, has_completed)
+        },
+        Event::BusyPauseEnded if attempt_waits && snap.busy_retry_pending => Transition {
+            has_attempt: true,
+            has_busy_retry_pending: true,
+            wake_pending: snap.wake_pending,
+            ..enter(Status::Waiting, has_completed)
+        },
+        Event::ContactsPersisted if (is_current_run || attempt_waits) && !snap.wake_pending => {
+            Transition {
+                has_attempt: attempt_waits,
+                wake_pending: true,
+                changed: true,
+                ..stay_transition(snap)
+            }
         }
-        other => transition_waiting_attempt_event(snap, other, same_run),
+        Event::WakeConsumed if attempt_waits && snap.wake_pending => Transition {
+            has_attempt: true,
+            use_event_run: true,
+            ..enter(Status::Waiting, has_completed)
+        },
+        _ => stay_transition(snap),
     }
 }

@@ -426,12 +426,13 @@ impl VerifyDocumentHistoryStepMachine {
                                 return Ok(done);
                             }
                             self.organization_id = extract_doc_org_id(&proj).ok();
-                            let mut drain = DrainPullPagesStep::verify_raw(
-                                self.app_kind.clone(),
-                                self.local_id.clone(),
-                                self.document_id.clone(),
+                            let mut drain = DrainPullPagesStep::pull_all(
+                                &self.app_kind,
+                                &self.local_id,
+                                &self.document_id,
                                 proj,
-                            );
+                            )
+                            .verifying();
                             if let Some(verify) = drain.verify.as_mut() {
                                 verify.max_updates = self.max_updates;
                             }

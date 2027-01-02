@@ -6,12 +6,10 @@ use tearleads_client::repos::tombstone_holds::list_tombstone_holds_of_document;
 
 use super::super::fixtures::{Device, HOME, NONE, OTHER, after, list_into};
 use super::{KNOWN_HOLDS, KnownHoldsHead, as_noted, list_holds_known_to, note_known_holds};
-use crate::sync::projections_wire::{
-    DecodedDocumentProjectionItem, HeldProjectionCitations,
-    decode_document_writer_projections_batch,
-};
+use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::steps::policy::step_projection::ProjectionTarget;
 use crate::sync::tests::sync_container_query_helpers::encode_document_query_response;
+use crate::test_support::served_document;
 
 /// Only this device knows when it asked.
 #[test]
@@ -23,14 +21,9 @@ fn a_server_cannot_say_which_tombstones_its_head_answers() {
     let answer = encode_document_query_response(note.head());
     let mut answer: Value = serde_json::from_slice(&answer.body).unwrap();
     answer["results"][0]["projection"][KNOWN_HOLDS] = json!([as_noted(&holds[0])]);
-    let ids = [note.id.clone()];
-    let held = HeldProjectionCitations::default();
-    let decoded = decode_document_writer_projections_batch(&answer, &ids, &held).unwrap();
-    let DecodedDocumentProjectionItem::Projection { projection, .. } = &decoded.results[0] else {
-        panic!("the server refused the head");
-    };
-    assert!(!KnownHoldsHead::from_verified(projection).may_answer(&holds[0]));
-    let mut asked_for_after = projection.clone();
+    let projection = served_document(&answer, &note.id, &HeldProjectionCitations::default());
+    assert!(!KnownHoldsHead::from_verified(&projection).may_answer(&holds[0]));
+    let mut asked_for_after = projection;
     note_known_holds(&mut asked_for_after, &holds);
     assert!(KnownHoldsHead::from_verified(&asked_for_after).may_answer(&holds[0]));
 }
@@ -46,8 +39,8 @@ fn a_query_takes_down_only_the_holds_on_what_it_asks_for() {
         Vec::from_iter(holds.into_iter().map(|hold| hold.document_id))
     };
     let id = |name: &str| name.to_owned();
-    assert_eq!(known(ProjectionTarget::Document(id("doc-2"))), ["doc-2"]);
-    let batch = ProjectionTarget::DocumentBatch {
+    assert_eq!(known(ProjectionTarget::document(id("doc-2"))), ["doc-2"]);
+    let batch = ProjectionTarget::Documents {
         primary_id: id("doc-3"),
         extra_ids: vec![id("doc-1")],
     };
@@ -57,7 +50,7 @@ fn a_query_takes_down_only_the_holds_on_what_it_asks_for() {
         document_id: id("doc-1"),
         extra_containers: Vec::new(),
     };
-    for folder in [ProjectionTarget::Container(id("doc-1")), named] {
+    for folder in [ProjectionTarget::container(id("doc-1")), named] {
         assert_eq!(known(folder), NONE);
     }
 }
@@ -73,7 +66,7 @@ fn a_query_knows_every_claim_but_no_tombstone_from_after_its_start() {
     let _ = list_into(db, OTHER, &[row], &[], 1);
     let _ = list_into(db, HOME, &[], &[note.tombstone(HOME, 1)], 1);
     for (minutes, expected) in [(0, &[OTHER][..]), (1, &[HOME, OTHER])] {
-        let query = ProjectionTarget::Document(note.id.clone());
+        let query = ProjectionTarget::document(note.id.clone());
         let holds = list_holds_known_to(db, &query, &after(minutes)).unwrap();
         let mut folders = Vec::from_iter(holds.into_iter().map(|hold| hold.container_id));
         folders.sort_unstable_by_key(|folder| folder != HOME);

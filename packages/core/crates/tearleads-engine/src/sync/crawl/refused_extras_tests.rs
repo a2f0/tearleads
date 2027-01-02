@@ -352,7 +352,7 @@ fn a_pinned_signer_whose_device_chain_fails_is_left_out() {
         assert_eq!(codes, [code.as_str()]);
     }
 
-    let mut ctr = ProjectionTarget::ContainerBatch {
+    let mut ctr = ProjectionTarget::Containers {
         primary_id: FOLDER.into(),
         extra_ids: vec![OTHER.into()],
     };
@@ -362,14 +362,14 @@ fn a_pinned_signer_whose_device_chain_fails_is_left_out() {
         "other-org",
     ));
     assert!(ctr.drop_extras(&ownership));
-    assert!(matches!(ctr, ProjectionTarget::Container(ref id) if id == FOLDER));
-    let mut doc = ProjectionTarget::DocumentBatch {
+    assert_eq!(ctr.queried_ids(), [FOLDER]);
+    let mut doc = ProjectionTarget::Documents {
         primary_id: "doc-1".into(),
         extra_ids: vec!["doc-2".into()],
     };
     let core_err = SyncError::Core(tearleads_core::CoreError::Decode("bad".into()));
     assert!(doc.drop_extras(&core_err));
-    assert!(matches!(doc, ProjectionTarget::Document(ref id) if id == "doc-1"));
+    assert_eq!(doc.queried_ids(), ["doc-1"]);
 }
 
 #[test]

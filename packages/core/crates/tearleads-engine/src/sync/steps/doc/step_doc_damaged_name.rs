@@ -190,12 +190,7 @@ impl DocumentSyncStepMachine {
         let projection = self.take_projection()?;
         self.budget.name_reads += 1;
         self.phase = DocSyncPhase::DrainPull {
-            sub: Box::new(DrainPullPagesStep::verify_raw(
-                self.app_kind.clone(),
-                self.local_id.clone(),
-                self.document_id.clone(),
-                projection,
-            )),
+            sub: Box::new(self.read_pages(projection).verifying()),
             after: PullFinishAction::ReplaceDamagedName(Box::new(err)),
         };
         Ok(())

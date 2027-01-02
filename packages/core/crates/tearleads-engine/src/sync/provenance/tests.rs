@@ -417,7 +417,7 @@ fn seed_remote_reset_provenance_fixtures(
 }
 
 fn assert_adopted_bind_rejects_tampered_fields(
-    deps: &mut crate::sync::steps::step_machine_attach_security_tests::TestDeps<'_>,
+    deps: &mut crate::test_support::TestStepDeps<'_>,
     active: &mut crate::sync::steps::attach::step_attach_stage::ActiveAttachmentUpload,
     genuine: &Value,
 ) {

@@ -24,7 +24,6 @@ use tearleads_client::repos::attachments::{
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
@@ -46,7 +45,6 @@ use crate::sync::documents::document_sync_wire::{
     DocumentWriteAuthorizationEvidence, WriterKeyIdentity, WriterKeyMap,
 };
 use crate::sync::hex_lower;
-use crate::sync::keys::crypto_kek::compute_container_kek_material_id;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::attach::step_attach_hydrate::HydrateAttachmentsStep;
@@ -56,7 +54,7 @@ use crate::sync::steps::attach::step_attach_stage::{
 };
 use crate::sync::steps::step_http::SyncStepProgress;
 use crate::sync::steps::step_machine_attach_security_tests::{
-    SEC_ENV, fixture_exec, sec_deps, seed_loro_doc,
+    SEC_ENV, fixture_exec, hydrate_doc_projection, sec_deps, seed_loro_doc,
 };
 
 pub(in crate::sync) const SHARED: &[u8] = b"the same file in two notes";
@@ -79,7 +77,6 @@ pub(in crate::sync) struct World {
     rng: TestRng,
     fx: AttachmentTestFixture,
     exec: DefaultSyncLaneExecutor,
-    kek_id: String,
 }
 
 impl World {
@@ -88,11 +85,7 @@ impl World {
         ensure_full_database_schema(&mut db, SEC_ENV.now_ms.try_into().unwrap()).unwrap();
         let mut rng = TestRng(seed);
         let fx = AttachmentTestFixture::new(&mut rng);
-        let mut exec = fixture_exec(&fx);
-        let kek_id = compute_container_kek_material_id("ctr-1", 1, &fx.container_kek).unwrap();
-        let _ = exec
-            .known_container_keks_mut()
-            .insert(kek_id.clone(), Zeroizing::new(fx.container_kek));
+        let exec = fixture_exec(&fx);
         Self {
             db,
             blobs: MemoryBlobStore::new(),
@@ -100,7 +93,6 @@ impl World {
             rng,
             fx,
             exec,
-            kek_id,
         }
     }
 
@@ -166,38 +158,10 @@ impl World {
         pending
     }
 
-    fn projection(&self, name: &str) -> Value {
+    fn projection(&mut self, name: &str) -> Value {
         let (doc_mh, ctr_mh) = ("a".repeat(64), "b".repeat(64));
         let doc_id = format!("doc-{name}");
-        json!({
-            "documentId": doc_id, "organizationId": "org-1",
-            "documentManifest": {
-                "manifestHash": doc_mh,
-                "state": { "documentId": doc_id, "organizationId": "org-1", "linkedContainerIds": ["ctr-1"] },
-            },
-            "documentKekTargets": {
-                "documentId": doc_id, "linkSetManifestHash": doc_mh,
-                "documentKeyTargetHash": "c".repeat(64), "targets": [],
-            },
-            "authorizingContainerPaths": [{
-                "containerId": "ctr-1", "organizationId": "org-1",
-                "path": [{
-                    "manifestHash": ctr_mh,
-                    "state": {
-                        "containerId": "ctr-1", "organizationId": "org-1",
-                        "containerKeyEpochId": self.kek_id,
-                        "containerKeyPublicKey": encode_canonical_base64(&self.fx.kem_pk),
-                        "parentContainerId": Value::Null, "parentManifestHash": Value::Null,
-                        "directGrants": [{ "subjectType": "user", "subjectId": "user-test", "accessLevel": "write" }],
-                        "referencedPrincipalHeads": [],
-                    },
-                }],
-                "containerKeks": [{
-                    "containerId": "ctr-1", "containerKeyEpoch": 1,
-                    "containerKeyEpochId": self.kek_id, "keyring": Value::Null, "wraps": [],
-                }],
-            }],
-        })
+        hydrate_doc_projection(&mut self.exec, &self.fx, &doc_id, &doc_mh, &ctr_mh)
     }
 
     pub(in crate::sync) fn served(
