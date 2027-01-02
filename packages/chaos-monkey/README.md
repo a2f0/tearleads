@@ -114,10 +114,10 @@ chosen. An actor first waits until their device shows the folder with the access
 that they now have.
 
 Devices also lose their network and get it back, except Alice's first one, which
-manages the organization and makes the faults. An offline device can only edit and
-restart. Nobody waits for it: a check reads what it still has, and nobody else has
-what it edits until it returns. A seeded run brings every device back before it
-ends.
+manages the organization and makes the faults. An offline device can only edit
+and restart. Nobody waits for it: a check reads what it still has, and nobody
+else has what it edits until it returns. A seeded run brings every device back
+before it ends.
 
 Four outcomes are right although no single step asks for them, so the runner
 expects them, and only them:
@@ -126,9 +126,9 @@ expects them, and only them:
   a refused edit and sends it once its writer may write again, and an edit made
   offline once it returns. The note must then gain exactly the lines that were
   kept, or the run fails.
-- `agreeToMoves` in bob-and-alice: a device asks its user before it sends a change
-  to a folder that has moved since. Users agree if the folder is where the device
-  says. A question about a move that never was fails the run.
+- `agreeToMoves` in bob-and-alice: a device asks its user before it sends a
+  change to a folder that has moved since. Users agree if the folder is where the
+  device says. A question about a move that never was fails the run.
 - [`src/harness/expectedIncidents.ts`](src/harness/expectedIncidents.ts): devices
   sync by themselves, so any of them may meet an update while it is damaged, or
   a key that a restore rewound. Its `invalid_shape` or `rollback` is expected
