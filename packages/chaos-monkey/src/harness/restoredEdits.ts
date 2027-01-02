@@ -1,8 +1,9 @@
 import { expect } from "bun:test";
 import {
-  hasUnsentEdit,
   readPreparedText,
+  unsentChanges,
 } from "@tearleads/bob-and-alice/harness/documentReads";
+import { agreeToMoves } from "@tearleads/bob-and-alice/harness/heldPlaces";
 import { addsOnly } from "@tearleads/bob-and-alice/harness/refusedEdits";
 import { until } from "@tearleads/bob-and-alice/harness/until";
 import type {
@@ -10,7 +11,6 @@ import type {
   World,
 } from "@tearleads/bob-and-alice/harness/world";
 import { isOffline } from "./chaosState";
-import { agreeToNewPlace } from "./heldPlaces";
 
 /** Whether some device still keeps an edit of `document` that nobody else has. */
 export function hasWaitingEdit(
@@ -60,8 +60,9 @@ export async function sendRestoredEdits(
     await until(
       async () => {
         await readPreparedText(device, ref);
-        await agreeToNewPlace(world, device, document);
-        return !(await hasUnsentEdit(device, documentId));
+        const unsent = await unsentChanges(device, documentId);
+        await agreeToMoves(world.model, device, unsent);
+        return unsent.length === 0;
       },
       `${device.label} to send the edit it kept`,
       timeoutMs,

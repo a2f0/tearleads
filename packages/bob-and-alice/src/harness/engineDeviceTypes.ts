@@ -8,6 +8,12 @@ import type { DeviceTransport } from "./transport";
 
 /** Optional test timing overrides shared by `World` and `Device`. */
 export interface WorldOptions {
+  /**
+   * Whether users agree when a device asks them about a folder that moved before
+   * their change was sent. Otherwise such a change counts as one that never
+   * reached the API.
+   */
+  readonly agreesToMoves?: boolean | undefined;
   /** Shorten background key-rotation waits in scenarios that test key looks. */
   readonly fastKeyRotation?: boolean | undefined;
   /** Shorten native sync lane and refused-move retry backoff (`100..1000 ms`). */

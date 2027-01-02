@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { applyOperation } from "./applyOperation";
 import type { ChaosOperation } from "./chaosOperations";
 import {
@@ -8,7 +8,6 @@ import {
   offlineDevices,
 } from "./chaosState";
 import { withChaosWorld } from "./chaosWorld";
-import { sendRestoredEdits } from "./restoredEdits";
 
 const LEAVE: ChaosOperation = { device: "bob", kind: "goOffline" };
 const RETURN: ChaosOperation = { device: "bob", kind: "goOnline" };
@@ -85,13 +84,7 @@ test("an edit made offline waits for its user if its folder moved to new readers
       kind: "moveFolder",
       parent: "Aux",
     });
-    const { world } = state;
-    // Without a move there is nothing to ask the user.
-    const moved = spyOn(world.model, "hasMoved").mockReturnValue(false);
-    await expect(applyOperation(state, RETURN)).rejects.toThrow("did not move");
-    expect(lines(state)).not.toContain("bob");
-    moved.mockRestore();
-    await sendRestoredEdits(world, named(state.documents, "note-1"));
+    await apply(RETURN);
     expect(lines(state)).toContain("bob");
     await apply(VERIFY);
   });

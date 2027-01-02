@@ -1,4 +1,7 @@
-import type { DocumentStore } from "@tearleads/client-sdk";
+import type {
+  DocumentStore,
+  PendingWriteQueueItem,
+} from "@tearleads/client-sdk";
 import type { Device } from "./device";
 import { flushEngineSyncControl } from "./engineDeviceHost";
 import { PREPARING_ERROR, PREPARING_WAIT_MS } from "./preparingServer";
@@ -9,15 +12,25 @@ interface DocumentRef {
   readonly containerIds: readonly string[];
 }
 
+/** What `device` has changed about a note or folder and not sent yet. */
+export async function unsentChanges(
+  device: Device,
+  objectId: string,
+): Promise<readonly PendingWriteQueueItem[]> {
+  const pending = await device.sdk.containerContents
+    .documentQueries()
+    .listPendingWrites();
+  return pending.filter(
+    ({ localId, remoteId }) => localId === objectId || remoteId === objectId,
+  );
+}
+
 /** Whether `device` holds an edit of the note that the server does not have. */
 export async function hasUnsentEdit(
   device: Device,
   documentId: string,
 ): Promise<boolean> {
-  const pending = await device.sdk.containerContents
-    .documentQueries()
-    .listPendingWrites();
-  return pending.some((row) => row.remoteId === documentId);
+  return (await unsentChanges(device, documentId)).length > 0;
 }
 
 /** Opens the note as the device has it, without asking the server first. */
