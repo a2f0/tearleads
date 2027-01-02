@@ -50,8 +50,11 @@ fn is_hydrated_linked_document<S: StoragePort + ?Sized>(
 
 /// Renames a non-root container by editing its encrypted `container-metadata`
 /// CRDT document, updating `containers.display_name`, refreshing FTS5 search,
-/// and queuing a metadata outbox update. With `claim_signer`, the writer's first
-/// change carries an ML-DSA-87 `PeerClaim`.
+/// and queuing a metadata outbox update.
+///
+/// With `claim_signer`, the document also gets the writer's ML-DSA-87 `PeerClaim` if it
+/// has none yet. That needs a `metadata_document_id` and a `writer` with a `peer_salt`;
+/// without them there is no claim.
 ///
 /// # Errors
 /// Returns [`EditingError`] if container is missing, root, read-only, or name is empty.
@@ -118,6 +121,8 @@ fn set_or_remove(map: &LoroMap, key: &str, value: Option<&str>) -> Result<(), Ed
 /// Sets or clears a container's icon slug in its encrypted `container-metadata`
 /// CRDT document.
 ///
+/// `claim_signer` is used as in [`rename_container`].
+///
 /// # Errors
 /// Returns [`EditingError`] if container is missing or read-only.
 pub fn set_container_icon<S: StoragePort + ?Sized>(
@@ -164,6 +169,8 @@ pub fn set_container_icon<S: StoragePort + ?Sized>(
 /// `container-metadata` CRDT document and persists the checkpoint, metadata
 /// record, and queued outbox update atomically inside one `SAVEPOINT`
 /// (`setContainerPrimaryDocumentOperation.ts`).
+///
+/// `claim_signer` is used as in [`rename_container`].
 ///
 /// # Errors
 /// Returns [`EditingError::ContainerNotFound`], [`EditingError::ReadOnlyAccess`],
