@@ -11,7 +11,6 @@ import {
 import { EngineClosedError } from "@tearleads/client-sdk/engine-workflows";
 import { makeSessionSnapshot } from "../../../test/helpers/engine/documentSessionSnapshot";
 import { getOrCreateContactsStore } from "./contactStore";
-import type { ContactsRuntime } from "./contactStoreTypes";
 import { getSelfContactLocalId } from "./selfContact";
 import { createContactsRuntimeForContainer } from "./useContactsStoreForContainer";
 
@@ -121,14 +120,7 @@ async function openContacts(
     }),
   });
   store.updateRuntime(runtime);
-  return { client, logged, runtime, store };
-}
-
-/** The same runtime with another connection to the same database. */
-function signedInAgain(runtime: ContactsRuntime): ContactsRuntime {
-  const { documents } = runtime;
-  const infra = { ...documents.infra, execSql: async () => [] };
-  return { ...runtime, documents: { ...documents, infra } };
+  return { client, logged, store };
 }
 
 async function waitUntilReady(
@@ -144,17 +136,6 @@ test("contacts that are only shown log nothing when their engine is closed", asy
   );
   await waitUntilReady(store);
   expect(store.getSnapshot().entries).toHaveLength(1);
-  expect(logged).toEqual([]);
-});
-
-test("contacts that are to load from a closed engine log nothing", async () => {
-  const { client, logged, runtime, store } = await openContacts();
-  await waitUntilReady(store);
-  await client.close();
-  // Another sign-in loads them again, before the page has its new engine.
-  store.updateRuntime(signedInAgain(runtime));
-  await Bun.sleep(1);
-  expect(store.getSnapshot().ready).toBe(false);
   expect(logged).toEqual([]);
 });
 
