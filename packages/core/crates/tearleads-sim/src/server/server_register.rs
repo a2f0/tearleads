@@ -56,7 +56,8 @@ pub(crate) fn handle_register(
                 let keys: Vec<String> = srv
                     .user_by_fingerprint
                     .iter()
-                    .filter_map(|(fp, owner)| owned(owner).then(|| fp.clone()))
+                    .filter(|(_, owner)| owned(owner))
+                    .map(|(fingerprint, _)| fingerprint.clone())
                     .collect();
                 for fingerprint in keys {
                     srv.revoke_signing_key(&fingerprint);
@@ -222,6 +223,11 @@ fn create_folders(
             .cloned()
             .unwrap_or_default()
     };
+    let name_updates = |ack: &Value| {
+        ack.get("metadataDocument")
+            .map(accepted)
+            .unwrap_or_default()
+    };
     let field = |name: &str| body.get(name).unwrap_or(&Value::Null);
     let mut acks = FolderAcks::default();
 
@@ -233,8 +239,9 @@ fn create_folders(
         "initialMetadataSync": root_name.get("initialSync").unwrap_or(&Value::Null),
     });
     let ack = create_container_with_metadata(srv, actor, &root, true, now_iso)?;
-    acks.root_bundle_digest = ack["container"]["bundleDigest"].clone();
-    acks.folder_names.extend(accepted(&ack["metadataDocument"]));
+    let digest = ack.pointer("/container/bundleDigest");
+    acks.root_bundle_digest = digest.cloned().unwrap_or_default();
+    acks.folder_names.extend(name_updates(&ack));
 
     for (folder, profile) in [
         (
@@ -247,7 +254,7 @@ fn create_folders(
         ),
     ] {
         let ack = create_container_with_metadata(srv, actor, field(folder), false, now_iso)?;
-        acks.folder_names.extend(accepted(&ack["metadataDocument"]));
+        acks.folder_names.extend(name_updates(&ack));
         let request = field(profile);
         let updates = request
             .pointer("/initialSync/outgoingUpdates")
@@ -268,7 +275,7 @@ fn create_folders(
     let system_folders = field("initialSystemContainers").as_array();
     for folder in system_folders.into_iter().flatten() {
         let ack = create_container_with_metadata(srv, actor, folder, false, now_iso)?;
-        acks.folder_names.extend(accepted(&ack["metadataDocument"]));
+        acks.folder_names.extend(name_updates(&ack));
         acks.system_folders.push(ack);
     }
     Ok(acks)

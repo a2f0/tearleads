@@ -88,13 +88,8 @@ fn a_script_gives_the_same_run_twice() -> Result<(), SimError> {
         |run: &mut Recorded| run.devices.get_mut("phone").unwrap().answers[0].2 = Some("x".into()),
         |run: &mut Recorded| drop(run.devices.get_mut("laptop").unwrap().answers.pop()),
         |run: &mut Recorded| run.refusal = Some("no".into()),
-        |run: &mut Recorded| {
-            run.devices
-                .get_mut("phone")
-                .unwrap()
-                .screen
-                .push("x".into())
-        },
+        |run: &mut Recorded| drop(run.devices.get_mut("phone").unwrap().screen.pop()),
+        |run: &mut Recorded| run.devices.get_mut("phone").unwrap().errors.clear(),
     ] {
         let mut changed = second.clone();
         change(&mut changed[1]);

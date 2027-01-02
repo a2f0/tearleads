@@ -162,10 +162,10 @@ fn emit_mutation_hints(
         .containers
         .get(container_id)
         .and_then(|c| c.parent_id.clone());
-    if action == "move"
-        && let Some(old_pid) = prev_parent
-    {
-        srv.touch_container(old_pid, now_iso);
+    if action == "move" {
+        for inside in descendants {
+            srv.touch_container(inside, now_iso);
+        }
     }
     srv.hint_container_mutation(
         container_id,

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use tearleads_proto::engine::v1 as pb;
 use tearleads_sim::{
-    AppApi, AppDevice, AppWorld, SimError, SimRequestOutcome, SimRequestRecord, SimRng,
+    AppApi, AppDevice, AppWorld, RequestMark, SimError, SimRequestOutcome, SimRequestRecord, SimRng,
 };
 
 pub(crate) const DEVICES: [&str; 2] = ["laptop", "phone"];
@@ -110,8 +110,9 @@ pub(crate) fn script(seed: u64, extra: usize) -> Vec<Step> {
     steps
 }
 
-/// One answer of the API: the route, the status, and the code of a refusal.
-pub(crate) type Answer = (String, SimRequestOutcome, Option<String>);
+/// One answer of the API: the route, the status, the code of a refusal, and what
+/// a change listing named.
+pub(crate) type Answer = (String, SimRequestOutcome, Option<String>, Vec<String>);
 
 /// What one device saw of one step.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,7 +159,7 @@ impl Run {
             edits: 0,
             recorded: Vec::new(),
         };
-        run.observe("register".to_owned(), None, Default::default())?;
+        run.observe("register".to_owned(), None, RequestMark::default())?;
         for step in steps {
             let mark = run.world.mark_requests()?;
             let refusal = run.act(step).err().map(|error| error.to_string());
@@ -176,14 +177,21 @@ impl Run {
         &mut self,
         step: String,
         refusal: Option<String>,
-        mark: tearleads_sim::RequestMark,
+        mark: RequestMark,
     ) -> Result<(), SimError> {
         let mut devices = BTreeMap::new();
         for device in DEVICES {
             let sent = self.world.server()?.requests.since(mark, device);
             let answers = sent
                 .into_iter()
-                .map(|request| (route_of(&request), request.outcome, request.code))
+                .map(|request| {
+                    (
+                        route_of(&request),
+                        request.outcome,
+                        request.code,
+                        request.listed,
+                    )
+                })
                 .collect();
             let root = self.folders[0].clone();
             let mut screen = Vec::new();

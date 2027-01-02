@@ -40,6 +40,8 @@ pub struct SimRequestRecord {
     pub outcome: SimRequestOutcome,
     /// The `code` of a refusal, when the server names one.
     pub code: Option<String>,
+    /// The folders and notes that a change listing named, sorted.
+    pub listed: Vec<String>,
 }
 
 /// Position in a [`SimRequestLog`], taken before the phase a budget covers.
@@ -71,6 +73,7 @@ impl SimRequestLog {
                     SimRequestOutcome::Answered(response.status)
                 }),
             code: answer.as_ref().ok().and_then(refusal_code),
+            listed: answer.as_ref().map(listed_items).unwrap_or_default(),
         });
     }
 
@@ -233,6 +236,36 @@ fn refusal_code(response: &HttpResponse) -> Option<String> {
     }
     let body: Value = serde_json::from_slice(&response.body).ok()?;
     body.get("code")?.as_str().map(str::to_owned)
+}
+
+/// What the lanes of `POST /containers/…/query` name, as `<lane> items <id>`.
+fn listed_items(response: &HttpResponse) -> Vec<String> {
+    let Ok(body) = serde_json::from_slice::<Value>(&response.body) else {
+        return Vec::new();
+    };
+    let text = |value: &Value, name: &str| value.get(name)?.as_str().map(str::to_owned);
+    let mut listed = Vec::new();
+    for lane in body
+        .get("results")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let lane_id = text(lane, "laneId").unwrap_or_default();
+        for kind in ["items", "heads", "tombstones"] {
+            let named = lane
+                .pointer(&format!("/page/{kind}"))
+                .and_then(Value::as_array);
+            for item in named.into_iter().flatten() {
+                let mut names = ["id", "documentId", "containerId"].into_iter();
+                if let Some(id) = names.find_map(|name| text(item, name)) {
+                    listed.push(format!("{lane_id} {kind} {id}"));
+                }
+            }
+        }
+    }
+    listed.sort();
+    listed
 }
 
 /// Paths that hold IDs. A segment that starts with a colon stands for any one

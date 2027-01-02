@@ -7,6 +7,7 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::sync::hex_lower;
 
 use crate::server_access::{authorize_doc_sync_access, user_can_read_document};
+use crate::server_attachment_keys::attachment_json;
 use crate::server_http::{SIM_R2_ORIGIN, audit_org_access, json_response};
 use crate::server_http_blobs::maybe_tamper_blob_bytes;
 use crate::server_types::{SimAttachmentBinding, SimServer};
@@ -286,27 +287,17 @@ pub(crate) fn handle_list_attachments(
     let mut entries: Vec<Value> = srv
         .bindings_by_doc
         .get(doc_id)
-        .map(|slots| slots.values().map(binding_summary_json).collect())
+        .map(|slots| {
+            slots
+                .values()
+                .map(|slot| attachment_json(srv, slot))
+                .collect()
+        })
         .unwrap_or_default();
     if let Some(forged) = srv.faults.forged_already_bound_by_doc.get(doc_id) {
-        entries.push(binding_summary_json(forged));
+        entries.push(attachment_json(srv, forged));
     }
     json_response(200, &json!({ "attachments": entries }))
-}
-
-fn binding_summary_json(b: &SimAttachmentBinding) -> Value {
-    json!({
-        "bindingId": b.binding_id,
-        "blobId": b.blob_id,
-        "slotId": b.slot_id,
-        "previousBindingId": b.previous_binding_id,
-        "documentManifestHash": b.document_manifest_hash,
-        "bindingEvent": b.binding_event,
-        "writeHeader": b.write_header,
-        "blobKekTargets": b.blob_kek_targets,
-        "writeAuthorization": b.write_authorization,
-        "contentKeyBundle": b.content_key_bundle,
-    })
 }
 
 fn authorize_blob_read(

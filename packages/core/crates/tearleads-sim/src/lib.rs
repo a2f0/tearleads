@@ -116,6 +116,8 @@ pub mod transparency;
 
 #[path = "server/server_access.rs"]
 mod server_access;
+#[path = "server/server_attachment_keys.rs"]
+mod server_attachment_keys;
 #[path = "server/server_discovery.rs"]
 mod server_discovery;
 #[path = "server/server_key_log.rs"]
@@ -142,6 +144,10 @@ mod server_register;
 mod server_verify;
 #[path = "server/server_ws_hints.rs"]
 mod server_ws_hints;
+
+// Only `tests/live_server_parity.rs` uses it, for real requests.
+#[cfg(test)]
+use tearleads_host as _;
 
 pub use app_device::AppDevice;
 pub use app_network::HttpDeliveryMode;
