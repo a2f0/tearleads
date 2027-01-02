@@ -30,9 +30,9 @@ pub(super) struct BlobKekTargetsWire {
     /// Claimed linked container key epoch IDs.
     pub linked_container_key_epoch_ids: Vec<String>,
     /// Claimed `blobKeyTargetHash`.
-    pub claimed_target_hash: String,
+    pub blob_key_target_hash: String,
     /// Claimed `blobAccessManifestHash`.
-    pub claimed_manifest_hash: String,
+    pub blob_access_manifest_hash: String,
     /// Parsed target reference tuples.
     pub targets: Vec<BlobContentKeyTargetRef>,
 }
@@ -56,26 +56,6 @@ pub(crate) struct BlobWrappedKeyTarget {
     pub suite: Option<String>,
     /// Canonical base64 ML-KEM-1024 ciphertext, if present.
     pub kem_ciphertext: Option<String>,
-}
-
-/// Borrowed wire JSON payload for an optional carried `documentSync` object
-/// attached to `POST /blobs/{blobId}/attachment-bindings`.
-#[derive(Debug, Clone, Copy)]
-#[repr(transparent)]
-pub(super) struct CarriedDocumentSyncRef<'a>(&'a Value);
-
-impl<'a> CarriedDocumentSyncRef<'a> {
-    /// Wraps a borrowed wire `documentSync` JSON payload.
-    #[must_use]
-    pub(super) const fn from_ref(value: &'a Value) -> Self {
-        Self(value)
-    }
-
-    /// Clones the underlying wire JSON payload for request-body insertion.
-    #[must_use]
-    pub(super) fn to_owned_value(self) -> Value {
-        self.0.clone()
-    }
 }
 
 /// Verified document-manifest anchor fields extracted from
@@ -142,6 +122,14 @@ pub struct MultipartStageStatusWire {
     pub initial_part_grants: Vec<MultipartPartUploadGrantWire>,
 }
 
+impl MultipartStageStatusWire {
+    /// Whether the server has this part already.
+    pub(crate) fn has_part(&self, part_number: u32, byte_length: usize) -> bool {
+        let mut parts = self.uploaded_parts.iter();
+        parts.any(|part| part.part_number == part_number && part.byte_length == byte_length)
+    }
+}
+
 /// Descriptor for one part in `firstParts` of `POST /blobs/stages/multipart`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultipartFirstPartRequest {
@@ -178,22 +166,6 @@ pub struct BlobAttachmentBindAck {
     pub event_hash: String,
     /// Signed write header hash.
     pub write_header_hash: String,
-    /// Optional carried `documentSync` response payload (unverified raw wire JSON;
-    /// callers must run full document-sync verification before applying it).
-    pub document_sync: Option<Value>,
-}
-
-/// Validated acknowledgement returned by `POST /blobs/{blobId}/attachment-bindings/{bindingId}/detach`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlobAttachmentDetachAck {
-    /// Detached binding ID.
-    pub binding_id: String,
-    /// Detached blob ID.
-    pub blob_id: String,
-    /// Target document ID.
-    pub document_id: String,
-    /// Target slot ID.
-    pub slot_id: String,
 }
 
 /// One active attachment binding summary returned by `GET /documents/{documentId}/attachments`.
@@ -327,16 +299,4 @@ pub fn is_attachment_access_state_stale(err: &SyncError) -> bool {
 #[must_use]
 pub fn is_attachment_document_changed(err: &SyncError) -> bool {
     err.is_conflict_with_code("attachment_document_changed")
-}
-
-/// Returns `true` when a carried bind refusal is a client-side `400`/`403`/`404`/`409`
-/// other than `access_state_stale` or `document_changed` (retry once without `documentSync`).
-#[must_use]
-pub fn is_refused_carried_bind(err: &SyncError) -> bool {
-    !is_attachment_access_state_stale(err)
-        && !is_attachment_document_changed(err)
-        && matches!(
-            err,
-            SyncError::HttpStatus(http) if matches!(http.status, 400 | 403 | 404 | 409)
-        )
 }

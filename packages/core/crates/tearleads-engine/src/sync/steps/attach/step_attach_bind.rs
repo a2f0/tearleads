@@ -1,18 +1,17 @@
 //! Part-grant validation, part-PUT `ETag` verification, stage activation, and
 //! atomic bind settlement helpers for [`crate::sync::steps::attach::step_attach_upload::UploadPendingAttachmentsStep`].
 
-use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::attachments::update_pending_attachment_upload_if_matching;
 use tearleads_core::canonical::StringMap;
 
 use crate::sync::SyncError;
 use crate::sync::attachments::{
-    MAX_ACCESS_STATE_REFRESHES, MultipartStageStatusWire, PreparedBindEnvelope,
-    assert_bind_ack_matches, create_fresh_upload_identity, is_attachment_access_state_stale,
-    is_attachment_document_changed, parse_blob_attachment_bind_ack,
-    parse_document_attachments_list, parse_part_grant, persist_bound_attachment, persist_stage_id,
-    verify_self_authored_adopted_binding,
+    MAX_ACCESS_STATE_REFRESHES, MultipartStageStatusWire, PartUpload, PreparedBindEnvelope,
+    assert_bind_ack_matches, assert_part_stored, create_fresh_upload_identity,
+    is_attachment_access_state_stale, is_attachment_document_changed,
+    parse_blob_attachment_bind_ack, parse_document_attachments_list, persist_bound_attachment,
+    persist_stage_id, verify_self_authored_adopted_binding,
 };
 use crate::sync::steps::attach::step_attach_repair::{
     mark_repair_key_attempted, persist_repaired_attachment_projection_in_tx,
@@ -24,7 +23,6 @@ use crate::sync::steps::step_http::{
     StepPorts, StepRuntimeDeps, decode_step_json_response, decode_step_raw_response,
     require_incoming_response,
 };
-use crate::sync::transport::error::find_header;
 use crate::sync::transport::remote_reset::run_sync_savepoint;
 
 pub(in crate::sync) enum StageActivation {
@@ -57,11 +55,6 @@ pub(in crate::sync) fn activate_stage_for_upload<P: StepPorts>(
         return Ok(StageActivation::SkipDeleted);
     }
     let completed = stage.completed;
-    active.uploaded_by_num = stage
-        .uploaded_parts
-        .iter()
-        .map(|p| (p.part_number, p.byte_length))
-        .collect();
     active.stage = Some(stage);
     active.next_part_idx = 0;
     Ok(if completed {
@@ -84,32 +77,19 @@ pub(in crate::sync) fn verify_grant_and_build_put<P: StepPorts>(
         .stage
         .as_ref()
         .ok_or_else(|| SyncError::protocol("missing active stage for part grant"))?;
-    if resp.get("stageId").and_then(Value::as_str) != Some(stage.stage_id.as_str())
-        || resp.get("uploadId").and_then(Value::as_str) != Some(stage.upload_id.as_str())
-    {
-        return Err(SyncError::protocol(
-            "part upload grant stage/upload mismatch",
-        ));
-    }
-    let grant = parse_part_grant(&resp)?;
-    if grant.part_number != part_num
-        || grant.byte_length != part_bytes.len()
-        || grant.content_md5 != md5
-    {
-        return Err(SyncError::protocol("part upload grant metadata mismatch"));
-    }
-    build_part_put_request(deps, &grant, part_bytes)
+    let part = PartUpload {
+        stage,
+        part_number: part_num,
+        byte_length: part_bytes.len(),
+        content_md5: md5,
+    };
+    build_part_put_request(deps, &part.read_grant(&resp)?, part_bytes)
 }
 
 pub(in crate::sync) fn verify_part_put_etag(
     raw: Result<HttpResponse, PortError>,
 ) -> Result<(), SyncError> {
-    let resp = decode_step_raw_response(raw)?;
-    let _etag = find_header(&resp.headers, "etag")
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::protocol("signed part PUT response missing ETag"))?;
-    Ok(())
+    assert_part_stored(&decode_step_raw_response(raw)?)
 }
 
 pub(in crate::sync) fn settle_bind_post_response<P: StepPorts>(

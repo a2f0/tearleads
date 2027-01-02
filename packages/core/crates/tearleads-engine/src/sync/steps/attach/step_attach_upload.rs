@@ -14,7 +14,7 @@ use tearleads_client::repos::waiting_moves::OutgoingWrites;
 use crate::sync::SyncError;
 use crate::sync::attachments::{
     AttachmentAccessMaterial, PreparedBindEnvelope, is_multipart_stage_replaceable,
-    parse_document_attachments_list, parse_multipart_stage,
+    parse_document_attachments_list, read_opened_stage, read_resumed_stage,
 };
 use crate::sync::crawl::places::places_parse::parse_signed_projection_places;
 use crate::sync::crawl::signed_places::waits_for_signed_place;
@@ -273,16 +273,7 @@ impl UploadPendingAttachmentsStep {
             }
             UploadPhase::AwaitInitiateStage { active } => {
                 let raw = require_incoming_response(incoming, "attach_init_stage")?;
-                let stage = parse_multipart_stage(&decode_step_json_response(raw)?, false)?;
-                if stage.organization_id != active.plan.organization_id
-                    || stage.byte_length != active.plan.encrypted_byte_length
-                    || stage.sha256 != active.plan.encrypted_sha256
-                {
-                    return Err(SyncError::Protocol(
-                        "multipart blob stage initiation response disagrees with request"
-                            .to_owned(),
-                    ));
-                }
+                let stage = read_opened_stage(&decode_step_json_response(raw)?, &active.plan)?;
                 self.enter_after_stage(deps, active, stage)?;
                 Ok(None)
             }
@@ -439,17 +430,7 @@ impl UploadPendingAttachmentsStep {
         let raw = require_incoming_response(incoming, "attach_resume_stage")?;
         match decode_step_json_response(raw) {
             Ok(resp) => {
-                let stage = parse_multipart_stage(&resp, true)?;
-                if stage.stage_id != resume_stage_id
-                    || stage.organization_id != active.plan.organization_id
-                    || stage.byte_length != active.plan.encrypted_byte_length
-                    || stage.sha256 != active.plan.encrypted_sha256
-                {
-                    return Err(SyncError::Protocol(
-                        "multipart blob resume stage response disagrees with persisted metadata"
-                            .to_owned(),
-                    ));
-                }
+                let stage = read_resumed_stage(&resp, resume_stage_id, &active.plan)?;
                 self.enter_after_stage(deps, active, stage)?;
                 Ok(None)
             }

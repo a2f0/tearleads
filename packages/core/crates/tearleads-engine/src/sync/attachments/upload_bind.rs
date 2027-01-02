@@ -17,6 +17,7 @@ use super::keys::{
     BlobAccessManifestInput, BlobContentKeyTargetRef, compute_blob_access_manifest_hash,
     compute_blob_target_hash, wrap_blob_content_key_targets,
 };
+use super::requests_wire::insert_document_version;
 use super::sign::{
     AttachmentEventSignInput, AttachmentEventSigner, BlobWriteHeaderSignInput,
     sign_blob_attachment_bind_event, sign_blob_attachment_write_header,
@@ -26,8 +27,7 @@ use super::upload::{
 };
 use super::wire_http::post_blob_attachment_bind;
 use super::wire_types::{
-    BlobAttachmentBindAck, CarriedDocumentSyncRef, is_attachment_access_state_stale,
-    is_attachment_document_changed, is_refused_carried_bind,
+    BlobAttachmentBindAck, is_attachment_access_state_stale, is_attachment_document_changed,
 };
 
 /// I/O ports required by [`super::upload::upload_and_bind_document_attachment`].
@@ -248,13 +248,8 @@ pub(crate) fn build_signed_bind_envelope<R: RngPort + ?Sized>(
             signed_at,
         },
     )?;
-    let mut base_body = Map::new();
-    base_body.insert("event".to_owned(), signed_ev.event_json);
-    base_body.insert("body".to_owned(), signed_ev.body_json);
-    base_body.insert(
-        "authorizingContainerPathRefs".to_owned(),
-        access.authorizing_container_path_refs.clone(),
-    );
+    let event_hash = signed_ev.event_hash.clone();
+    let mut base_body = signed_ev.into_request(access);
     base_body.insert(
         "contentKeyBundle".to_owned(),
         crate::json_obj! {
@@ -281,7 +276,7 @@ pub(crate) fn build_signed_bind_envelope<R: RngPort + ?Sized>(
         blob_access_manifest_hash,
         target_hash,
         content_key_epoch: plan.content_key_epoch,
-        event_hash: signed_ev.event_hash,
+        event_hash,
         write_header_hash: signed_hdr.header_hash,
     })
 }
@@ -301,7 +296,6 @@ pub(super) fn bind_with_document_version_retries<S, H, K, FVer>(
     client: &mut SyncHttpClient<'_, H, K>,
     blob_id: &str,
     env: &PreparedBindEnvelope,
-    carried_doc_sync: Option<CarriedDocumentSyncRef<'_>>,
     resolve_version: &mut FVer,
 ) -> Result<BindLoopOutcome, SyncError>
 where
@@ -313,34 +307,18 @@ where
         bool,
     ) -> Result<Option<VerifiedDocumentBindVersion>, SyncError>,
 {
-    let mut carried = carried_doc_sync;
     for refreshes in 0..=MAX_DOCUMENT_VERSION_REFRESHES {
         let Some(ver) = resolve_version(client, refreshes > 0)? else {
             return Ok(BindLoopOutcome::Abandoned);
         };
         let mut req_map = env.base_body.clone();
-        req_map.insert(
-            "documentVersionVector".to_owned(),
-            Value::String(ver.document_version_vector),
+        insert_document_version(
+            &mut req_map,
+            &ver.document_version_vector,
+            ver.processed_through_update_id.as_deref(),
         );
-        if let Some(cursor) = ver.processed_through_update_id {
-            req_map.insert("processedThroughUpdateId".to_owned(), Value::String(cursor));
-        }
-        let attempt = if let Some(sync_val) = carried {
-            let mut carried_map = req_map.clone();
-            carried_map.insert("documentSync".to_owned(), sync_val.to_owned_value());
-            match post_blob_attachment_bind(storage, client, blob_id, &Value::Object(carried_map)) {
-                Ok(ack) => Ok(ack),
-                Err(ref err) if is_refused_carried_bind(err) => {
-                    carried = None;
-                    post_blob_attachment_bind(storage, client, blob_id, &Value::Object(req_map))
-                }
-                Err(err) => Err(err),
-            }
-        } else {
-            post_blob_attachment_bind(storage, client, blob_id, &Value::Object(req_map))
-        };
-        match attempt {
+        let request = Value::Object(req_map);
+        match post_blob_attachment_bind(storage, client, blob_id, &request) {
             Ok(ack) => {
                 assert_bind_ack_matches(&ack, env)?;
                 return Ok(BindLoopOutcome::Bound {

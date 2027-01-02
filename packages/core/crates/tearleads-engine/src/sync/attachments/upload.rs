@@ -28,7 +28,7 @@ use super::upload_bind::{
 use super::upload_stage::{
     StageAttempt, StagePorts, StageRequest, ensure_persisted_upload_identity, stage_multipart_plan,
 };
-use super::wire_types::{BlobAttachmentBindAck, CarriedDocumentSyncRef};
+use super::wire_types::BlobAttachmentBindAck;
 
 /// Maximum `409 attachment_access_state_stale` refreshes per upload or detach (`bindAtDocumentVersion.ts`).
 pub const MAX_ACCESS_STATE_REFRESHES: u32 = 3;
@@ -77,16 +77,13 @@ pub struct AttachmentUploadInput<'a> {
     pub initial_access: AttachmentAccessMaterial,
     /// Author ML-DSA-87 signer.
     pub signer: AttachmentEventSigner<'a>,
-    /// Optional carried single-update `documentSync` payload (sent only on initial access pass).
-    pub carried_document_sync: Option<Value>,
     /// Current ISO-8601 timestamp.
     pub now_iso: &'a str,
 }
 
 tearleads_core::debug_fields! { |it| AttachmentUploadInput<'_> {
     local_id = it.pending.local_id, slot_id = it.pending.slot_id, document_id, expected_binding_id,
-    initial_access, signer, has_carried_document_sync = it.carried_document_sync.is_some(), now_iso,
-    ..
+    initial_access, signer, now_iso, ..
 } }
 
 /// Outcome of [`upload_and_bind_document_attachment`].
@@ -314,20 +311,11 @@ where
                 signed_at: input.now_iso,
             },
         )?;
-        let carried = if access_refreshes == 0 {
-            input
-                .carried_document_sync
-                .as_ref()
-                .map(CarriedDocumentSyncRef::from_ref)
-        } else {
-            None
-        };
         match bind_with_document_version_retries(
             storage,
             client,
             &plan.blob_id,
             &prepared_bind,
-            carried,
             resolve_version,
         )? {
             BindLoopOutcome::Bound { ack, doc_refreshes } => {

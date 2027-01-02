@@ -7,6 +7,7 @@ mod hydrate;
 mod keys;
 mod local_files;
 mod parts;
+mod requests_wire;
 mod sign;
 mod unused_files;
 mod upload;
@@ -26,25 +27,29 @@ pub(crate) use self::local_files::{
     holds_every_attachment, list_held_slots, map_blob_persist_err, missing_blob_binding_key,
     repair_attempted_binding_key, store_downloaded_file,
 };
+pub(crate) use self::requests_wire::{
+    PartUpload, STAGES_PATH, assert_part_stored, bind_path, detach_path, insert_document_version,
+    open_stage_body, part_put_headers, read_opened_stage, read_resumed_stage, stage_path,
+};
+pub(crate) use self::sign::sign_detach;
 pub(crate) use self::upload::persist_bound_attachment;
 pub(crate) use self::upload_bind::{
     BindEnvelopeInput, PreparedBindEnvelope, assert_bind_ack_matches, build_signed_bind_envelope,
 };
 pub(crate) use self::upload_stage::{
-    create_fresh_upload_identity, ensure_persisted_upload_identity, is_part_grant_fresh,
-    persist_stage_id, prepare_first_stage_parts,
+    StagePartCache, create_fresh_upload_identity, ensure_persisted_upload_identity, part_number,
+    persist_stage_id,
 };
 #[cfg(test)]
 pub(in crate::sync) use self::verify::resolve_identity_pk;
 pub(crate) use self::verify_anchor::verify_self_authored_adopted_binding;
 pub(crate) use self::wire_http::{
-    parse_blob_attachment_bind_ack, parse_document_attachments_list,
-    verify_blob_attachment_detach_ack,
+    parse_blob_attachment_bind_ack, verify_blob_attachment_detach_ack,
 };
 #[cfg(test)]
 pub(in crate::sync) use self::wire_parse::parse_signer_identity_from_json;
 pub(crate) use self::wire_parse::{
-    parse_download_descriptor, parse_multipart_stage, parse_part_grant,
+    parse_document_attachments_list, parse_download_descriptor,
     parse_recoverable_document_attachments_list,
 };
 
@@ -90,17 +95,12 @@ pub use self::verify::{
     AttachmentBindingVerifyInput, VerifiedBlobKekProjection,
     verify_attachment_binding_and_write_header,
 };
-pub use self::wire_http::{
-    download_encrypted_blob_bytes, get_multipart_blob_stage, initiate_multipart_blob_stage,
-    list_document_attachments, post_blob_attachment_bind, post_blob_attachment_detach,
-    request_multipart_part_upload_grant, upload_multipart_part_to_signed_url,
-};
+pub use self::wire_http::{download_encrypted_blob_bytes, list_document_attachments};
 pub(crate) use self::wire_parse::parse_blob_wrapped_key_targets;
 pub use self::wire_types::{
-    BlobAttachmentBindAck, BlobAttachmentDetachAck, BlobAttachmentSummaryWire,
-    BlobDownloadDescriptorWire, BlobDownloadSourceWire, MAX_MULTIPART_FIRST_PARTS,
-    MultipartFirstPartRequest, MultipartPartUploadGrantWire, MultipartStageStatusWire,
-    MultipartUploadedPartWire, RecoverableBlobAttachmentSummaryWire,
-    is_attachment_access_state_stale, is_attachment_document_changed,
-    is_multipart_stage_replaceable, is_refused_carried_bind,
+    BlobAttachmentBindAck, BlobAttachmentSummaryWire, BlobDownloadDescriptorWire,
+    BlobDownloadSourceWire, MAX_MULTIPART_FIRST_PARTS, MultipartFirstPartRequest,
+    MultipartPartUploadGrantWire, MultipartStageStatusWire, MultipartUploadedPartWire,
+    RecoverableBlobAttachmentSummaryWire, is_attachment_access_state_stale,
+    is_attachment_document_changed, is_multipart_stage_replaceable,
 };

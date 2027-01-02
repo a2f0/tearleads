@@ -3,7 +3,7 @@
 //! + `blobWriteHeaderVerification.ts` + `blobWriteAuthorizationAnchor.ts`).
 
 use serde_json::Value;
-use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
+use tearleads_core::canonical::{ArtifactSigner, StringSet, parse_artifact_signer};
 use tearleads_core::keying::document::access::{AttachmentEventInput, verify_attachment_event};
 use tearleads_core::keying::document::header::{WriteHeaderInput, verify_write_header};
 use tearleads_core::keying::{Obligations, read_artifacts};
@@ -31,43 +31,36 @@ use super::wire_types::BlobKekTargetsWire;
 
 /// Verified blob KEK target projection (`VerifiedBlobKekTargets` parity).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VerifiedBlobKekProjection {
-    /// Blob ID.
-    pub blob_id: String,
-    /// Owning organization ID.
-    pub organization_id: String,
-    /// Sorted active binding IDs.
-    pub active_binding_ids: Vec<String>,
-    /// Sorted document manifest hashes.
-    pub document_manifest_hashes: Vec<String>,
-    /// Sorted linked container manifest hashes.
-    pub linked_container_manifest_hashes: Vec<String>,
-    /// Sorted linked container key epoch IDs.
-    pub linked_container_key_epoch_ids: Vec<String>,
-    /// Verified target tuples.
-    pub targets: Vec<BlobContentKeyTargetRef>,
-    /// Verified 64-hex `blobKeyTargetHash`.
-    pub blob_key_target_hash: String,
-    /// Verified 64-hex `blobAccessManifestHash`.
-    pub blob_access_manifest_hash: String,
-}
+pub struct VerifiedBlobKekProjection(BlobKekTargetsWire);
 
 impl VerifiedBlobKekProjection {
+    /// The targets, of which every claim has been checked.
+    pub(super) fn claims(&self) -> &BlobKekTargetsWire {
+        &self.0
+    }
+
+    /// The verified 64-hex `blobKeyTargetHash`.
+    #[must_use]
+    pub fn blob_key_target_hash(&self) -> &str {
+        &self.0.blob_key_target_hash
+    }
+
     /// Serializes this verified projection into the `blobKekTargets` evidence
     /// object expected by `tearleads_core::keying::document::header::verify_write_header`.
     #[must_use]
     pub fn to_evidence_json(&self) -> Value {
+        let claims = self.claims();
         crate::json_obj! {
-            "blobId": &self.blob_id,
-            "organizationId": &self.organization_id,
-            "activeBindings": self.active_binding_ids.len(),
-            "activeBindingIds": &self.active_binding_ids,
-            "documentManifestHashes": &self.document_manifest_hashes,
-            "linkedContainerManifestHashes": &self.linked_container_manifest_hashes,
-            "linkedContainerKeyEpochIds": &self.linked_container_key_epoch_ids,
-            "targets": self.targets.iter().map(BlobContentKeyTargetRef::to_json).collect::<Vec<_>>(),
-            "blobKeyTargetHash": &self.blob_key_target_hash,
-            "blobAccessManifestHash": &self.blob_access_manifest_hash,
+            "blobId": &claims.blob_id,
+            "organizationId": &claims.organization_id,
+            "activeBindings": claims.active_binding_ids.len(),
+            "activeBindingIds": &claims.active_binding_ids,
+            "documentManifestHashes": &claims.document_manifest_hashes,
+            "linkedContainerManifestHashes": &claims.linked_container_manifest_hashes,
+            "linkedContainerKeyEpochIds": &claims.linked_container_key_epoch_ids,
+            "targets": claims.targets.iter().map(BlobContentKeyTargetRef::to_json).collect::<Vec<_>>(),
+            "blobKeyTargetHash": &claims.blob_key_target_hash,
+            "blobAccessManifestHash": &claims.blob_access_manifest_hash,
         }
     }
 }
@@ -89,7 +82,7 @@ fn verify_blob_kek_targets_projection(
             "blobKekTargets blobId or organizationId mismatch",
         ));
     }
-    if compute_blob_target_hash(&wire.targets)? != wire.claimed_target_hash {
+    if compute_blob_target_hash(&wire.targets)? != wire.blob_key_target_hash {
         return Err(SyncError::crypto(
             "blobKekTargets blobKeyTargetHash mismatch",
         ));
@@ -117,35 +110,14 @@ fn verify_blob_kek_targets_projection(
         document_manifest_hashes: &wire.document_manifest_hashes,
         linked_container_manifest_hashes: &wire.linked_container_manifest_hashes,
         linked_container_key_epoch_ids: &wire.linked_container_key_epoch_ids,
-        blob_key_target_hash: &wire.claimed_target_hash,
+        blob_key_target_hash: &wire.blob_key_target_hash,
     })?;
-    if computed_manifest_hash != wire.claimed_manifest_hash {
+    if computed_manifest_hash != wire.blob_access_manifest_hash {
         return Err(SyncError::crypto(
             "blobKekTargets blobAccessManifestHash mismatch",
         ));
     }
-    let BlobKekTargetsWire {
-        blob_id,
-        organization_id,
-        active_binding_ids,
-        document_manifest_hashes,
-        linked_container_manifest_hashes,
-        linked_container_key_epoch_ids,
-        claimed_target_hash: blob_key_target_hash,
-        claimed_manifest_hash: blob_access_manifest_hash,
-        targets,
-    } = wire;
-    Ok(VerifiedBlobKekProjection {
-        blob_id,
-        organization_id,
-        active_binding_ids,
-        document_manifest_hashes,
-        linked_container_manifest_hashes,
-        linked_container_key_epoch_ids,
-        targets,
-        blob_key_target_hash,
-        blob_access_manifest_hash,
-    })
+    Ok(VerifiedBlobKekProjection(wire))
 }
 
 #[inline(never)]
@@ -154,19 +126,13 @@ fn assert_target_sets_match(
     linked_cm: &[String],
     linked_ke: &[String],
 ) -> Result<(), SyncError> {
-    let expected_cm: tearleads_core::canonical::StringSet =
-        tearleads_core::canonical::StringSet::from_iter(
-            targets.iter().map(|t| t.container_manifest_hash.clone()),
-        );
-    let actual_cm: tearleads_core::canonical::StringSet =
-        tearleads_core::canonical::StringSet::from_iter(linked_cm.iter().cloned());
-    let expected_ke: tearleads_core::canonical::StringSet =
-        tearleads_core::canonical::StringSet::from_iter(
-            targets.iter().map(|t| t.container_key_epoch_id.clone()),
-        );
-    let actual_ke: tearleads_core::canonical::StringSet =
-        tearleads_core::canonical::StringSet::from_iter(linked_ke.iter().cloned());
-    if expected_cm != actual_cm || expected_ke != actual_ke {
+    let same = |named: fn(&BlobContentKeyTargetRef) -> &String, linked: &[String]| {
+        let named = StringSet::from_iter(targets.iter().map(|target| named(target).clone()));
+        named == StringSet::from_iter(linked.iter().cloned())
+    };
+    if !same(|target| &target.container_manifest_hash, linked_cm)
+        || !same(|target| &target.container_key_epoch_id, linked_ke)
+    {
         return Err(SyncError::crypto(
             "blobKekTargets container manifest/KEK sets are inconsistent",
         ));
@@ -239,17 +205,12 @@ pub fn verify_attachment_binding_and_write_header(
 fn verify_signed_attachment_bind_event(
     input: &AttachmentBindingVerifyInput<'_>,
 ) -> Result<(), SyncError> {
-    let bundle = input
-        .binding_event_bundle
-        .as_object()
-        .ok_or_else(|| SyncError::crypto("bindingEvent must be object"))?;
-    let event = bundle
-        .get("event")
-        .ok_or_else(|| SyncError::crypto("bindingEvent missing event"))?;
-    let body = bundle
-        .get("body")
-        .ok_or_else(|| SyncError::crypto("bindingEvent missing body"))?;
-    let claimed_event_hash = req_str(bundle, "eventHash")?;
+    let bundle = |field: &str| {
+        let value = input.binding_event_bundle.get(field);
+        value.ok_or_else(|| SyncError::Crypto(format!("bindingEvent missing {field}")))
+    };
+    let (event, body) = (bundle("event")?, bundle("body")?);
+    let claimed_event_hash = bundle("eventHash")?.as_str();
     let signer_identity = parse_signer_identity_from_json(
         event,
         ("signerUserId", "signerDeviceId", "signerKeyFingerprint"),
@@ -311,7 +272,7 @@ fn verify_signed_attachment_bind_event(
     )?;
     verify_obligations(&obligations)?;
     let (actual_hash, slot_ok) = res?;
-    if !slot_ok || actual_hash != claimed_event_hash {
+    if !slot_ok || claimed_event_hash != Some(actual_hash.as_str()) {
         return Err(SyncError::crypto(
             "attachment binding slotId or eventHash disagreed with signed event",
         ));
@@ -358,8 +319,8 @@ fn verify_signed_blob_write_header(
         "blobKekTargets": write_targets.to_evidence_json(),
     };
     let evi_json = crate::json_obj! {
-        "expectedAccessManifestHash": &write_targets.blob_access_manifest_hash,
-        "expectedTargetHash": &write_targets.blob_key_target_hash,
+        "expectedAccessManifestHash": &write_targets.claims().blob_access_manifest_hash,
+        "expectedTargetHash": write_targets.blob_key_target_hash(),
         "expectedObject": crate::json_obj! {
             "objectKind": "blob",
             "objectId": input.blob_id,
@@ -416,12 +377,4 @@ pub(in crate::sync) fn resolve_identity_pk<'a>(
         .ok_or_else(|| {
             SyncError::Crypto(format!("missing trusted public key for {uid}/{did}/{fp}"))
         })
-}
-
-#[inline(never)]
-fn req_str<'a>(obj: &'a serde_json::Map<String, Value>, key: &str) -> Result<&'a str, SyncError> {
-    obj.get(key)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Crypto(format!("attachment payload missing {key}")))
 }

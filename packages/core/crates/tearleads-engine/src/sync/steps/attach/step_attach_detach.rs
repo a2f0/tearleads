@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::document_runtime::restore_attachment_slots;
 use tearleads_client::subsystems::documents::{
@@ -12,26 +12,22 @@ use tearleads_client::subsystems::documents::{
 };
 use tearleads_core::canonical::{StringMap, StringSet};
 
+use crate::sync::SyncError;
 use crate::sync::attachments::{
-    AttachmentEventSignInput, BlobAttachmentSummaryWire, MAX_ACCESS_STATE_REFRESHES,
+    BlobAttachmentSummaryWire, MAX_ACCESS_STATE_REFRESHES, detach_path, insert_document_version,
     is_attachment_access_state_stale, is_attachment_document_changed,
-    parse_document_attachments_list, sign_blob_attachment_detach_event,
-    verify_blob_attachment_detach_ack,
+    parse_document_attachments_list, sign_detach, verify_blob_attachment_detach_ack,
 };
-use crate::sync::documents::document_write::random_uuid_v4;
 use crate::sync::held_placements::VerifiedDocumentHeadRef as HeadRef;
 use crate::sync::runner::executor_attach_detach::persist_detach_sighting_writes;
 use crate::sync::runner::executor_keys::build_attachment_access_material;
-use crate::sync::steps::attach::step_attach_stage::{
-    attachment_event_signer, build_list_attachments_request,
-};
+use crate::sync::steps::attach::step_attach_stage::build_list_attachments_request;
 use crate::sync::steps::doc::step_doc_refused::may_write_with_complete_links;
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::steps::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
 };
-use crate::sync::{SyncError, validate_path_segment};
 
 #[path = "step_attach_detach_document.rs"]
 mod document;
@@ -149,13 +145,9 @@ impl DetachRemovedSlotsStep {
         };
         match decode_step_json_response(raw) {
             Ok(resp) => {
-                if let Err(err) = verify_blob_attachment_detach_ack(
-                    &resp,
-                    &binding.blob_id,
-                    &binding.binding_id,
-                    &self.document_id,
-                    &slot_id,
-                ) {
+                if let Err(err) =
+                    verify_blob_attachment_detach_ack(&resp, &binding, &self.document_id)
+                {
                     deps.exec
                         .restore_removed_slot_states(&self.document_id, state.slot_states);
                     return Err(err);
@@ -433,23 +425,13 @@ impl DetachRemovedSlotsStep {
                 "detach post attempted outside Write mode",
             ));
         };
-        let event_id = random_uuid_v4(deps.rng)?;
-        let signer = attachment_event_signer(deps.exec.author());
-        let signed_ev = sign_blob_attachment_detach_event(
+        let signed_ev = sign_detach(
             deps.rng,
-            &signer,
-            &AttachmentEventSignInput {
-                event_id: &event_id,
-                organization_id: &access.organization_id,
-                binding_id: &binding.binding_id,
-                blob_id: &binding.blob_id,
-                document_id: &self.document_id,
-                slot_id,
-                document_manifest_hash: &access.document_manifest_hash,
-                authorizing_container_manifest_hashes: &access
-                    .authorizing_container_manifest_hashes,
-                signed_at: deps.env.now_iso,
-            },
+            &deps.exec.author().into(),
+            access,
+            &self.document_id,
+            binding,
+            deps.env.now_iso,
         )?;
         state.pending_detach = crate::sync::provenance::blob_records::extract_blob_detach_record(
             &crate::sync::provenance::blob_records::BlobDetachEventRef {
@@ -463,32 +445,12 @@ impl DetachRemovedSlotsStep {
                 event_json: &signed_ev.event_json,
             },
         );
-        let mut req_map = Map::new();
-        req_map.insert("event".to_owned(), signed_ev.event_json);
-        req_map.insert("body".to_owned(), signed_ev.body_json);
-        req_map.insert(
-            "authorizingContainerPathRefs".to_owned(),
-            access.authorizing_container_path_refs.clone(),
-        );
-        req_map.insert(
-            "documentVersionVector".to_owned(),
-            Value::String(state.vv.clone()),
-        );
-        if let Some(ref cursor) = state.cursor {
-            req_map.insert(
-                "processedThroughUpdateId".to_owned(),
-                Value::String(cursor.clone()),
-            );
-        }
-        validate_path_segment(&binding.blob_id, "blobId")?;
-        validate_path_segment(&binding.binding_id, "bindingId")?;
-        let path = format!(
-            "/blobs/{}/attachment-bindings/{}/detach",
-            binding.blob_id, binding.binding_id
-        );
-        let body_val = Value::Object(req_map);
+        let path = detach_path(binding)?;
+        let mut request = signed_ev.into_request(access);
+        insert_document_version(&mut request, &state.vv, state.cursor.as_deref());
+        let body = Value::Object(request);
         deps.env
-            .build_json_request(HttpMethod::Post, &path, Some(&body_val), true)
+            .build_json_request(HttpMethod::Post, &path, Some(&body), true)
     }
 }
 

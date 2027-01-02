@@ -356,7 +356,6 @@ where
                     expected_binding_id: None,
                     initial_access: access.clone(),
                     signer: self.identity.attachment_signer(),
-                    carried_document_sync: None,
                     now_iso: target.now_iso,
                 },
                 |_c| Ok(access.clone()),

@@ -2,7 +2,7 @@
 //! `tearleads_client::subsystems::documents::transition_removed_slot_detach`
 //! (`AttachmentRemovedSlotDetach.tla`).
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::subsystems::documents::{
     RemovedSlotDetachEvent, RemovedSlotDetachState, RemovedSlotSightingWrite,
@@ -11,12 +11,10 @@ use tearleads_client::subsystems::documents::{
 use tearleads_core::canonical::StringMap;
 
 use super::super::SyncError;
-use super::super::document_write::random_uuid_v4;
 use super::super::http::SyncHttpClient;
 use super::super::ids::DocumentId;
-use super::sign::{
-    AttachmentEventSignInput, AttachmentEventSigner, sign_blob_attachment_detach_event,
-};
+use super::requests_wire::insert_document_version;
+use super::sign::{AttachmentEventSigner, sign_detach};
 use super::upload::{AttachmentAccessMaterial, MAX_ACCESS_STATE_REFRESHES};
 use super::wire_http::{list_document_attachments, post_blob_attachment_detach};
 use super::wire_types::{
@@ -99,68 +97,44 @@ where
         if cur_state == RemovedSlotDetachState::None {
             continue;
         }
-        let Some(&binding) = active_by_slot.get(slot_id.as_str()) else {
-            let (next, write, _) =
-                transition_removed_slot_detach(cur_state, RemovedSlotDetachEvent::Settled);
-            staged_states.insert(slot_id.clone(), next);
-            report.sighting_writes.push((slot_id.clone(), write));
+        let event = match active_by_slot.get(slot_id.as_str()).copied() {
+            None => RemovedSlotDetachEvent::Settled,
+            Some(binding) => {
+                let refused_before = RemovedSlotDetachState::Refused {
+                    binding_id: binding.binding_id.clone(),
+                    version_vector: document_version_vector.to_owned(),
+                };
+                if cur_state == refused_before {
+                    continue;
+                }
+                let ctx = DetachBindingContext {
+                    document_id,
+                    binding,
+                    document_version_vector,
+                    processed_through_update_id,
+                    signer,
+                    initial_org: &initial_org,
+                    now_iso,
+                };
+                detach_binding(storage, client, rng, &ctx, &mut access, &mut refresh_access)?
+            }
+        };
+        let refused = matches!(event, RemovedSlotDetachEvent::DetachRefused { .. });
+        let (next, write, _) = transition_removed_slot_detach(cur_state, event);
+        staged_states.insert(slot_id.clone(), next);
+        report.sighting_writes.push((slot_id.clone(), write));
+        if refused {
+            report.document_changed_slot_ids.push(slot_id);
+        } else {
             report.settled_slot_ids.push(slot_id);
-            continue;
-        };
-        if let RemovedSlotDetachState::Refused {
-            ref binding_id,
-            ref version_vector,
-        } = cur_state
-            && binding_id == &binding.binding_id
-            && version_vector == document_version_vector
-        {
-            continue;
-        }
-        let ctx = DetachBindingContext {
-            document_id,
-            slot_id: &slot_id,
-            binding,
-            document_version_vector,
-            processed_through_update_id,
-            signer,
-            initial_org: &initial_org,
-            now_iso,
-        };
-        match try_detach_one_binding(storage, client, rng, &ctx, &mut access, &mut refresh_access)?
-        {
-            SingleDetachResult::Detached => {
-                let (next, write, _) =
-                    transition_removed_slot_detach(cur_state, RemovedSlotDetachEvent::Settled);
-                staged_states.insert(slot_id.clone(), next);
-                report.sighting_writes.push((slot_id.clone(), write));
-                report.settled_slot_ids.push(slot_id);
-            }
-            SingleDetachResult::DocumentChanged => {
-                let (next, write, _) = transition_removed_slot_detach(
-                    cur_state,
-                    RemovedSlotDetachEvent::DetachRefused {
-                        binding_id: binding.binding_id.clone(),
-                        version_vector: document_version_vector.to_owned(),
-                    },
-                );
-                staged_states.insert(slot_id.clone(), next);
-                report.sighting_writes.push((slot_id.clone(), write));
-                report.document_changed_slot_ids.push(slot_id);
-            }
         }
     }
     *slot_states = staged_states;
     Ok(report)
 }
 
-enum SingleDetachResult {
-    Detached,
-    DocumentChanged,
-}
-
 struct DetachBindingContext<'a> {
     document_id: DocumentId<'a>,
-    slot_id: &'a str,
     binding: &'a BlobAttachmentSummaryWire,
     document_version_vector: &'a str,
     processed_through_update_id: Option<&'a str>,
@@ -169,14 +143,15 @@ struct DetachBindingContext<'a> {
     now_iso: &'a str,
 }
 
-fn try_detach_one_binding<S, H, K, R, FAccess>(
+/// Detaches one binding, and says what that means for its slot.
+fn detach_binding<S, H, K, R, FAccess>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
     ctx: &DetachBindingContext<'_>,
     access: &mut AttachmentAccessMaterial,
     refresh_access: &mut FAccess,
-) -> Result<SingleDetachResult, SyncError>
+) -> Result<RemovedSlotDetachEvent, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -190,52 +165,29 @@ where
                 "detach document organization changed across projection refresh",
             ));
         }
-        let event_id = random_uuid_v4(rng)?;
-        let signed_ev = sign_blob_attachment_detach_event(
+        let document_id = ctx.document_id.as_str();
+        let mut request = sign_detach(
             rng,
             ctx.signer,
-            &AttachmentEventSignInput {
-                event_id: &event_id,
-                organization_id: &access.organization_id,
-                binding_id: &ctx.binding.binding_id,
-                blob_id: &ctx.binding.blob_id,
-                document_id: ctx.document_id.as_str(),
-                slot_id: ctx.slot_id,
-                document_manifest_hash: &access.document_manifest_hash,
-                authorizing_container_manifest_hashes: &access
-                    .authorizing_container_manifest_hashes,
-                signed_at: ctx.now_iso,
-            },
-        )?;
-        let mut req_map = Map::new();
-        req_map.insert("event".to_owned(), signed_ev.event_json);
-        req_map.insert("body".to_owned(), signed_ev.body_json);
-        req_map.insert(
-            "authorizingContainerPathRefs".to_owned(),
-            access.authorizing_container_path_refs.clone(),
+            access,
+            document_id,
+            ctx.binding,
+            ctx.now_iso,
+        )?
+        .into_request(access);
+        insert_document_version(
+            &mut request,
+            ctx.document_version_vector,
+            ctx.processed_through_update_id,
         );
-        req_map.insert(
-            "documentVersionVector".to_owned(),
-            Value::String(ctx.document_version_vector.to_owned()),
-        );
-        if let Some(cursor) = ctx.processed_through_update_id {
-            req_map.insert(
-                "processedThroughUpdateId".to_owned(),
-                Value::String(cursor.to_owned()),
-            );
-        }
-        match post_blob_attachment_detach(
-            storage,
-            client,
-            &ctx.binding.blob_id,
-            &ctx.binding.binding_id,
-            ctx.document_id.as_str(),
-            ctx.slot_id,
-            &Value::Object(req_map),
-        ) {
-            Ok(_) => return Ok(SingleDetachResult::Detached),
+        let request = Value::Object(request);
+        match post_blob_attachment_detach(storage, client, ctx.binding, document_id, &request) {
+            Ok(()) => return Ok(RemovedSlotDetachEvent::Settled),
             Err(ref err) if is_attachment_document_changed(err) => {
-                return Ok(SingleDetachResult::DocumentChanged);
+                return Ok(RemovedSlotDetachEvent::DetachRefused {
+                    binding_id: ctx.binding.binding_id.clone(),
+                    version_vector: ctx.document_version_vector.to_owned(),
+                });
             }
             Err(ref err)
                 if is_attachment_access_state_stale(err)

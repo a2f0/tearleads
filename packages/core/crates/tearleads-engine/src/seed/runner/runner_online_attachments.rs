@@ -13,10 +13,10 @@ use tearleads_client::repos::documents::{DocumentRecord, list_document_container
 use crate::blobs::BlobStorePort;
 use crate::sync::SyncError;
 use crate::sync::attachments::{
-    AttachmentAccessMaterial, AttachmentEventSigner, AttachmentUploadInput,
-    AttachmentUploadOutcome, AttachmentUploadPorts, MAX_ACCESS_STATE_REFRESHES,
-    VerifiedDocumentBindVersion, delete_unnamed_local_file, list_document_attachments,
-    stale_access_exhausted, upload_and_bind_document_attachment,
+    AttachmentAccessMaterial, AttachmentUploadInput, AttachmentUploadOutcome,
+    AttachmentUploadPorts, MAX_ACCESS_STATE_REFRESHES, VerifiedDocumentBindVersion,
+    delete_unnamed_local_file, list_document_attachments, stale_access_exhausted,
+    upload_and_bind_document_attachment,
 };
 use crate::sync::http::SyncHttpClient;
 
@@ -344,13 +344,7 @@ where
             document_id,
             expected_binding_id: None,
             initial_access: state.access.clone(),
-            signer: AttachmentEventSigner {
-                signer_user_id: &exec.input.mutation_ctx.author.signer_user_id,
-                signer_device_id: &exec.input.mutation_ctx.author.signer_device_id,
-                signer_public_key: &exec.input.mutation_ctx.author.signer_public_key,
-                signer_secret_key: &exec.input.mutation_ctx.author.signer_secret_key,
-            },
-            carried_document_sync: None,
+            signer: exec.input.mutation_ctx.author.into(),
             now_iso: exec.timestamp_iso,
         },
         |_client| {
