@@ -262,14 +262,12 @@ fn websocket_port_roundtrips_frames_handles_ping_and_redacts_ticket()
     Ok(())
 }
 
-#[test]
-fn http_port_initiates_rustls_handshake_for_https_urls() -> Result<(), Box<dyn std::error::Error>> {
-    // Bind a plain local TCP listener and send an `https://` request to it.
-    // When rustls is properly configured on ureq, the listener receives a
-    // genuine TLS ClientHello record (`0x16 0x03 ...`) before handshake fails.
+/// A server without TLS. It answers one client and reports the first two bytes
+/// that the client sent.
+fn spawn_plain_server() -> Result<(u16, thread::JoinHandle<[u8; 2]>), std::io::Error> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let observed = thread::spawn(move || {
+    let first_bytes = thread::spawn(move || {
         let mut header = [0_u8; 2];
         if let Ok((mut stream, _)) = listener.accept() {
             let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
@@ -278,6 +276,15 @@ fn http_port_initiates_rustls_handshake_for_https_urls() -> Result<(), Box<dyn s
         }
         header
     });
+    Ok((port, first_bytes))
+}
+
+#[test]
+fn http_port_initiates_rustls_handshake_for_https_urls() -> Result<(), Box<dyn std::error::Error>> {
+    // Bind a plain local TCP listener and send an `https://` request to it.
+    // When rustls is properly configured on ureq, the listener receives a
+    // genuine TLS ClientHello record (`0x16 0x03 ...`) before handshake fails.
+    let (port, first_bytes) = spawn_plain_server()?;
 
     let origin = format!("https://127.0.0.1:{port}");
     let mut cfg = NativeHttpConfig::new(&origin)?;
@@ -290,9 +297,8 @@ fn http_port_initiates_rustls_handshake_for_https_urls() -> Result<(), Box<dyn s
         body: Vec::new(),
     });
     assert!(matches!(res, Err(PortError::Network(_))));
-    let client_hello_prefix = observed.join().unwrap_or([0, 0]);
     assert_eq!(
-        client_hello_prefix,
+        first_bytes.join().unwrap_or([0, 0]),
         [0x16, 0x03],
         "expected TLS handshake record header (rustls must be configured on ureq)"
     );
@@ -305,25 +311,14 @@ fn websocket_port_initiates_rustls_handshake_for_wss_urls() -> Result<(), Box<dy
     // Bind a plain local TCP listener and connect with `wss://`. When rustls is
     // configured on tungstenite, the listener receives a TLS ClientHello
     // (`0x16 0x03 ...`) before the handshake fails.
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    let port = listener.local_addr()?.port();
-    let observed = thread::spawn(move || {
-        let mut header = [0_u8; 2];
-        if let Ok((mut stream, _)) = listener.accept() {
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-            let _ = stream.read_exact(&mut header);
-            let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
-        }
-        header
-    });
+    let (port, first_bytes) = spawn_plain_server()?;
 
     let mut ws = NativeWebSocketPort::with_timeout(Duration::from_secs(2));
     let res = ws.connect(&format!("wss://127.0.0.1:{port}/events"));
     assert!(res.is_err());
     assert_eq!(ws.state(), WebSocketState::Closed);
-    let client_hello_prefix = observed.join().unwrap_or([0, 0]);
     assert_eq!(
-        client_hello_prefix,
+        first_bytes.join().unwrap_or([0, 0]),
         [0x16, 0x03],
         "expected TLS handshake record header (rustls must be configured on tungstenite)"
     );

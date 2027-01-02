@@ -1,6 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::PathBuf;
 
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
@@ -14,6 +12,7 @@ use tearleads_engine::crdt::document_shape::DocumentAttachment;
 
 use crate::account_store::NativeAccountStore;
 use crate::targets::TargetName;
+use crate::test_support::TestDir;
 use crate::vfs::{vfs_read_file, vfs_readdir, vfs_stat};
 use crate::vfs_tests::{FP, NOW, document_record, seed_container, seed_structured_doc};
 use crate::vfs_write::{vfs_export_tree, vfs_update_note};
@@ -293,15 +292,10 @@ fn vfs_update_note_refuses_unbound_readonly_and_neutralizes_hostile_ids()
     }
 
     // Export the entire container including the hostile slot_id and IDs: must stay inside dest_dir.
-    let mut r = [0_u8; 8];
-    let _ = getrandom::fill(&mut r);
-    let export_root: PathBuf = std::env::temp_dir().join(format!(
-        "tearleads-vfs-hostile-{}",
-        tearleads_engine::sync::hex_lower(&r)
-    ));
+    let export_parent = TestDir::new("vfs-hostile")?;
+    let export_root = export_parent.path().join("export");
     let summary = vfs_export_tree(db, blobs, "/Dup", &export_root)?;
     assert_eq!(summary.files_written, 4);
-    let _ = fs::remove_dir_all(&export_root);
 
     // Unbound and read-only documents cannot be updated via VFS.
     overwrite_doc_meta(db, "../hostile-a", None, "admin")?;

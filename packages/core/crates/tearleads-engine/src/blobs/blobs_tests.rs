@@ -9,8 +9,9 @@ use crate::blobs::envelope::{
     read_encrypted_blob_envelope,
 };
 use crate::blobs::{
-    BlobError, BlobStorePort, EncryptedBlobKey, EncryptedBlobStore, MemoryBlobStore,
-    PureRustBulkCrypto, SliceBlobSource, derive_pbkdf2_sha256_key,
+    BlobByteSource, BlobError, BlobStorePort, EncryptedBlobKey, EncryptedBlobStore,
+    MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource, derive_pbkdf2_sha256_key,
+    for_each_blob_chunk, read_all_blob_source,
 };
 
 // Real TypeScript ground-truth v2 encrypted blobs produced by `wrapEncryptedBlobStore`.
@@ -244,4 +245,58 @@ fn encrypted_blob_byte_source_refuses_evicted_chunk_reseal() {
         enc_src.read_range(512, 64),
         Err(BlobError::InvalidInput(_))
     ));
+}
+
+/// Claims `claimed` bytes, and answers every read with at most `held` of them.
+struct ShortSource {
+    claimed: u64,
+    held: usize,
+}
+
+impl BlobByteSource for ShortSource {
+    fn byte_length(&self) -> u64 {
+        self.claimed
+    }
+
+    fn read_range(&self, _offset: u64, len: usize) -> Result<Vec<u8>, BlobError> {
+        if self.held == 0 {
+            return Err(BlobError::Crypto("not authentic".to_owned()));
+        }
+        Ok(vec![7; len.min(self.held)])
+    }
+}
+
+#[test]
+fn a_source_is_read_in_bounded_chunks_and_must_hold_what_it_claims() {
+    let chunk = ENCRYPTED_BLOB_CHUNK_SIZE;
+    let whole = ShortSource {
+        claimed: u64::try_from(chunk + 3).unwrap(),
+        held: chunk,
+    };
+    let mut lengths = Vec::new();
+    for_each_blob_chunk(&whole, |bytes| {
+        lengths.push(bytes.len());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(lengths, [chunk, 3]);
+
+    let short = ShortSource {
+        claimed: 10,
+        held: 4,
+    };
+    assert!(matches!(
+        read_all_blob_source(&short),
+        Err(BlobError::Io(message)) if message.contains("fewer bytes")
+    ));
+
+    // An empty source is read too: only a read shows that it was tampered with.
+    let empty = ShortSource {
+        claimed: 0,
+        held: 0,
+    };
+    assert_eq!(
+        read_all_blob_source(&empty),
+        Err(BlobError::Crypto("not authentic".to_owned()))
+    );
 }

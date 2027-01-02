@@ -1,7 +1,7 @@
 //! Platform-aware local data directory resolution, private (`0700`) directory
 //! creation with symlink refusal, store inventory, and store clearing.
 
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -156,6 +156,23 @@ fn create_private_dir_once(directory: &Path) -> Result<bool, std::io::Error> {
         Err(err) if err.kind() == ErrorKind::AlreadyExists => Ok(false),
         Err(err) => Err(err),
     }
+}
+
+/// Creates the file `path` for writing, readable and writable by its owner only.
+/// Whatever is already there stays as it is: a symbolic link is not followed.
+///
+/// # Errors
+/// Returns [`ErrorKind::AlreadyExists`] if there is anything at `path`, and the
+/// error of the filesystem if it refuses the file.
+pub fn create_private_file(path: &Path) -> Result<File, std::io::Error> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    opts.open(path)
 }
 
 /// Ensures `directory` exists as a real directory (refusing symlinks) and has

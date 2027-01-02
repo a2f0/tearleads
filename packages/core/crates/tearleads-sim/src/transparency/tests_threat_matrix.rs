@@ -116,6 +116,19 @@ pub(super) fn assert_doc_not_decrypted(
     Ok(())
 }
 
+/// PHONE reads the note once the server answers honestly again.
+pub(super) fn assert_phone_recovers(
+    world: &mut AppWorld,
+    doc_id: &str,
+    text: &str,
+) -> Result<(), SimError> {
+    world.server()?.clear_transparency_faults();
+    world.refresh(PHONE)?;
+    world.settle()?;
+    assert_eq!(note_text(world, PHONE, doc_id), text);
+    Ok(())
+}
+
 pub(super) fn faults_injected_count(world: &AppWorld) -> Result<u64, SimError> {
     Ok(world
         .server()?
@@ -324,13 +337,7 @@ fn crash_restart_persists_monotonic_pins_and_catches_post_restart_rollback() -> 
         "expected durable rollback security incident on PHONE, got: {incidents:?}"
     );
 
-    world.server()?.clear_transparency_faults();
-    world.refresh(PHONE)?;
-    world.settle()?;
-    assert_eq!(
-        note_text(&mut world, PHONE, &first_doc_id),
-        "Day 1\nbefore crash"
-    );
+    assert_phone_recovers(&mut world, &first_doc_id, "Day 1\nbefore crash")?;
     assert_eq!(
         note_text(&mut world, PHONE, &second_doc_id),
         "Day 2\nmust not decrypt on rollback"
@@ -452,13 +459,7 @@ fn concurrent_pin_advance_triggers_live_consistency_bridge_and_tampered_bridge_f
     assert_no_internal_proof_errors(&world)?;
     assert_doc_not_decrypted(&mut world, PHONE, &http500_doc, "bridge HTTP 500")?;
     assert_eq!(world.device(PHONE)?.security_incident_count()?, 0);
-    world.server()?.clear_transparency_faults();
-    world.refresh(PHONE)?;
-    world.settle()?;
-    assert_eq!(
-        note_text(&mut world, PHONE, &http500_doc),
-        "BridgeHttp500\ntransient outage"
-    );
+    assert_phone_recovers(&mut world, &http500_doc, "BridgeHttp500\ntransient outage")?;
 
     // 3. Tampered consistency bridge fails closed and records `hash_mismatch` incident.
     let tamper_doc = stage_concurrent_bridge_race(

@@ -12,8 +12,8 @@ use crate::app_mutation_tests::{BOB_LAPTOP, note_text};
 use crate::app_scenario_fixture::{LAPTOP, PHONE};
 use crate::error::SimError;
 use crate::transparency::tests_threat_matrix::{
-    assert_doc_not_decrypted, assert_no_internal_proof_errors, faults_injected_count, pin_sizes,
-    publish_synced_note, settled_folder_world,
+    assert_doc_not_decrypted, assert_no_internal_proof_errors, assert_phone_recovers,
+    faults_injected_count, pin_sizes, publish_synced_note, settled_folder_world,
 };
 use crate::transparency::{SIM_TRANSPARENCY_LOG_ID, TransparencyFault, TransparencyFaultRule};
 
@@ -163,13 +163,7 @@ fn frozen_witness_degrades_after_15m_fails_closed_after_24h_and_keeps_offline_re
         "OfflineSafe\nalready verified"
     );
 
-    world.server()?.clear_transparency_faults();
-    world.refresh(PHONE)?;
-    world.settle()?;
-    assert_eq!(
-        note_text(&mut world, PHONE, &blocked_id),
-        "Blocked24h\nwitness expired"
-    );
+    assert_phone_recovers(&mut world, &blocked_id, "Blocked24h\nwitness expired")?;
     assert_eq!(world.device(PHONE)?.security_incident_count()?, 0);
     Ok(())
 }
@@ -206,13 +200,7 @@ fn quiet_log_rewitness_still_fails_closed_when_unwitnessed_suffix_exceeds_24h()
     assert_doc_not_decrypted(&mut world, PHONE, &n2_id, "unwitnessed suffix >24h")?;
     assert_eq!(world.device(PHONE)?.security_incident_count()?, 0);
 
-    world.server()?.clear_transparency_faults();
-    world.refresh(PHONE)?;
-    world.settle()?;
-    assert_eq!(
-        note_text(&mut world, PHONE, &n2_id),
-        "Unwit2\nsuffix expired"
-    );
+    assert_phone_recovers(&mut world, &n2_id, "Unwit2\nsuffix expired")?;
     let pin_recovered = world
         .device(PHONE)?
         .transparency_log_pin(SIM_TRANSPARENCY_LOG_ID)?
@@ -252,10 +240,7 @@ fn omitted_tampered_and_wrong_log_id_fail_closed_across_reads_and_mutations() ->
         assert_no_internal_proof_errors(&world)?;
         assert_doc_not_decrypted(&mut world, PHONE, &doc_id, label)?;
         assert_eq!(world.device(PHONE)?.security_incident_count()?, 0);
-        world.server()?.clear_transparency_faults();
-        world.refresh(PHONE)?;
-        world.settle()?;
-        assert_eq!(note_text(&mut world, PHONE, &doc_id), body);
+        assert_phone_recovers(&mut world, &doc_id, &body)?;
     }
 
     let (pin_before_share, _) = pin_sizes(&mut world, LAPTOP, SIM_TRANSPARENCY_LOG_ID);

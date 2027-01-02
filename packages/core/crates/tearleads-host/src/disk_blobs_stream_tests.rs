@@ -1,7 +1,6 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
 
 use tearleads_engine::blobs::envelope::ENCRYPTED_BLOB_CHUNK_SIZE;
 use tearleads_engine::blobs::{BlobByteSource, BlobError, BlobStorePort, read_all_blob_source};
@@ -10,32 +9,8 @@ use zeroize::Zeroizing;
 use crate::disk_blobs::{
     BLOB_TEMP_MARK, DiskBlobStore, FileBlobSource, open_encrypted_disk_blob_store,
 };
-use crate::store_lock::{StoreLock, StoreLockOptions};
-
-struct StreamTempDir(PathBuf);
-
-impl StreamTempDir {
-    fn new(tag: &str) -> Result<Self, std::io::Error> {
-        let mut r = [0_u8; 8];
-        let _ = getrandom::fill(&mut r);
-        let p = std::env::temp_dir().join(format!(
-            "tearleads-disk-stream-{tag}-{}",
-            tearleads_engine::sync::hex_lower(&r)
-        ));
-        fs::create_dir_all(&p)?;
-        Ok(Self(p))
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for StreamTempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use crate::store_lock::StoreLock;
+use crate::test_support::{TestDir, short_lock_options};
 
 struct PatternSource {
     len: u64,
@@ -76,6 +51,49 @@ impl BlobByteSource for PatternSource {
     }
 }
 
+fn assert_no_temp_files(directory: &Path, when: &str) -> Result<(), std::io::Error> {
+    for entry in fs::read_dir(directory)? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        assert!(
+            !name.contains(BLOB_TEMP_MARK),
+            "temp file left {when}: {name}"
+        );
+    }
+    Ok(())
+}
+
+/// Claims ten bytes and holds four.
+struct ShortSource;
+
+impl BlobByteSource for ShortSource {
+    fn byte_length(&self) -> u64 {
+        10
+    }
+
+    fn read_range(&self, _offset: u64, _len: usize) -> Result<Vec<u8>, BlobError> {
+        Ok(vec![0xBB; 4])
+    }
+}
+
+#[test]
+fn a_source_that_ends_early_leaves_the_stored_file_as_it_was()
+-> Result<(), Box<dyn std::error::Error>> {
+    let tmp = TestDir::new("short-source")?;
+    let mut store = DiskBlobStore::open_locked(
+        tmp.path().to_path_buf(),
+        Zeroizing::new([0x41_u8; 32]),
+        std::sync::Arc::new(|| Ok(())),
+    )?;
+    store.write_blob("file", b"stored before")?;
+    assert!(store.write_byte_source("file", &ShortSource).is_err());
+    assert_eq!(
+        store.read_blob("file")?.as_deref(),
+        Some(&b"stored before"[..])
+    );
+    assert_no_temp_files(tmp.path(), "by a short source")?;
+    Ok(())
+}
+
 struct FailingSource(u64);
 
 impl BlobByteSource for FailingSource {
@@ -94,7 +112,7 @@ impl BlobByteSource for FailingSource {
 #[test]
 fn file_blob_source_positional_reads_bounds_and_non_regular_refusal()
 -> Result<(), Box<dyn std::error::Error>> {
-    let tmp = StreamTempDir::new("file-src")?;
+    let tmp = TestDir::new("file-src")?;
     let path = tmp.path().join("sample.bin");
     let data: Vec<u8> = (0_u32..4096)
         .map(|i| u8::try_from((i * 13 + 5) % 251).unwrap_or(0))
@@ -128,20 +146,12 @@ fn file_blob_source_positional_reads_bounds_and_non_regular_refusal()
 #[test]
 fn disk_blob_store_streaming_multi_chunk_encrypted_write_read_identity_and_lock_loss()
 -> Result<(), Box<dyn std::error::Error>> {
-    let tmp = StreamTempDir::new("disk-enc")?;
+    let tmp = TestDir::new("disk-enc")?;
     let lock_path = tmp.path().join("lock");
     let blobs_dir = tmp.path().join("blobs");
     fs::create_dir_all(&blobs_dir)?;
 
-    let lock = StoreLock::acquire(
-        lock_path.clone(),
-        &StoreLockOptions {
-            wait: Duration::from_millis(80),
-            stale_after: Duration::from_secs(30),
-            heartbeat: Duration::from_secs(5),
-            hostname: Some("test-host".to_owned()),
-        },
-    )?;
+    let lock = StoreLock::acquire(lock_path.clone(), &short_lock_options())?;
 
     let mut store = open_encrypted_disk_blob_store(
         blobs_dir.clone(),
@@ -165,10 +175,7 @@ fn disk_blob_store_streaming_multi_chunk_encrypted_write_read_identity_and_lock_
         let mode = fs::metadata(&blob_path)?.permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
     }
-    for entry in fs::read_dir(&blobs_dir)? {
-        let name = entry?.file_name().to_string_lossy().into_owned();
-        assert!(!name.contains(BLOB_TEMP_MARK), "leftover temp file: {name}");
-    }
+    assert_no_temp_files(&blobs_dir, "after a write")?;
 
     // Open decrypted byte source and read across the 5 MiB chunk boundary.
     let opened = store
@@ -184,13 +191,7 @@ fn disk_blob_store_streaming_multi_chunk_encrypted_write_read_identity_and_lock_
     // Mid-stream failing source must clean up its temp file and preserve prior committed blob.
     let fail_src = FailingSource(u64::try_from(ENCRYPTED_BLOB_CHUNK_SIZE + 4096).unwrap_or(0));
     assert!(store.write_byte_source("att/multi", &fail_src).is_err());
-    for entry in fs::read_dir(&blobs_dir)? {
-        let name = entry?.file_name().to_string_lossy().into_owned();
-        assert!(
-            !name.contains(BLOB_TEMP_MARK),
-            "temp file leaked on error: {name}"
-        );
-    }
+    assert_no_temp_files(&blobs_dir, "after a read error")?;
     assert_eq!(opened.read_range(0, 256)?, src.read_range(0, 256)?);
 
     // Raw DiskBlobSource detects underlying file replacement via FileIdentity.
@@ -214,13 +215,7 @@ fn disk_blob_store_streaming_multi_chunk_encrypted_write_read_identity_and_lock_
             .write_byte_source("att/blocked", &updated_src)
             .is_err()
     );
-    for entry in fs::read_dir(&blobs_dir)? {
-        let name = entry?.file_name().to_string_lossy().into_owned();
-        assert!(
-            !name.contains(BLOB_TEMP_MARK),
-            "temp file leaked on lock loss: {name}"
-        );
-    }
+    assert_no_temp_files(&blobs_dir, "after the lock was lost")?;
     lock.release();
     Ok(())
 }
