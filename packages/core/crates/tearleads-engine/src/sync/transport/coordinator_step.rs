@@ -2,8 +2,10 @@
 //! helpers for [`crate::sync::transport::coordinator::SyncEngine`].
 
 use crate::blobs::BlobStorePort;
+use tearleads_client::binds;
+use tearleads_client::ports::exec_sql;
 use tearleads_client::ports::{
-    ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort, WebSocketFrame, WebSocketPort,
+    ClockPort, HttpPort, RngPort, SqlValue, StoragePort, WebSocketFrame, WebSocketPort,
 };
 use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::documents::{
@@ -380,8 +382,9 @@ impl SyncEngine {
         limit: i64,
     ) {
         let meta_kind = crate::editing::CONTAINER_METADATA_APP_KIND;
-        if let Ok(res) = storage.exec(&SqlQuery {
-            sql: format!(
+        if let Ok(res) = exec_sql(
+            storage,
+            &format!(
                 r#"SELECT DISTINCT u.app_kind, u.local_id,
                            COALESCE(NULLIF(d.document_id, ''),
                              CASE WHEN u.app_kind = ?2 THEN NULLIF(c.metadata_document_id, '') ELSE NULL END
@@ -397,12 +400,8 @@ impl SyncEngine {
                     ORDER BY u.local_id ASC
                     LIMIT ?3"#
             ),
-            bindings: vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(meta_kind.to_owned()),
-                SqlValue::Integer(limit),
-            ],
-        }) {
+            binds![app_kind, meta_kind, limit],
+        ) {
             for row in &res.rows {
                 let (
                     Some(SqlValue::Text(row_kind)),
@@ -440,8 +439,9 @@ impl SyncEngine {
         app_kind: &str,
         limit: i64,
     ) {
-        if let Ok(att_res) = storage.exec(&SqlQuery {
-            sql: format!(
+        if let Ok(att_res) = exec_sql(
+            storage,
+            &format!(
                 r#"SELECT DISTINCT a.local_id, d.document_id
                     FROM "document_pending_attachments" a
                     INNER JOIN "documents" d
@@ -452,11 +452,8 @@ impl SyncEngine {
                     ORDER BY a.local_id ASC
                     LIMIT ?2"#
             ),
-            bindings: vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Integer(limit),
-            ],
-        }) {
+            binds![app_kind, limit],
+        ) {
             for row in &att_res.rows {
                 if let (Some(SqlValue::Text(local_id)), Some(SqlValue::Text(doc_id))) =
                     (row.columns.get("local_id"), row.columns.get("document_id"))
