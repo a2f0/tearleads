@@ -1,5 +1,7 @@
 //! Unit and integration tests for `crate::editing`.
 
+mod session_fixture;
+
 pub(crate) mod editing_backfill_projection_tests;
 pub(crate) mod editing_blame_oplog_tests;
 pub(crate) mod editing_deferred_search_tests;
@@ -13,4 +15,3 @@ pub(crate) mod editing_session_base_version_tests;
 pub(crate) mod editing_session_guards_tests;
 pub(crate) mod editing_session_sync_tests;
 pub(crate) mod editing_sessions_tests;
-mod session_fixture;
