@@ -44,6 +44,15 @@ test("a note that is only shown logs nothing if its engine was closed on purpose
   expect(logged).toEqual([]);
 });
 
+test("neither the check of its files nor a sync of a shown note is logged", async () => {
+  const { client, logged, store } = openNoteOverSlowEngine();
+  await client.close();
+  store.retainSession();
+  await store.checkHeldAttachments();
+  expect(await store.requestRemoteSyncAndWait()).toBe(false);
+  expect(logged).toEqual([]);
+});
+
 test("a caller that may have something to save is logged by default", async () => {
   const { client, logged, store } = openNoteOverSlowEngine();
   await client.close();

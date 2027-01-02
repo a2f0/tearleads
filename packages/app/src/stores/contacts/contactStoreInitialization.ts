@@ -2,6 +2,7 @@ import type {
   DocumentStore,
   DocumentStructuredFieldPatch,
 } from "@tearleads/client-sdk";
+import { isEngineClosedError } from "@tearleads/client-sdk/engine-workflows";
 import { sortContactEntries } from "./contactSnapshot";
 import { contactEntryFromDocumentStore } from "./contactStoreLookup";
 import {
@@ -130,7 +131,11 @@ export function ensureContactsInitialized(state: ContactsStoreState): void {
   const generation = state.initializationGeneration;
   const initializePromise = initializeContactsStore(state, generation)
     .catch((error: unknown) => {
-      if (state.initializationGeneration !== generation) {
+      if (
+        state.initializationGeneration !== generation ||
+        // They are loaded again from the next engine.
+        isEngineClosedError(error)
+      ) {
         return;
       }
       state.dependencies.logError("Contacts: failed to load contacts.", error);

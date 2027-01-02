@@ -3,6 +3,7 @@ import {
   createDomainScope,
   createEngineClient,
   type DocumentsRuntime,
+  deriveStableDocumentId,
   type EngineClientCommand,
   type EngineClientCommandResult,
   type Tearleads,
@@ -10,6 +11,8 @@ import {
 import { EngineClosedError } from "@tearleads/client-sdk/engine-workflows";
 import { makeSessionSnapshot } from "../../../test/helpers/engine/documentSessionSnapshot";
 import { getOrCreateContactsStore } from "./contactStore";
+import type { ContactsRuntime } from "./contactStoreTypes";
+import { getSelfContactLocalId } from "./selfContact";
 import { createContactsRuntimeForContainer } from "./useContactsStoreForContainer";
 
 const CLOSED = [expect.any(EngineClosedError)];
@@ -73,11 +76,12 @@ function answerOf(command: EngineClientCommand): EngineClientCommandResult {
 /** Contacts over an engine that is closed at the command `closesAt` picks. */
 async function openContacts(
   closesAt: (command: EngineClientCommand) => boolean = () => false,
+  answer = answerOf,
 ) {
   const client = createEngineClient({
     async execute(command) {
       if (closesAt(command)) void client.close();
-      return answerOf(command);
+      return answer(command);
     },
   });
   const logged: unknown[] = [];
@@ -117,7 +121,14 @@ async function openContacts(
     }),
   });
   store.updateRuntime(runtime);
-  return { client, logged, store };
+  return { client, logged, runtime, store };
+}
+
+/** The same runtime with another connection to the same database. */
+function signedInAgain(runtime: ContactsRuntime): ContactsRuntime {
+  const { documents } = runtime;
+  const infra = { ...documents.infra, execSql: async () => [] };
+  return { ...runtime, documents: { ...documents, infra } };
 }
 
 async function waitUntilReady(
@@ -133,6 +144,17 @@ test("contacts that are only shown log nothing when their engine is closed", asy
   );
   await waitUntilReady(store);
   expect(store.getSnapshot().entries).toHaveLength(1);
+  expect(logged).toEqual([]);
+});
+
+test("contacts that are to load from a closed engine log nothing", async () => {
+  const { client, logged, runtime, store } = await openContacts();
+  await waitUntilReady(store);
+  await client.close();
+  // Another sign-in loads them again, before the page has its new engine.
+  store.updateRuntime(signedInAgain(runtime));
+  await Bun.sleep(1);
+  expect(store.getSnapshot().ready).toBe(false);
   expect(logged).toEqual([]);
 });
 
@@ -184,3 +206,73 @@ test.each(["aliases", "known-ids"] as const)(
     expect(requested.logged).toEqual(CLOSED);
   },
 );
+
+/** The self contact is stored, and does not name its user yet. */
+async function storedSelfContact() {
+  const localId = getSelfContactLocalId("fp-1");
+  const row = {
+    ...ADA,
+    documentId: await deriveStableDocumentId(localId),
+    localId,
+    recoveryDocumentId: null,
+  };
+  const { containerId, documentId } = row;
+  return (command: EngineClientCommand): EngineClientCommandResult => {
+    const isSelf = "localId" in command && command.localId === localId;
+    if (command.method === "listContactIdentityCandidates") {
+      return { candidates: [row], kind: "contactIdentityCandidates" };
+    }
+    if (command.method === "loadDocumentSummary" && isSelf) {
+      const document = {
+        containerId,
+        documentId,
+        documentKind: "contact",
+        effectiveAccessLevel: "admin",
+        localId,
+        title: "",
+        updatedAt: ADA.updatedAt,
+      };
+      return { document, kind: "documentSummary" };
+    }
+    if (command.method === "readDocument" && isSelf) {
+      const document = {
+        attachments: [],
+        documentKind: "contact",
+        fields: {},
+        localId,
+        rows: [],
+        text: "",
+        versionVector: "AQEC",
+      };
+      return { document, kind: "documentRead" };
+    }
+    return answerOf(command);
+  };
+}
+
+test("an existing self contact is logged only if the user asked for it", async () => {
+  for (const isRequested of [false, true]) {
+    // Each of the three looks ends with the rows of two ids. The engine closes
+    // at the last one, when the contact has closed again and is to be written.
+    let rows = 0;
+    const { logged, store } = await openContacts(
+      (command) => {
+        if (command.method !== "listContactIdentityCandidates") return false;
+        if (!command.options?.documentId) rows += 1;
+        return rows === 6;
+      },
+      await storedSelfContact(),
+    );
+    await waitUntilReady(store);
+    expect(
+      await (isRequested
+        ? store.importVerifiedUser("user-1")
+        : store.ensureSelfContact({
+            encapsulationPublicKey: "enc-1",
+            userId: "user-1",
+          })),
+    ).toBeNull();
+    expect(rows).toBe(6);
+    expect(logged).toEqual(isRequested ? CLOSED : []);
+  }
+});

@@ -62,6 +62,8 @@ export interface EngineDocumentOpsContext {
   readonly localId: string;
   readonly openForWriting: EngineDocumentWriter["openForWriting"];
   readonly openSession: () => Promise<EngineDocumentOpenOutcome>;
+  /** For work that saves nothing, as in `DocumentInitializeOptions`. */
+  readonly openToShow: () => Promise<boolean>;
   readonly refreshOpenSnapshot: () => Promise<void>;
   readonly runExclusiveWhileClosed: <T>(work: () => Promise<T>) => Promise<T>;
   readonly runWithSessionHeld: <T>(work: () => Promise<T>) => Promise<T>;
@@ -395,14 +397,14 @@ export async function requestEngineDocumentSyncAndWait(
 ): Promise<boolean> {
   if (signal?.aborted) return false;
   return ctx.runWithSessionHeld(async () => {
-    await ctx.ensureInitialized();
+    await ctx.openToShow();
     if (signal?.aborted) return false;
     const dispatched = await requestEngineDocumentSync(ctx, true, false);
     if (!dispatched || signal?.aborted) return false;
     const targetDocId = ctx.getSnapshot().documentId ?? ctx.getDocumentId();
     const settled = await waitForDocSyncSettlement(ctx, targetDocId, signal);
     if (signal?.aborted) return false;
-    await ctx.ensureInitialized();
+    await ctx.openToShow();
     if (signal?.aborted) return false;
     await ctx.refreshOpenSnapshot();
     return settled;

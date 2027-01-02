@@ -148,6 +148,7 @@ function createOpsContext(
       return isOpen;
     },
     openSession: lifecycle.openSession,
+    openToShow: lifecycle.openToShow,
     refreshOpenSnapshot: lifecycle.refreshOpenSnapshot,
     runExclusiveWhileClosed: lifecycle.runExclusiveWhileClosed,
     runWithSessionHeld: lifecycle.runWithSessionHeld,
