@@ -166,6 +166,34 @@ fn refusals(start_ms: u64, api: &AppApi) -> Result<Vec<String>, SimError> {
     Ok(refused)
 }
 
+/// The same without a real API, as it answered when this was written.
+#[test]
+fn the_simulator_refuses_what_an_app_does_not_send() -> Result<(), SimError> {
+    let refused = refusals(1_775_000_000_000, &AppApi::simulated())?;
+    let ending = |answer: &String, ending: &str| answer.ends_with(ending);
+    let statuses = [
+        404, 404, 404, 404, 404, 200, 400, 400, 400, 400, 400, 404, 400, 400, 400, 409,
+    ];
+    assert_eq!(refused.len(), 3 * statuses.len());
+    for (index, (answers, status)) in refused.chunks(3).zip(statuses).enumerate() {
+        let [own, missing, unknown] = answers else {
+            unreachable!("chunks of three")
+        };
+        assert!(own.contains(&format!("Own: Answered({status})")), "{own}");
+        // The last five need no session.
+        if index < 11 {
+            assert!(ending(missing, "Answered(401) None"), "{missing}");
+            let expired = "Answered(401) Some(\"session_refresh_required\")";
+            assert!(ending(unknown, expired), "{unknown}");
+        } else {
+            let answer = format!("Answered({status}) None");
+            assert!(ending(missing, &answer), "{missing}");
+            assert!(ending(unknown, &answer), "{unknown}");
+        }
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires live @tearleads/api server; run via `bun run test:rust-live-api`"]
 fn live_api_refuses_like_the_simulator() -> Result<(), SimError> {

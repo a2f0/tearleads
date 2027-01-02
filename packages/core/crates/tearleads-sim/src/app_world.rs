@@ -20,6 +20,7 @@ use crate::app_device::{AppDevice, AppUser, lock_server};
 use crate::app_seed::{SeededContainer, Seeder};
 use crate::app_seed_document::{SeedContent, SeededDocument};
 use crate::error::SimError;
+use crate::invariants::assert_clean_audit;
 use crate::request_log::{RequestBudget, RequestMark};
 use crate::rng::{SimClock, SimRng, TempSimDir};
 use crate::server_types::{
@@ -321,10 +322,12 @@ impl AppWorld {
     /// millisecond, so the same seed always gives the same interleaving.
     ///
     /// # Errors
-    /// Returns [`SimError`] if a device fails or the world never goes quiet.
+    /// Returns [`SimError`] if a device fails, the world never goes quiet, or an
+    /// app sent something that no request may hold.
     pub fn settle(&mut self) -> Result<(), SimError> {
         let deadline = self.clock.cluster_ms().saturating_add(SETTLE_HORIZON_MS);
-        self.deliver_until(deadline, |_| Ok(false)).map(|_| ())
+        self.deliver_until(deadline, |_| Ok(false))?;
+        assert_clean_audit(&*self.server()?)
     }
 
     /// Delivers until `is_done`, and for `limit_ms` at most, as code that waits

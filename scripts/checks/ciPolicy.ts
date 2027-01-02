@@ -106,8 +106,8 @@ export function ciScopes(
   const hasWorkflowScope = (scope: CiScopeKey) =>
     paths.some((path) => workflowScopes(path)?.includes(scope) ?? false);
   return {
-    // The Rust crates' tests replay the Lean vector fixtures and compare the
-    // local schema with its generated reference.
+    // The Rust crates' tests replay the Lean vector fixtures, and compare the
+    // local schema and the simulated server with their generated references.
     core:
       common ||
       hasWorkflowScope("core") ||
@@ -115,6 +115,7 @@ export function ciScopes(
         (path) =>
           /^(packages\/core\/|formal\/lean\/vectors\/)/.test(path) ||
           path === "generated/database/sqlite.json" ||
+          path === "generated/openapi.json" ||
           path === "scripts/lib/installDependencies.sh",
       ),
     // The live-API suites run the built core against @tearleads/api and

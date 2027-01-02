@@ -181,7 +181,7 @@ pub(crate) fn route_api_request(
         return handle_register(srv, device_id, &body, now_iso);
     }
     if req.method == HttpMethod::Post && path.starts_with("/auth/") {
-        if let Err(refused) = refuse_malformed(req.method, path, &req.body) {
+        if let Err(refused) = refuse_malformed(srv, req, path) {
             return refused;
         }
         return handle_auth(srv, device_id, req, path);
@@ -190,7 +190,7 @@ pub(crate) fn route_api_request(
         Ok(uid) => uid,
         Err(resp) => return resp,
     };
-    if let Err(refused) = refuse_malformed(req.method, path, &req.body) {
+    if let Err(refused) = refuse_malformed(srv, req, path) {
         return refused;
     }
 

@@ -2,9 +2,10 @@
 //! the fields that the schema of its body requires.
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpMethod, HttpResponse};
+use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse};
 
 use crate::server_http::json_response;
+use crate::server_types::SimServer;
 
 /// A refusal without a code. The real API sends a code only where an app has to
 /// tell refusals of one status apart, so a code that it never sends would hide
@@ -13,10 +14,11 @@ pub(crate) fn refusal(status: u16, error: &str) -> HttpResponse {
     json_response(status, &json!({ "error": error }))
 }
 
-/// What a body has to have for `path`. Not every field of the schemas is here,
-/// but all that are required at the top.
-fn required_fields(path: &str) -> &'static [&'static str] {
-    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+/// What the body of a `POST` to `path` has to have at the top, which a test
+/// compares with the API's own description.
+pub(crate) fn required_fields(path: &str) -> &'static [&'static str] {
+    let pathname = path.split_once('?').map_or(path, |(pathname, _)| pathname);
+    let segments: Vec<&str> = pathname.trim_start_matches('/').split('/').collect();
     match segments.as_slice() {
         ["auth", "challenge"] => &["fingerprint"],
         ["auth", "verify"] => &["fingerprint", "signature"],
@@ -30,12 +32,25 @@ fn required_fields(path: &str) -> &'static [&'static str] {
             "outgoingUpdates",
             "supportsPullPagination",
         ],
-        ["documents", _, "link" | "unlink"] => &["body", "event"],
-        [
-            "containers",
-            _,
-            "move" | "share" | "rekey" | "revoke" | "recite",
-        ] => &[
+        ["documents"] => &["body", "contentKeyBundle", "event", "expectedManifestHash"],
+        ["documents", _, "link" | "unlink"] => &[
+            "authorizingContainerPathRefs",
+            "body",
+            "contentKeyBundle",
+            "event",
+            "expectedManifestHash",
+            "targetContainerPathRefs",
+        ],
+        ["containers", "with-metadata-document"] => &["container", "metadataDocument"],
+        ["containers", _, "recite"] => &[
+            "body",
+            "event",
+            "expectedManifestHash",
+            "previousContainerPathRefs",
+            "previousManifestRef",
+            "principalPolicyRefs",
+        ],
+        ["containers", _, "move" | "share" | "rekey" | "revoke"] => &[
             "body",
             "event",
             "expectedManifestHash",
@@ -69,15 +84,15 @@ pub(crate) fn whole_body(path: &str, body: &Value) -> Value {
 
 /// Refuses a body that lacks a field, whoever sends it and whatever it is about.
 pub(crate) fn refuse_malformed(
-    method: HttpMethod,
+    srv: &mut SimServer,
+    request: &HttpRequest,
     path: &str,
-    body: &[u8],
 ) -> Result<(), HttpResponse> {
     let required = required_fields(path);
-    if method != HttpMethod::Post || required.is_empty() {
+    if request.method != HttpMethod::Post || required.is_empty() {
         return Ok(());
     }
-    let body: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
     let has = |name: &&str| match (*name, body.get(*name)) {
         (_, None) => false,
         ("fingerprint" | "signature", Some(text)) => {
@@ -89,6 +104,11 @@ pub(crate) fn refuse_malformed(
     if required.iter().all(has) {
         Ok(())
     } else {
+        srv.audit.malformed_requests.push(path.to_owned());
         Err(refusal(400, "Invalid request"))
     }
 }
+
+#[cfg(test)]
+#[path = "server_refusals_tests.rs"]
+mod tests;

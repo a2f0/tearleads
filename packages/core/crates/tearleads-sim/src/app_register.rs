@@ -122,7 +122,7 @@ impl AppDevice {
     /// the answer.
     ///
     /// # Errors
-    /// Returns [`SimError`] if `body` is no JSON or the request fails.
+    /// Returns [`SimError`] if the request gets no answer.
     pub fn send_request(
         &mut self,
         method: HttpMethod,
