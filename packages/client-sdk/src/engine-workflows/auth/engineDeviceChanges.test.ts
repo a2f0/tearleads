@@ -107,16 +107,18 @@ const CHANGES = [
 
 test("a change names the account, its root keys and what is to change", async () => {
   const tearleads = signedIn();
-  const { encapsulationKeyPair, signingFingerprint, signingKeyPair } =
-    tearleads.identity;
+  const { encapsulationKeyPair, signingKeyPair } = tearleads.identity;
   if (!encapsulationKeyPair || !signingKeyPair) throw new Error("no root keys");
+  const rootSigningKeyFingerprint = await toFingerprint(
+    signingKeyPair.signingPublicKey,
+  );
   const { changes, openedRoots } = await changeDevices(tearleads);
   expect(changes).toEqual(
     CHANGES.map((change) => ({
       ...change,
       actor: {
         kind: "root",
-        rootSigningKeyFingerprint: signingFingerprint ?? expect.any(String),
+        rootSigningKeyFingerprint,
       },
       rootRecoveryPublicKeyBase64: bytesToBase64(
         encapsulationKeyPair.publicKey,
