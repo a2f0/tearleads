@@ -45,19 +45,21 @@ export function describeOperation(operation: ChaosOperation): string {
   return `${operation.kind}(${values.join(", ")})`;
 }
 
+function isOperationKind(kind: unknown): kind is OperationKind {
+  return typeof kind === "string" && Object.hasOwn(OPERATION_FIELDS, kind);
+}
+
 function isOperation(value: unknown): value is ChaosOperation {
   if (typeof value !== "object" || value === null) return false;
-  const { kind, ...fields } = value as Record<string, unknown>;
-  if (typeof kind !== "string" || !Object.hasOwn(OPERATION_FIELDS, kind)) {
-    return false;
-  }
-  const expected: readonly string[] = OPERATION_FIELDS[kind as OperationKind];
-  const names = Object.keys(fields);
+  const field = (name: string): unknown => Reflect.get(value, name);
+  const kind = field("kind");
+  if (!isOperationKind(kind)) return false;
+  const expected: readonly string[] = OPERATION_FIELDS[kind];
   return (
-    names.length === expected.length &&
-    expected.every((name) => typeof fields[name] === "string") &&
+    Object.keys(value).length === expected.length + 1 &&
+    expected.every((name) => typeof field(name) === "string") &&
     (kind !== "shareWithGroup" ||
-      ["read", "write"].includes(String(Reflect.get(fields, "level"))))
+      ["read", "write"].includes(String(field("level"))))
   );
 }
 
