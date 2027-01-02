@@ -19,7 +19,7 @@ use super::carried_rekey_stages::{
     upload_carried_rekey_stage_chunks,
 };
 use super::carried_rekey_stages_policy::{
-    carried_rekey_stage_stale_error, require_stale_manifest_head_changed,
+    carried_rekey_stage_stale_error, check_resign_round, require_stale_manifest_head_changed,
 };
 use super::carried_rekeys::{
     CarriedRekeyPorts, SubmittedContainerRotation, VerifiedWriterProjection,
@@ -293,12 +293,7 @@ where
 
         for round in 0..=MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS {
             if !pending_stale.is_empty() {
-                if round == MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS {
-                    return Err(carried_rekey_stage_stale_error(
-                        "carried-rekey stage remained stale after max re-sign rounds",
-                        &pending_stale,
-                    ));
-                }
+                check_resign_round(round, &pending_stale)?;
                 let to_upload =
                     resign_stale_staged_descendants(ports, staged, &pending_stale, &mut state)?;
                 let status =

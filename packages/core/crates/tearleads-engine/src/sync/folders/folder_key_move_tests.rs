@@ -7,7 +7,7 @@ use tearleads_core::canonical::StringMap;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::mutations::{
-    MovedContainerOutcome, move_container, rebase_container_writer_projection,
+    MoveMode, MovedContainerOutcome, move_container, rebase_container_writer_projection,
 };
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, folder_in};
 use crate::sync::tests::sync_container_test_helpers::signer_keys_for;
@@ -54,7 +54,7 @@ fn replay(case: &mut Removed, server: &Server, held: &Value, target: &Value) -> 
             &mut crate::sync::mutations::SyncLanePorts::new(l.db, l.client, aes, l.rng, l.held),
             crate::sync::mutations::ContainerProjectionWire::from_wire(held),
             crate::sync::mutations::ContainerProjectionWire::from_wire(target),
-            true,
+            MoveMode::Replay,
             &ctx,
             keks,
         )?;
@@ -157,7 +157,6 @@ fn move_replay_rechecks_place_when_accept_held_refreshes_destination() {
     use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
     use tearleads_client::repos::typed_places::has_held_place;
 
-    use crate::sync::mutations::workflows_move_recite::move_container_for_replay;
     use crate::sync::tests::sync_container_query_helpers::share_container_at;
     use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
 
@@ -197,7 +196,7 @@ fn move_replay_rechecks_place_when_accept_held_refreshes_destination() {
     let sent = case.run(case.lane(), &server, |l| {
         let author = l.exec.author_for_organization("org-1");
         let (ctx, keks) = l.exec.split_mutation_context_with_author_mut(&author, NOW);
-        let _ = move_container_for_replay(
+        let _ = move_container(
             &mut crate::sync::mutations::SyncLanePorts::new(
                 l.db,
                 l.client,
@@ -207,6 +206,7 @@ fn move_replay_rechecks_place_when_accept_held_refreshes_destination() {
             ),
             crate::sync::mutations::ContainerProjectionWire::from_wire(&before),
             crate::sync::mutations::ContainerProjectionWire::from_wire(&target_old),
+            MoveMode::Replay,
             &ctx,
             keks,
         )?;

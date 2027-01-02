@@ -184,7 +184,7 @@ pub use self::wire_types::{
     CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, CODE_CONTAINER_MANIFEST_ALREADY_EXISTS,
     CODE_CONTAINER_MUTATION_STATE_STALE, CODE_CONTAINER_PATH_TOO_DEEP,
     CODE_DOCUMENT_SYNC_DESCENDANT_REKEYS_REQUIRED, ContainerCreateWithMetadataAck,
-    ContainerMutationAck, ContainerMutationKekAck, ContainerMutationPlanHead, ContainerReciteAck,
+    ContainerHeadAck, ContainerMutationAck, ContainerMutationKekAck, ContainerMutationPlanHead,
     ContainerRotationAck, MAX_CONTAINER_PATH_LENGTH, MAX_CONTAINER_RECITATION_EPOCH,
     MAX_INLINE_CONTAINER_REKEYS, MAX_RECITES_PER_PASS, MAX_ROTATION_CONTAINER_REKEYS,
     MAX_STAGED_CARRIED_REKEYS, MAX_STAGED_CARRIED_REKEYS_CHUNK,
@@ -196,10 +196,10 @@ pub use self::workflows::{
     create_container, rekey_container, revoke_container, share_container,
 };
 pub use self::workflows_move_recite::{
-    MovedContainerOutcome, move_container, recite_container, recite_held_descendants,
-    recite_held_pinned_descendants, recite_pinned_descendants_best_effort, replay_move_container,
-    rotation_changed_ids,
+    MoveMode, MovedContainerOutcome, move_container, recite_container, recite_held_descendants,
+    recite_held_pinned_descendants, recite_pinned_descendants_best_effort, rotation_changed_ids,
 };
+pub use self::workflows_recite_pinned::PinnedReciteScope;
 pub use self::wraps::{
     CallerUnwrapKeys, ParentContainerWrapTarget, assert_author_access_on_projection,
     assert_parent_public_key_matches_held_kek, build_container_group_wrap,

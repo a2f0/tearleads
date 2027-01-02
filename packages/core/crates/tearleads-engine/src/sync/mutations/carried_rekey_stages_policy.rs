@@ -12,8 +12,8 @@ use super::super::SyncError;
 use super::super::http::SyncHttpClient;
 pub(crate) use super::carried_rekey_parse::{
     any_stale_manifest_head_changed, carried_rekey_stage_stale_error,
-    carried_rekey_stage_stale_error_with_citations, extract_stage_stale_citations,
-    require_stale_manifest_head_changed,
+    carried_rekey_stage_stale_error_with_citations, check_resign_round,
+    extract_stage_stale_citations, require_stale_manifest_head_changed,
 };
 use super::carried_rekey_stages::{
     CarriedRekeyStageConflict, CarriedRekeyStageTarget, MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS,
@@ -286,12 +286,7 @@ where
 
     for round in 0..=MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS {
         if !pending_stale.is_empty() {
-            if round == MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS {
-                return Err(carried_rekey_stage_stale_error(
-                    "carried-rekey stage remained stale after max re-sign rounds",
-                    &pending_stale,
-                ));
-            }
+            check_resign_round(round, &pending_stale)?;
             let Some(to_upload) = driver.resign_stale(&pending_stale)? else {
                 return Err(carried_rekey_stage_stale_error(
                     "stale staged ancestor invalidated inline principal policy mutation",

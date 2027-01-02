@@ -51,7 +51,7 @@ pub struct CreatedContainerResult {
 }
 
 tearleads_core::debug_fields! { |it| CreatedContainerResult {
-    container_id = it.ack.container.container_id,
+    container_id = it.ack.container.head.container_id,
     metadata_document_id = it.ack.metadata_document.id, container_key_epoch_id,
     container_kek: "[REDACTED]", metadata_document_dek: "[REDACTED]", ..
 } }
@@ -93,8 +93,8 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let parent = ctx
-        .accept_held_on_lane(ports, Cow::Owned(parent_projection))?
+    let parent = ports
+        .accept_held(Cow::Owned(parent_projection), ctx)?
         .into_owned();
     let renewed = projection_for_wrapping(
         ports,

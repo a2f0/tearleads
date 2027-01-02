@@ -16,16 +16,12 @@ use super::plan_move_recite::{ContainerRecitePlan, build_container_recite_plan};
 use super::projection_verify::parse::{ContainerProjectionWire, ManifestBundleSliceWire};
 use super::projection_verify::verify_container_writer_projection;
 use super::wire_types::{
-    ContainerReciteAck, ContainerRotationAck, MAX_RECITES_PER_PASS,
+    ContainerHeadAck, ContainerRotationAck, MAX_RECITES_PER_PASS,
     classify_container_mutation_http_error,
 };
 use super::workflows::ContainerMutationContext;
-use super::workflows_context::fetch_single_container_projection;
-pub(in crate::sync) use super::workflows_move::move_container_for_replay;
-pub use super::workflows_move::{MovedContainerOutcome, move_container, replay_move_container};
-use super::workflows_recite_pinned::{
-    PinnedReciteScope, recite_pinned_descendants_best_effort_excluding,
-};
+pub use super::workflows_move::{MoveMode, MovedContainerOutcome, move_container};
+use super::workflows_recite_pinned::PinnedReciteScope;
 pub(in crate::sync) use super::workflows_recite_pinned::{
     build_pinned_descendant_recite_projection, collect_pinned_descendant_recite_candidates,
     collect_unsynced_structural_ids,
@@ -51,7 +47,7 @@ pub fn recite_container<S, H, K, R>(
     rng: &mut R,
     projection: ContainerProjectionWire<'_>,
     ctx: &ContainerMutationContext<'_>,
-) -> Result<(ContainerReciteAck, bool), SyncError>
+) -> Result<(ContainerHeadAck, bool), SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -276,8 +272,7 @@ where
                 ports.storage,
                 ports.client,
                 ports.rng,
-                organization_id,
-                &changed,
+                &PinnedReciteScope::below(organization_id, &changed),
                 ctx,
             )
         })?;
@@ -287,7 +282,7 @@ where
     for carried in &ack.carried_rekeys {
         ports
             .exec
-            .remove_verified_container_projection(&carried.container_id);
+            .remove_verified_container_projection(&carried.head.container_id);
     }
     Ok(())
 }
@@ -315,12 +310,11 @@ where
             }
             // Reserve headroom for the caller's main mutation + retry plus 1 optional refetch.
             let scope = PinnedReciteScope {
-                organization_id: &ctx.author.organization_id,
-                ancestor_ids: changed_ids,
                 skip_subtree,
                 reserve_steps: RESERVED_WORKFLOW_STEPS_AFTER_REPAIR + 1,
+                ..PinnedReciteScope::below(&ctx.author.organization_id, changed_ids)
             };
-            let recited = recite_pinned_descendants_best_effort_excluding(
+            let recited = recite_pinned_descendants_best_effort(
                 ports.storage,
                 ports.client,
                 ports.rng,
@@ -331,13 +325,7 @@ where
                 ContainerProjectionWire::from_wire(&projection),
                 |cid| recited.iter().any(|r| r == cid),
             ) {
-                fetch_single_container_projection(
-                    ports.storage,
-                    ports.client,
-                    ports.held_citations,
-                    container_id,
-                    ctx,
-                )?
+                ports.fetch_container(container_id, ctx)?
             } else {
                 projection
             };
@@ -348,12 +336,10 @@ where
                 // Keep caller step headroom: callers such as `renew_returned_ancestor`
                 // can absorb `ContainerKekRepairInaccessible` and continue the tape.
                 let scope = PinnedReciteScope {
-                    organization_id: &ctx.author.organization_id,
-                    ancestor_ids: changed_ids,
-                    skip_subtree: None,
                     reserve_steps: RESERVED_WORKFLOW_STEPS_AFTER_REPAIR,
+                    ..PinnedReciteScope::below(&ctx.author.organization_id, changed_ids)
                 };
-                let _ = recite_pinned_descendants_best_effort_excluding(
+                let _ = recite_pinned_descendants_best_effort(
                     ports.storage,
                     ports.client,
                     ports.rng,

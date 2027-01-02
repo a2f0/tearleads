@@ -286,6 +286,36 @@ fn park_adoption_refusal<S: StoragePort + ?Sized>(
     Ok(ContainerCreateReplayOutcome::Parked)
 }
 
+/// What happens to `intent` if its folder, or the folder's document, could not be read.
+fn settle_failed_adoption_read<S, H, K, C, R>(
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+    intent: &LocalIntentRecord,
+    organization_id: &str,
+    err: SyncError,
+    is_gone: bool,
+    now_iso: &str,
+) -> Result<ContainerCreateReplayOutcome, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    if is_gone {
+        return park_deleted_create_for_parent_crawl(ports.storage, intent, &err, now_iso);
+    }
+    let api_origin = ports.client.api_origin();
+    record_adoption_read_error_and_retry(
+        ports.storage,
+        api_origin,
+        organization_id,
+        intent,
+        err,
+        now_iso,
+    )
+}
+
 pub(super) fn try_adopt_existing_container_create<S, H, K, C, R>(
     ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     container: &ContainerRecord,
@@ -318,16 +348,14 @@ where
         now_iso,
     ) {
         Ok(proj) => proj,
-        Err(err) if is_already_deleted_container_error(&err) => {
-            return park_deleted_create_for_parent_crawl(ports.storage, intent, &err, now_iso);
-        }
         Err(err) => {
-            return record_adoption_read_error_and_retry(
-                ports.storage,
-                ports.client.api_origin(),
-                &expected_org_id,
+            let gone = is_already_deleted_container_error(&err);
+            return settle_failed_adoption_read(
+                ports,
                 intent,
+                &expected_org_id,
                 err,
+                gone,
                 now_iso,
             );
         }
@@ -356,19 +384,15 @@ where
             now_iso,
         ) {
             Ok(proj) => proj,
-            Err(err)
-                if is_already_deleted_container_error(&err)
-                    || is_already_purged_or_missing_doc_error(&err) =>
-            {
-                return park_deleted_create_for_parent_crawl(ports.storage, intent, &err, now_iso);
-            }
             Err(err) => {
-                return record_adoption_read_error_and_retry(
-                    ports.storage,
-                    ports.client.api_origin(),
-                    &expected_org_id,
+                let gone = is_already_deleted_container_error(&err)
+                    || is_already_purged_or_missing_doc_error(&err);
+                return settle_failed_adoption_read(
+                    ports,
                     intent,
+                    &expected_org_id,
                     err,
+                    gone,
                     now_iso,
                 );
             }

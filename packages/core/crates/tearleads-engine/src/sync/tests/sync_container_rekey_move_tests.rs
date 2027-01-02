@@ -11,6 +11,7 @@ use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use zeroize::Zeroizing;
 
 use super::sync_container_query_helpers::encode_container_query_response;
+use super::sync_container_stale_projection_helpers::replay_move;
 use super::sync_container_test_helpers::{
     ContainerCtxBundle, ContainerTestDb, ContainerTestEnv, DynamicMockHttp, UserActor,
     ack_from_mutation_request, authed_mock_client, make_child_plan, make_root_plan, status_resp,
@@ -22,9 +23,9 @@ use crate::sync::crypto_kek::compute_container_kek_material_id;
 use crate::sync::hex_lower;
 use crate::sync::keys::epoch_keys::KeyringEntry;
 use crate::sync::mutations::{
-    ContainerRotationPlanInput, MovedContainerOutcome, build_container_move_plan,
+    ContainerRotationPlanInput, MoveMode, MovedContainerOutcome, build_container_move_plan,
     derive_container_manifest_from_state, move_container, recite_container,
-    recite_held_descendants, rekey_container, replay_move_container,
+    recite_held_descendants, rekey_container,
 };
 use crate::sync::projections_wire::{
     compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
@@ -162,13 +163,13 @@ fn assert_verified_move_access(
     expected_level: &str,
 ) {
     assert_eq!(
-        moved.ack.primary.parent_id.as_deref(),
+        moved.ack.primary.head.parent_id.as_deref(),
         Some(expected_parent)
     );
     assert_eq!(
         tearleads_client::repos::listed_places::find_signed_access(
             db,
-            &moved.ack.primary.container_id
+            &moved.ack.primary.head.container_id
         )
         .unwrap(),
         Some(expected_level)
@@ -176,7 +177,7 @@ fn assert_verified_move_access(
     assert_eq!(
         tearleads_client::repos::listed_places::compare_listed_access(
             db,
-            &moved.ack.primary.container_id,
+            &moved.ack.primary.head.container_id,
             "read",
         )
         .unwrap(),
@@ -216,7 +217,7 @@ fn verify_move_replay_and_depth_guard(
             &mut lane,
             crate::sync::mutations::ContainerProjectionWire::from_wire(&child.writer_projection),
             crate::sync::mutations::ContainerProjectionWire::from_wire(root_b_proj),
-            false,
+            MoveMode::Direct,
             ctx,
             known_keks,
         )
@@ -245,7 +246,7 @@ fn verify_move_replay_and_depth_guard(
         let mut c_rep = authed_mock_client(&mut http_replay, clock);
         let mut lane =
             crate::sync::mutations::SyncLanePorts::new(db, &mut c_rep, crypto, rng, held);
-        replay_move_container(&mut lane, "ctr-movable", "ctr-root-b", ctx, known_keks).unwrap()
+        replay_move(&mut lane, ["ctr-movable", "ctr-root-b"], ctx, known_keks).unwrap()
     };
     assert!(matches!(replayed, MovedContainerOutcome::AlreadyApplied(_)));
 

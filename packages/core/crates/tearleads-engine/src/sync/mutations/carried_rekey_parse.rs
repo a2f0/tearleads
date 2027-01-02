@@ -7,6 +7,7 @@ use tearleads_core::canonical::StringSet;
 use super::super::SyncError;
 use super::super::error::HttpStatusError;
 use super::super::folders::folder_key_parse::outdated_levels_in_keks;
+use super::carried_rekey_stages::MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS;
 use super::plan_helpers::read_projection_leaf;
 use super::verified_projection::VerifiedWriterProjection;
 use super::wire_types::CODE_CARRIED_REKEY_STAGE_STALE;
@@ -326,6 +327,20 @@ pub(crate) fn carried_rekey_stage_stale_error(
         stale_container_ids,
         &StageStaleCitations::default(),
     )
+}
+
+/// Refuses to sign `stale_container_ids` once more after the last round.
+pub(crate) fn check_resign_round(
+    round: usize,
+    stale_container_ids: &[String],
+) -> Result<(), SyncError> {
+    if round < MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS {
+        return Ok(());
+    }
+    Err(carried_rekey_stage_stale_error(
+        "carried-rekey stage remained stale after max re-sign rounds",
+        stale_container_ids,
+    ))
 }
 
 #[cfg(test)]

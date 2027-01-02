@@ -30,9 +30,9 @@ use super::projection_replay::{
 };
 use super::projection_verify::parse::{
     AccessEventBodyWire, BundleMapWire, DocumentProjectionWire, ManifestBundleSliceWire,
-    ManifestBundleWire, ManifestStateWire, ProjectionVerifyTrust, RawManifestWire,
+    ManifestBundleWire, ManifestStateWire, RawManifestWire,
 };
-use super::projection_verify::verify_signed_access_bundle_event;
+use super::projection_verify::{ProjectionVerifyTrust, verify_signed_access_bundle_event};
 use super::projection_verify_doc_key::linked_folders;
 use crate::sync::crawl::cited_paths_floors::assert_container_heads_descend_from_floors;
 

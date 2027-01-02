@@ -10,7 +10,7 @@ use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::folder_key_currency::{FolderForShare, FolderShareProjection};
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::{
-    ContainerMutationContext, ContainerShareRecipient, path_container_ids,
+    ContainerMutationContext, ContainerShareRecipient, PinnedReciteScope, path_container_ids,
     recite_pinned_descendants_best_effort, share_container,
 };
 
@@ -212,8 +212,7 @@ pub(crate) fn execute_share<H: EngineHostCallbacks>(
         env.storage,
         env.client,
         env.rng,
-        &ctx.author.organization_id,
-        &[container_id.to_owned()],
+        &PinnedReciteScope::below(&ctx.author.organization_id, &[container_id.to_owned()]),
         ctx,
     )?;
     let mut evict_container_ids =
