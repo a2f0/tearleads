@@ -30,10 +30,8 @@ function useRootOrganizationIds(params: {
   );
 
   useEffect(() => {
-    if (!enabled || !engineClient) {
-      setRootOrgIds(null);
-      return;
-    }
+    setRootOrgIds(null);
+    if (!enabled || !engineClient) return;
 
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;

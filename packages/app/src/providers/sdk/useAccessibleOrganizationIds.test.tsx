@@ -5,7 +5,7 @@ import type {
   LocalOrganizationSummary,
 } from "@tearleads/client-sdk";
 import * as EngineOrgQueries from "@tearleads/client-sdk/engine-workflows";
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { createMockEngineClient } from "../../../test/helpers/engine/mockEngineClient";
 import { isDetachedOrganizationId } from "../../stores/explorer/orphanedDocuments";
 import * as UseIdentityEngineClient from "../engine/useIdentityEngineClient";
@@ -25,7 +25,7 @@ function setupScope(params: {
   defaultOrganizationId?: string | null;
   listLocalOrganizations?: () => Promise<LocalOrganizationSummary[]>;
 }) {
-  const listLocalOrganizations =
+  let listLocalOrganizations =
     params.listLocalOrganizations ?? mock(async () => []);
   const mockEngine = createMockEngineClient();
   const notices = new Set<(slices: ReadonlyArray<EngineSliceId>) => void>();
@@ -37,10 +37,12 @@ function setupScope(params: {
     },
   };
 
+  const engineClient = spyOn(
+    UseIdentityEngineClient,
+    "useIdentityEngineClient",
+  ).mockReturnValue(client);
   spies.push(
-    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
-      client,
-    ),
+    engineClient,
     spyOn(EngineOrgQueries, "listEngineLocalOrganizations").mockImplementation(
       () => listLocalOrganizations(),
     ),
@@ -55,6 +57,11 @@ function setupScope(params: {
   );
 
   return {
+    /** The app opens another engine, which lists its own organizations. */
+    swapEngine: (list: () => Promise<LocalOrganizationSummary[]>) => {
+      listLocalOrganizations = list;
+      engineClient.mockReturnValue({ ...client });
+    },
     /** The engine reports the change of folders that a sync made. */
     reportFolderChange: () => {
       for (const notify of notices) notify(["explorer", "sync-queues"]);
@@ -85,6 +92,22 @@ test("an organization whose root left the device counts as detached", async () =
   });
   expect(result.current).toEqual(["org-personal"]);
   expect(isDetachedOrganizationId("org-team", result.current)).toBe(true);
+});
+
+test("another engine's organizations do not stay until the new one answers", async () => {
+  const first = setupScope({
+    listLocalOrganizations: async () => [
+      { name: "Team", organizationId: "org-team", rootContainerId: "r2" },
+    ],
+  });
+  const { result, rerender } = renderHook(() => useAccessibleOrganizationIds());
+  await waitFor(() =>
+    expect(result.current).toEqual(["org-personal", "org-team"]),
+  );
+
+  first.swapEngine(() => new Promise(() => undefined));
+  rerender();
+  expect(result.current).toBeUndefined();
 });
 
 test("includes only workspace roots, coalesces sync bursts, and drops stale responses", async () => {

@@ -1,12 +1,12 @@
 import type { createEngineOrgManagerActions } from "@tearleads/client-sdk/engine-workflows";
-import { requireEngineClient } from "../../providers/engine/requireEngineClient";
+import { refuseWithoutEngine } from "../../providers/engine/requireEngineClient";
 
 export type OrgManagerEngineActions = ReturnType<
   typeof createEngineOrgManagerActions
 >;
 
 const nothingStored = async () => null;
-const refuse = async () => requireEngineClient(null) as never;
+const refuse = async () => refuseWithoutEngine();
 
 /**
  * What the org manager can do until the identity has an engine: it finds
