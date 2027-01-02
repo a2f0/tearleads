@@ -8,7 +8,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useMemo,
   useReducer,
   useRef,
   useState,
@@ -18,10 +17,7 @@ import { DocumentContext } from "../../stores/documents/DocumentsProvider";
 import type { AttachmentPreviewNoticeSource } from "../shared/AttachmentPreviewNotice";
 import { useInlineDocumentBlame } from "../shared/blame/useInlineDocumentBlame";
 import { DocumentFind } from "../shared/find/DocumentFind";
-import type { DocumentFindCloseReason } from "../shared/find/DocumentFindBar";
-import { readElementSelectionText } from "../shared/find/HighlightedTextContent";
-import type { TextMatchRange } from "../shared/find/textMatchRanges";
-import { useTextDocumentFind } from "../shared/find/useTextDocumentFind";
+import { useEditorTextFind } from "../shared/find/useEditorTextFind";
 import { NoteAttachmentOverlay } from "./NoteAttachmentPreview";
 import {
   type NoteAttachmentImageUrlBySlotId,
@@ -85,91 +81,7 @@ function NoteAttachmentFileInput({
   );
 }
 
-function useNoteFindController(params: {
-  readonly editorRef: RefObject<HTMLTextAreaElement | null>;
-  readonly enabled: boolean;
-  readonly readOnly: boolean;
-  readonly readOnlyBodyRef: RefObject<HTMLElement | null>;
-  readonly ready: boolean;
-  readonly surfaceRef: RefObject<HTMLDivElement | null>;
-  readonly text: string;
-}) {
-  const {
-    editorRef,
-    enabled,
-    readOnly,
-    readOnlyBodyRef,
-    ready,
-    surfaceRef,
-    text,
-  } = params;
-  const activeDocument = useContext(DocumentContext);
-
-  const getSelectedNoteText = useCallback((): string | null => {
-    if (readOnly) {
-      return readElementSelectionText(readOnlyBodyRef.current);
-    }
-    const editor = editorRef.current;
-    if (!editor || document.activeElement !== editor) {
-      return null;
-    }
-    const start = editor.selectionStart ?? 0;
-    const end = editor.selectionEnd ?? 0;
-    return end > start ? editor.value.slice(start, end) : null;
-  }, [editorRef, readOnly, readOnlyBodyRef]);
-
-  const handleFindClose = useCallback(
-    (closingMatch: TextMatchRange | null, reason: DocumentFindCloseReason) => {
-      // Closing from inside the editor or via the toolbar toggle leaves the
-      // user's existing cursor and selection untouched.
-      if (reason === "editor-escape" || reason === "toolbar-toggle") {
-        return;
-      }
-      if (readOnly) {
-        readOnlyBodyRef.current?.focus();
-        return;
-      }
-      const editor = editorRef.current;
-      if (!editor || editor.disabled) {
-        return;
-      }
-      editor.focus();
-      if (
-        reason === "bar-escape" &&
-        closingMatch &&
-        closingMatch.start >= 0 &&
-        closingMatch.end <= editor.value.length
-      ) {
-        editor.setSelectionRange(closingMatch.start, closingMatch.end);
-      }
-    },
-    [editorRef, readOnly, readOnlyBodyRef],
-  );
-
-  const find = useTextDocumentFind({
-    containerRef: surfaceRef,
-    disabled: !ready,
-    documentKey: activeDocument,
-    enabled,
-    getSelectedText: getSelectedNoteText,
-    onClose: handleFindClose,
-    text,
-    toolbarActionId: "note-document-find",
-  });
-  const bodyFind = useMemo(
-    () => ({
-      activeIndex: find.activeIndex,
-      isOpen: find.isOpen,
-      matches: find.matches,
-      scrollRevision: find.scrollRevision,
-    }),
-    [find.activeIndex, find.isOpen, find.matches, find.scrollRevision],
-  );
-
-  return { bodyFind, find };
-}
-
-interface NoteEditorFieldsProps {
+export interface NoteEditorFieldsProps {
   attachments: ReadonlyArray<DocumentAttachment>;
   attachmentsAddedRevision?: number | undefined;
   attachmentStatusBySlotId: NoteAttachmentStatusBySlotId;
@@ -331,14 +243,15 @@ function useNoteEditorSurfaceState(props: NoteEditorFieldsProps) {
     enabled: props.ready,
     id: "note-document-blame",
   });
-  const { bodyFind, find } = useNoteFindController({
+  const find = useEditorTextFind({
+    containerRef: surfaceRef,
     editorRef,
     enabled: !inlineBlame.isOpen,
-    readOnly: props.readOnly,
-    readOnlyBodyRef,
+    isEditing: !props.readOnly,
+    readTextRef: readOnlyBodyRef,
     ready: props.ready,
-    surfaceRef,
     text: props.text,
+    toolbarActionId: "note-document-find",
   });
   const drawer = useNoteAttachmentsDrawer({
     attachmentCount: props.attachments.length,
@@ -353,7 +266,6 @@ function useNoteEditorSurfaceState(props: NoteEditorFieldsProps) {
     props.handleRemoveAttachment,
   );
   return {
-    bodyFind,
     compact,
     drawer,
     dropzoneClassName,
@@ -380,7 +292,6 @@ function useNoteEditorSurfaceState(props: NoteEditorFieldsProps) {
 // a tile opens an enlarged preview overlay.
 export function NoteEditorFields(props: NoteEditorFieldsProps) {
   const {
-    bodyFind,
     compact,
     drawer,
     dropzoneClassName,
@@ -411,7 +322,7 @@ export function NoteEditorFields(props: NoteEditorFieldsProps) {
           ) : (
             <NoteBody
               editorRef={editorRef}
-              find={bodyFind}
+              find={find}
               readOnly={props.readOnly}
               readOnlyBodyRef={readOnlyBodyRef}
               ready={props.ready}

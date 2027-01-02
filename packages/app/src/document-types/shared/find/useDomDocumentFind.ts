@@ -4,20 +4,17 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useReducer,
   useRef,
   useState,
 } from "react";
+import type { DocumentFindBarModel } from "./DocumentFind";
 import type { DocumentFindCloseReason } from "./DocumentFindBar";
 import { usePendingInitialFindQuery } from "./DocumentFindInitialQuery";
-import { useDocumentFindSuppressed } from "./DocumentFindScope";
 import {
   clampFindMatchIndex,
   type DocumentFindEvent,
   type DocumentFindOpenOptions,
   type DocumentFindState,
-  INITIAL_DOCUMENT_FIND_STATE,
-  transitionDocumentFind,
 } from "./documentFindMachine";
 import {
   applyDomFindHighlights,
@@ -29,27 +26,15 @@ import {
 } from "./domFindScanner";
 import { readElementSelectionText } from "./HighlightedTextContent";
 import { useDocumentFindShortcut } from "./useDocumentFindShortcut";
+import {
+  useFocusAfterFind,
+  useViewerFindState,
+  viewerFindModel,
+} from "./useDocumentFindState";
 import { useDocumentFindToolbarAction } from "./useDocumentFindToolbarAction";
 
-export interface DomDocumentFindModel {
-  readonly activeIndex: number;
-  readonly available: boolean;
-  readonly close: (reason?: DocumentFindCloseReason) => void;
-  readonly focusRevision: number;
-  readonly isOpen: boolean;
-  readonly matchCase: boolean;
-  readonly matchCount: number;
-  readonly next: () => void;
-  readonly open: (
-    initialQuery?: string,
-    options?: DocumentFindOpenOptions,
-  ) => void;
-  readonly previous: () => void;
-  readonly query: string;
-  readonly setQuery: (query: string) => void;
+export interface DomDocumentFindModel extends DocumentFindBarModel {
   readonly toggle: () => void;
-  readonly toggleMatchCase: () => void;
-  readonly truncated: boolean;
 }
 
 const DOM_FIND_MUTATION_OPTIONS: MutationObserverInit = {
@@ -378,55 +363,36 @@ export function useDomDocumentFind(params: {
     registerToolbarAction = true,
     toolbarActionId = "structured-document-find",
   } = params;
-  const suppressed = useDocumentFindSuppressed();
-  const findActive = enabled && !suppressed;
-  const [state, dispatch] = useReducer(
-    transitionDocumentFind,
-    INITIAL_DOCUMENT_FIND_STATE,
-  );
-  const [trackedDocumentKey, setTrackedDocumentKey] = useState(documentKey);
-  if (!Object.is(trackedDocumentKey, documentKey)) {
-    setTrackedDocumentKey(documentKey);
-    dispatch({ type: "document-switched" });
-  }
-  if (!findActive && state.status === "open") {
-    dispatch({ type: "closed" });
-  }
+  const {
+    available: findActive,
+    dispatch,
+    state,
+    stateRef,
+  } = useViewerFindState({ documentKey, enabled });
   useApplyInitialDomFindQuery({ dispatch, findActive });
-  const stateRef = useRef(state);
-  stateRef.current = state;
   const matchesRef = useRef<ReadonlyArray<DomFindMatch>>([]);
   const stampedElementsRef = useRef<Set<HTMLElement>>(new Set());
   const ownerIdRef = useRef<symbol>(Symbol("dom-find-owner"));
 
-  const isOpen = findActive && state.status === "open";
-  const query = isOpen ? state.query : "";
-  const activeIndex = isOpen ? state.activeIndex : -1;
-  const scrollRevision = isOpen ? state.scrollRevision : 0;
+  const find = viewerFindModel(state, findActive);
+  const { isOpen } = find;
   const domRevision = useDomFindMutationRevision(containerRef, isOpen);
 
   useApplyDomFindScan({
-    activeIndex,
+    activeIndex: find.activeIndex,
     containerRef,
     dispatch,
     domRevision,
     isOpen,
-    matchCase: state.matchCase,
+    matchCase: find.matchCase,
     matchesRef,
     ownerId: ownerIdRef.current,
-    query,
-    scrollRevision,
+    query: find.query,
+    scrollRevision: find.scrollRevision,
     stampedElementsRef,
   });
 
-  const onCloseRestoreFocus = useCallback(
-    (reason: DocumentFindCloseReason) => {
-      if (reason === "bar-escape" || reason === "bar-close") {
-        containerRef.current?.focus();
-      }
-    },
-    [containerRef],
-  );
+  const onCloseRestoreFocus = useFocusAfterFind(containerRef);
   const actions = useDomFindActions({
     dispatch,
     onCloseRestoreFocus,
@@ -442,15 +408,5 @@ export function useDomDocumentFind(params: {
     toolbarActionId,
   });
 
-  return {
-    ...actions,
-    activeIndex,
-    available: findActive,
-    focusRevision: isOpen ? state.focusRevision : 0,
-    isOpen,
-    matchCase: state.matchCase,
-    matchCount: isOpen ? state.matchCount : 0,
-    query,
-    truncated: isOpen ? state.truncated : false,
-  };
+  return { ...actions, ...find };
 }

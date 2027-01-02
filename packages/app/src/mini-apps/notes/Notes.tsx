@@ -39,31 +39,7 @@ export function Notes({
 
   return (
     <MiniAppRoot padding="none">
-      <NoteEditorFields
-        attachments={model.attachments}
-        attachmentsAddedRevision={model.attachmentsAddedRevision}
-        attachmentStatusBySlotId={model.attachmentStatusBySlotId}
-        attachmentStorageKeyBySlotId={model.attachmentStorageKeyBySlotId}
-        canAttach={model.canAttach}
-        dragActive={model.dragActive}
-        fileInputId={model.fileInputId}
-        fileInputRef={model.fileInputRef}
-        handleDownloadAttachment={model.handleDownloadAttachment}
-        handleDragEnter={model.handleDragEnter}
-        handleDragLeave={model.handleDragLeave}
-        handleDragOver={model.handleDragOver}
-        handleDrop={model.handleDrop}
-        handleRemoveAttachment={model.handleRemoveAttachment}
-        handleSelectBlob={model.handleSelectBlob}
-        handleSelectedFiles={model.handleSelectedFiles}
-        imageUrlBySlotId={model.imageUrlBySlotId}
-        previewNotice={model.previewNotice}
-        ready={model.ready}
-        readOnly={model.readOnly}
-        setText={model.setText}
-        syncing={model.syncing}
-        text={model.text}
-      />
+      <NoteEditorFields {...model} />
     </MiniAppRoot>
   );
 }

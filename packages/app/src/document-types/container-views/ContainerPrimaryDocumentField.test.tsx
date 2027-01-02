@@ -1,12 +1,5 @@
 import { afterEach, expect, mock, test } from "bun:test";
-import {
-  type ContainerDocumentQueries,
-  type ContainerDocumentSidebarRow,
-  type ContainerNode,
-  createDomainScope,
-  type DocumentSummary,
-  syncedContainerDocumentObjectSyncState,
-} from "@tearleads/client-sdk";
+import type { DocumentSummary } from "@tearleads/client-sdk";
 import {
   act,
   cleanup,
@@ -15,56 +8,32 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
+import {
+  listedDocument,
+  personContact,
+  personFolder,
+  personFolderProps,
+} from "../../../test/helpers/explorer/containerDocuments";
 import { ContainerPrimaryDocumentField } from "./ContainerPrimaryDocumentField";
 
 afterEach(cleanup);
-const node: ContainerNode = {
-  id: "folder",
-  kind: "container",
-  name: "Person",
-  parentId: null,
-  organizationId: "org",
-  effectiveAccessLevel: "admin",
-  syncState: syncedContainerDocumentObjectSyncState,
-  primaryDocumentId: "remote-current",
-};
-const current: DocumentSummary = {
-  id: "local-current",
-  documentId: "remote-current",
-  documentKind: "contact",
-  containerId: "folder",
-  title: "Current contact",
-  updatedAt: "now",
-};
-function candidate(index: number): ContainerDocumentSidebarRow {
-  return {
-    localId: `local-${index}`,
-    documentId: `remote-${index}`,
-    documentKind: "contact",
-    containerId: "folder",
-    title: `Contact ${index}`,
-    updatedAt: null,
-    syncState: syncedContainerDocumentObjectSyncState,
-  };
-}
+
 function setup() {
+  const shown = personFolderProps();
+  Object.assign(shown.documentQueries, {
+    listContainerDocumentSidebarWindow: async () => ({
+      rows: [listedDocument("contact", 0)],
+      totalCount: 1,
+    }),
+    loadContainerDocumentSummary: mock(async () => personContact),
+  });
   return {
-    node,
-    scope: createDomainScope(),
-    revision: 0,
-    readOnly: false,
+    ...shown,
     logError: mock(() => {}),
     setPrimary: mock(async (_id: string, documentId: string | null) => ({
-      ...node,
+      ...personFolder,
       primaryDocumentId: documentId,
     })),
-    documentQueries: {
-      loadContainerDocumentSummary: mock(async () => current),
-      listContainerDocumentSidebarWindow: mock(async () => ({
-        rows: [candidate(0)],
-        totalCount: 1,
-      })),
-    } as unknown as ContainerDocumentQueries,
   };
 }
 function openOptions(view: RenderResult) {
@@ -77,12 +46,12 @@ test("selecting a synced document saves its canonical ID and None clears it", as
   await waitFor(() =>
     expect(
       view.getByRole("combobox", { name: "Primary document" }).textContent,
-    ).toContain("Current contact"),
+    ).toContain("Ada"),
   );
   openOptions(view);
   fireEvent.click(await view.findByRole("option", { name: "Contact 0" }));
   await waitFor(() =>
-    expect(p.setPrimary).toHaveBeenCalledWith("folder", "remote-0"),
+    expect(p.setPrimary).toHaveBeenCalledWith("folder", "remote-contact-0"),
   );
   await waitFor(() =>
     expect((view.getByRole("combobox") as HTMLButtonElement).disabled).toBe(
@@ -129,11 +98,11 @@ test("20-row pages preserve a current selection outside both pages", async () =>
   const list = mock(async (input: { offset: number; limit: number }) => ({
     rows: Array.from(
       { length: Math.min(input.limit, 23 - input.offset) },
-      (_, index) => candidate(input.offset + index),
+      (_, index) => listedDocument("contact", input.offset + index),
     ),
     totalCount: 23,
   }));
-  const summary = mock(async () => current);
+  const summary = mock(async () => personContact);
   p.documentQueries.listContainerDocumentSidebarWindow = list;
   p.documentQueries.loadContainerDocumentSummary = summary;
   const view = render(<ContainerPrimaryDocumentField {...p} />);
@@ -144,17 +113,19 @@ test("20-row pages preserve a current selection outside both pages", async () =>
     limit: 20,
   });
   await waitFor(() =>
-    expect(view.getByRole("combobox").textContent).toContain(current.title),
+    expect(view.getByRole("combobox").textContent).toContain(
+      personContact.title,
+    ),
   );
   expect(summary).toHaveBeenCalledWith({
     containerId: "folder",
-    documentId: "remote-current",
+    documentId: "remote-contact",
   });
   openOptions(view);
   expect(view.getAllByRole("option")).toHaveLength(22);
   expect(
     view
-      .getByRole("option", { name: current.title })
+      .getByRole("option", { name: personContact.title })
       .getAttribute("aria-selected"),
   ).toBe("true");
   expect(view.queryByRole("option", { name: "Contact 20" })).toBeNull();
@@ -172,7 +143,7 @@ test("20-row pages preserve a current selection outside both pages", async () =>
   expect(view.queryByRole("option", { name: "Contact 0" })).toBeNull();
   expect(
     view
-      .getByRole("option", { name: current.title })
+      .getByRole("option", { name: personContact.title })
       .getAttribute("aria-selected"),
   ).toBe("true");
   fireEvent.keyDown(view.getByRole("combobox"), { key: "Escape" });
@@ -190,8 +161,12 @@ test("unsynced drafts are omitted and empty titles use the dropdown fallback", a
   const p = setup();
   p.documentQueries.listContainerDocumentSidebarWindow = async () => ({
     rows: [
-      { ...candidate(0), documentId: null, title: "Unsynced draft" },
-      { ...candidate(1), title: "" },
+      {
+        ...listedDocument("contact", 0),
+        documentId: null,
+        title: "Unsynced draft",
+      },
+      { ...listedDocument("contact", 1), title: "" },
     ],
     totalCount: 2,
   });
@@ -204,7 +179,7 @@ test("unsynced drafts are omitted and empty titles use the dropdown fallback", a
     await view.findByRole("option", { name: "Untitled document" }),
   );
   await waitFor(() =>
-    expect(p.setPrimary).toHaveBeenCalledWith("folder", "remote-1"),
+    expect(p.setPrimary).toHaveBeenCalledWith("folder", "remote-contact-1"),
   );
 });
 
@@ -213,7 +188,7 @@ test.each(["read", "metadata-unready", "trash"])(
   async (reason) => {
     const p = setup();
     p.node = {
-      ...node,
+      ...personFolder,
       effectiveAccessLevel: reason === "read" ? "read" : "admin",
       metadataReady: reason !== "metadata-unready",
     };
@@ -259,13 +234,13 @@ test("a failed current-title lookup still allows selecting another document", as
   openOptions(view);
   fireEvent.click(await view.findByRole("option", { name: "Contact 0" }));
   await waitFor(() =>
-    expect(p.setPrimary).toHaveBeenCalledWith("folder", "remote-0"),
+    expect(p.setPrimary).toHaveBeenCalledWith("folder", "remote-contact-0"),
   );
 });
 
 test("an open dropdown keeps its choices and title during a sync refresh", async () => {
   const p = setup();
-  const initialPage = { rows: [candidate(0)], totalCount: 23 };
+  const initialPage = { rows: [listedDocument("contact", 0)], totalCount: 23 };
   const nextPage = Promise.withResolvers<typeof initialPage>();
   const nextPrimary = Promise.withResolvers<DocumentSummary>();
   p.documentQueries.listContainerDocumentSidebarWindow = mock(() =>
@@ -273,22 +248,24 @@ test("an open dropdown keeps its choices and title during a sync refresh", async
   )
     .mockImplementationOnce(async () => initialPage)
     .mockImplementation(() => nextPage.promise);
-  p.documentQueries.loadContainerDocumentSummary = mock(async () => current)
-    .mockImplementationOnce(async () => current)
+  p.documentQueries.loadContainerDocumentSummary = mock(
+    async () => personContact,
+  )
+    .mockImplementationOnce(async () => personContact)
     .mockImplementation(() => nextPrimary.promise);
   const view = render(<ContainerPrimaryDocumentField {...p} />);
   await waitFor(() =>
-    expect(view.getByRole("combobox").textContent).toContain("Current contact"),
+    expect(view.getByRole("combobox").textContent).toContain("Ada"),
   );
   openOptions(view);
   view.rerender(<ContainerPrimaryDocumentField {...p} revision={1} />);
-  expect(view.getByRole("combobox").textContent).toContain("Current contact");
+  expect(view.getByRole("combobox").textContent).toContain("Ada");
   expect(view.getByRole("option", { name: "Contact 0" })).toBeTruthy();
   expect(view.getByRole("button", { name: "Next documents" })).toBeTruthy();
   expect(view.queryByText("Loading documents…")).toBeNull();
   await act(async () => {
-    nextPage.resolve({ rows: [candidate(1)], totalCount: 23 });
-    nextPrimary.resolve({ ...current, title: "Updated contact" });
+    nextPage.resolve({ rows: [listedDocument("contact", 1)], totalCount: 23 });
+    nextPrimary.resolve({ ...personContact, title: "Updated contact" });
   });
   await waitFor(() =>
     expect(view.getByRole("combobox").textContent).toContain("Updated contact"),
@@ -296,13 +273,13 @@ test("an open dropdown keeps its choices and title during a sync refresh", async
   expect(view.queryByRole("option", { name: "Contact 0" })).toBeNull();
   fireEvent.click(view.getByRole("option", { name: "Contact 1" }));
   await waitFor(() =>
-    expect(p.setPrimary).toHaveBeenCalledWith("folder", "remote-1"),
+    expect(p.setPrimary).toHaveBeenCalledWith("folder", "remote-contact-1"),
   );
 });
 
 test("a container without a primary starts at None and can select a document", async () => {
   const p = setup();
-  p.node = { ...node, primaryDocumentId: null };
+  p.node = { ...personFolder, primaryDocumentId: null };
   const view = render(<ContainerPrimaryDocumentField {...p} />);
   await act(async () => {});
   expect(
@@ -312,12 +289,12 @@ test("a container without a primary starts at None and can select a document", a
   openOptions(view);
   fireEvent.click(await view.findByRole("option", { name: "Contact 0" }));
   await waitFor(() =>
-    expect(p.setPrimary).toHaveBeenCalledWith("folder", "remote-0"),
+    expect(p.setPrimary).toHaveBeenCalledWith("folder", "remote-contact-0"),
   );
   view.rerender(
     <ContainerPrimaryDocumentField
       {...p}
-      node={{ ...p.node, primaryDocumentId: "remote-0" }}
+      node={{ ...p.node, primaryDocumentId: "remote-contact-0" }}
       revision={1}
     />,
   );
@@ -337,7 +314,7 @@ test.each([0, 1, 20])(
     }) => ({
       rows: Array.from(
         { length: Math.max(0, Math.min(limit, totalCount - offset)) },
-        (_, index) => candidate(offset + index),
+        (_, index) => listedDocument("contact", offset + index),
       ),
       totalCount,
     });
@@ -359,7 +336,7 @@ test.each([0, 1, 20])(
     if (remaining > 0) {
       fireEvent.click(await view.findByRole("option", { name: "Contact 0" }));
       await waitFor(() =>
-        expect(p.setPrimary).toHaveBeenCalledWith("folder", "remote-0"),
+        expect(p.setPrimary).toHaveBeenCalledWith("folder", "remote-contact-0"),
       );
     } else {
       expect(
