@@ -340,6 +340,9 @@ fn principal_history_merkle_refcounts_and_org_move_reclaim() {
             .progress,
         "p-v2"
     );
+    let pinned = ["root-a".to_owned(), "mid-a".to_owned()];
+    let kept = read_principal_history_proof_nodes(&mut db, scope, &pinned).unwrap();
+    assert_eq!(kept.len(), 2);
 
     // Re-saving prefix with a changed organization_id releases the old org's root.
     let mut moved_prefix = prefix_v2;
@@ -348,13 +351,9 @@ fn principal_history_merkle_refcounts_and_org_move_reclaim() {
     moved_prefix.root_hash = None;
     assert!(save_principal_history_prefix(&mut db, &moved_prefix, false).unwrap());
     assert!(
-        read_principal_history_proof_nodes(
-            &mut db,
-            scope,
-            &["root-a".to_owned(), "mid-a".to_owned()]
-        )
-        .unwrap()
-        .is_empty()
+        read_principal_history_proof_nodes(&mut db, scope, &pinned)
+            .unwrap()
+            .is_empty()
     );
 }
 
