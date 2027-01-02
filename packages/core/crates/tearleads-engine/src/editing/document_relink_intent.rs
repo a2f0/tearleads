@@ -3,6 +3,7 @@
 
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
+use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::document_runtime::{
     IntentLinkOperation, list_intent_link_targets, replace_intent_link_targets,
 };
@@ -272,7 +273,7 @@ pub(crate) fn write_relink_projections<S: StoragePort + ?Sized>(
         }
     }
     let places = ShownPlaces {
-        primary: fallback_primary_container(Some(primary_container_id), None, &shown),
+        primary: first_known_folder(tx, Some(primary_container_id), None, &shown)?,
         folders: shown.into_iter().collect(),
     };
     let primary = Some(&places.primary).filter(|folder| !folder.is_empty());
@@ -331,6 +332,38 @@ pub(crate) fn fallback_primary_container(
         .or_else(|| links.iter().next().map(String::as_str))
         .unwrap_or_default()
         .to_owned()
+}
+
+/// Those of `links` that this device knows. A document can also be in folders that the user
+/// cannot see.
+pub(crate) fn known_folders<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    links: &StringSet,
+) -> Result<StringSet, RepoError> {
+    let mut known = StringSet::new();
+    for folder in links {
+        if get_container(storage, folder)?.is_some() {
+            known.insert(folder.clone());
+        }
+    }
+    Ok(known)
+}
+
+/// The same, among the folders that this device knows. Another one shows the document first
+/// only if the device knows none.
+pub(crate) fn first_known_folder<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    preferred: Option<&str>,
+    existing_primary: Option<&str>,
+    links: &StringSet,
+) -> Result<String, RepoError> {
+    let known = known_folders(storage, links)?;
+    let among = if known.is_empty() { links } else { &known };
+    Ok(fallback_primary_container(
+        preferred,
+        existing_primary,
+        among,
+    ))
 }
 
 pub(crate) fn invert_placement_intent_links<S: StoragePort + ?Sized>(
