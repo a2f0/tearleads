@@ -3,6 +3,8 @@ import { createEngineClient, EngineClosedError } from "../../engine";
 import { getOrCreateEngineDocumentStore } from "./engineDocumentStore";
 import { makeDocumentsRuntime } from "./replaceableEngine.testUtils";
 
+const CLOSED = [expect.any(EngineClosedError)];
+
 /** A note whose engine holds every command until `answer` is called. */
 function openNoteOverSlowEngine(
   options?: Parameters<typeof getOrCreateEngineDocumentStore>[3],
@@ -31,21 +33,31 @@ function openNoteOverSlowEngine(
   return { answer: (error: Error) => answer(error), client, logged, store };
 }
 
-test("a note that is to open after its engine was closed logs no error", async () => {
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test("a note that is only shown logs nothing if its engine was closed on purpose", async () => {
   const { client, logged, store } = openNoteOverSlowEngine();
   await client.close();
-  expect(await store.ensureInitialized()).toBe(false);
+  store.retainSession();
+  await settle();
+  expect(await store.ensureInitialized({ nothingToLose: true })).toBe(false);
   expect(logged).toEqual([]);
-  await expect(client.dispatch({ method: "version" })).rejects.toBeInstanceOf(
-    EngineClosedError,
-  );
+});
+
+test("a caller that may have something to save is logged by default", async () => {
+  const { client, logged, store } = openNoteOverSlowEngine();
+  await client.close();
+  store.retainSession();
+  expect(await store.ensureInitialized()).toBe(false);
+  expect(logged).toEqual(CLOSED);
 });
 
 test("text typed into a note whose engine was closed is logged as lost", async () => {
   const { client, logged, store } = openNoteOverSlowEngine();
   await client.close();
+  store.retainSession();
   await store.setText("Typed too late");
-  expect(logged).toEqual([expect.any(EngineClosedError)]);
+  expect(logged).toEqual(CLOSED);
 });
 
 test.each([
@@ -57,16 +69,17 @@ test.each([
   async (_, options) => {
     const { client, logged, store } = openNoteOverSlowEngine(options);
     await client.close();
-    expect(await store.ensureInitialized()).toBe(false);
-    expect(logged).toEqual([expect.any(EngineClosedError)]);
+    store.retainSession();
+    await settle();
+    expect(logged).toEqual(CLOSED);
   },
 );
 
 test("a note that the engine refuses to open logs why", async () => {
   const { answer, logged, store } = openNoteOverSlowEngine();
-  const opened = store.ensureInitialized();
+  store.retainSession();
   const refusal = new Error("The engine refused it.");
   answer(refusal);
-  expect(await opened).toBe(false);
+  await settle();
   expect(logged).toEqual([refusal]);
 });

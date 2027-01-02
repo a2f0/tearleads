@@ -22,7 +22,7 @@ import {
   createEngineDocumentStoreMethods,
 } from "./engineDocumentStoreMutations";
 import type { EngineDocumentOpsContext } from "./engineDocumentStoreOps";
-import { hasInputToStore, unsavedReasonOf } from "./engineDocumentStoreState";
+import { unsavedReasonOf } from "./engineDocumentStoreState";
 import {
   type EngineDocumentTypedFieldsEvent,
   transitionEngineDocumentTypedFields,
@@ -267,7 +267,7 @@ function updateEngineDocumentStoreRuntime(
       nextRuntime.auth.organizationId !== prevOrgId ||
       nextRuntime.auth.userId !== prevUserId)
   ) {
-    void lifecycle.ensureInitialized();
+    void lifecycle.openToShow();
   }
 }
 
@@ -357,7 +357,10 @@ export function getOrCreateEngineDocumentStore(
     hasUnsavedLocalEdits: () =>
       state.unsavedLocalEdits || unsavedReasonOf(state) !== null,
     isBlank: () =>
-      state.sessionState.status === "unstored" && !hasInputToStore(state),
+      state.sessionState.status === "unstored" &&
+      state.queuedWriteCount === 0 &&
+      state.typedText.status === "none" &&
+      unsavedReasonOf(state) === null,
     joinOpen(next) {
       const { status } = state.sessionState;
       if (status === "idle" || status === "unstored") {
@@ -367,7 +370,7 @@ export function getOrCreateEngineDocumentStore(
     retainSession() {
       state.retainCount += 1;
       lifecycle.ensureSubscriptions();
-      void lifecycle.ensureInitialized();
+      void lifecycle.openToShow();
       let released = false;
       return () => {
         if (released) return;

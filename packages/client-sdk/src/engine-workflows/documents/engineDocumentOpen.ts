@@ -11,11 +11,7 @@ import type {
   EngineDocumentSessionEvent,
 } from "./engineDocumentSessionMachine";
 import { normalizeInitialFields } from "./engineDocumentStoreHelpers";
-import {
-  type EngineDocumentStoreState,
-  hasInitialContent,
-  hasInputToStore,
-} from "./engineDocumentStoreState";
+import type { EngineDocumentStoreState } from "./engineDocumentStoreState";
 import { fileDocumentWhenFolderIsKnown } from "./engineUnfiledDocuments";
 import { takeTypedTextAlong } from "./engineUnstoredDocument";
 
@@ -84,18 +80,14 @@ function openFailureOf(
   return createsLater ? "unstored" : "missing";
 }
 
-type Creation = "later" | "never" | "now";
-
-/** The engine was closed on purpose, and nothing written here is lost by it. */
+/** The engine was closed on purpose, and nobody waits who can lose by it. */
 function isHarmlessClose(
   error: unknown,
-  state: EngineDocumentStoreState,
-  creation: Creation,
+  { openWaiters }: EngineDocumentStoreState,
 ): boolean {
   return (
     isEngineClosedError(error) &&
-    !hasInputToStore(state) &&
-    !(creation === "now" && hasInitialContent(state.config))
+    openWaiters.every(({ nothingToLose }) => nothingToLose)
   );
 }
 
@@ -104,7 +96,7 @@ function creationNow({
   config,
   engineSession,
   sessionState,
-}: EngineDocumentStoreState): Creation {
+}: EngineDocumentStoreState): "later" | "never" | "now" {
   const { creating, reopening } =
     sessionState.status === "opening" ? sessionState : {};
   if (reopening || config.creation === "never") return "never";
@@ -175,7 +167,7 @@ export async function runEngineOpenSessionEffect(input: {
   } catch (error) {
     const cause = openFailureOf(error, creation === "later");
     if (cause === "refused" && isCurrent()) taken.onRefused();
-    if (cause !== "unstored" && !isHarmlessClose(error, state, creation)) {
+    if (cause !== "unstored" && !isHarmlessClose(error, state)) {
       state.runtime.util.logError?.(
         "Failed to open engine document session",
         error,

@@ -15,6 +15,7 @@ import {
   captureContactsScope,
   contactsRuntimeWritable,
   queueBackgroundContactWrite,
+  queueContactWrite,
 } from "./contactStoreWriteQueue";
 import {
   type EnsureSelfContactInput,
@@ -118,7 +119,11 @@ export async function ensureSelfContactFromRuntime(
   if (selection.status === "refused" || !current()) return null;
   const { contactId } = selection;
   const deferRemoteSync = input.deferRemoteSync === true;
-  const saved = await queueBackgroundContactWrite(
+  const isBackground = !input.requestedByUser;
+  const queueWrite = isBackground
+    ? queueBackgroundContactWrite
+    : queueContactWrite;
+  const saved = await queueWrite(
     state,
     "Contacts: failed to ensure self contact.",
     async () => {
@@ -142,7 +147,9 @@ export async function ensureSelfContactFromRuntime(
             }
           : {}),
       });
-      const ready = await store.ensureInitialized();
+      const ready = await store.ensureInitialized({
+        nothingToLose: isBackground,
+      });
       if (!ready || !current()) return false;
       const loaded = await loadSelfContactSelection(state, identity, current);
       if (

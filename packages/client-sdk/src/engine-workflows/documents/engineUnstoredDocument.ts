@@ -5,7 +5,7 @@ import type {
 import type { EngineUnstoredDocument } from "../engineDocumentWritesRegistry";
 import {
   type EngineDocumentStoreState,
-  hasInputToStore,
+  unsavedReasonOf,
 } from "./engineDocumentStoreState";
 import {
   type EngineDocumentTypedTextEvent,
@@ -27,12 +27,12 @@ export function unstoredDocumentOf(
   localId: string,
   state: EngineDocumentStoreState,
 ): EngineUnstoredDocument | null {
-  const { config, engineSession } = state;
-  if (
-    config.creation !== "on-first-write" ||
-    engineSession ||
-    !hasInputToStore(state)
-  ) {
+  const { config, engineSession, queuedWriteCount, typedText } = state;
+  const isWritten =
+    queuedWriteCount > 0 ||
+    typedText.status !== "none" ||
+    unsavedReasonOf(state) !== null;
+  if (config.creation !== "on-first-write" || engineSession || !isWritten) {
     return null;
   }
   const { containerId, documentId, initialDocumentKind } = config;

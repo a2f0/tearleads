@@ -12,7 +12,7 @@ function flushOpenWaiters(
   outcome: EngineDocumentOpenOutcome,
 ): void {
   const waiters = state.openWaiters.splice(0, state.openWaiters.length);
-  for (const resolve of waiters) resolve(outcome);
+  for (const { resolve } of waiters) resolve(outcome);
 }
 
 /** The outcome for everybody who waits for a document that is not open now. */

@@ -57,6 +57,12 @@ export interface EngineDocumentSessionConfig {
 export type EngineDocumentOpenOutcome =
   "engine-lost" | "failed" | "open" | "unstored";
 
+export interface EngineDocumentOpenWaiter {
+  /** As in `DocumentInitializeOptions`. */
+  readonly nothingToLose: boolean;
+  readonly resolve: (outcome: EngineDocumentOpenOutcome) => void;
+}
+
 export interface EngineDocumentStoreState {
   readonly closeWaiters: Array<() => void>;
   readonly config: EngineDocumentSessionConfig;
@@ -64,7 +70,7 @@ export interface EngineDocumentStoreState {
   engineSession: EngineDocumentSessionSnapshot | null;
   readonly listeners: Set<() => void>;
   nextRequestId: number;
-  readonly openWaiters: Array<(outcome: EngineDocumentOpenOutcome) => void>;
+  readonly openWaiters: EngineDocumentOpenWaiter[];
   fieldWriteSeq: number;
   queuedWriteCount: number;
   retainCount: number;
@@ -108,15 +114,6 @@ export function unsavedReasonOf(
   return state.typedText.status === "unsaved"
     ? state.typedText.reason
     : unsavedFieldsReason(state.typedFields);
-}
-
-/** Whether something was written here that the engine may not hold. */
-export function hasInputToStore(state: EngineDocumentStoreState): boolean {
-  return (
-    state.queuedWriteCount > 0 ||
-    state.typedText.status !== "none" ||
-    unsavedReasonOf(state) !== null
-  );
 }
 
 /** What was typed here and could not be stored. */
