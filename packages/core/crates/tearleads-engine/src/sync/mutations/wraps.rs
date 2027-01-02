@@ -303,22 +303,16 @@ fn collect_level_keyring_history<C: BulkCryptoPort + ?Sized>(
     };
     let hist = open_container_kek_keyring(crypto, &wire, level.key_epoch, current_kek)?;
     for entry in hist {
-        if compute_container_kek_material_id(
-            level.container_id,
-            entry.key_epoch,
-            &entry.key_material,
-        )? != entry.container_key_epoch_id
+        if compute_container_kek_material_id(level.container_id, entry.epoch, &entry.key)?
+            != entry.name
         {
             return Err(SyncError::Crypto(format!(
                 "container {} keyring entry {} failed material ID check",
-                level.container_id, entry.container_key_epoch_id
+                level.container_id, entry.name
             )));
         }
-        let _ = by_epoch_container.insert(
-            entry.container_key_epoch_id.clone(),
-            level.container_id.to_owned(),
-        );
-        let _ = unwrapped.insert(entry.container_key_epoch_id, entry.key_material);
+        let _ = by_epoch_container.insert(entry.name.clone(), level.container_id.to_owned());
+        let _ = unwrapped.insert(entry.name, entry.key);
     }
     Ok(())
 }

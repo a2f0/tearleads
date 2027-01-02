@@ -3,10 +3,9 @@
 
 use zeroize::Zeroizing;
 
-use super::{
-    EpochKey, KeyLogRefusals, KeyringKey, LoggedEpoch, LoggedKeys, TaggedKey, recover_logged_keys,
-};
+use super::{EpochKey, KeyLogRefusals, LoggedEpoch, LoggedKeys, RecoveredKey, recover_logged_keys};
 use crate::sync::SyncError;
+use crate::sync::keys::epoch_keys::KeyringEntry;
 use crate::sync::proj::projections_logs_parse::KeyLogBridgeWire;
 
 fn tag(epoch: u32, byte: u8) -> String {
@@ -75,12 +74,12 @@ impl LoggedKeys for Log {
         Ok(tag(epoch, key[0]))
     }
 
-    fn open_keyring(&self) -> Vec<KeyringKey> {
+    fn open_keyring(&self) -> Vec<KeyringEntry> {
         let entries = self.keyring.iter();
         entries
-            .map(|(epoch, tag, byte)| KeyringKey {
+            .map(|(epoch, name, byte)| KeyringEntry {
                 epoch: *epoch,
-                tag: tag.clone(),
+                name: name.clone(),
                 key: Zeroizing::new([*byte; 32]),
             })
             .collect()
@@ -91,7 +90,7 @@ impl LoggedKeys for Log {
         position: usize,
         epoch: u32,
         _tag: &str,
-    ) -> Result<Option<EpochKey>, SyncError> {
+    ) -> Result<Option<RecoveredKey>, SyncError> {
         let entry = &self.entries[position];
         assert_eq!(entry.epoch, epoch);
         Ok(entry.opens_to.map(|byte| Zeroizing::new([byte; 32])))
@@ -100,8 +99,8 @@ impl LoggedKeys for Log {
     fn open_bridge(
         &self,
         bridge: &KeyLogBridgeWire,
-        _successor: &TaggedKey<'_>,
-    ) -> Result<EpochKey, SyncError> {
+        _successor: &EpochKey<'_>,
+    ) -> Result<RecoveredKey, SyncError> {
         let bridges = self
             .entries
             .iter()
@@ -117,9 +116,9 @@ impl LoggedKeys for Log {
 
 /// Recovers from `log` with the key `byte` of epoch 3, and the tag of key 3.
 fn recover_with(log: &Log, byte: u8) -> Result<Vec<(u32, u8)>, String> {
-    let current = TaggedKey {
+    let current = EpochKey {
         epoch: 3,
-        tag: &tag(3, 3),
+        name: &tag(3, 3),
         key: &[byte; 32],
     };
     recover_logged_keys(log, &current)

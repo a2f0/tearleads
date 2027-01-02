@@ -1,6 +1,6 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { EngineSliceStateMap } from "@tearleads/client-sdk";
-import { cleanup, waitFor } from "@testing-library/react";
+import { waitFor } from "@testing-library/react";
 import {
   createContainerNode,
   createLegacyContainerStoreStub,
@@ -10,18 +10,12 @@ import {
   createExplorerSliceTransport,
   renderExplorerEngineHost,
 } from "../../../test/helpers/explorer-store/engineSliceHarness";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import { AppFeatureFlagsProvider } from "../../providers/feature-flags/AppFeatureFlagsProvider";
 import * as DeviceFirstProvider from "../device-first/DeviceFirstProvider";
 import { useExplorerVisibleContainerIds } from "./useExplorerVisibleContainerIds";
 
-const restorers: Array<() => void> = [];
-
-afterEach(() => {
-  cleanup();
-  for (const restore of restorers.splice(0)) {
-    restore();
-  }
-});
+const restorers = undoAfterEach();
 
 test("useExplorerVisibleContainerIds prefers ready engine-slice nodes over legacy store nodes and filters hidden system containers", async () => {
   const containers: EngineSliceStateMap["explorer"]["containers"] = [

@@ -1,25 +1,12 @@
-import { afterEach, expect, test } from "bun:test";
-import { cleanup, fireEvent, render, within } from "@testing-library/react";
+import { expect, test } from "bun:test";
+import { fireEvent, render, within } from "@testing-library/react";
+import { isolateAppShell, windowTitles } from "../test/helpers/appShell";
 import { createTestAppHostConfig } from "../test/helpers/appTestHostConfig";
+import { setHappyDomUrl } from "../test/helpers/pane/happyDomUrlGuard";
 import { App } from "./App";
 import { START_SCREEN_STORAGE_KEY } from "./navigation/StartScreenProvider";
 
-const browser = window as typeof window & {
-  happyDOM: { setURL: (url: string) => void };
-};
-
-afterEach(() => {
-  cleanup();
-  globalThis.localStorage.clear();
-});
-
-function windowTitles(pane: Element | null): Array<string | null> {
-  return [...(pane?.querySelectorAll(".window") ?? [])].map(
-    (windowElement) =>
-      windowElement.querySelector(".window-titlebar-title")?.textContent ??
-      null,
-  );
-}
+isolateAppShell();
 
 test("the windowed desktop opens the stored start screen", () => {
   globalThis.localStorage.setItem(START_SCREEN_STORAGE_KEY, "favorites");
@@ -32,7 +19,7 @@ test("the windowed desktop opens the stored start screen", () => {
 
 test("the routed shell shows the stored start screen at the root route", () => {
   globalThis.localStorage.setItem(START_SCREEN_STORAGE_KEY, "search");
-  browser.happyDOM.setURL("http://localhost/");
+  setHappyDomUrl("http://localhost/");
   const view = render(
     <App hostConfig={createTestAppHostConfig({ navigationMode: "routed" })} />,
   );
@@ -46,7 +33,7 @@ test("the routed shell shows the stored start screen at the root route", () => {
 
 test("a start screen picked in Settings opens on the next windowed entry", () => {
   // The desktop host defaults to the tablet shell; start it on Settings.
-  browser.happyDOM.setURL("http://localhost/app/display-properties");
+  setHappyDomUrl("http://localhost/app/display-properties");
   const view = render(
     <App hostConfig={createTestAppHostConfig({ navigationMode: undefined })} />,
   );

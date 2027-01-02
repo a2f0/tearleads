@@ -8,7 +8,7 @@ use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use zeroize::Zeroizing;
 
-use super::super::crypto_kek_seal::ContainerKekKeyringEntryInput;
+use super::super::epoch_keys::KeyringEntry;
 use super::super::executor_trust::cache_verified_container_projection;
 use super::super::ws_codec::percent_encode_query_value;
 use super::super::{SyncError, validate_path_segment};
@@ -189,7 +189,7 @@ where
 pub fn rekey_container<S, H, K, C, R>(
     ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     projection: ContainerProjectionWire<'_>,
-    keyring_entries_override: Option<&[ContainerKekKeyringEntryInput]>,
+    keyring_entries_override: Option<&[KeyringEntry]>,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<RotatedContainerResult, SyncError>

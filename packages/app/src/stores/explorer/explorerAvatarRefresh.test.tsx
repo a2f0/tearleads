@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   type ContainerDocumentQueries,
   createDomainScope,
@@ -9,20 +9,14 @@ import {
   type EngineTransportPushHandlers,
   type Tearleads,
 } from "@tearleads/client-sdk";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import { useExplorerDocumentInfo } from "../../mini-apps/explorer/detail/document/useExplorerDocumentInfo";
 import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 import { useExplorerDocumentSummaryState } from "./useExplorerDocumentSummaryState";
 
-const restorers: Array<() => void> = [];
-afterEach(async () => {
-  cleanup();
-  for (const restore of restorers.splice(0)) {
-    await restore();
-  }
-});
-
+const restorers = undoAfterEach();
 interface SummaryFixture {
   avatar: {
     blobId: string | null;

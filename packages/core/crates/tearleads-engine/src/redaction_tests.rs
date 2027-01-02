@@ -177,9 +177,8 @@ fn sync_secret_and_credential_types_redact_debug_output() {
 
     use crate::sync::auth::{AuthenticateOptions, AuthenticatedSession, TwoFactorCredential};
     use crate::sync::crypto::{KemKeyPair, OpenedUserKeyringEntry};
-    use crate::sync::crypto_dek::OpenedDocumentDekEntry;
-    use crate::sync::crypto_kek::OpenedContainerKekEntry;
     use crate::sync::device_chain::{EpochSecretMap, RecoveredUserKeyEpochs};
+    use crate::sync::epoch_keys::KeyringEntry;
     use crate::sync::http::{LoginWsTicket, SessionContext};
 
     let kem = KemKeyPair {
@@ -191,15 +190,10 @@ fn sync_secret_and_credential_types_redact_debug_output() {
         user_encryption_key_fingerprint: "a".repeat(64),
         secret: Zeroizing::new([0xde_u8; 32]),
     };
-    let kek = OpenedContainerKekEntry {
-        key_epoch: 1,
-        container_key_epoch_id: "id-1".to_owned(),
-        key_material: Zeroizing::new([0xad_u8; 32]),
-    };
-    let dek = OpenedDocumentDekEntry {
-        content_key_epoch: 1,
-        content_key_commitment: "b".repeat(64),
-        key_material: Zeroizing::new([0xbe_u8; 32]),
+    let keyring_entry = KeyringEntry {
+        epoch: 1,
+        name: "id-1".to_owned(),
+        key: Zeroizing::new([0xad_u8; 32]),
     };
     let mut epochs = EpochSecretMap::new();
     epochs.insert(1, Zeroizing::new([0xef_u8; 32]));
@@ -236,7 +230,7 @@ fn sync_secret_and_credential_types_redact_debug_output() {
     };
 
     let all_debug = format!(
-        "{kem:?}\n{kem:#?}\n{user_kr:?}\n{kek:?}\n{dek:?}\n{recovered:?}\n{ws_ticket:?}\n{session:?}\n{totp:?}\n{rec:?}\n{opts:?}\n{authed:?}"
+        "{kem:?}\n{kem:#?}\n{user_kr:?}\n{keyring_entry:?}\n{recovered:?}\n{ws_ticket:?}\n{session:?}\n{totp:?}\n{rec:?}\n{opts:?}\n{authed:?}"
     );
     assert_debug_redacts(
         &all_debug,
@@ -244,7 +238,6 @@ fn sync_secret_and_credential_types_redact_debug_output() {
             "171, 205, 239", // [0xab, 0xcd, 0xef]
             "222, 222",      // [0xde; 32]
             "173, 173",      // [0xad; 32]
-            "190, 190",      // [0xbe; 32]
             "239, 239",      // [0xef; 32]
             "SECRET_WS_TICKET_XYZ",
             "SECRET_BEARER_TOKEN_999",

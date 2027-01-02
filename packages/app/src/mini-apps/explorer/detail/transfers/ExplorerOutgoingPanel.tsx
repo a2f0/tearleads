@@ -16,6 +16,7 @@ import {
 import { useIdentityEngineClient } from "../../../../providers/engine/useIdentityEngineClient";
 import { useDomainSyncSnapshot } from "../../../../providers/sdk/useDomainSyncSnapshot";
 import { getOrCreateExplorerUploadHistory } from "../../../../stores/explorer/explorerUploadHistory";
+import { countPendingWrites } from "../../../../stores/sync-queues/pendingWrites";
 import { getQueueItems } from "../../../../stores/sync-queues/queueReadMachine";
 import { getOrCreatePendingWriteQueueStore } from "../../../../stores/sync-queues/syncQueueStores";
 import { useQueueRead } from "../../../../stores/sync-queues/useQueueRead";
@@ -42,7 +43,6 @@ import {
   type WriteQueueActions,
 } from "../sync/useWriteQueueActions";
 import {
-  countWriteQueueWrites,
   formatHeldPlacePathFromNodes,
   getMoveReturnPath,
   getWriteQueueItemName,
@@ -107,7 +107,7 @@ function getOutgoingSummary(
         ? EXPLORER_LABELS.writeQueueSummaryUnavailable
         : getExplorerWriteQueueSummaryLabel({
             objectCount: params.writes.length,
-            writeCount: countWriteQueueWrites(params.writes),
+            writeCount: countPendingWrites(params.writes),
           });
   const uploads = rows.flatMap((row) =>
     row.kind === "write" ? [] : [row.upload],

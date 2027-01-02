@@ -11,9 +11,7 @@ use zeroize::Zeroizing;
 use crate::sync::keys::crypto::{canonical_domain_bytes, canonical_obj, canonical_u64, hkdf_32};
 use crate::sync::keys::crypto_dek::DOCUMENT_CONTENT_RECORD_HKDF_SALT;
 pub use crate::sync::keys::crypto_dek::{
-    OpenedDocumentDekEntry, derive_document_content_key_commitment,
-    derive_document_dek_artifact_seal_key, open_document_dek_keyring,
-    open_document_dek_predecessor_bridge,
+    derive_document_content_key_commitment, derive_document_dek_artifact_seal_key,
 };
 use crate::sync::keys::record_opening::{AeadRecordOpening, open_aes_gcm_record_with_canary};
 use crate::sync::{SyncError, hex_lower};
@@ -40,17 +38,20 @@ fn compute_document_plaintext_hmac(
     Ok(hex_lower(&*hmac_sha256(mac_key, &framed)?))
 }
 
-fn doc_record_entries<'a>(
+/// What the key, the nonce and the AAD of every content record are bound to.
+pub(super) fn content_record_entries<'a>(
+    version: u32,
     organization_id: &'a str,
-    document_id: &'a str,
+    object_kind: &'a str,
+    object_id: &'a str,
     content_key_epoch: u32,
     content_record_id: &'a str,
 ) -> Result<Vec<(&'a str, CanonicalJson<'a>)>, SyncError> {
     Ok(vec![
-        ("version", canonical_u64(1)?),
+        ("version", canonical_u64(u64::from(version))?),
         ("organizationId", CanonicalJson::from(organization_id)),
-        ("objectKind", CanonicalJson::from("document")),
-        ("objectId", CanonicalJson::from(document_id)),
+        ("objectKind", CanonicalJson::from(object_kind)),
+        ("objectId", CanonicalJson::from(object_id)),
         (
             "contentKeyEpoch",
             canonical_u64(u64::from(content_key_epoch))?,
@@ -75,21 +76,14 @@ pub fn compute_content_record_nonce_domain_hash(
     content_key_epoch: u32,
     content_record_id: &str,
 ) -> Result<String, SyncError> {
-    let payload = canonical_obj(vec![
-        ("version", canonical_u64(u64::from(version))?),
-        ("organizationId", CanonicalJson::from(organization_id)),
-        ("objectKind", CanonicalJson::from(object_kind)),
-        ("objectId", CanonicalJson::from(object_id)),
-        (
-            "contentKeyEpoch",
-            canonical_u64(u64::from(content_key_epoch))?,
-        ),
-        (
-            "encryptionSuite",
-            CanonicalJson::from(CONTENT_RECORD_ENCRYPTION_SUITE),
-        ),
-        ("contentRecordId", CanonicalJson::from(content_record_id)),
-    ])?;
+    let payload = canonical_obj(content_record_entries(
+        version,
+        organization_id,
+        object_kind,
+        object_id,
+        content_key_epoch,
+        content_record_id,
+    )?)?;
     let digest = keying_domain_hash(
         KeyingHashDomain::ContentRecordNonceDomain,
         &CanonicalJson::Object(payload),
@@ -157,8 +151,10 @@ pub fn document_content_record_aad(
     metadata_hash: &str,
     nonce_domain_hash: &str,
 ) -> Result<Vec<u8>, SyncError> {
-    let mut entries = doc_record_entries(
+    let mut entries = content_record_entries(
+        1,
         organization_id,
+        "document",
         document_id,
         content_key_epoch,
         content_record_id,
@@ -230,8 +226,10 @@ fn derive_document_record_keys(
     dek: &[u8; 32],
     meta: &DocumentUpdateRecordMeta<'_>,
 ) -> Result<DocumentRecordKeys, SyncError> {
-    let base_entries = doc_record_entries(
+    let base_entries = content_record_entries(
+        1,
         meta.organization_id,
+        "document",
         meta.document_id,
         meta.content_key_epoch,
         meta.update_id,

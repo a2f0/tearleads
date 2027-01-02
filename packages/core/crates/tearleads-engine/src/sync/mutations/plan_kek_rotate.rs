@@ -13,10 +13,10 @@ use super::super::crypto_kek::{
     open_container_kek_keyring,
 };
 use super::super::crypto_kek_seal::{
-    ContainerKekKeyringEntryInput, assert_override_matches_signed_lineage,
-    seal_container_kek_keyring, seal_container_kek_predecessor_bridge,
-    verify_container_kek_keyring_entries_for_seal,
+    assert_override_matches_signed_lineage, seal_container_kek_keyring,
+    seal_container_kek_predecessor_bridge, verify_container_kek_keyring_entries_for_seal,
 };
+use super::super::epoch_keys::KeyringEntry;
 use super::author::{GroupPrincipalPolicyRef, UserEncryptionTarget};
 use super::codec::plan_wire::DirectGrantsWire;
 use super::plan_helpers::{ParentTarget, ProjectionLeaf, sort_container_wraps_canonically};
@@ -46,7 +46,7 @@ pub(super) fn mint_and_seal_rotated_kek<C: BulkCryptoPort + ?Sized, R: RngPort +
     projection: ContainerProjectionWire<'_>,
     leaf: &ProjectionLeaf<'_>,
     predecessor_kek: &[u8; 32],
-    keyring_entries_override: Option<&[ContainerKekKeyringEntryInput]>,
+    keyring_entries_override: Option<&[KeyringEntry]>,
 ) -> Result<RotatedKekArtifacts, SyncError> {
     let next_key_epoch = leaf
         .key_epoch
@@ -61,7 +61,7 @@ pub(super) fn mint_and_seal_rotated_kek<C: BulkCryptoPort + ?Sized, R: RngPort +
 
     let signed_history =
         collect_signed_history_epoch_ids(projection, leaf.container_id, leaf.key_epoch_id);
-    let mut prior_entries: Vec<ContainerKekKeyringEntryInput> =
+    let mut prior_entries: Vec<KeyringEntry> =
         if let Some(override_entries) = keyring_entries_override {
             assert_override_matches_signed_lineage(override_entries, &signed_history)?;
             verify_container_kek_keyring_entries_for_seal(
@@ -74,15 +74,8 @@ pub(super) fn mint_and_seal_rotated_kek<C: BulkCryptoPort + ?Sized, R: RngPort +
             Vec::new()
         } else {
             let prev_wire = leaf.parse_keyring_wire()?;
-            let opened =
+            let entries =
                 open_container_kek_keyring(crypto, &prev_wire, leaf.key_epoch, predecessor_kek)?;
-            let entries: Vec<ContainerKekKeyringEntryInput> = opened
-                .into_iter()
-                .map(|e| ContainerKekKeyringEntryInput {
-                    container_key_epoch_id: e.container_key_epoch_id,
-                    key_material: e.key_material,
-                })
-                .collect();
             verify_container_kek_keyring_entries_for_seal(
                 leaf.container_id,
                 &entries,
@@ -90,9 +83,10 @@ pub(super) fn mint_and_seal_rotated_kek<C: BulkCryptoPort + ?Sized, R: RngPort +
             )?;
             entries
         };
-    prior_entries.push(ContainerKekKeyringEntryInput {
-        container_key_epoch_id: leaf.key_epoch_id.to_owned(),
-        key_material: Zeroizing::new(*predecessor_kek),
+    prior_entries.push(KeyringEntry {
+        epoch: leaf.key_epoch,
+        name: leaf.key_epoch_id.to_owned(),
+        key: Zeroizing::new(*predecessor_kek),
     });
 
     let bridge = seal_container_kek_predecessor_bridge(

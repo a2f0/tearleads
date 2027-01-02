@@ -1,11 +1,12 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   createDomainScope,
   type EngineClient,
   type EngineClientCommandResult,
 } from "@tearleads/client-sdk";
-import { cleanup, renderHook } from "@testing-library/react";
+import { renderHook } from "@testing-library/react";
 import { createFakeEngineClient } from "../../../test/helpers/engine/fakeEngineClient";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import type * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 import {
@@ -19,14 +20,7 @@ import {
 } from "./documentInfoLocal";
 import * as DocumentRuntime from "./documentRuntime";
 
-const activeSpies: Array<{ mockRestore: () => void }> = [];
-
-afterEach(() => {
-  cleanup();
-  while (activeSpies.length > 0) {
-    activeSpies.pop()?.mockRestore();
-  }
-});
+const activeSpies = undoAfterEach();
 
 test("document info refreshes only for the selected document's latest relevant event", () => {
   const events = [

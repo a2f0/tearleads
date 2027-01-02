@@ -19,8 +19,8 @@ use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::crypto_kek::compute_container_kek_material_id;
-use crate::sync::crypto_kek_seal::ContainerKekKeyringEntryInput;
 use crate::sync::hex_lower;
+use crate::sync::keys::epoch_keys::KeyringEntry;
 use crate::sync::mutations::{
     ContainerRotationPlanInput, MovedContainerOutcome, build_container_move_plan,
     derive_container_manifest_from_state, move_container, recite_container,
@@ -61,7 +61,7 @@ fn submit_rekey_ack(
     env: ContainerTestEnv<'_>,
     prev_state: Value,
     projection: &Value,
-    keyring_override: Option<&[ContainerKekKeyringEntryInput]>,
+    keyring_override: Option<&[KeyringEntry]>,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
 ) -> crate::sync::mutations::RotatedContainerResult {
@@ -122,9 +122,10 @@ fn verify_rekey_override_lineage(
         let forged_err = rekey_container(
             &mut lane,
             rk1_wire,
-            Some(&[ContainerKekKeyringEntryInput {
-                container_key_epoch_id: rogue_ep,
-                key_material: rogue_kek,
+            Some(&[KeyringEntry {
+                epoch: 1,
+                name: rogue_ep,
+                key: rogue_kek,
             }]),
             ctx,
             known_keks,
@@ -142,9 +143,10 @@ fn verify_rekey_override_lineage(
         ContainerTestEnv::new(db, rng, held, clock),
         s2,
         &rk1.writer_projection,
-        Some(&[ContainerKekKeyringEntryInput {
-            container_key_epoch_id: root_a.container_key_epoch_id.clone(),
-            key_material: root_a.container_kek.clone(),
+        Some(&[KeyringEntry {
+            epoch: 1,
+            name: root_a.container_key_epoch_id.clone(),
+            key: root_a.container_kek.clone(),
         }]),
         ctx,
         known_keks,

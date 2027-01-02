@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type {
   ContainerDocumentQueries,
   ContainerItemRow,
@@ -9,21 +9,15 @@ import type {
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import { useExplorerContainerItemWindow } from "../../mini-apps/explorer/detail/container/explorerContainerItemWindow";
 import { readDisplayedSearchResults } from "../../mini-apps/shared/search/searchQueryMachine";
 import { useDocumentSearchQuery } from "../../mini-apps/shared/search/useDocumentSearchQuery";
 import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 
-const restorers: Array<() => void> = [];
-afterEach(() => {
-  cleanup();
-  for (const restore of restorers.splice(0)) {
-    restore();
-  }
-});
-
+const restorers = undoAfterEach();
 const SAMPLE_SEARCH_ROW = {
   containerId: "ctr-1",
   documentKind: "contact",

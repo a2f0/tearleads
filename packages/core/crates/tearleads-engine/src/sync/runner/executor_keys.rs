@@ -210,17 +210,15 @@ pub(in crate::sync) fn open_bundle_sealed_dek_keyring<C: BulkCryptoPort + ?Sized
         };
         let mut verified = Vec::with_capacity(opened.len());
         for entry in opened {
-            let Ok(expected) = derive_document_content_key_commitment(
-                document_id,
-                entry.content_key_epoch,
-                &entry.key_material,
-            ) else {
+            let Ok(expected) =
+                derive_document_content_key_commitment(document_id, entry.epoch, &entry.key)
+            else {
                 return;
             };
-            if expected != entry.content_key_commitment {
+            if expected != entry.name {
                 return;
             }
-            verified.push((entry.content_key_epoch, entry.key_material));
+            verified.push((entry.epoch, entry.key));
         }
         for (ep, km) in verified {
             let _ = by_epoch.insert(ep, km);

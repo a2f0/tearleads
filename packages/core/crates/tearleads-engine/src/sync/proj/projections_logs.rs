@@ -11,21 +11,21 @@ use tearleads_core::canonical::StringMap;
 use zeroize::Zeroizing;
 
 use super::key_log_walk::{
-    EpochKey, KeyLogRefusals, KeyringKey, LoggedEpoch, LoggedKeys, TaggedKey, recover_logged_keys,
+    KeyLogRefusals, LoggedEpoch, LoggedKeys, RecoveredKey, recover_logged_keys,
 };
 use crate::sync::SyncError;
 use crate::sync::ids::{ContainerId, DocumentId};
 pub use crate::sync::keys::crypto_dek::unwrap_document_dek_from_targets;
 use crate::sync::keys::crypto_dek::{
-    DocumentDekPredecessorBridgeInput, derive_document_content_key_commitment,
-    open_document_dek_keyring, open_document_dek_predecessor_bridge,
-    unwrap_document_dek_from_parsed_targets,
+    derive_document_content_key_commitment, open_document_dek_keyring,
+    open_document_dek_predecessor_bridge, unwrap_document_dek_from_parsed_targets,
 };
 use crate::sync::keys::crypto_kek::{
-    ContainerKekKeyringWire, ContainerKekPredecessorBridgeInput, compute_container_kek_material_id,
-    open_container_kek_keyring, open_container_kek_predecessor_bridge,
-    unwrap_container_kek_parent_wrap,
+    ContainerKekKeyringWire, compute_container_kek_material_id, open_container_kek_keyring,
+    open_container_kek_predecessor_bridge, unwrap_container_kek_parent_wrap,
 };
+use crate::sync::keys::epoch_keys::{KeyringEntry, SealedBridge};
+use crate::sync::keys::sealing::EpochKey;
 use crate::sync::proj::projections_logs_parse::{
     ContainerKekLogEpochWire, DocumentDekLogEpochWire, KeyLogBridgeWire,
     SealedDocumentDekKeyringWire,
@@ -105,9 +105,9 @@ pub(crate) fn recover_container_kek_epochs<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
     input: &ContainerKekRecoveryInput<'_>,
 ) -> Result<EpochSecretMap, SyncError> {
-    let current = TaggedKey {
+    let current = EpochKey {
         epoch: input.current_epoch,
-        tag: input.current_epoch_id,
+        name: input.current_epoch_id,
         key: input.current_kek,
     };
     recover_logged_keys(&ContainerKekLog { crypto, input }, &current)
@@ -126,9 +126,9 @@ pub(crate) fn recover_document_dek_epochs<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
     input: &DocumentDekRecoveryInput<'_>,
 ) -> Result<RecoveredDocumentDeks, SyncError> {
-    let current = TaggedKey {
+    let current = EpochKey {
         epoch: input.current_epoch,
-        tag: input.current_commitment,
+        name: input.current_commitment,
         key: input.current_dek,
     };
     let by_epoch = recover_logged_keys(&DocumentDekLog { crypto, input }, &current)?;
@@ -165,20 +165,13 @@ impl<C: BulkCryptoPort + ?Sized> LoggedKeys for ContainerKekLog<'_, C> {
         compute_container_kek_material_id(self.input.container_id.as_str(), epoch, key)
     }
 
-    fn open_keyring(&self) -> Vec<KeyringKey> {
+    fn open_keyring(&self) -> Vec<KeyringEntry> {
         let input = self.input;
         let Some(keyring) = input.current_keyring else {
             return Vec::new();
         };
         open_container_kek_keyring(self.crypto, keyring, input.current_epoch, input.current_kek)
             .unwrap_or_default()
-            .into_iter()
-            .map(|entry| KeyringKey {
-                epoch: entry.key_epoch,
-                tag: entry.container_key_epoch_id,
-                key: entry.key_material,
-            })
-            .collect()
     }
 
     fn unwrap_retained(
@@ -186,7 +179,7 @@ impl<C: BulkCryptoPort + ?Sized> LoggedKeys for ContainerKekLog<'_, C> {
         position: usize,
         epoch: u32,
         tag: &str,
-    ) -> Result<Option<EpochKey>, SyncError> {
+    ) -> Result<Option<RecoveredKey>, SyncError> {
         let Some(entry) = self.input.log_epochs.get(position) else {
             return Ok(None);
         };
@@ -214,16 +207,14 @@ impl<C: BulkCryptoPort + ?Sized> LoggedKeys for ContainerKekLog<'_, C> {
     fn open_bridge(
         &self,
         bridge: &KeyLogBridgeWire,
-        successor: &TaggedKey<'_>,
-    ) -> Result<EpochKey, SyncError> {
+        successor: &EpochKey<'_>,
+    ) -> Result<RecoveredKey, SyncError> {
         open_container_kek_predecessor_bridge(
             self.crypto,
-            &ContainerKekPredecessorBridgeInput {
-                container_id: self.input.container_id.as_str(),
-                predecessor_key_epoch: successor.epoch - 1,
-                predecessor_epoch_id: &bridge.predecessor_tag,
-                successor_key_epoch: successor.epoch,
-                successor_epoch_id: successor.tag,
+            &SealedBridge {
+                object_id: self.input.container_id.as_str(),
+                predecessor: (successor.epoch - 1, &bridge.predecessor_tag),
+                successor: (successor.epoch, successor.name),
                 iv_b64: &bridge.iv_b64,
                 wrapped_key_b64: &bridge.wrapped_key_b64,
             },
@@ -262,7 +253,7 @@ impl<C: BulkCryptoPort + ?Sized> LoggedKeys for DocumentDekLog<'_, C> {
         derive_document_content_key_commitment(self.input.document_id.as_str(), epoch, key)
     }
 
-    fn open_keyring(&self) -> Vec<KeyringKey> {
+    fn open_keyring(&self) -> Vec<KeyringEntry> {
         let input = self.input;
         let Some(keyring) = input.current_keyring else {
             return Vec::new();
@@ -277,13 +268,6 @@ impl<C: BulkCryptoPort + ?Sized> LoggedKeys for DocumentDekLog<'_, C> {
             input.current_dek,
         )
         .unwrap_or_default()
-        .into_iter()
-        .map(|entry| KeyringKey {
-            epoch: entry.content_key_epoch,
-            tag: entry.content_key_commitment,
-            key: entry.key_material,
-        })
-        .collect()
     }
 
     fn unwrap_retained(
@@ -291,7 +275,7 @@ impl<C: BulkCryptoPort + ?Sized> LoggedKeys for DocumentDekLog<'_, C> {
         position: usize,
         epoch: u32,
         tag: &str,
-    ) -> Result<Option<EpochKey>, SyncError> {
+    ) -> Result<Option<RecoveredKey>, SyncError> {
         let entry = self.input.log_epochs.get(position);
         let Some(targets) = entry.and_then(|entry| entry.targets.as_deref()) else {
             return Ok(None);
@@ -308,16 +292,14 @@ impl<C: BulkCryptoPort + ?Sized> LoggedKeys for DocumentDekLog<'_, C> {
     fn open_bridge(
         &self,
         bridge: &KeyLogBridgeWire,
-        successor: &TaggedKey<'_>,
-    ) -> Result<EpochKey, SyncError> {
+        successor: &EpochKey<'_>,
+    ) -> Result<RecoveredKey, SyncError> {
         open_document_dek_predecessor_bridge(
             self.crypto,
-            &DocumentDekPredecessorBridgeInput {
-                document_id: self.input.document_id.as_str(),
-                predecessor_epoch: successor.epoch - 1,
-                predecessor_commitment: &bridge.predecessor_tag,
-                successor_epoch: successor.epoch,
-                successor_commitment: successor.tag,
+            &SealedBridge {
+                object_id: self.input.document_id.as_str(),
+                predecessor: (successor.epoch - 1, &bridge.predecessor_tag),
+                successor: (successor.epoch, successor.name),
                 iv_b64: &bridge.iv_b64,
                 wrapped_key_b64: &bridge.wrapped_key_b64,
             },

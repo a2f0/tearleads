@@ -8,7 +8,7 @@ use tearleads_core::keying::enums::ContainerAccessLevel;
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
-use super::super::crypto_kek_seal::ContainerKekKeyringEntryInput;
+use super::super::epoch_keys::KeyringEntry;
 use super::author::{
     ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget,
     build_container_key_epoch_json,
@@ -60,7 +60,7 @@ pub struct ContainerRotationPlanInput<'a> {
     /// Verified container writer projection to rotate.
     pub projection: &'a Value,
     /// Optional rebuilt predecessor keyring override (`rekey` only).
-    pub keyring_entries_override: Option<&'a [ContainerKekKeyringEntryInput]>,
+    pub keyring_entries_override: Option<&'a [KeyringEntry]>,
     /// Author identity and ML-DSA-87 signing keys.
     pub author: &'a ContainerMutationAuthor,
     /// Caller ML-KEM secret keys.
