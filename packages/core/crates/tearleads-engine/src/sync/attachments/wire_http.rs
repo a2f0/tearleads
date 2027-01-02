@@ -12,7 +12,7 @@ use super::requests_wire::{
     PartUpload, STAGES_PATH, assert_part_stored, bind_path, detach_path, open_stage_body,
     part_put_headers, read_opened_stage, read_resumed_stage, stage_path,
 };
-use super::wire_parse::{ATTACHMENT, parse_document_attachments_list, parse_download_descriptor};
+use super::wire_parse::{parse_document_attachments_list, parse_download_descriptor};
 use super::wire_types::{
     BlobAttachmentBindAck, BlobAttachmentSummaryWire, BlobDownloadDescriptorWire,
     BlobDownloadSourceWire, MultipartFirstPartRequest, MultipartPartUploadGrantWire,
@@ -79,7 +79,7 @@ pub(super) fn post_blob_attachment_bind<
 pub(crate) fn parse_blob_attachment_bind_ack(
     resp: &Value,
 ) -> Result<BlobAttachmentBindAck, SyncError> {
-    let text = |field| req_str(resp, field, ATTACHMENT).map(str::to_owned);
+    let text = |field| req_str(resp, field, "bind ack").map(str::to_owned);
     Ok(BlobAttachmentBindAck {
         binding_id: text("bindingId")?,
         blob_id: text("blobId")?,

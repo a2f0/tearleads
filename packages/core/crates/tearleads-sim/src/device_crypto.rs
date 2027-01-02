@@ -15,7 +15,9 @@ use tearleads_engine::sync::attachments::{AttachmentAccessMaterial, BlobContentK
 use tearleads_engine::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
 use tearleads_engine::sync::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use tearleads_engine::sync::folder_key_currency::FolderPublicKey;
-use tearleads_engine::sync::mutations::{AccessEventSignInput, sign_access_event_as};
+use tearleads_engine::sync::mutations::{
+    AccessEventSignInput, SignedAccessEventResult, sign_access_event_as,
+};
 use tearleads_engine::sync::projections_logs::RecoveredDocumentDeks;
 use tearleads_engine::sync::{artifact_from_json, hex_lower};
 use zeroize::Zeroizing;
@@ -191,21 +193,9 @@ impl ClusterTrustPlane {
             "containerManifestHash": self.container_manifest_hash,
             "blobRewraps": [],
         });
-        let signed = sign_access_event_as(
-            rng,
-            &AccessEventSignInput {
-                object_kind: "document",
-                object_id: document_id,
-                organization_id: &self.organization_id,
-                event_type: "document.link",
-                event_id: &format!("ev-document.link-{document_id}"),
-                previous_manifest_hash: None,
-                dependency_manifest_hashes: std::slice::from_ref(&self.container_manifest_hash),
-                body: &link_body,
-                signed_at: "2026-04-01T00:00:00.000Z",
-            },
-            &admin.event_signer(),
-        )?;
+        let signed_at = "2026-04-01T00:00:00.000Z";
+        let signed =
+            self.sign_document_event(rng, admin, document_id, None, &link_body, signed_at)?;
         let doc_state = json!({
             "version": 1,
             "documentId": document_id,
@@ -352,26 +342,41 @@ impl ClusterTrustPlane {
             "documentManifestHash": manifest_hash,
             "authorizingContainerManifestHashes": [self.container_manifest_hash],
         });
-        let signed = sign_access_event_as(
-            rng,
-            &AccessEventSignInput {
-                object_kind: "document",
-                object_id: document_id,
-                organization_id: &self.organization_id,
-                event_type: "document.purge",
-                event_id: &format!("ev-document.purge-{document_id}"),
-                previous_manifest_hash: Some(manifest_hash.as_str()),
-                dependency_manifest_hashes: std::slice::from_ref(&self.container_manifest_hash),
-                body: &purge_body,
-                signed_at,
-            },
-            &admin.event_signer(),
-        )?;
+        let previous = Some(manifest_hash.as_str());
+        let signed =
+            self.sign_document_event(rng, admin, document_id, previous, &purge_body, signed_at)?;
         Ok(json!({
             "documentId": document_id,
             "purgeEvent": { "event": signed.event, "body": purge_body },
             "documentManifest": { "manifestHash": manifest_hash, "state": doc_state },
             "reclaimedBlobStorageKeys": [],
         }))
+    }
+
+    /// Signs the event that `body` describes. It depends on the container of the document.
+    fn sign_document_event(
+        &self,
+        rng: &mut SimRng,
+        signer: &DeviceIdentityKeys,
+        document_id: &str,
+        previous_manifest_hash: Option<&str>,
+        body: &Value,
+        signed_at: &str,
+    ) -> Result<SignedAccessEventResult, SimError> {
+        let event_type = body.get("eventType").and_then(Value::as_str);
+        let event_type = event_type
+            .ok_or_else(|| SimError::Internal("document event without a type".to_owned()))?;
+        let input = AccessEventSignInput {
+            object_kind: "document",
+            object_id: document_id,
+            organization_id: &self.organization_id,
+            event_type,
+            event_id: &format!("ev-{event_type}-{document_id}"),
+            previous_manifest_hash,
+            dependency_manifest_hashes: std::slice::from_ref(&self.container_manifest_hash),
+            body,
+            signed_at,
+        };
+        Ok(sign_access_event_as(rng, &input, &signer.event_signer())?)
     }
 }
