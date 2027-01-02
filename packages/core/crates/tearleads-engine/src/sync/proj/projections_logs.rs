@@ -33,7 +33,7 @@ use crate::sync::proj::projections_logs_parse::{
 use crate::sync::trust::device_keys::EpochSecretMap;
 
 /// Recovered historical document DEKs indexed by positive epoch number.
-/// Redacts every secret byte in [`fmt::Debug`].
+/// Redacts every secret byte in [`std::fmt::Debug`].
 #[derive(Clone, Default)]
 pub struct RecoveredDocumentDeks {
     /// Epoch -> 32-byte zeroizing document DEK.
@@ -44,7 +44,7 @@ tearleads_core::debug_fields! { |it| RecoveredDocumentDeks {
     epochs = it.by_epoch.keys().collect::<Vec<_>>(), deks: "[REDACTED]"
 } }
 
-/// Inputs for [`recover_container_kek_epochs`]. Redacts secret key material in [`fmt::Debug`].
+/// Inputs for [`recover_container_kek_epochs`]. Redacts secret key material in [`std::fmt::Debug`].
 pub(crate) struct ContainerKekRecoveryInput<'a> {
     /// Target container identifier.
     pub(crate) container_id: ContainerId<'a>,
@@ -68,7 +68,7 @@ tearleads_core::debug_fields! { |it| ContainerKekRecoveryInput<'_> {
     parent_keks = it.parent_keks_by_epoch_id.len()
 } }
 
-/// Inputs for [`recover_document_dek_epochs`]. Redacts secret key material in [`fmt::Debug`].
+/// Inputs for [`recover_document_dek_epochs`]. Redacts secret key material in [`std::fmt::Debug`].
 pub(crate) struct DocumentDekRecoveryInput<'a> {
     /// Target server document identifier.
     pub(crate) document_id: DocumentId<'a>,
