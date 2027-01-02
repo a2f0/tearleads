@@ -106,7 +106,7 @@ export function verifyUserDeviceStateBundle(input: {
       rootSigningPublicKey: identity.rootSigningPublicKey,
       rootRecoveryPublicKey: identity.rootRecoveryPublicKey,
       progress: input.progress
-        ? trustedUserDeviceChain(input.progress, true)
+        ? trustedUserDeviceChain(input.progress)
         : undefined,
       ...bundleParts(input.bundle).crossing,
     });

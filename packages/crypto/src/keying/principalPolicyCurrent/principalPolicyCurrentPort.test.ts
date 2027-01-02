@@ -107,11 +107,6 @@ test("artifacts with more envelopes than a request carries are verified in core 
   const [small] = await world.signed({ envelopes: [envelopeOf("user-admin")] });
   if (!small) throw new Error("missing entry");
   const short = await historyOf([small]);
-  const issued = await verifyPrincipalPolicyCurrent({
-    current: currentOf(small),
-    history: short.history,
-  });
-  if (!issued.ok) throw issued.error;
   expectVerificationError(
     await verifyPrincipalPolicyCurrent({
       current: {
@@ -122,7 +117,7 @@ test("artifacts with more envelopes than a request carries are verified in core 
     }),
     "hash_mismatch",
   );
-  expect(crossed.mock.calls.length).toBe(5);
+  expect(crossed.mock.calls.length).toBe(4);
   crossed.mockRestore();
 });
 

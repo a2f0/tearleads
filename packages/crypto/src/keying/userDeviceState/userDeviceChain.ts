@@ -212,7 +212,7 @@ function readLinks(
     userId: trustedText(run.identity.userId, "the pinned root identity"),
     rootSigningPublicKey: run.identity.rootSigningPublicKey,
     rootRecoveryPublicKey: run.identity.rootRecoveryPublicKey,
-    progress: progress ? trustedUserDeviceChain(progress, true) : undefined,
+    progress: progress ? trustedUserDeviceChain(progress) : undefined,
     links: window.links,
     wholeChain: first,
   });
