@@ -25,7 +25,7 @@ use self::envelope::{
 };
 pub use self::sources::{
     DecryptedBlobByteSource, EncryptedBlobByteSource, OwnedBlobSource, SharedBlobSource,
-    SliceBlobSource, encrypt_blob_from_source, read_all_blob_source,
+    SliceBlobSource, encrypt_blob_from_source, for_each_blob_chunk, read_all_blob_source,
 };
 
 /// Errors produced by encrypted blob storage and streaming codecs.

@@ -7,7 +7,7 @@ use tearleads_proto::engine::v1 as pb;
 
 use crate::AppWorld;
 use crate::app_mutation_tests::{
-    BOB_LAPTOP, folder_names, note_text, send_json_request, send_post_json,
+    BOB_LAPTOP, folder_names, note_text, probe_http, send_json_request, send_post_json,
 };
 use crate::app_scenario_fixture::{LAPTOP, PHONE};
 use crate::error::SimError;
@@ -334,11 +334,7 @@ fn org_read_model_stale_cursor_serves_updated_roster_and_is_org_admin() -> Resul
     let send_get = |http: &mut SimHttpPort, path: &str, bearer: &str| {
         send_json_request(http, HttpMethod::Get, path, bearer, None)
     };
-    let mut http = SimHttpPort::new(
-        "probe".to_owned(),
-        std::sync::Arc::clone(&world.server),
-        SimClock::new_root(400),
-    );
+    let mut http = probe_http(&world, 400);
     let rm_path = format!("/organizations/{org_id}/read-model");
 
     // Current cursor yields an empty delta with Alice flagged as org admin.

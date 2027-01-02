@@ -1,8 +1,7 @@
 use std::fs;
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
+use tearleads_client::repos::containers::upsert_container;
 use tearleads_engine::blobs::BlobStorePort;
 use zeroize::Zeroizing;
 
@@ -13,73 +12,36 @@ use crate::disk_blobs::{
 use crate::error::HostError;
 use crate::store_lock::{LockLifecycle, StoreLock, StoreLockOptions};
 use crate::targets::TargetName;
+use crate::test_support::{TestDir, container_record, short_lock_options};
 
 const FP: &str = "abababababababababababababababababababababababababababababababab";
-
-struct LockTempDir(PathBuf);
-
-impl LockTempDir {
-    fn new(tag: &str) -> Result<Self, std::io::Error> {
-        let mut r = [0_u8; 8];
-        let _ = getrandom::fill(&mut r);
-        let p = std::env::temp_dir().join(format!(
-            "tearleads-lock-{tag}-{}",
-            tearleads_engine::sync::hex_lower(&r)
-        ));
-        fs::create_dir_all(&p)?;
-        Ok(Self(p))
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for LockTempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn short_lock_opts() -> StoreLockOptions {
-    StoreLockOptions {
-        wait: Duration::from_millis(80),
-        stale_after: Duration::from_secs(30),
-        heartbeat: Duration::from_secs(5),
-        hostname: Some("test-host".to_owned()),
-    }
-}
 
 #[test]
 fn persistent_account_store_enforces_exclusive_lock_and_lock_loss_guards()
 -> Result<(), Box<dyn std::error::Error>> {
-    let tmp = LockTempDir::new("exclusive")?;
+    let tmp = TestDir::new("exclusive")?;
     let signing_key = [0x33_u8; 32];
 
-    let mut first = NativeAccountStore::open_persistent_with_lock_options(
-        tmp.path(),
-        TargetName::Development,
-        FP,
-        &signing_key,
-        1_700_000_000_000,
-        &short_lock_opts(),
-    )?;
+    let open = || {
+        NativeAccountStore::open_persistent_with_lock_options(
+            tmp.path(),
+            TargetName::Development,
+            FP,
+            &signing_key,
+            1_700_000_000_000,
+            &short_lock_options(),
+        )
+    };
+    let mut first = open()?;
     first.assert_lock_held()?;
 
     // A second concurrent open AND clear_store fail closed with StoreBusy while live.
     let loc = first.location().cloned().ok_or("missing store location")?;
-    let clear_blocked = crate::disk_paths::clear_store_with_lock_options(&loc, &short_lock_opts());
+    let clear_blocked =
+        crate::disk_paths::clear_store_with_lock_options(&loc, &short_lock_options());
     assert!(matches!(clear_blocked, Err(HostError::StoreBusy(_))));
 
-    let second = NativeAccountStore::open_persistent_with_lock_options(
-        tmp.path(),
-        TargetName::Development,
-        FP,
-        &signing_key,
-        1_700_000_000_000,
-        &short_lock_opts(),
-    );
-    assert!(matches!(second, Err(HostError::StoreBusy(_))));
+    assert!(matches!(open(), Err(HostError::StoreBusy(_))));
 
     // Simulate another process taking over the lock file: both SQLite writes
     // (via native VFS WriteGuard) and DiskBlobStore mutations must fail closed!
@@ -104,21 +66,7 @@ fn persistent_account_store_enforces_exclusive_lock_and_lock_loss_guards()
     );
     let sql_res = upsert_container(
         first.db_mut(),
-        &ContainerRecord {
-            id: "ctr-blocked".to_owned(),
-            organization_id: "org-1".to_owned(),
-            parent_id: None,
-            metadata_document_id: None,
-            system_slot: None,
-            display_name: Some("Blocked".to_owned()),
-            icon: None,
-            effective_access_level: "admin".to_owned(),
-            root_lane_member: true,
-            local_created_at: "2026-01-01T00:00:00.000Z".to_owned(),
-            local_updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
-        },
+        &container_record("ctr-blocked", None, "Blocked", "admin"),
     );
     assert!(sql_res.is_err());
 
@@ -136,7 +84,7 @@ fn persistent_account_store_enforces_exclusive_lock_and_lock_loss_guards()
 #[test]
 fn store_lock_takes_over_stale_lock_and_guards_blob_temp_cleanup()
 -> Result<(), Box<dyn std::error::Error>> {
-    let tmp = LockTempDir::new("stale")?;
+    let tmp = TestDir::new("stale")?;
     let lock_path = tmp.path().join("lock");
     let blobs_dir = tmp.path().join("blobs");
     fs::create_dir_all(&blobs_dir)?;
@@ -188,7 +136,7 @@ fn store_lock_takes_over_stale_lock_and_guards_blob_temp_cleanup()
 #[test]
 fn store_lock_background_heartbeat_keeps_idle_lock_alive_past_stale_after()
 -> Result<(), Box<dyn std::error::Error>> {
-    let tmp = LockTempDir::new("heartbeat")?;
+    let tmp = TestDir::new("heartbeat")?;
     let lock_path = tmp.path().join("lock");
 
     // Verify OS hostname is real (non-empty and not hardcoded "localhost").
@@ -283,14 +231,14 @@ fn ts_cli_storage_keys_index_and_encrypted_blob_parity() -> Result<(), Box<dyn s
     // directory and verify Rust decrypts it byte-for-byte (proving namespace parity).
     let ts_ciphertext_b64 = "dGVhcmxlYWRzLmxvY2FsLWJsb2Itc3RvcmUuZW5jcnlwdGVkLnYyAAAAvXsiY2h1bmtDb3VudCI6MSwiY2h1bmtTaXplIjo1MjQyODgwLCJjaXBoZXIiOiJhZXMtMjU2LWdjbSIsImZvcm1hdCI6InRlYXJsZWFkcy5sb2NhbC1ibG9iLXN0b3JlLmVuY3J5cHRlZCIsIml2IjoiOVZ5L0FTU1JXNGFhWVRtRyIsImtleURlcml2YXRpb24iOm51bGwsInBsYWludGV4dEJ5dGVMZW5ndGgiOjE3LCJ2ZXJzaW9uIjoyfc5jc38MYr+KL+HM+C7gbRsPa+hatEPdxBmXZyXjceDnwA==";
     let ts_ciphertext = tearleads_engine::crdt::decode_base64(ts_ciphertext_b64)?;
-    let tmp = LockTempDir::new("ts-parity")?;
+    let tmp = TestDir::new("ts-parity")?;
     let mut acct = NativeAccountStore::open_persistent_with_lock_options(
         tmp.path(),
         TargetName::Production,
         fp,
         &signing_key,
         1_700_000_000_000,
-        &short_lock_opts(),
+        &short_lock_options(),
     )?;
     let blob_dir = acct
         .location()

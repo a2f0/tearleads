@@ -323,7 +323,7 @@ impl Device {
         let _ = if intent.lane == LocalIntentLane::ContainerCreate {
             sync.record_adoption_retry_backoff(&intent.subject_id, now_ms)
         } else {
-            sync.record_refused_move_retry(intent, now_ms)
+            sync.record_refused_move_retry(intent, now_ms, None)
         };
     }
 

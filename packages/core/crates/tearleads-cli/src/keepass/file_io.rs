@@ -1,9 +1,11 @@
 //! Safe bounded file reader and non-overwriting `0600` `.kdbx` writer
 //! (`keepassFile.ts` and `restoreKeepass.ts::readLocalFile` parity).
 
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, Read, Write};
 use std::path::Path;
+
+use tearleads_host::disk_paths::create_private_file;
 
 use crate::error::CliError;
 
@@ -99,14 +101,7 @@ pub(crate) fn check_keepass_target(file: &Path) -> Result<(), CliError> {
 /// # Errors
 /// Returns [`CliError`] if the file already exists or writing/syncing fails.
 pub(crate) fn write_keepass_file(file: &Path, bytes: &[u8]) -> Result<(), CliError> {
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-    }
-    let mut handle = match opts.open(file) {
+    let mut handle = match create_private_file(file) {
         Ok(f) => f,
         Err(err) if is_exists_or_loop(&err) => return Err(already_exists_error(file)),
         Err(err) => return Err(CliError::Io(err)),

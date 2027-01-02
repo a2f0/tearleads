@@ -6,7 +6,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use tearleads_client::repos::document_attribution::list_document_verified_attribution;
 use tearleads_client::repos::history::{
     HistoryUpdateState, list_push_attempted_history_update_ids, list_queued_history_updates,
 };
@@ -15,6 +14,7 @@ use crate::AppWorld;
 use crate::app_device::APP_KIND;
 use crate::app_mutation_tests::{BOB_LAPTOP, note_text};
 use crate::app_scenario_fixture::{LAPTOP, PHONE};
+use crate::attribution::ledger_test_support::ledger_of;
 use crate::attribution_parity_tests::{assert_all_devices_match_verify_history, device_signer_id};
 use crate::error::SimError;
 
@@ -176,11 +176,7 @@ fn assert_lost_ack_parity(
         (u2.update_id.clone(), u2_created)
     };
 
-    let laptop_ledger = list_document_verified_attribution(
-        world.device(LAPTOP)?.database()?,
-        APP_KIND,
-        note_local,
-    )?;
+    let laptop_ledger = ledger_of(world, LAPTOP, note_local)?;
     assert_eq!(laptop_ledger.len(), 3);
     let u1_span = laptop_ledger
         .iter()

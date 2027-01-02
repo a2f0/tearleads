@@ -10,10 +10,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use loro::{LoroDoc, LoroValue, ValueOrContainer};
-use tearleads_client::ports::StoragePort as _;
-use tearleads_client::repos::document_attribution::{
-    AttributionAuthorityKind, list_document_verified_attribution,
-};
+use tearleads_client::repos::document_attribution::AttributionAuthorityKind;
 use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
@@ -30,16 +27,15 @@ use tearleads_engine::crdt::{
 };
 use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
-use tearleads_proto::engine::v1 as pb;
 
+use super::ledger_test_support::{
+    assert_history_matches, folder_of, ledger_of, relay_delta, span_of_peer, text_blame,
+};
 use crate::app_device::APP_KIND;
 use crate::app_mutation_tests::{BOB_LAPTOP, note_text};
-use crate::app_rpc::rpc;
 use crate::app_scenario_fixture::{LAPTOP, PHONE};
 use crate::attribution_lost_ack_parity_tests::{SharedNoteWorld, setup_shared_note_world};
-use crate::attribution_parity_tests::{
-    device_signer_id, ledger_to_parity, run_verify_history, verify_report_to_parity,
-};
+use crate::attribution_parity_tests::{device_signer_id, ledger_to_parity};
 use crate::error::SimError;
 
 /// Imports raw Loro `imported_bytes` into `relayer`'s local document, optionally
@@ -134,27 +130,6 @@ fn extract_peer_claim_entry(
         .ok_or_else(|| SimError::Internal(format!("missing PeerClaim in {local_id}")))
 }
 
-fn find_document_folder_id(
-    dev: &mut crate::app_device::AppDevice,
-    document_id: &str,
-) -> Result<String, SimError> {
-    let db = dev.database()?;
-    if let Ok(links) =
-        tearleads_client::repos::documents::list_document_container_links(db, document_id)
-        && let Some(first) = links.into_iter().next()
-    {
-        return Ok(first);
-    }
-    let res = db.exec(&tearleads_client::ports::SqlQuery {
-        sql: r#"SELECT container_id FROM "document_container_projection" WHERE document_id = ?1 LIMIT 1"#.to_owned(),
-        bindings: vec![tearleads_client::ports::SqlValue::Text(document_id.to_owned())],
-    })?;
-    match res.rows[0].columns.get("container_id") {
-        Some(tearleads_client::ports::SqlValue::Text(s)) => Ok(s.clone()),
-        _ => Err(SimError::Internal("missing folder_id".to_owned())),
-    }
-}
-
 fn make_forged_claim_json(doc_id: &str, peer_id: u64, author_user_id: &str) -> String {
     encode_signed_document_peer_claim(&SignedDocumentPeerClaim {
         payload: DocumentPeerClaimPayload {
@@ -196,20 +171,7 @@ fn assert_text_blame_credits_users(
     local_id: &str,
     expected_users: &[&str],
 ) -> Result<(), SimError> {
-    let blame_resp: pb::InspectDocumentBlameResponse = dev.call(
-        rpc!(Document, InspectDocumentBlame),
-        &pb::InspectDocumentBlameRequest {
-            local_id: local_id.to_owned(),
-            app_kind: None,
-            max_characters: None,
-            stop_index: None,
-        },
-    )?;
-    let text_blame = blame_resp
-        .blame
-        .expect("blame report")
-        .text_blame
-        .expect("text blame");
+    let text_blame = text_blame(dev, local_id)?;
     assert_eq!(text_blame.writers.len(), expected_users.len());
     for uid in expected_users {
         assert!(
@@ -257,9 +219,10 @@ fn relayed_peer_claim_with_tampered_metadata_preserves_author_and_credits_upload
     //    and uploads the merged batch under Bob's WriteHeader!
     let claim_key = peer_claim_metadata_key(phone_peer_id);
     let forged_lww = make_forged_claim_json(&doc_id, phone_peer_id, "user-nonexistent-forger");
-    queue_relayed_delta_on_device(
-        world.device(BOB_LAPTOP)?,
-        &doc_id,
+    relay_delta(
+        &mut world,
+        BOB_LAPTOP,
+        (&doc_id, &doc_id),
         &phone_update_bytes,
         |doc| {
             doc.get_map(DOCUMENT_METADATA_MAP_KEY)
@@ -267,11 +230,6 @@ fn relayed_peer_claim_with_tampered_metadata_preserves_author_and_credits_upload
                 .unwrap();
         },
     )?;
-    world
-        .device(BOB_LAPTOP)?
-        .request_document_sync(&doc_id, &doc_id)?;
-    world.device(BOB_LAPTOP)?.step()?;
-    world.settle()?;
 
     assert_eq!(
         note_text(&mut world, LAPTOP, &note_local),
@@ -281,16 +239,8 @@ fn relayed_peer_claim_with_tampered_metadata_preserves_author_and_credits_upload
     // 3. LAPTOP's incremental ledger must recover PHONE's PeerClaim via oplog
     //    fallback, classify PHONE's peer as Relayed (author=Alice/PHONE, uploader=Bob),
     //    and match verifyHistory 13-tuple parity on both LAPTOP and BOB_LAPTOP!
-    let laptop_ledger = list_document_verified_attribution(
-        world.device(LAPTOP)?.database()?,
-        APP_KIND,
-        &note_local,
-    )?;
-    let phone_peer_str = phone_peer_id.to_string();
-    let relayed_span = laptop_ledger
-        .iter()
-        .find(|s| s.peer_id == phone_peer_str)
-        .expect("PHONE's peer span must be in LAPTOP's attribution ledger");
+    let laptop_ledger = ledger_of(&mut world, LAPTOP, &note_local)?;
+    let relayed_span = span_of_peer(&laptop_ledger, phone_peer_id);
     assert_eq!(
         relayed_span.authority_kind,
         AttributionAuthorityKind::Relayed
@@ -305,17 +255,8 @@ fn relayed_peer_claim_with_tampered_metadata_preserves_author_and_credits_upload
     assert_text_blame_credits_users(world.device(LAPTOP)?, &note_local, &[&alice_uid, &bob_uid])?;
 
     // Incremental ledger matches verifyHistory 13-tuple parity!
-    let verify_laptop = run_verify_history(&mut world, LAPTOP, &note_local, &doc_id)?;
-    assert_eq!(verify_laptop["status"], "verified");
-    assert_eq!(
-        verify_report_to_parity(&verify_laptop),
-        ledger_to_parity(&laptop_ledger)
-    );
-    let bob_ledger = list_document_verified_attribution(
-        world.device(BOB_LAPTOP)?.database()?,
-        APP_KIND,
-        &doc_id,
-    )?;
+    assert_history_matches(&mut world, LAPTOP, (&note_local, &doc_id), &laptop_ledger)?;
+    let bob_ledger = ledger_of(&mut world, BOB_LAPTOP, &doc_id)?;
     assert_eq!(
         ledger_to_parity(&bob_ledger),
         ledger_to_parity(&laptop_ledger)
@@ -359,11 +300,7 @@ fn revoked_device_historical_peer_claim_verifies_on_cold_pull_and_verify_history
         "Genesis\nWritten by PHONE before revocation"
     );
 
-    let bob_ledger = list_document_verified_attribution(
-        world.device(BOB_LAPTOP)?.database()?,
-        APP_KIND,
-        &doc_id,
-    )?;
+    let bob_ledger = ledger_of(&mut world, BOB_LAPTOP, &doc_id)?;
     let phone_span = bob_ledger
         .iter()
         .find(|s| s.writer_device_id == phone_signer_v1)
@@ -375,12 +312,7 @@ fn revoked_device_historical_peer_claim_verifies_on_cold_pull_and_verify_history
     assert_eq!(phone_span.author_user_id, alice_uid);
     assert_eq!(phone_span.author_device_id, phone_signer_v1);
 
-    let verify_bob = run_verify_history(&mut world, BOB_LAPTOP, &doc_id, &doc_id)?;
-    assert_eq!(verify_bob["status"], "verified");
-    assert_eq!(
-        verify_report_to_parity(&verify_bob),
-        ledger_to_parity(&bob_ledger)
-    );
+    assert_history_matches(&mut world, BOB_LAPTOP, (&doc_id, &doc_id), &bob_ledger)?;
     Ok(())
 }
 
@@ -394,7 +326,7 @@ fn cross_document_peer_claim_replay_is_refused_and_falls_back_to_uploader() -> R
         ..
     } = setup_shared_note_world(0xA771_2B03, "CrossDocReplay", "Note A by Alice")?;
 
-    let folder_id = find_document_folder_id(world.device(LAPTOP)?, &source_doc_id)?;
+    let folder_id = folder_of(world.device(LAPTOP)?, &source_doc_id)?;
     let target_local = world
         .device(LAPTOP)?
         .create_note(&folder_id, "Note B base")?;
@@ -408,29 +340,18 @@ fn cross_document_peer_claim_replay_is_refused_and_falls_back_to_uploader() -> R
     let (alice_peer_a, alice_claim_a) =
         extract_peer_claim_entry(world.device(BOB_LAPTOP)?, &source_doc_id, "")?;
     let replayed_bytes = build_claimed_peer_update(alice_peer_a, &alice_claim_a, "Spoofed on B")?;
-    queue_relayed_delta_on_device(
-        world.device(BOB_LAPTOP)?,
-        &target_doc_id,
+    relay_delta(
+        &mut world,
+        BOB_LAPTOP,
+        (&target_doc_id, &target_doc_id),
         &replayed_bytes,
         |_| {},
     )?;
-    world
-        .device(BOB_LAPTOP)?
-        .request_document_sync(&target_doc_id, &target_doc_id)?;
-    world.device(BOB_LAPTOP)?.step()?;
-    world.settle()?;
 
     // LAPTOP pulls Note B: replayed PeerClaim from Doc A MUST be rejected, so the
     // span falls back to Direct attributed to uploader Bob (author_user_id == "").
-    let laptop_b_ledger = list_document_verified_attribution(
-        world.device(LAPTOP)?.database()?,
-        APP_KIND,
-        &target_local,
-    )?;
-    let replayed_span = laptop_b_ledger
-        .iter()
-        .find(|s| s.peer_id == alice_peer_a.to_string())
-        .expect("replayed peer span must exist in Note B ledger");
+    let laptop_b_ledger = ledger_of(&mut world, LAPTOP, &target_local)?;
+    let replayed_span = span_of_peer(&laptop_b_ledger, alice_peer_a);
     assert_eq!(
         replayed_span.authority_kind,
         AttributionAuthorityKind::Direct
@@ -438,12 +359,12 @@ fn cross_document_peer_claim_replay_is_refused_and_falls_back_to_uploader() -> R
     assert_eq!(replayed_span.writer_user_id, bob_uid);
     assert_eq!(replayed_span.author_user_id, "");
 
-    let verify_b = run_verify_history(&mut world, LAPTOP, &target_local, &target_doc_id)?;
-    assert_eq!(verify_b["status"], "verified");
-    assert_eq!(
-        verify_report_to_parity(&verify_b),
-        ledger_to_parity(&laptop_b_ledger)
-    );
+    assert_history_matches(
+        &mut world,
+        LAPTOP,
+        (&target_local, &target_doc_id),
+        &laptop_b_ledger,
+    )?;
     Ok(())
 }
 
@@ -470,36 +391,25 @@ fn unresolvable_peer_claim_author_terminates_and_commits_as_direct() -> Result<(
     let bytes_404 = build_claimed_peer_update(rogue_peer_404, &claim_404, "404 claim ")?;
     let bytes_500 = build_claimed_peer_update(rogue_peer_500, &claim_500, "500 claim")?;
     queue_relayed_delta_on_device(world.device(BOB_LAPTOP)?, &doc_id, &bytes_404, |_| {})?;
-    queue_relayed_delta_on_device(world.device(BOB_LAPTOP)?, &doc_id, &bytes_500, |_| {})?;
-    world
-        .device(BOB_LAPTOP)?
-        .request_document_sync(&doc_id, &doc_id)?;
-    world.device(BOB_LAPTOP)?.step()?;
 
     // LAPTOP pulls the page: neither a 404 nonexistent UUID nor a 500 malformed
     // `authorUserId` ("not-a-uuid") may spin or abort pull or verifyHistory.
-    world.settle()?;
-
-    let laptop_ledger = list_document_verified_attribution(
-        world.device(LAPTOP)?.database()?,
-        APP_KIND,
-        &note_local,
+    relay_delta(
+        &mut world,
+        BOB_LAPTOP,
+        (&doc_id, &doc_id),
+        &bytes_500,
+        |_| {},
     )?;
+
+    let laptop_ledger = ledger_of(&mut world, LAPTOP, &note_local)?;
     for peer in [rogue_peer_404, rogue_peer_500] {
-        let span = laptop_ledger
-            .iter()
-            .find(|s| s.peer_id == peer.to_string())
-            .expect("rogue peer span must settle in LAPTOP ledger");
+        let span = span_of_peer(&laptop_ledger, peer);
         assert_eq!(span.authority_kind, AttributionAuthorityKind::Direct);
         assert_eq!(span.writer_user_id, bob_uid);
         assert_eq!(span.author_user_id, "");
     }
 
-    let verify_laptop = run_verify_history(&mut world, LAPTOP, &note_local, &doc_id)?;
-    assert_eq!(verify_laptop["status"], "verified");
-    assert_eq!(
-        verify_report_to_parity(&verify_laptop),
-        ledger_to_parity(&laptop_ledger)
-    );
+    assert_history_matches(&mut world, LAPTOP, (&note_local, &doc_id), &laptop_ledger)?;
     Ok(())
 }

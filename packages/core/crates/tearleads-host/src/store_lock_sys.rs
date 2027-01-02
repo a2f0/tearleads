@@ -5,6 +5,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 use std::time::SystemTime;
 
+use crate::disk_paths::create_private_file;
 use crate::error::HostError;
 
 pub(crate) fn reject_if_symlink(path: &Path) -> Result<(), HostError> {
@@ -20,14 +21,7 @@ pub(crate) fn reject_if_symlink(path: &Path) -> Result<(), HostError> {
 }
 
 pub(crate) fn create_exclusive_private(path: &Path, bytes: &[u8]) -> Result<bool, HostError> {
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    match opts.open(path) {
+    match create_private_file(path) {
         Ok(mut file) => {
             file.write_all(bytes)?;
             file.sync_all()?;

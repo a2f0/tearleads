@@ -19,10 +19,7 @@ use crate::{SIM_CONTAINER_ID, SIM_DOC_ID, SimAction, SimCluster, SimError};
 fn realtime_awaiting_tree_barrier_holds_interest_until_hydrated() -> Result<(), SimError> {
     let mut cluster = SimCluster::new(0xAD01_0005, 2)?;
     {
-        let dev0 = cluster
-            .devices
-            .first_mut()
-            .ok_or_else(|| SimError::Internal("missing dev0".to_owned()))?;
+        let dev0 = cluster.device(0)?;
         dev0.authenticate()?;
         dev0.set_paused_orgs(BTreeSet::new());
         dev0.seed_local_document_link(SIM_DOC_ID)?;
@@ -37,24 +34,17 @@ fn realtime_awaiting_tree_barrier_holds_interest_until_hydrated() -> Result<(), 
 
     // Control step: hydrating local tree MUST now emit `known_containers` and settle ack!
     {
-        let dev0 = cluster
-            .devices
-            .first_mut()
-            .ok_or_else(|| SimError::Internal("missing dev0".to_owned()))?;
+        let dev0 = cluster.device(0)?;
         dev0.hydrate_tree()?;
-        cluster
-            .expectations
-            .unhydrated_devices
-            .remove(&dev0.device_id);
         assert!(
             dev0.deliver_next_ws_frame()?,
             "expected known_containers_ack after local tree hydration"
         );
+        let device_id = dev0.device_id.clone();
+        cluster.expectations.unhydrated_devices.remove(&device_id);
     }
     let saw_decl = cluster
-        .server
-        .lock()
-        .map_err(|_| SimError::Internal("server lock poisoned".to_owned()))?
+        .server()?
         .ws_sessions
         .get("dev-sim-1")
         .is_some_and(|s| {
@@ -74,37 +64,27 @@ fn forged_already_bound_adoption_refuses_corrupted_ml_dsa87_signature() -> Resul
     let mut cluster = SimCluster::new(0xAD01_0006, 2)?;
     cluster.bootstrap_all()?;
     let payload = b"forged-already-bound-test-payload";
-    let sha = cluster
-        .devices
-        .first_mut()
-        .ok_or_else(|| SimError::Internal("missing dev0".to_owned()))?
-        .queue_attachment(SIM_DOC_ID, "slot-ab", "local/slot-ab.bin", payload)?;
+    let sha =
+        cluster
+            .device(0)?
+            .queue_attachment(SIM_DOC_ID, "slot-ab", "local/slot-ab.bin", payload)?;
 
     // Fail the first bind loop so dev0 persists its real staged (blob_id, content_key, iv) in SQLite.
-    if let Ok(mut srv) = cluster.server.lock() {
-        srv.faults
-            .inject_attachment_stale
-            .insert("dev-sim-1".to_owned(), 5);
-    }
-    let _ = cluster
-        .devices
-        .first_mut()
-        .ok_or_else(|| SimError::Internal("missing dev0".to_owned()))?
-        .step()?;
+    cluster
+        .server()?
+        .faults
+        .inject_attachment_stale
+        .insert("dev-sim-1".to_owned(), 5);
+    let _ = cluster.device(0)?.step()?;
     let mut captured_pending = {
-        let dev0 = cluster
-            .devices
-            .first_mut()
-            .ok_or_else(|| SimError::Internal("missing dev0".to_owned()))?;
+        let dev0 = cluster.device(0)?;
         list_pending_attachments(&mut dev0.db, SIM_DOC_ID)?
             .into_iter()
             .find(|p| p.slot_id == "slot-ab")
             .ok_or_else(|| SimError::Internal("missing staged pending attachment".to_owned()))?
     };
 
-    if let Ok(mut srv) = cluster.server.lock() {
-        srv.faults.inject_attachment_stale.clear();
-    }
+    cluster.server()?.faults.inject_attachment_stale.clear();
     cluster.apply_action(SimAction::AdvanceClock { delta_ms: 5_000 })?;
     cluster.apply_action(SimAction::StepDevice { dev_idx: 0 })?;
 
@@ -117,10 +97,7 @@ fn forged_already_bound_adoption_refuses_corrupted_ml_dsa87_signature() -> Resul
         });
     }
     {
-        let dev0 = cluster
-            .devices
-            .first_mut()
-            .ok_or_else(|| SimError::Internal("missing dev0".to_owned()))?;
+        let dev0 = cluster.device(0)?;
         let _ = dev0.db.exec(&SqlQuery {
             sql: r#"DELETE FROM "document_attachment_blob_projection" WHERE local_id = ?1"#
                 .to_owned(),
@@ -157,10 +134,7 @@ fn forged_already_bound_adoption_refuses_corrupted_ml_dsa87_signature() -> Resul
 }
 
 fn corrupt_served_binding(cluster: &SimCluster, slot_id: &str) -> Result<String, SimError> {
-    let mut srv = cluster
-        .server
-        .lock()
-        .map_err(|_| SimError::Internal("server lock poisoned".to_owned()))?;
+    let mut srv = cluster.server()?;
     let mut forged = srv
         .bindings_by_doc
         .get_mut(SIM_DOC_ID)

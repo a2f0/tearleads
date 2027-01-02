@@ -365,7 +365,7 @@ fn lane_scheduler_backs_off_exponentially_caps_at_max_and_re_admits_after_expiry
     for attempt in 0..7_u32 {
         let admitted = sched.admit_next(now).unwrap();
         assert_eq!(admitted.key, "doc:doc-b");
-        let _ = sched.settle_failure(&admitted.key, admitted.token, now, true);
+        let _ = sched.settle_failure(&admitted.key, admitted.token, now, None);
         let expected_delay = (2_000_u64 << attempt.min(6)).min(MAX_LANE_BACKOFF_MS);
         // Strictly before deadline -> MUST NOT re-admit.
         assert!(sched.admit_next(now + expected_delay - 1).is_none());
@@ -389,7 +389,7 @@ fn reconnect_retries_failed_lanes_first_and_keeps_interrupted_failure_counts() {
     let mut sched = SyncLaneScheduler::new();
     sched.request_immediate(doc("failed"), None);
     let failed = sched.admit_next(1_000).unwrap();
-    let _ = sched.settle_failure(&failed.key, failed.token, 1_000, true);
+    let _ = sched.settle_failure(&failed.key, failed.token, 1_000, None);
     sched.request_immediate(doc("new"), None);
 
     // Reconnect one millisecond into the backoff: the failed lane is due now and
@@ -403,7 +403,7 @@ fn reconnect_retries_failed_lanes_first_and_keeps_interrupted_failure_counts() {
     sched.request_immediate(doc("failed"), None);
     assert_eq!(sched.admit_next(1_002).unwrap().key, "doc:new");
     let again = sched.admit_next(1_003).unwrap();
-    let _ = sched.settle_failure(&again.key, again.token, 1_003, true);
+    let _ = sched.settle_failure(&again.key, again.token, 1_003, None);
     assert!(sched.admit_next(1_003 + 3_999).is_none());
     assert_eq!(sched.admit_next(1_003 + 4_000).unwrap().key, "doc:failed");
 }
@@ -429,4 +429,36 @@ fn clear_reconnect_backoff_allows_immediate_reconnect_attempt() {
             attempts: 0,
         }
     );
+}
+
+/// A server that is still preparing asks for a short pause. Anything else gets the general one.
+#[test]
+fn a_lane_waits_as_long_as_a_preparing_server_asks() {
+    use crate::sync::coordinator_lanes::SyncLaneKind;
+
+    let preparing = |asked_ms| SyncError::preparation_exhausted(1, None, Some(asked_ms));
+    let unavailable = SyncError::http_status(503, None, "no".to_owned(), None, None);
+    let preparing_pauses = [
+        250, 500, 1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000,
+    ];
+    let general_pauses = [2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000];
+    for (error, pauses) in [
+        (preparing(250), &preparing_pauses[..]),
+        // No pause at all would make the device ask without end.
+        (preparing(0), &preparing_pauses[..]),
+        (preparing(10_000), &[10_000, 20_000, 40_000, 60_000, 60_000]),
+        (unavailable, &general_pauses[..]),
+    ] {
+        let mut engine = notes_engine("user-test", "dev-1");
+        let lanes = engine.scheduler_mut();
+        lanes.request_immediate(SyncLaneKind::LocalIntents, None);
+        let mut now_ms = 1_000;
+        for pause_ms in pauses {
+            let lane = engine.scheduler_mut().admit_next(now_ms).unwrap();
+            engine.settle_failed_lane(&lane.key, lane.token, now_ms, &error);
+            let next_ms = engine.scheduler_mut().next_wakeup_ms().unwrap();
+            assert_eq!(next_ms - now_ms, *pause_ms);
+            now_ms = next_ms;
+        }
+    }
 }

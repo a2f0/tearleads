@@ -16,25 +16,16 @@ fn rejects_forged_write_header_and_tampered_blob_download() -> Result<(), SimErr
     let mut cluster = SimCluster::new(0xAD01_0001, 2)?;
     cluster.bootstrap_all()?;
 
-    cluster.apply_action(SimAction::EditDocument {
-        dev_idx: 0,
-        doc_id: SIM_DOC_ID.to_owned(),
-        token: "genuine-edit-from-dev0".to_owned(),
-    })?;
+    cluster.edit(0, "genuine-edit-from-dev0")?;
     cluster.apply_action(SimAction::StepDevice { dev_idx: 0 })?;
 
-    if let Ok(mut srv) = cluster.server.lock() {
-        srv.faults.forge_pulled_write_headers = 1;
-    }
+    cluster.server()?.faults.forge_pulled_write_headers = 1;
     cluster.apply_action(SimAction::RequestDocSync {
         dev_idx: 1,
         doc_id: SIM_DOC_ID.to_owned(),
     })?;
     let dev1_text_after_forgery = {
-        let dev1 = cluster
-            .devices
-            .get_mut(1)
-            .ok_or_else(|| SimError::Internal("missing dev1".to_owned()))?;
+        let dev1 = cluster.device(1)?;
         let rep = dev1.step()?;
         assert_eq!(
             rep.lane_succeeded,
@@ -49,26 +40,21 @@ fn rejects_forged_write_header_and_tampered_blob_download() -> Result<(), SimErr
     );
 
     let payload = b"integrity-protected-attachment-bytes";
-    let sha = cluster
-        .devices
-        .first_mut()
-        .ok_or_else(|| SimError::Internal("missing dev0".to_owned()))?
-        .queue_attachment(SIM_DOC_ID, "slot-sec", "local/slot-sec.bin", payload)?;
+    let sha = cluster.device(0)?.queue_attachment(
+        SIM_DOC_ID,
+        "slot-sec",
+        "local/slot-sec.bin",
+        payload,
+    )?;
     cluster.apply_action(SimAction::StepDevice { dev_idx: 0 })?;
 
     let attacks_before_tamper = {
-        let mut srv = cluster
-            .server
-            .lock()
-            .map_err(|_| SimError::Internal("server lock poisoned".to_owned()))?;
+        let mut srv = cluster.server()?;
         srv.faults.tamper_blob_downloads = 1;
         srv.audit.adversarial_attacks_injected
     };
     {
-        let dev1 = cluster
-            .devices
-            .get_mut(1)
-            .ok_or_else(|| SimError::Internal("missing dev1".to_owned()))?;
+        let dev1 = cluster.device(1)?;
         dev1.set_attachment_intent(SIM_DOC_ID, "slot-sec", &sha);
         dev1.engine
             .request_attachment_sync(SIM_DOC_ID.to_owned(), SIM_DOC_ID.to_owned());
@@ -80,10 +66,7 @@ fn rejects_forged_write_header_and_tampered_blob_download() -> Result<(), SimErr
         );
     }
     {
-        let srv = cluster
-            .server
-            .lock()
-            .map_err(|_| SimError::Internal("server lock poisoned".to_owned()))?;
+        let srv = cluster.server()?;
         assert_eq!(
             srv.faults.tamper_blob_downloads, 0,
             "tamper_blob_downloads fault must actually be consumed during dev1's download"
@@ -97,10 +80,7 @@ fn rejects_forged_write_header_and_tampered_blob_download() -> Result<(), SimErr
     cluster.quiesce_all(6)?;
     cluster.assert_converged()?;
     {
-        let dev1 = cluster
-            .devices
-            .get_mut(1)
-            .ok_or_else(|| SimError::Internal("missing dev1".to_owned()))?;
+        let dev1 = cluster.device(1)?;
         let rows = list_attachment_blob_projections(&mut dev1.db, SIM_DOC_ID)?;
         let row = rows
             .iter()
@@ -124,14 +104,9 @@ fn rejects_forged_write_header_and_tampered_blob_download() -> Result<(), SimErr
 fn rejects_spoofed_auth_user_and_enforces_fail_closed_org_pauses() -> Result<(), SimError> {
     let mut cluster = SimCluster::new(0xAD01_0002, 3)?;
 
-    if let Ok(mut srv) = cluster.server.lock() {
-        srv.faults.spoof_next_auth_user_id = Some("user-attacker".to_owned());
-    }
+    cluster.server()?.faults.spoof_next_auth_user_id = Some("user-attacker".to_owned());
     {
-        let dev0 = cluster
-            .devices
-            .first_mut()
-            .ok_or_else(|| SimError::Internal("missing dev0".to_owned()))?;
+        let dev0 = cluster.device(0)?;
         let err = dev0.authenticate();
         assert!(err.is_err(), "spoofed userId MUST fail authenticate");
         assert!(dev0.engine.session().is_none());
@@ -141,32 +116,14 @@ fn rejects_spoofed_auth_user_and_enforces_fail_closed_org_pauses() -> Result<(),
         dev.authenticate()?;
         dev.seed_local_document_link(SIM_DOC_ID)?;
     }
+    cluster.device(0)?.set_paused_orgs(BTreeSet::new());
     cluster
-        .devices
-        .first_mut()
-        .ok_or_else(|| SimError::Internal("missing dev0".to_owned()))?
-        .set_paused_orgs(BTreeSet::new());
-    cluster
-        .devices
-        .get_mut(1)
-        .ok_or_else(|| SimError::Internal("missing dev1".to_owned()))?
+        .device(1)?
         .set_paused_orgs(BTreeSet::from([SIM_ORG_ID.to_owned()]));
-    cluster
-        .devices
-        .get_mut(2)
-        .ok_or_else(|| SimError::Internal("missing dev2".to_owned()))?
-        .mark_pauses_unreadable();
+    cluster.device(2)?.mark_pauses_unreadable();
 
-    cluster.apply_action(SimAction::EditDocument {
-        dev_idx: 1,
-        doc_id: SIM_DOC_ID.to_owned(),
-        token: "edited-while-paused".to_owned(),
-    })?;
-    cluster.apply_action(SimAction::EditDocument {
-        dev_idx: 2,
-        doc_id: SIM_DOC_ID.to_owned(),
-        token: "edited-while-unreadable".to_owned(),
-    })?;
+    cluster.edit(1, "edited-while-paused")?;
+    cluster.edit(2, "edited-while-unreadable")?;
     for _ in 0..3 {
         cluster.apply_action(SimAction::StepDevice { dev_idx: 1 })?;
         cluster.apply_action(SimAction::StepDevice { dev_idx: 2 })?;
@@ -184,10 +141,7 @@ fn revoked_container_quarantine_fence_blocks_dishonest_replay() -> Result<(), Si
     cluster.bootstrap_all()?;
 
     {
-        let mut srv = cluster
-            .server
-            .lock()
-            .map_err(|_| SimError::Internal("server lock poisoned".to_owned()))?;
+        let mut srv = cluster.server()?;
         let discovery_order = srv.alloc_seq();
         srv.containers.insert(
             "ctr-sim-child".to_owned(),
@@ -208,30 +162,21 @@ fn revoked_container_quarantine_fence_blocks_dishonest_replay() -> Result<(), Si
     }
 
     {
-        let dev0 = cluster
-            .devices
-            .first_mut()
-            .ok_or_else(|| SimError::Internal("missing dev0".to_owned()))?;
+        let dev0 = cluster.device(0)?;
         dev0.engine
             .request_container_crawl(Some(SIM_CONTAINER_ID.to_owned()));
         let _ = dev0.step()?;
         assert!(get_container(&mut dev0.db, "ctr-sim-child")?.is_some());
     }
     {
-        let mut srv = cluster
-            .server
-            .lock()
-            .map_err(|_| SimError::Internal("server lock poisoned".to_owned()))?;
+        let mut srv = cluster.server()?;
         if let Some(c) = srv.containers.get_mut("ctr-sim-child") {
             c.revoked = true;
         }
         srv.touch_container("ctr-sim-child", "2026-04-01T00:02:00.000Z");
     }
     {
-        let dev0 = cluster
-            .devices
-            .first_mut()
-            .ok_or_else(|| SimError::Internal("missing dev0".to_owned()))?;
+        let dev0 = cluster.device(0)?;
         dev0.engine
             .request_container_crawl(Some(SIM_CONTAINER_ID.to_owned()));
         let _ = dev0.step()?;
@@ -245,18 +190,9 @@ fn revoked_container_quarantine_fence_blocks_dishonest_replay() -> Result<(), Si
         .or_default()
         .insert("ctr-sim-child".to_owned());
 
+    cluster.server()?.faults.dishonest_replay_revoked_containers = true;
     {
-        let mut srv = cluster
-            .server
-            .lock()
-            .map_err(|_| SimError::Internal("server lock poisoned".to_owned()))?;
-        srv.faults.dishonest_replay_revoked_containers = true;
-    }
-    {
-        let dev0 = cluster
-            .devices
-            .first_mut()
-            .ok_or_else(|| SimError::Internal("missing dev0".to_owned()))?;
+        let dev0 = cluster.device(0)?;
         dev0.engine
             .request_container_crawl(Some(SIM_CONTAINER_ID.to_owned()));
         let _ = dev0.step()?;
@@ -269,13 +205,7 @@ fn terminal_purge_irreversibility_blocks_dishonest_relist() -> Result<(), SimErr
     let mut cluster = SimCluster::new(0xAD01_0004, 2)?;
     cluster.bootstrap_all()?;
 
-    let admin_id = cluster
-        .devices
-        .first()
-        .ok_or_else(|| SimError::Internal("missing dev0".to_owned()))?
-        .executor
-        .identity
-        .clone();
+    let admin_id = cluster.device(0)?.executor.identity.clone();
     let purge_proof = cluster.trust.sign_document_purge_proof(
         &mut cluster.rng,
         &admin_id,
@@ -283,20 +213,14 @@ fn terminal_purge_irreversibility_blocks_dishonest_relist() -> Result<(), SimErr
         "2026-04-01T00:05:00.000Z",
     )?;
     {
-        let mut srv = cluster
-            .server
-            .lock()
-            .map_err(|_| SimError::Internal("server lock poisoned".to_owned()))?;
+        let mut srv = cluster.server()?;
         if let Some(doc) = srv.documents.get_mut(SIM_DOC_ID) {
             doc.purge_proof = Some(purge_proof);
         }
         srv.faults.dishonest_relist_purged_docs = true;
     }
     {
-        let dev0 = cluster
-            .devices
-            .first_mut()
-            .ok_or_else(|| SimError::Internal("missing dev0".to_owned()))?;
+        let dev0 = cluster.device(0)?;
         dev0.fetch_and_commit_purge(SIM_DOC_ID, &admin_id.signing_public_key)?;
     }
     cluster
@@ -307,10 +231,7 @@ fn terminal_purge_irreversibility_blocks_dishonest_relist() -> Result<(), SimErr
         .insert(SIM_DOC_ID.to_owned());
 
     {
-        let dev0 = cluster
-            .devices
-            .first_mut()
-            .ok_or_else(|| SimError::Internal("missing dev0".to_owned()))?;
+        let dev0 = cluster.device(0)?;
         dev0.engine
             .request_document_lane_crawl(SIM_CONTAINER_ID.to_owned());
         let _ = dev0.step()?;
