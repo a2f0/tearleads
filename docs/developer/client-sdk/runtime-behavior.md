@@ -27,7 +27,10 @@ for the engine, because a second sign-in would revoke the engine's new token. If
 the engine is still retrying after 30 seconds, that request fails and the user
 stays signed in. A read that the renewal cut short
 [runs once more](./co-located-engine-worker.md#workflow-policies) when the
-renewal has ended.
+renewal has ended. With `sign_in_required`, all sync work stops until the user
+signs in, for example on a device that was removed from the account. The status
+then lists no queued document or attachment and no running root refresh, so that
+nobody waits for them. They go on after the next sign-in.
 
 Nobody signs the answer to a sign-in or a renewal, so neither one changes where
 new documents go. A host calls

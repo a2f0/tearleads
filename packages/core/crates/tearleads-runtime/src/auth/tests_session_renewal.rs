@@ -393,6 +393,48 @@ fn refusals_the_engine_cannot_fix_ask_the_host_to_sign_in() {
 }
 
 #[test]
+fn a_refresh_is_not_in_progress_while_only_a_sign_in_can_end_it() {
+    let refresh = |sync: &mut Sync| {
+        let req = crate::test_host::sync_refresh_root_req(false, None);
+        let status =
+            crate::test_host::sync_refresh_root_lane_proto(&sync.host, &mut sync.state, &req);
+        crate::test_host::proto_status_to_test_json(&status)
+    };
+    let mut sync = Sync::open(true, &json!({}));
+    let begun = refresh(&mut sync);
+    assert_eq!(begun["rootRefreshInProgress"], true, "{begun}");
+
+    // The engine renews the session by itself and goes on, so this is still one.
+    let (request_id, _, _, _) = first_http(&begun);
+    let challenge = sync.expire(request_id);
+    assert_eq!(challenge["sessionStanding"], "renewing", "{challenge}");
+    assert_eq!(challenge["rootRefreshInProgress"], true, "{challenge}");
+
+    // The server does not know this device any more.
+    let (verify_id, _) = sync.answer_challenge(&challenge);
+    let refused = sync.deliver(verify_id, 404, &json!({ "error": "Unknown fingerprint" }));
+    assert_eq!(refused["sessionStanding"], "sign_in_required", "{refused}");
+    assert_eq!(refused["rootRefreshInProgress"], false, "{refused}");
+    assert_eq!(refresh(&mut sync)["rootRefreshInProgress"], false);
+
+    // What was asked for is still done once somebody signs in.
+    let signed_in = sync.set_session(NEW_TOKEN, &json!({}));
+    assert!(signed_in.root_refresh_in_progress);
+    assert_eq!(signed_in.root_listing_confirmed_generation, 0);
+    let ticket = sync.sync_step();
+    let (ticket_id, _, url, _) = first_http(&ticket);
+    assert!(url.ends_with("/auth/ws-ticket"), "{url}");
+    let listing = sync.deliver(ticket_id, 503, &json!({ "error": "later" }));
+    let (listing_id, _, url, body) = first_http(&listing);
+    assert_eq!(body["lanes"][0]["laneId"], "root", "{url} {body}");
+    let page = json!({ "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null });
+    let answer = json!({ "results": [{ "laneId": "root", "page": page }] });
+    let status = sync.deliver(listing_id, 200, &answer);
+    assert_eq!(status["rootRefreshInProgress"], false, "{status}");
+    assert_eq!(status["rootListingConfirmedGeneration"], 1, "{status}");
+}
+
+#[test]
 fn renewal_presents_the_trusted_device_token() {
     let mut sync = Sync::open(true, &json!({}));
     let login = sync.login_with_trusted_device();
