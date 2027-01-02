@@ -373,6 +373,10 @@ fn user_tables_without_migration_ledger_are_refused_as_diverged() {
     ));
 }
 
+fn count(conn: &mut NativeSqliteConnection, sql: &str) -> usize {
+    query(conn, sql).rows.len()
+}
+
 #[test]
 fn step_42_drops_archive_table_and_missing_names_index() {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
@@ -391,11 +395,36 @@ fn step_42_drops_archive_table_and_missing_names_index() {
     );
 
     assert_upgrades_from(&mut conn, 41, 2000);
-    let remaining = query(
+    let remaining = count(
         &mut conn,
         "SELECT name FROM sqlite_master WHERE name IN ('principal_key_envelope_archive', 'document_projection_text_missing_names_idx')",
     );
-    assert_eq!(remaining.rows.len(), 0);
+    assert_eq!(remaining, 0);
+}
+
+#[test]
+fn step_43_drops_the_discovery_tables_and_keeps_the_owed_reads() {
+    let mut conn = NativeSqliteConnection::open_memory().unwrap();
+    migrate_through(&mut conn, 42);
+    for sql in [
+        r#"CREATE TABLE "document_discovery_heads" ("document_id" TEXT, "organization_id" TEXT)"#,
+        r#"CREATE TABLE "document_discovery_sequence" ("id" TEXT PRIMARY KEY)"#,
+        r#"CREATE TABLE "pending_document_discoveries" ("container_id" TEXT, "document_id" TEXT)"#,
+        r#"CREATE INDEX "pending_document_discoveries_document_idx" ON "pending_document_discoveries" ("document_id", "container_id")"#,
+        r#"CREATE TABLE "document_listing_revalidations" ("local_id" TEXT PRIMARY KEY)"#,
+        r#"INSERT INTO "document_discovery_sequence" VALUES ('requests')"#,
+        r#"INSERT INTO "document_listing_revalidations" VALUES ('doc-1')"#,
+    ] {
+        query(&mut conn, sql);
+    }
+
+    assert_upgrades_from(&mut conn, 42, 2000);
+    let found = [
+        "SELECT name FROM sqlite_master WHERE name LIKE '%discover%'",
+        "SELECT local_id FROM document_listing_revalidations",
+    ]
+    .map(|sql| count(&mut conn, sql));
+    assert_eq!(found, [0, 1]);
 }
 
 #[test]

@@ -149,40 +149,6 @@ pub fn humanize_document_kind(kind: &str) -> String {
     }
 }
 
-/// Returns the human-readable document type label (`getStoredDocumentTypeLabel`).
-#[must_use]
-pub fn get_document_type_label(kind: &str) -> String {
-    match kind {
-        "note" => "note".to_owned(),
-        "contact" => "contact".to_owned(),
-        "drivers_license" => "driver's license".to_owned(),
-        "credit_card" => "credit card".to_owned(),
-        "passport" => "passport".to_owned(),
-        "birth_certificate" => "birth certificate".to_owned(),
-        "insurance_policy" => "insurance policy".to_owned(),
-        "license" => "license".to_owned(),
-        "env_file" => ".env file".to_owned(),
-        "passcode" => "passcode".to_owned(),
-        "blood_pressure" => "blood pressure tracker".to_owned(),
-        "eyeglass_prescription" => "eyeglass prescription".to_owned(),
-        "medication" => "medication".to_owned(),
-        "weight" => "weight tracker".to_owned(),
-        "todo_list" => "to-do list".to_owned(),
-        "calendar" => "calendar".to_owned(),
-        "tool" => "tool".to_owned(),
-        "appliance" => "appliance".to_owned(),
-        "vehicle" => "vehicle".to_owned(),
-        "json_file" => "JSON file".to_owned(),
-        "image" => "image".to_owned(),
-        "audio" => "audio".to_owned(),
-        "video" => "video".to_owned(),
-        "pdf" => "PDF".to_owned(),
-        "generic_file" => "file".to_owned(),
-        "organization_profile" => "organization profile".to_owned(),
-        other => humanize_document_kind(other),
-    }
-}
-
 /// Returns the searchable document type labels and aliases indexed in
 /// `document_search_content.type_text`, matching `APP_DOCUMENT_PROJECTOR_DEFINITIONS`.
 #[must_use]
@@ -217,17 +183,6 @@ pub fn get_document_search_type_text(kind: &str) -> String {
         other => humanize_document_kind(other),
     };
     normalize_document_search_text(&raw, DOCUMENT_SEARCH_MAX_TYPE_CHARS)
-}
-
-/// Returns the untitled fallback title for `kind` (`getUntitledDocumentTitle`).
-#[must_use]
-pub fn get_untitled_document_title(kind: &str) -> String {
-    match kind {
-        "blood_pressure" => "Blood Pressure Tracker".to_owned(),
-        "weight" => "Weight Tracker".to_owned(),
-        ORGANIZATION_PROFILE_DOCUMENT_KIND => "Organization Profile".to_owned(),
-        other => concat2("Untitled ", &get_document_type_label(other)),
-    }
 }
 
 /// Projects raw document inputs (passed as an ordered `(key, value)` slice)

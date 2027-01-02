@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_client::repos::containers::{get_container, upsert_container};
-use tearleads_client::repos::document_discovery::find_document_listing_revalidation;
+use tearleads_client::repos::document_listing_revalidations::find_document_listing_revalidation;
 use tearleads_client::repos::documents::{
     DocumentRecord, get_document, get_document_projection, list_document_container_links,
     upsert_document,

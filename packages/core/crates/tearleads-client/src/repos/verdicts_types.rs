@@ -8,10 +8,6 @@ use tearleads_core::canonical::StringSet;
 use super::document_attribution::clear_attribution_if_progress_rebound;
 use super::{RepoError, binds, exec_sql, opt_text, run_sql, text_binds};
 
-/// Maximum process lifetimes that may fail an update with a Loro runtime
-/// trap/OOM before it becomes a final void (`MAX_LORO_RUNTIME_ATTEMPTS`).
-pub const MAX_LORO_RUNTIME_ATTEMPTS: i64 = 3;
-
 tearleads_core::closed_names! {
     /// Stage at which a served document update can be judged void.
     DocumentVoidStage {
@@ -28,16 +24,9 @@ tearleads_core::closed_names! {
     }
 }
 
-impl DocumentVoidStage {
-    /// Returns `true` if the stage is decided by the Loro import judge.
-    #[must_use]
-    pub const fn is_import_judge_stage(self) -> bool {
-        matches!(
-            self,
-            Self::LoroMetadata | Self::LoroImport | Self::LoroRuntime
-        )
-    }
-}
+/// Maximum process lifetimes that may fail an update with a Loro runtime
+/// trap/OOM before it becomes a final void (`MAX_LORO_RUNTIME_ATTEMPTS`).
+pub const MAX_LORO_RUNTIME_ATTEMPTS: i64 = 3;
 
 /// Void verdict entry recorded for one served document update.
 #[derive(Debug, Clone, PartialEq, Eq)]

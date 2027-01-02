@@ -2,7 +2,7 @@
 //! key raises another number, and must not make a listing look old.
 
 use serde_json::{Value, json};
-use tearleads_client::repos::document_discovery::find_document_listing_revalidation;
+use tearleads_client::repos::document_listing_revalidations::find_document_listing_revalidation;
 use tearleads_client::repos::documents::{
     get_document, list_document_container_links, upsert_document,
 };

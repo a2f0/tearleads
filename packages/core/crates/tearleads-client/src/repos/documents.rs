@@ -395,7 +395,6 @@ pub fn delete_document_local_records<S: StoragePort + ?Sized>(
             r#"DELETE FROM "document_attachment_blob_projection" WHERE local_id = ?1"#,
             r#"DELETE FROM "document_pending_attachments" WHERE local_id = ?1"#,
             r#"DELETE FROM "document_listing_revalidations" WHERE local_id = ?1"#,
-            r#"DELETE FROM "document_discovery_heads" WHERE document_id = ?1"#,
             r#"DELETE FROM "local_intents" WHERE local_id = ?1 OR subject_id = ?1"#,
         ] {
             run_sql(tx, sql, by_local.clone())?;
@@ -407,7 +406,6 @@ pub fn delete_document_local_records<S: StoragePort + ?Sized>(
             for sql in [
                 r#"DELETE FROM "document_container_projection" WHERE document_id = ?1"#,
                 r#"DELETE FROM "document_listing_revalidations" WHERE document_id = ?1"#,
-                r#"DELETE FROM "document_discovery_heads" WHERE document_id = ?1"#,
                 r#"DELETE FROM "local_intents" WHERE subject_id = ?1"#,
             ] {
                 run_sql(tx, sql, by_server.clone())?;

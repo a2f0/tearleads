@@ -56,9 +56,8 @@ mod document_attribution_reducer;
 mod document_attribution_types;
 mod document_avatar_projection;
 mod document_create_targets;
-/// Document discovery sequence, pending discoveries, heads, and listing revalidations.
-pub mod document_discovery;
-mod document_discovery_heads;
+/// Reads that documents owe because a listing showed them changed.
+pub mod document_listing_revalidations;
 mod document_loro;
 mod document_projections;
 /// Document Loro windows/isolation, intent link targets, and attachment sightings.

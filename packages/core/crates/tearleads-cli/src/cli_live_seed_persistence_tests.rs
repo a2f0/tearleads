@@ -20,10 +20,9 @@ use std::fs;
 
 use serde_json::json;
 use tearleads_client::ports::ClockPort;
+use tearleads_client::repos::containers::list_all_containers;
 use tearleads_client::repos::documents::get_document_projection;
-use tearleads_client::repos::org_read_model::{
-    load_org_directory_users, load_org_profile_document_ids,
-};
+use tearleads_client::repos::org_read_model::load_org_directory_users;
 use tearleads_core::canonical::device_signer_name;
 use tearleads_engine::auth::device_enrollment::{
     DeviceEnrollmentOutcome, RootKeyMaterial, decode_enrollment_keys, enroll_user_device,
@@ -78,8 +77,8 @@ fn roster_member_names(data_dir: &std::path::Path, seed_phrase: &str) -> Vec<Opt
     )
     .expect("open persistent store");
     let db = store.db_mut();
-    let organizations = load_org_profile_document_ids(db).expect("load organizations");
-    let (organization_id, _) = organizations.iter().next().expect("personal org");
+    let folders = list_all_containers(db).expect("load folders");
+    let organization_id = &folders.first().expect("personal org").organization_id;
     let users = load_org_directory_users(db, organization_id).expect("load roster");
     let names = users
         .iter()

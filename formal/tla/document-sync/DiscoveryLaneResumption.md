@@ -10,13 +10,14 @@ assumes the client keeps reading.
 The sign-in boot learns every lane from the remote tree (version 1), and
 membership growth queues them all. A batched listing pages the queued lanes
 from their cursors (production takes up to four lanes per reconciler run; the
-model lists every queued lane at once); the lanes then verify and apply one at
-a time. Verification may defer a document whose signed head is not yet
-available: the candidate is staged durably, and an in-memory timer retries the
-lane. A crash loses the queue, the listing in flight, and the timers. The
-projection, the cursor, the lane's settled mark, the tree watermark, durable
-revalidation requests, and staged candidates survive. A later start publishes
-the cached tree, which raises no hint for a lane the tree already holds.
+model lists every queued lane at once); the lanes then apply one at a time. A
+listing may name a document that has to wait, because this device has yet to
+send its own create or move of it. The lane then keeps its cursor and records a
+durable revalidation request, and is listed again once that write has settled. A
+crash loses the queue, the listing in flight, and which lanes wait. The
+projection, the cursor, the lane's settled mark, the tree watermark, and durable
+revalidation requests survive. A later start publishes the cached tree, which
+raises no hint for a lane the tree already holds.
 
 Peers can also write new documents or edits after a lane settles. When the
 socket holds an acknowledged connection, a realtime hint queues the lane;
@@ -55,8 +56,8 @@ connection. The seams of
 | `AttemptEnds` | [`SyncEngine.on_ws_close`](../../../packages/core/crates/tearleads-engine/src/sync/transport/coordinator.rs) and [`WasmSyncRuntime.on_ws_close`](../../../packages/core/crates/tearleads-runtime/src/sync/sync_runtime_events.rs) driving `transition_owed_discovery_resume` (`OwedDiscoveryResumeEvent.Runtime`) and [`transition_connect_attempt_wait`](../../../packages/core/crates/tearleads-client/src/subsystems/containers.rs) to release a waiting start (with [`WasmSyncRuntime.poll_unacknowledged_catch_up`](../../../packages/core/crates/tearleads-runtime/src/sync/recovery/sync_unacknowledged_catch_up.rs) releasing a waiting start after 60 seconds if the first socket hangs without an acknowledgement) |
 | `Disconnect` | [`RealtimeController.on_socket_close`](../../../packages/core/crates/tearleads-engine/src/sync/transport/realtime.rs) or [`RealtimeController.suspend_for_offline`](../../../packages/core/crates/tearleads-engine/src/sync/transport/realtime.rs) moving to `RealtimeConnectionState.Disconnected` |
 | `BeginListing` | [`WasmSyncRuntime.start_document_lane`](../../../packages/core/crates/tearleads-runtime/src/sync/sync_doc_lane.rs) and [`step_container_document_lanes_batch`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_docs.rs) paging every lane through [`query_container_document_lanes`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_wire.rs) |
-| `ApplyLane` | [`apply_document_lane_page`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_docs.rs) upserting discovered records, writing [`save_container_sync_watermark`](../../../packages/core/crates/tearleads-client/src/repos/watermarks.rs), and settling [`settle_document_lane_revalidation`](../../../packages/core/crates/tearleads-client/src/repos/watermarks.rs) inside [`run_in_savepoint`](../../../packages/core/crates/tearleads-client/src/repos/mod.rs) |
-| `RetryLane` | [`list_due_pending_discoveries`](../../../packages/core/crates/tearleads-client/src/repos/document_discovery.rs) and [`defer_pending_discovery`](../../../packages/core/crates/tearleads-client/src/repos/document_discovery.rs) retrying a lane holding staged candidates |
+| `ApplyLane` | [`apply_document_lane_page`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_docs.rs) upserting discovered records, writing [`save_container_sync_watermark`](../../../packages/core/crates/tearleads-client/src/repos/watermarks.rs), and settling [`settle_document_lane_revalidation`](../../../packages/core/crates/tearleads-client/src/repos/watermarks.rs) inside [`run_in_savepoint`](../../../packages/core/crates/tearleads-client/src/repos/mod.rs). A page that names a document which has to wait keeps the cursor, and [`finish_document_lane_page_state`](../../../packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_adopt_move.rs) records a new request with [`request_document_lane_revalidations`](../../../packages/core/crates/tearleads-client/src/repos/watermarks.rs) |
+| `RetryLane` | [`apply_intent_replay_success`](../../../packages/core/crates/tearleads-runtime/src/sync/intents/sync_intent_lanes.rs) listing the folder of a settled create or move again, with [`SyncEngine.request_document_lane_crawl`](../../../packages/core/crates/tearleads-engine/src/sync/transport/coordinator.rs) or `WasmSyncRuntime.enqueue_owed_document_lanes` |
 | `Crash` / `Restart` | a reload or process exit; [`WasmSyncRuntime.logout_with_options`](../../../packages/core/crates/tearleads-runtime/src/sync/sync_runtime_events.rs) and [`RealtimeController.stop`](../../../packages/core/crates/tearleads-engine/src/sync/transport/realtime.rs) tearing down the old scope |
 
 `UnappliedLaneIsOwed` requires durable evidence that a lane still owes a
@@ -84,10 +85,9 @@ Six guards are parameters with registered negative controls:
 - `SettleWithApply = FALSE` writes the settled mark when the listing arrives.
   A crash before the lane applies leaves it settled without its document,
   violating `UnappliedLaneIsOwed`.
-- `SettleOnlyWhenComplete = FALSE` settles a lane whose listing deferred a
-  candidate, violating `SettledLaneIsApplied`. The staged candidate still owes
-  the lane, so the device converges, but the mark no longer means what the
-  start relies on.
+- `OweDeferredListing = FALSE` records no request when a listing deferred a
+  document, violating `UnappliedLaneIsOwed`: the lane counts as settled while a
+  document that the tree crawl saw is missing.
 - `CatchUpSettledOnUnacknowledgedStart = FALSE` skips the watermarked tree
   crawl during an unacknowledged start's resume, leaving a settled folder whose
   server row moved while closed unowed, violating
@@ -98,8 +98,8 @@ Six guards are parameters with registered negative controls:
   violating `Converges`.
 
 The bounded configuration uses two lanes, at most one crash, at most one
-deferral, and at most one peer write. TLC explores 40,546 generated states,
-8,451 distinct states, and depth 23.
+deferral, and at most one peer write. TLC explores 42,348 generated states,
+8,759 distinct states, and depth 24.
 
 [`DiscoveryPublication.tla`](./listing/DiscoveryPublication.tla) covers what a single
 listing returns, and

@@ -138,8 +138,8 @@ lane check share one row, #2537), `document_discovery_heads`,
 - Three tombstone tables on the API and two tombstone or hold tables locally:
   could deletions be rows in the listing stream instead of separate tables,
   and what anti-resurrection rule must survive?
-- Watermarks, lane checks, discovery heads, and the discovery sequence are
-  four local records of listing position. Which reads need which?
+- Watermarks, lane checks, lane requests, and document requests are four local
+  records of listing position. Which reads need which?
 - Startup arms a probe per opened document and priming opens stores. Count
   the probes for the bootstrap fixture and say which a listing could answer.
 - A parent-lanes request and a documents request each take up to 32 lanes,
@@ -247,7 +247,7 @@ group-membership head tables in #2532),
   reads, 4 parent-lanes requests, and 2 history reads. Attribute each
   class per endpoint and per pane, and name the mechanism that adds it.
 - Registration commits in one transaction, and provisioning primes the
-  discovery heads and policy stages the client just signed (#2531). What does
+  document checkpoints and policy stages the client just signed (#2531). What does
   the client still fetch that the registration response could have returned?
   #2531 names seeded-container destination verification (about a third of
   bootstrap response bytes; it touches the #2266 root-reconciliation rule) and

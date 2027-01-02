@@ -364,22 +364,13 @@ pub(crate) fn clear_attribution_if_progress_rebound<S: StoragePort + ?Sized>(
 /// own-peer counter frontiers (`[0, end_counter)`) as provisional
 /// `local_uncommitted` spans on top of `persisted`, without mutating SQLite.
 ///
+/// `committed_spans` (such as `documents.committed_version`) count as already
+/// committed, so committed counters are never mislabeled `local_uncommitted`.
+///
 /// Also fills in `local_author` on any persisted `local_uncommitted` row whose
 /// `writer_user_id` was blank (for edits recorded before sign-in).
 #[must_use]
 pub fn overlay_local_uncommitted_spans(
-    persisted: &[VerifiedAttributionSpan],
-    own_peer_frontiers: &[(String, i32)],
-    local_author: &LocalUncommittedAuthor,
-) -> Vec<VerifiedAttributionSpan> {
-    overlay_local_uncommitted_spans_with_baseline(persisted, &[], own_peer_frontiers, local_author)
-}
-
-/// Like [`overlay_local_uncommitted_spans`], while treating `committed_spans`
-/// (such as `documents.committed_version`) as already committed so committed
-/// counters are never mislabeled `local_uncommitted`.
-#[must_use]
-pub fn overlay_local_uncommitted_spans_with_baseline(
     persisted: &[VerifiedAttributionSpan],
     committed_spans: &[IncomingAttributionSpan],
     own_peer_frontiers: &[(String, i32)],

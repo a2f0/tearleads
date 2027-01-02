@@ -7,8 +7,7 @@ pub use super::local_sync_notices::{
     list_local_sync_notices, record_local_sync_notice,
 };
 use super::{
-    RepoError, binds, exec_changed, exec_sql, opt_text, query_all, req_i64, req_name, run_sql,
-    text_binds,
+    RepoError, binds, exec_sql, opt_text, query_all, req_i64, req_name, run_sql, text_binds,
 };
 
 /// `local_intents.hold_kind` marker for a parked placement reconciled to a server head.
@@ -313,24 +312,6 @@ pub fn list_local_intents_by_lane_status_bounded<S: StoragePort + ?Sized>(
             i64::try_from(limit).unwrap_or(i64::MAX)
         ],
         decode_local_intent,
-    )
-}
-
-/// Settles (deletes) an intent only when both its revision `id` and `updated_at`
-/// match, preventing a stale replay acknowledgement from clearing a newer
-/// coalesced edit. Returns `true` when settled.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn settle_local_intent_cas<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    expected_id: &str,
-    expected_updated_at: &str,
-) -> Result<bool, RepoError> {
-    exec_changed(
-        storage,
-        r#"DELETE FROM "local_intents" WHERE id = ?1 AND updated_at = ?2"#,
-        text_binds(&[expected_id, expected_updated_at]),
     )
 }
 

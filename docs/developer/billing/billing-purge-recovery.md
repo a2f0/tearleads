@@ -36,13 +36,10 @@ include the organization id in their identity, so a fresh replacement
 organization never erases the old organization's trust history. Reset within
 the same organization cannot make a conflicting genesis acceptable. These
 anchors remain until the local database is fully reset; purged-organization
-cleanup must not remove them. The discovery cache compares each signed
-[head](../../glossary/sync.md#head) against its own organization's checkpoint,
-so retaining an old organization's pin does not disable caching after recovery.
-The cache is keyed by document and organization, so their
-[epoch](../../glossary/keys.md#epoch) counters remain independent; the schema
-guard rejects a cache without its organization column with the
-local-database-reset error.
+cleanup must not remove them. The
+[epoch](../../glossary/keys.md#epoch) counters of both organizations remain
+independent, so an old organization's pin does not hold back the signed
+[heads](../../glossary/sync.md#head) of its replacement.
 
 Replacement provisioning carries an explicit identity signature under the
 `tearleads.organization-replacement.v1` domain. It binds the old organization,

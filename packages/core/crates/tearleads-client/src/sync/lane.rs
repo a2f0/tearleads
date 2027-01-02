@@ -220,12 +220,6 @@ pub const fn owns_live_run(run: SyncLaneRun) -> bool {
     )
 }
 
-/// Returns `true` when any request (immediate or delayed) is pending.
-#[must_use]
-pub const fn has_pending_request(request: SyncLaneRequest) -> bool {
-    !matches!(request, SyncLaneRequest::None)
-}
-
 /// Returns `true` when `request` is immediately runnable at `now_ms`.
 #[must_use]
 pub fn is_request_due(request: SyncLaneRequest, now_ms: f64) -> bool {
