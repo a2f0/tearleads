@@ -65,9 +65,34 @@ test("a purge takes a folder with all that is nowhere else", () => {
     () => model.purgeDocument("inside"),
     () => model.linkDocument("inside", "elsewhere"),
     () => model.unlinkDocument("inside", "elsewhere"),
+    () => model.attachFile("inside", { name: "late", text: "" }),
+    () => model.detachFile("inside", "late"),
   ]) {
     expect(change).toThrow("is purged already");
   }
+});
+
+test("files are for current readers, and for who could read while they were there", () => {
+  const model = tree();
+  const file = { name: "a.txt", text: "first" };
+  model.addDocument("doc", "b", "v1");
+  model.attachFile("doc", file);
+  expect(() => model.attachFile("doc", file)).toThrow("has a.txt already");
+  model.grant("b", { kind: "user", id: "bob" }, "read");
+  model.revoke("b", { kind: "user", id: "bob" });
+  model.detachFile("doc", "a.txt");
+  model.attachFile("doc", { name: "a.txt", text: "second" });
+
+  expect(model.attachedFiles("doc")).toEqual([
+    { name: "a.txt", text: "second" },
+  ]);
+  expect(model.filesVisibleWithoutAccess("bob", "doc")).toEqual([file]);
+  // Who can read the note only now never had the first one.
+  model.grant("b", { kind: "user", id: "carol" }, "read");
+  expect(model.filesVisibleWithoutAccess("carol", "doc")).toEqual([
+    { name: "a.txt", text: "second" },
+  ]);
+  expect(() => model.detachFile("doc", "b.txt")).toThrow("has no b.txt");
 });
 
 test("who cannot read every place of a note may not learn of its purge", () => {
@@ -78,6 +103,23 @@ test("who cannot read every place of a note may not learn of its purge", () => {
   model.linkDocument("doc", "a");
   model.purgeContainer("a");
   expect(model.purgedFor("doc")).toEqual(new Set(["alice", "bob"]));
+});
+
+test("only a move on the path of a purged note lets a device refuse the proof", () => {
+  const model = tree();
+  model.addContainer({ containerId: "other", parentId: "root" });
+  model.addDocument("doc", "b", "v1");
+  model.addDocument("kept", "b", "v1");
+  // What moved before the purge is where the proof has it.
+  model.moveContainer("a", "other");
+  model.purgeDocument("doc");
+  expect(model.mayRefusePurge("doc")).toBe(false);
+  model.addContainer({ containerId: "aside", parentId: "b" });
+  model.moveContainer("aside", "root");
+  expect(model.mayRefusePurge("doc")).toBe(false);
+  model.moveContainer("a", "root");
+  expect(model.mayRefusePurge("doc")).toBe(true);
+  expect(model.mayRefusePurge("kept")).toBe(false);
 });
 
 test("a reader admitted late may keep the history that predates it", () => {

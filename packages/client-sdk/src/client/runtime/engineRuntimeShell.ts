@@ -41,7 +41,6 @@ import { ApiVersion } from "./apiVersion";
 import { Database } from "./database";
 import { detectSealableDescriptor } from "./deviceDescriptorDetection";
 import {
-  createRetiredOrganizationsFacade,
   createShellContainerContents,
   createShellDocuments,
   createShellInternalRuntimeBuilders,
@@ -363,7 +362,6 @@ function createShellFacades(core: ReturnType<typeof createShellCoreServices>) {
       documentsRuntime,
       getDomainScope: core.syncDomainScope,
     }),
-    organizations: createRetiredOrganizationsFacade(),
     root: createRoot({
       authToken: () => core.session.authToken,
       subscribe: (listener) => core.subscription.subscribe(listener),

@@ -7,6 +7,7 @@ use tearleads_client::ports::HttpResponse;
 use tearleads_core::canonical::compare_canonical_strings;
 
 use crate::server_access::user_can_write_document;
+use crate::server_attachment_keys::{apply_blob_rewraps, check_blob_rewraps};
 use crate::server_http::{audit_org_access, json_response};
 use crate::server_mutations_doc_create::{
     build_doc_kek_targets, derive_doc_manifest_and_bundle, validate_link_set_content_key_bundle,
@@ -92,6 +93,10 @@ pub(crate) fn handle_document_link_set(
             Ok(res) => res,
             Err(resp) => return resp,
         };
+    if let Err(resp) = check_blob_rewraps(srv, doc_id, body, req_ckb) {
+        return resp;
+    }
+    apply_blob_rewraps(srv, doc_id, body);
     commit_document_link_set_update(
         srv,
         &LinkSetCommitInput {

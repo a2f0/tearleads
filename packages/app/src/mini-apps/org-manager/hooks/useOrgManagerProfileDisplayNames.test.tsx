@@ -1,408 +1,225 @@
-import { afterEach, expect, test } from "bun:test";
-import {
-  type DocumentSummary,
-  getRosterProfileDocumentLocalId,
-  type OrganizationDirectory,
-  type OrganizationDirectoryUser,
-} from "@tearleads/client-sdk";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import type { OrganizationDirectory } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import type { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import {
-  getLocalRosterProfileDisplayNames,
-  getRosterProfileBindingsByLocalId,
-} from "../../../stores/org-manager/rosterProfileDisplayNames";
+  createMemberNamesEngine,
+  createRosterFixture,
+} from "../../../../test/helpers/org-manager/memberNamesEngine";
+import * as IdentityEngine from "../../../providers/engine/useIdentityEngineClient";
+import type {
+  useTearleads,
+  useTearleadsRuntime,
+} from "../../../providers/sdk/TearleadsProvider";
 import { useOrgManagerProfileDisplayNames } from "./useOrgManagerProfileDisplayNames";
-import {
-  createTearleadsHarness,
-  directory,
-  findNoRosterProfileContainer,
-  ORGANIZATION_ID,
-  PROFILE_DOCUMENT_ID,
-  profileSummary,
-  rosterUser,
-  runtime,
-  SECOND_PROFILE_DOCUMENT_ID,
-  subscribeToNoContainerChanges,
-  USER_ID,
-} from "./useOrgManagerProfileDisplayNames.testFixtures";
 
-afterEach(() => cleanup());
+const ORGANIZATION_ID = "00000000-0000-4000-8000-000000000001";
+const ADA = "00000000-0000-4000-8000-000000000002";
+const BOB = "00000000-0000-4000-8000-000000000003";
+const VIEWER = "viewer-user-id";
 
-function renderDisplayNames(
-  users: OrganizationDirectoryUser[],
-  harness: ReturnType<typeof createTearleadsHarness>,
-  selectedUserId: string | null = users[0]?.userId ?? null,
-) {
-  const selectedUserIdRef = { current: selectedUserId };
-  const appData = runtime();
-  return renderHook(
-    (activeDirectory: OrganizationDirectory | null) =>
-      useOrgManagerProfileDisplayNames({
-        appData,
-        canLoadAuthenticatedOrgData: true,
-        directory: activeDirectory,
-        findRosterProfileContainer: findNoRosterProfileContainer,
-        selectedUserIdRef,
-        subscribeToContainers: subscribeToNoContainerChanges,
-        tearleads: harness.tearleads,
-      }),
-    { initialProps: directory(users) as OrganizationDirectory | null },
-  );
-}
-
-function createSingleProfileSetup(title: string) {
-  const user = rosterUser({
-    profileDocumentId: PROFILE_DOCUMENT_ID,
-    userId: USER_ID,
-  });
-  const harness = createTearleadsHarness([
-    profileSummary({
-      profileDocumentId: PROFILE_DOCUMENT_ID,
-      title,
-      userId: USER_ID,
-    }),
-  ]);
-  return { harness, user };
-}
-
-function resolveLocalNames(
-  rows: DocumentSummary[],
-  profileBindingsByLocalId: ReturnType<
-    typeof getRosterProfileBindingsByLocalId
-  >,
-) {
-  return getLocalRosterProfileDisplayNames({
-    documents: { rows, totalCount: rows.length },
-    profileBindingsByLocalId,
-  });
-}
-
-test("59 roster profiles use one local query and no fanout without a listed container", async () => {
-  const users = Array.from({ length: 59 }, (_, index) =>
-    rosterUser({
-      profileDocumentId: `profile-document-${index}`,
-      userId: `profile-user-${index}`,
-    }),
-  );
-  const harness = createTearleadsHarness();
-  const view = renderDisplayNames(users, harness);
-  await waitFor(() => expect(harness.list).toHaveBeenCalledTimes(1));
-
-  expect(harness.list).toHaveBeenCalledWith({ documentKind: "contact" });
-  expect(view.result.current.profileDisplayNamesByUserId).toEqual(new Map());
-  expect(harness.subscribe).toHaveBeenCalledTimes(1);
-  expect(harness.open).toHaveBeenCalledTimes(0);
-  expect(harness.requestSync).toHaveBeenCalledTimes(0);
-  expect(harness.loadLocalDirectoryAndGroups).toHaveBeenCalledTimes(0);
-  expect(harness.loadDirectoryAndGroups).toHaveBeenCalledTimes(0);
-
-  view.rerender(directory(users.map((user) => ({ ...user }))));
-  await act(async () => Promise.resolve());
-  expect(harness.list).toHaveBeenCalledTimes(1);
-  expect(harness.subscribe).toHaveBeenCalledTimes(1);
+afterEach(() => {
+  cleanup();
+  mock.restore();
 });
 
-test("reused-store changes repaint and current bindings reject stale rows", async () => {
-  const { harness, user } = createSingleProfileSetup("First Name");
-  const view = renderDisplayNames([user], harness, USER_ID);
-  await waitFor(() =>
-    expect(view.result.current.profileDisplayNamesByUserId.get(USER_ID)).toBe(
-      "First Name",
-    ),
-  );
+const directory = (profiles: Readonly<Record<string, string | null>>) =>
+  createRosterFixture(ORGANIZATION_ID, profiles).directory;
 
-  act(() => {
-    harness.emit(
-      profileSummary({
-        profileDocumentId: PROFILE_DOCUMENT_ID,
-        title: "Updated Name",
-        userId: USER_ID,
+function runtime(
+  input: {
+    readonly dbStatus?: string;
+    readonly domainScope?: object;
+    readonly isAuthenticated?: boolean;
+  } = {},
+) {
+  return {
+    auth: {
+      isAuthenticated: input.isAuthenticated ?? true,
+      organizationId: ORGANIZATION_ID,
+      userId: VIEWER,
+    },
+    infra: { dbStatus: input.dbStatus ?? "ready" },
+    state: { domainScope: input.domainScope ?? {} },
+  } as unknown as ReturnType<typeof useTearleadsRuntime>;
+}
+
+interface Props {
+  readonly appData: ReturnType<typeof useTearleadsRuntime>;
+  readonly canLoad: boolean;
+  readonly directory: OrganizationDirectory | null;
+}
+
+/** Shows the names of this directory, with Ada selected. */
+function showNames(
+  engine: ReturnType<typeof createMemberNamesEngine>,
+  initial: Partial<Props>,
+) {
+  const logError = mock(() => undefined);
+  const tearleads = { logError } as unknown as ReturnType<typeof useTearleads>;
+  const selectedUserIdRef = { current: ADA };
+  spyOn(IdentityEngine, "useIdentityEngineClient").mockReturnValue(
+    engine.client,
+  );
+  let props: Props = {
+    appData: runtime(),
+    canLoad: true,
+    directory: null,
+    ...initial,
+  };
+  const view = renderHook(
+    (current: Props) =>
+      useOrgManagerProfileDisplayNames({
+        appData: current.appData,
+        canLoadAuthenticatedOrgData: current.canLoad,
+        directory: current.directory,
+        selectedUserIdRef,
+        tearleads,
       }),
-    );
+    { initialProps: props },
+  );
+  const names = () =>
+    Object.fromEntries(view.result.current.profileDisplayNamesByUserId);
+  return {
+    logError,
+    names,
+    setSelected: () => view.result.current.setSelectedProfileDisplayName,
+    shows: (expected: Record<string, string>) =>
+      waitFor(() => expect(names()).toEqual(expected)),
+    update(patch: Partial<Props>) {
+      props = { ...props, ...patch };
+      view.rerender(props);
+    },
+  };
+}
+
+test("one read names the whole directory, once per set of profiles", async () => {
+  const profiles = Object.fromEntries(
+    Array.from({ length: 59 }, (_, index) => [`user-${index}`, `p-${index}`]),
+  );
+  const engine = createMemberNamesEngine();
+  const { names, update } = showNames(engine, {
+    directory: directory(profiles),
   });
-  await waitFor(() =>
-    expect(view.result.current.profileDisplayNamesByUserId.get(USER_ID)).toBe(
-      "Updated Name",
-    ),
-  );
-  expect(harness.list).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(engine.readNames).toHaveBeenCalledTimes(1));
+  expect(engine.readNames).toHaveBeenCalledWith(Object.keys(profiles));
+  expect(names()).toEqual({});
 
-  view.rerender(
-    directory([
-      rosterUser({
-        profileDocumentId: SECOND_PROFILE_DOCUMENT_ID,
-        userId: USER_ID,
-      }),
-    ]),
-  );
-  expect(view.result.current.profileDisplayNamesByUserId).toEqual(new Map());
-  await waitFor(() => expect(harness.list).toHaveBeenCalledTimes(3));
-  expect(view.result.current.profileDisplayNamesByUserId).toEqual(new Map());
+  update({ directory: directory(profiles) });
+  await act(async () => undefined);
+  expect(engine.readNames).toHaveBeenCalledTimes(1);
+});
 
-  act(() => {
-    harness.emit(
-      profileSummary({
-        profileDocumentId: SECOND_PROFILE_DOCUMENT_ID,
-        title: "Current Binding",
-        userId: USER_ID,
-      }),
-    );
+test("an unnamed member makes the engine sync once, and then has a name", async () => {
+  const engine = createMemberNamesEngine();
+  const { shows } = showNames(engine, {
+    directory: directory({ [ADA]: "profile-ada", [BOB]: "profile-bob" }),
   });
-  await waitFor(() =>
-    expect(view.result.current.profileDisplayNamesByUserId.get(USER_ID)).toBe(
-      "Current Binding",
-    ),
-  );
+  await waitFor(() => expect(engine.countSyncs()).toBe(1));
 
-  view.rerender(null);
-  expect(view.result.current.profileDisplayNamesByUserId).toEqual(new Map());
-  act(() => {
-    harness.emit(
-      profileSummary({
-        profileDocumentId: SECOND_PROFILE_DOCUMENT_ID,
-        title: "Must Stay Purged",
-        userId: USER_ID,
-      }),
-    );
+  act(() => engine.rename(ADA, "Ada"));
+  await shows({ [ADA]: "Ada" });
+  act(() => engine.rename(BOB, "Bob"));
+  await shows({ [ADA]: "Ada", [BOB]: "Bob" });
+  expect(engine.countSyncs()).toBe(1);
+});
+
+test("nothing syncs for a directory that is named, has no profile, or lacks only the user's own name", async () => {
+  const engine = createMemberNamesEngine({ names: { [ADA]: "Ada" } });
+  const { shows } = showNames(engine, {
+    directory: directory({
+      [ADA]: "profile-ada",
+      [BOB]: null,
+      [VIEWER]: "profile-viewer",
+    }),
   });
-  await act(async () => Promise.resolve());
-  expect(harness.list).toHaveBeenCalledTimes(4);
+  await shows({ [ADA]: "Ada" });
+  expect(engine.countSyncs()).toBe(0);
+});
+
+test("a changed contact repaints, and a directory that is gone shows nobody", async () => {
+  const engine = createMemberNamesEngine({ names: { [ADA]: "Ada" } });
+  const { names, shows, update } = showNames(engine, {
+    directory: directory({ [ADA]: "profile-1" }),
+  });
+  await shows({ [ADA]: "Ada" });
+  act(() => engine.rename(ADA, "Ada Lovelace"));
+  await shows({ [ADA]: "Ada Lovelace" });
+  expect(engine.readNames).toHaveBeenCalledTimes(2);
+
+  update({ directory: null });
+  expect(names()).toEqual({});
+  act(() => engine.rename(ADA, "Must Stay Hidden"));
+  await act(async () => undefined);
+  expect(names()).toEqual({});
+  expect(engine.readNames).toHaveBeenCalledTimes(2);
 });
 
 test("scope loss clears names and selected-editor updates remain immediate", async () => {
-  const { harness, user } = createSingleProfileSetup("Scoped Name");
-  const selectedUserIdRef = { current: USER_ID };
-  const firstScope = {};
-  const activeDirectory = directory([user]);
-  const view = renderHook(
-    (props: {
-      appData: ReturnType<typeof useTearleadsRuntime>;
-      canLoad: boolean;
-      directory: OrganizationDirectory | null;
-    }) =>
-      useOrgManagerProfileDisplayNames({
-        appData: props.appData,
-        canLoadAuthenticatedOrgData: props.canLoad,
-        directory: props.directory,
-        findRosterProfileContainer: findNoRosterProfileContainer,
-        selectedUserIdRef,
-        subscribeToContainers: subscribeToNoContainerChanges,
-        tearleads: harness.tearleads,
-      }),
-    {
-      initialProps: {
-        appData: runtime({ domainScope: firstScope }),
-        canLoad: true,
-        directory: activeDirectory as OrganizationDirectory | null,
-      },
-    },
-  );
-  await waitFor(() =>
-    expect(view.result.current.profileDisplayNamesByUserId.get(USER_ID)).toBe(
-      "Scoped Name",
-    ),
-  );
+  const engine = createMemberNamesEngine({ names: { [ADA]: "Ada" } });
+  const domainScope = {};
+  const { names, setSelected, shows, update } = showNames(engine, {
+    appData: runtime({ domainScope }),
+    directory: directory({ [ADA]: "profile-1" }),
+  });
+  await shows({ [ADA]: "Ada" });
 
-  act(() => view.result.current.setSelectedProfileDisplayName(" Editor Name "));
-  expect(view.result.current.profileDisplayNamesByUserId.get(USER_ID)).toBe(
-    "Editor Name",
-  );
+  act(() => setSelected()(" Editor Name "));
+  expect(names()).toEqual({ [ADA]: "Editor Name" });
 
-  view.rerender({
-    appData: runtime({
-      domainScope: firstScope,
-      isAuthenticated: false,
-    }),
+  update({
+    appData: runtime({ domainScope, isAuthenticated: false }),
     canLoad: false,
-    directory: activeDirectory,
   });
-  expect(view.result.current.profileDisplayNamesByUserId).toEqual(new Map());
-
-  view.rerender({
-    appData: runtime({ dbStatus: "loading", domainScope: firstScope }),
+  expect(names()).toEqual({});
+  update({
+    appData: runtime({ dbStatus: "loading", domainScope }),
     canLoad: true,
-    directory: activeDirectory,
   });
-  expect(view.result.current.profileDisplayNamesByUserId).toEqual(new Map());
-
-  view.rerender({
-    appData: runtime({ domainScope: {} }),
-    canLoad: true,
-    directory: activeDirectory,
-  });
-  expect(view.result.current.profileDisplayNamesByUserId).toEqual(new Map());
-  await waitFor(() =>
-    expect(view.result.current.profileDisplayNamesByUserId.get(USER_ID)).toBe(
-      "Scoped Name",
-    ),
-  );
-  expect(harness.list).toHaveBeenCalledTimes(2);
-});
-
-function defaultProfileBindings() {
-  const user = rosterUser({
-    profileDocumentId: PROFILE_DOCUMENT_ID,
-    userId: USER_ID,
-  });
-  return getRosterProfileBindingsByLocalId({
-    organizationId: ORGANIZATION_ID,
-    users: [user],
-  });
-}
-
-test("local roster names require the current remote binding", () => {
-  const profileBindingsByLocalId = defaultProfileBindings();
-  const localId = getRosterProfileDocumentLocalId({
-    organizationId: ORGANIZATION_ID,
-    userId: USER_ID,
-  });
-
-  expect([...profileBindingsByLocalId]).toEqual([
-    [
-      localId,
-      {
-        canonicalLocalId: localId,
-        profileDocumentId: PROFILE_DOCUMENT_ID,
-        userId: USER_ID,
-      },
-    ],
-  ]);
-  expect(
-    resolveLocalNames(
-      [
-        {
-          ...profileSummary({
-            profileDocumentId: "stale-profile-document-id",
-            title: "Stale name",
-            userId: USER_ID,
-          }),
-          id: localId,
-        },
-      ],
-      profileBindingsByLocalId,
-    ),
-  ).toEqual(new Map());
-  expect(
-    resolveLocalNames(
-      [
-        profileSummary({
-          profileDocumentId: PROFILE_DOCUMENT_ID,
-          title: "  Ada Lovelace  ",
-          userId: USER_ID,
-        }),
-      ],
-      profileBindingsByLocalId,
-    ),
-  ).toEqual(new Map([[USER_ID, "Ada Lovelace"]]));
-});
-
-test("placeholder contact titles do not replace the roster user fallback", () => {
-  const profileBindingsByLocalId = defaultProfileBindings();
-
-  for (const title of ["", "Untitled contact", USER_ID]) {
-    expect(
-      resolveLocalNames(
-        [
-          profileSummary({
-            profileDocumentId: PROFILE_DOCUMENT_ID,
-            title,
-            userId: USER_ID,
-          }),
-        ],
-        profileBindingsByLocalId,
-      ),
-    ).toEqual(new Map());
-  }
+  expect(names()).toEqual({});
+  update({ appData: runtime() });
+  expect(names()).toEqual({});
+  await shows({ [ADA]: "Ada" });
+  expect(engine.readNames).toHaveBeenCalledTimes(2);
 });
 
 test("unchanged member display names stay visible while another member's binding reloads", async () => {
-  const secondUserId = "550e8400-e29b-41d4-a716-446655440099";
-  const unchangedUser = rosterUser({
-    profileDocumentId: PROFILE_DOCUMENT_ID,
-    userId: USER_ID,
-  });
-  const changingUser = rosterUser({
-    profileDocumentId: SECOND_PROFILE_DOCUMENT_ID,
-    userId: secondUserId,
-  });
-  const thirdProfileDocId = "550e8400-e29b-41d4-a716-446655440077";
-  const harness = createTearleadsHarness([
-    profileSummary({
-      profileDocumentId: PROFILE_DOCUMENT_ID,
-      title: "Alice",
-      userId: USER_ID,
-    }),
-    profileSummary({
-      profileDocumentId: SECOND_PROFILE_DOCUMENT_ID,
-      title: "Bob Old",
-      userId: secondUserId,
-    }),
+  const second = Promise.withResolvers<ReadonlyMap<string, string>>();
+  const first = new Map([
+    [ADA, "Ada"],
+    [BOB, "Bob Old"],
   ]);
-  const view = renderDisplayNames(
-    [unchangedUser, changingUser],
-    harness,
-    USER_ID,
-  );
-
-  await waitFor(() =>
-    expect(view.result.current.profileDisplayNamesByUserId).toEqual(
-      new Map([
-        [USER_ID, "Alice"],
-        [secondUserId, "Bob Old"],
-      ]),
-    ),
-  );
-
-  const initialSetter = view.result.current.setSelectedProfileDisplayName;
-  // A fresh directory object with identical bindings must keep the setter stable.
-  view.rerender(directory([unchangedUser, changingUser]));
-  expect(view.result.current.setSelectedProfileDisplayName).toBe(initialSetter);
-
-  // Hold the reload in flight when Bob's profile binding changes.
-  const pendingList =
-    Promise.withResolvers<Awaited<ReturnType<typeof harness.list>>>();
-  harness.list.mockImplementationOnce(() => pendingList.promise);
-
-  view.rerender(
-    directory([
-      unchangedUser,
-      rosterUser({
-        profileDocumentId: thirdProfileDocId,
-        userId: secondUserId,
-      }),
-    ]),
-  );
-
-  // Alice stays visible (no flash to raw user ID); Bob's changed binding clears fail-closed.
-  expect(view.result.current.profileDisplayNamesByUserId).toEqual(
-    new Map([[USER_ID, "Alice"]]),
-  );
-
-  await act(async () => {
-    pendingList.resolve({
-      rows: [
-        profileSummary({
-          profileDocumentId: PROFILE_DOCUMENT_ID,
-          title: "Alice",
-          userId: USER_ID,
-        }),
-        profileSummary({
-          profileDocumentId: thirdProfileDocId,
-          title: "Bob New",
-          userId: secondUserId,
-        }),
-      ],
-      totalCount: 2,
-    });
-    await Promise.resolve();
+  const reads = [Promise.resolve(first), second.promise];
+  const engine = createMemberNamesEngine({
+    readNames: () => reads.shift() ?? second.promise,
   });
+  const before = { [ADA]: "profile-ada", [BOB]: "profile-bob" };
+  const { names, setSelected, shows, update } = showNames(engine, {
+    directory: directory(before),
+  });
+  await shows({ [ADA]: "Ada", [BOB]: "Bob Old" });
 
-  await waitFor(() =>
-    expect(view.result.current.profileDisplayNamesByUserId).toEqual(
-      new Map([
-        [USER_ID, "Alice"],
-        [secondUserId, "Bob New"],
-      ]),
-    ),
+  // A fresh directory object with identical bindings must keep the setter stable.
+  const initialSetter = setSelected();
+  update({ directory: directory(before) });
+  expect(setSelected()).toBe(initialSetter);
+
+  // Ada stays visible (no flash to raw user ID); Bob's changed binding clears fail-closed.
+  update({ directory: directory({ ...before, [BOB]: "profile-bob-2" }) });
+  expect(names()).toEqual({ [ADA]: "Ada" });
+  second.resolve(new Map([...first, [BOB, "Bob New"]]));
+  await shows({ [ADA]: "Ada", [BOB]: "Bob New" });
+});
+
+test("a failed read is logged", async () => {
+  const failure = new Error("database busy");
+  const { logError, names } = showNames(
+    createMemberNamesEngine({ readNames: () => Promise.reject(failure) }),
+    { directory: directory({ [ADA]: "profile-1" }) },
   );
+  await waitFor(() => expect(logError).toHaveBeenCalledTimes(1));
+  expect(logError).toHaveBeenCalledWith(
+    "Failed to load local organization roster display names",
+    failure,
+  );
+  expect(names()).toEqual({});
 });

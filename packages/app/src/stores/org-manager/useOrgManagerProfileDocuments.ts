@@ -4,7 +4,6 @@ import type {
   OrganizationDirectoryUser,
   Organizations,
 } from "@tearleads/client-sdk";
-import type { createEngineOrgManagerActions } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback } from "react";
 import type { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
@@ -143,61 +142,13 @@ function useEnsureOrganizationProfileDocument(input: {
   );
 }
 
-export function useOrgManagerProfileDocuments(input: {
-  readonly apiBaseUrl: string;
-  readonly captureOperationScope: () => OrgManagerOperationScope | null;
-  readonly engineActions: ReturnType<
-    typeof createEngineOrgManagerActions
-  > | null;
-  readonly engineClient: ReturnType<typeof useIdentityEngineClient>;
-  readonly ensureOrganizationMetadataContainer: () => Promise<ContainerNode | null>;
-  readonly ensureRosterProfileContainer: () => Promise<ContainerNode | null>;
-  readonly isOperationScopeActive: (scope: OrgManagerOperationScope) => boolean;
-  readonly organizations: Organizations;
-}) {
-  const {
-    apiBaseUrl,
-    captureOperationScope,
-    engineActions,
-    engineClient,
-    ensureOrganizationMetadataContainer,
-    ensureRosterProfileContainer,
-    isOperationScopeActive,
-    organizations,
-  } = input;
-  const updateRosterEntry = useCallback<Organizations["updateRosterEntry"]>(
-    (userId, profileDocumentId) =>
-      engineActions
-        ? engineActions.updateRosterEntry(userId, profileDocumentId)
-        : organizations.updateRosterEntry(userId, profileDocumentId),
-    [engineActions, organizations],
-  );
-  const ensureRosterProfileDocument = useEnsureRosterProfileDocument({
-    apiBaseUrl,
-    captureOperationScope,
-    engineClient,
-    ensureRosterProfileContainer,
-    isOperationScopeActive,
-    updateRosterEntry,
-  });
-  const updateProfile = useCallback<Organizations["updateProfile"]>(
-    (profileDocumentId) =>
-      engineActions
-        ? engineActions.updateProfile(profileDocumentId)
-        : organizations.updateProfile(profileDocumentId),
-    [engineActions, organizations],
-  );
-  const ensureOrganizationProfileDocument =
-    useEnsureOrganizationProfileDocument({
-      apiBaseUrl,
-      captureOperationScope,
-      engineClient,
-      ensureOrganizationMetadataContainer,
-      isOperationScopeActive,
-      updateProfile,
-    });
+export function useOrgManagerProfileDocuments(
+  input: Parameters<typeof useEnsureRosterProfileDocument>[0] &
+    Parameters<typeof useEnsureOrganizationProfileDocument>[0],
+) {
   return {
-    ensureOrganizationProfileDocument,
-    ensureRosterProfileDocument,
+    ensureOrganizationProfileDocument:
+      useEnsureOrganizationProfileDocument(input),
+    ensureRosterProfileDocument: useEnsureRosterProfileDocument(input),
   };
 }

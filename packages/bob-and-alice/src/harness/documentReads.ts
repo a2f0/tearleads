@@ -50,11 +50,11 @@ export async function openAsHeld(
   return store;
 }
 
-/** The text `device` holds for the note, without asking the server for it. */
-export async function localDocumentText(
+/** The note as `device` holds it, without asking the server, or null. */
+export async function openLocalCopy(
   device: Device,
   documentId: string,
-): Promise<string | null> {
+): Promise<DocumentStore | null> {
   const localId =
     await device.sdk.documents.findLocalIdByDocumentId(documentId);
   if (!localId) return null;
@@ -62,8 +62,16 @@ export async function localDocumentText(
     { documentId, localId },
     { createIfMissing: false, remoteSyncMode: "on-demand" },
   );
-  if (!(await store.ensureInitialized())) return null;
-  return store.getSnapshot().text;
+  return (await store.ensureInitialized()) ? store : null;
+}
+
+/** The text `device` holds for the note, without asking the server for it. */
+export async function localDocumentText(
+  device: Device,
+  documentId: string,
+): Promise<string | null> {
+  const store = await openLocalCopy(device, documentId);
+  return store?.getSnapshot().text ?? null;
 }
 
 async function discover(

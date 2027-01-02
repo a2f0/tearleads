@@ -17,6 +17,26 @@ interface ModelContainer {
   readonly grants: Map<string, { subject: GrantSubject; level: AccessLevel }>;
 }
 
+export interface AttachedFile {
+  readonly name: string;
+  readonly text: string;
+}
+
+/** What somebody may have of one document. */
+export interface KnownContent {
+  readonly files: readonly AttachedFile[];
+  readonly texts: readonly string[];
+}
+
+interface Purge {
+  /** Who learns of it. */
+  readonly readers: ReadonlySet<string>;
+  /** The containers the document was in, and every one above them. */
+  readonly from: ReadonlySet<string>;
+  /** Whether one of these has moved since. */
+  readonly isPathMoved: boolean;
+}
+
 interface ModelDocument {
   readonly containerIds: Set<string>;
   /**
@@ -25,8 +45,14 @@ interface ModelDocument {
    * history, so any of them may have it.
    */
   readonly versions: { text: string; observers: Set<string> }[];
-  /** Who learns that the document was purged, if it was. */
-  purgedFor?: ReadonlySet<string>;
+  /** The same for every file that it has had. */
+  readonly files: {
+    readonly file: AttachedFile;
+    isAttached: boolean;
+    readonly observers: Set<string>;
+  }[];
+  /** Null while nobody has purged the document. */
+  purge: Purge | null;
 }
 
 const LEVEL_RANK: Record<AccessLevel, number> = { read: 1, write: 2, admin: 3 };
@@ -64,6 +90,11 @@ export class AccessModel {
   moveContainer(containerId: string, parentId: string): void {
     this.requireContainer(containerId).parentId = parentId;
     this.moved.add(containerId);
+    for (const document of this.documents.values()) {
+      if (document.purge?.from.has(containerId)) {
+        document.purge = { ...document.purge, isPathMoved: true };
+      }
+    }
     this.observeCurrentAccess();
   }
 
@@ -95,6 +126,8 @@ export class AccessModel {
   addDocument(documentId: string, containerId: string, text: string): void {
     this.documents.set(documentId, {
       containerIds: new Set([containerId]),
+      files: [],
+      purge: null,
       versions: [],
     });
     this.recordVersion(documentId, text);
@@ -103,15 +136,15 @@ export class AccessModel {
   linkDocument(documentId: string, containerId: string): void {
     this.requireContainer(containerId);
     const document = this.requireDocument(documentId);
-    if (document.purgedFor) throw new Error(`${documentId} is purged already`);
+    if (document.purge) throw new Error(`${documentId} is purged already`);
     document.containerIds.add(containerId);
     this.moved.add(documentId);
     this.observeCurrentAccess();
   }
 
   unlinkDocument(documentId: string, containerId: string): void {
-    const { containerIds, purgedFor } = this.requireDocument(documentId);
-    if (purgedFor) throw new Error(`${documentId} is purged already`);
+    const { containerIds, purge } = this.requireDocument(documentId);
+    if (purge) throw new Error(`${documentId} is purged already`);
     if (containerIds.size === 1 && containerIds.has(containerId)) {
       throw new Error("A document keeps at least one link");
     }
@@ -126,13 +159,16 @@ export class AccessModel {
    */
   purgeDocument(documentId: string): void {
     const document = this.requireDocument(documentId);
-    if (document.purgedFor) throw new Error(`${documentId} is purged already`);
+    if (document.purge) throw new Error(`${documentId} is purged already`);
     const places = [...document.containerIds];
-    document.purgedFor = new Set(
-      [...this.users].filter((userId) =>
-        places.every((id) => this.containerLevel(userId, id) !== null),
-      ),
+    const readers = [...this.users].filter((userId) =>
+      places.every((id) => this.containerLevel(userId, id) !== null),
     );
+    document.purge = {
+      from: new Set(places.flatMap((id) => this.containerPath(id))),
+      isPathMoved: false,
+      readers: new Set(readers),
+    };
     document.containerIds.clear();
   }
 
@@ -162,7 +198,17 @@ export class AccessModel {
 
   /** Who learns that the document was purged, or null if it was not. */
   purgedFor(documentId: string): ReadonlySet<string> | null {
-    return this.requireDocument(documentId).purgedFor ?? null;
+    return this.requireDocument(documentId).purge?.readers ?? null;
+  }
+
+  /**
+   * Whether a device may refuse the proof that the document was purged, because a
+   * folder that it was in, or one above, has moved since. The device cannot tell
+   * which came first: a server could hold a proof back until somebody has taken
+   * the folder out of the Trash.
+   */
+  mayRefusePurge(documentId: string): boolean {
+    return this.requireDocument(documentId).purge?.isPathMoved ?? false;
   }
 
   /** Whether the container ever moved, or the document changed containers. */
@@ -181,6 +227,39 @@ export class AccessModel {
     }
     this.recordVersion(documentId, text);
     return true;
+  }
+
+  /** Attaches a file. No other one that is attached has its name. */
+  attachFile(documentId: string, file: AttachedFile): void {
+    const { files, purge } = this.requireDocument(documentId);
+    if (purge) throw new Error(`${documentId} is purged already`);
+    if (this.attachedFiles(documentId).some(({ name }) => name === file.name)) {
+      throw new Error(`${documentId} has ${file.name} already`);
+    }
+    files.push({
+      file,
+      isAttached: true,
+      observers: new Set(),
+    });
+    this.observeCurrentAccess();
+  }
+
+  detachFile(documentId: string, name: string): void {
+    const { files, purge } = this.requireDocument(documentId);
+    if (purge) throw new Error(`${documentId} is purged already`);
+    const attached = files.find(
+      ({ file, isAttached }) => isAttached && file.name === name,
+    );
+    if (!attached) throw new Error(`${documentId} has no ${name}`);
+    attached.isAttached = false;
+  }
+
+  /** The files that every current reader of the document has, by name. */
+  attachedFiles(documentId: string): readonly AttachedFile[] {
+    return this.requireDocument(documentId)
+      .files.filter(({ isAttached }) => isAttached)
+      .map(({ file }) => file)
+      .sort((one, other) => (one.name < other.name ? -1 : 1));
   }
 
   /** `containerId` and every container above it, nearest first. */
@@ -247,14 +326,25 @@ export class AccessModel {
       .map((version) => version.text);
   }
 
-  /** The same for each document that `userId` could read at any time. */
-  allTextsVisibleWithoutAccess(
+  /** The same for files, also those that are not attached any more. */
+  filesVisibleWithoutAccess(
     userId: string,
-  ): ReadonlyMap<string, readonly string[]> {
+    documentId: string,
+  ): readonly AttachedFile[] {
+    return this.requireDocument(documentId)
+      .files.filter(({ observers }) => observers.has(userId))
+      .map(({ file }) => file);
+  }
+
+  /** Both, for every document. */
+  allVisibleWithoutAccess(userId: string): ReadonlyMap<string, KnownContent> {
     return new Map(
       [...this.documents.keys()].map((documentId) => [
         documentId,
-        this.textsVisibleWithoutAccess(userId, documentId),
+        {
+          files: this.filesVisibleWithoutAccess(userId, documentId),
+          texts: this.textsVisibleWithoutAccess(userId, documentId),
+        },
       ]),
     );
   }
@@ -269,10 +359,15 @@ export class AccessModel {
 
   /** Every current reader may now hold every version written so far. */
   private observeCurrentAccess(): void {
-    for (const [documentId, document] of this.documents) {
+    for (const [documentId, { files, versions }] of this.documents) {
+      // Only the text has a history that later readers get.
+      const shown = [
+        ...versions,
+        ...files.filter(({ isAttached }) => isAttached),
+      ];
       for (const userId of this.users) {
         if (!this.canRead(userId, documentId)) continue;
-        for (const version of document.versions) version.observers.add(userId);
+        for (const { observers } of shown) observers.add(userId);
       }
     }
   }

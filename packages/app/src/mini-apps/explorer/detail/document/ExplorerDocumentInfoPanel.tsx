@@ -5,7 +5,7 @@ import {
   type DocumentInfo,
   type DocumentSummary,
 } from "@tearleads/client-sdk";
-import { useEffect, useId, useMemo } from "react";
+import { useId, useMemo } from "react";
 import type { ThemedIcon } from "../../../../components/icons/iconGlyph";
 import {
   MiniAppPanel,
@@ -15,7 +15,6 @@ import {
   MiniAppTabPanel,
 } from "../../../../components/mini-app/MiniAppLayout";
 import type { SetExplorerDocumentIcon } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
-import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/explorerAttributionReadModel";
 import { EXPLORER_LABELS } from "../../labels";
 import { canWriteDocumentSummary } from "../../model/containerRules";
 import type { ExplorerInfoTabOf } from "../../model/explorerInfoPlace";
@@ -80,7 +79,6 @@ interface Props {
   nodes: ReadonlyArray<ContainerNode>;
   openBlobBrowserRoute: OpenBlobBrowserRoute;
   openWriteQueueEntryRoute?: ((entryKey: string) => void) | undefined;
-  requestAttributionProfileHydration: ExplorerAttributionProfileHydrationRequester;
   setDocumentIcon?: SetExplorerDocumentIcon | undefined;
   setSelectedId: (id: string | null) => void;
   showDocumentEditRanges: boolean;
@@ -131,7 +129,6 @@ interface DocumentInfoTabPanelProps
     | "nodes"
     | "openBlobBrowserRoute"
     | "openWriteQueueEntryRoute"
-    | "requestAttributionProfileHydration"
     | "setSelectedId"
     | "showDocumentEditRanges"
     | "showLinkedDocumentActivationControls"
@@ -225,38 +222,6 @@ function ExplorerDocumentInfoTabPanel(params: DocumentInfoTabPanelProps) {
   );
 }
 
-function collectAttributionProfileUserIds(
-  attribution: NonNullable<DocumentInfo["attribution"]>,
-): string[] {
-  const ids = new Set<string>(
-    attribution.contributors.map((contributor) => contributor.writerUserId),
-  );
-  for (const ev of attribution.linkEvents ?? []) {
-    ids.add(ev.signerUserId);
-  }
-  for (const ev of attribution.attachmentEvents ?? []) {
-    ids.add(ev.binderUserId);
-    if (ev.uploaderUserId) ids.add(ev.uploaderUserId);
-  }
-  return [...ids];
-}
-
-function useDocumentAttributionProfileHydration(
-  documentInfo: DocumentInfo | null,
-  requestAttributionProfileHydration: ExplorerAttributionProfileHydrationRequester,
-) {
-  useEffect(() => {
-    const attribution = documentInfo?.attribution;
-    if (!attribution) return;
-    const contributorUserIds = collectAttributionProfileUserIds(attribution);
-    if (contributorUserIds.length === 0) return;
-    requestAttributionProfileHydration({
-      contributorUserIds,
-      documentId: documentInfo.local.documentId ?? documentInfo.local.localId,
-    });
-  }, [documentInfo, requestAttributionProfileHydration]);
-}
-
 function useExplorerDocumentInfoPanelState(params: Props) {
   const tabIdPrefix = useId();
   const [activeTab, setActiveTab] = useExplorerInfoTab(
@@ -316,11 +281,6 @@ function useExplorerDocumentInfoPanelState(params: Props) {
     localId: params.localId,
     setDocumentIcon: params.setDocumentIcon,
   });
-
-  useDocumentAttributionProfileHydration(
-    documentInfo,
-    params.requestAttributionProfileHydration,
-  );
 
   return {
     activeTab,

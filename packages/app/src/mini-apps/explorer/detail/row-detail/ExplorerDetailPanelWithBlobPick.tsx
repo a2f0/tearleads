@@ -2,7 +2,6 @@ import type { OrganizationDirectoryAndGroups } from "@tearleads/client-sdk";
 import { useAppFeatureFlags } from "../../../../providers/feature-flags/AppFeatureFlagsProvider";
 import type { RuntimeSnapshot } from "../../../../providers/sdk/TearleadsProvider";
 import { useBlobPick } from "../../../shared/blob-pick/BlobPickProvider";
-import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/explorerAttributionReadModel";
 import type { useExplorerModel } from "../../hooks/useExplorerModel";
 import type { ExplorerGrantOrgManagerTarget } from "../../shared/useOpenGrantInOrgManager";
 import type { MiniAppWindowPosition } from "../../types";
@@ -23,7 +22,6 @@ export interface BlobPickPanelProps {
   readModelProjection: OrganizationDirectoryAndGroups | null;
   readModelRevision: number;
   readModelScope: object | null;
-  requestAttributionProfileHydration: ExplorerAttributionProfileHydrationRequester;
   resolveAttributionUserLabel: ExplorerAttributionUserLabelResolver;
   onOpenGrant: (
     grant: ExplorerGrantOrgManagerTarget,
@@ -135,8 +133,6 @@ export function ExplorerDetailPanelWithBlobPick(params: BlobPickPanelProps) {
     readModelProjection: params.readModelProjection,
     readModelRevision: params.readModelRevision,
     readModelScope: params.readModelScope,
-    requestAttributionProfileHydration:
-      params.requestAttributionProfileHydration,
     onCancelBlobPick: blobPick.cancelBlobPick,
     onOpenGrant: params.onOpenGrant,
     onPickBlob: blobPick.resolveBlobPick,

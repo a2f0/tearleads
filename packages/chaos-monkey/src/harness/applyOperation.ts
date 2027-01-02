@@ -3,6 +3,7 @@ import type { ChaosOperation } from "./chaosOperations";
 import type { ChaosState } from "./chaosState";
 import { deviceHandlers } from "./deviceHandlers";
 import { faultHandlers } from "./faultHandlers";
+import { fileHandlers } from "./fileHandlers";
 import { noteHandlers } from "./noteHandlers";
 import {
   type AnyOperationHandler,
@@ -16,6 +17,7 @@ const HANDLERS: OperationHandlers = {
   ...accessHandlers,
   ...deviceHandlers,
   ...faultHandlers,
+  ...fileHandlers,
   ...noteHandlers,
   ...purgeHandlers,
 };

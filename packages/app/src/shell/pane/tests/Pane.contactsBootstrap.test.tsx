@@ -116,8 +116,6 @@ test(
     await waitFor(() => expect(tearleadsRef.current).not.toBeNull());
     const tearleads = tearleadsRef.current;
     invariant(tearleads, "Tearleads runtime was not captured");
-    const organizations = tearleads.organizations;
-    organizations.listLocalOrganizations = async () => [];
 
     await generateIdentityAndWaitForDb(view);
     await waitFor(() => {

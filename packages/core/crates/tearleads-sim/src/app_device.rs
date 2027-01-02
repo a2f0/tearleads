@@ -58,17 +58,19 @@ enum LiveSync {
 }
 
 /// The app while it is open.
-struct OpenApp {
-    engine: AppEngine,
+pub(crate) struct OpenApp {
+    pub(crate) engine: AppEngine,
     sync: LiveSync,
 }
 
 /// One install of the app, with the network it is connected to.
 pub struct AppDevice {
-    name: String,
+    pub(crate) name: String,
     pub(crate) user: AppUser,
-    server: Arc<Mutex<SimServer>>,
-    clock: SimClock,
+    pub(crate) server: Arc<Mutex<SimServer>>,
+    /// Origin of the API that [`Self::network`] reaches.
+    pub(crate) api_origin: String,
+    pub(crate) clock: SimClock,
     pub(crate) rng: SimRng,
     database: PathBuf,
     database_key: [u8; 32],
@@ -80,7 +82,7 @@ pub struct AppDevice {
     /// Whether the device has a network, which it knows also while closed.
     online: bool,
     /// `None` while the app is closed.
-    app: Option<OpenApp>,
+    pub(crate) app: Option<OpenApp>,
     /// Completed remote workflow results observed from `SyncStatus`.
     pub(crate) remote_workflow_results: Vec<pb::RemoteWorkflowResult>,
     /// Optional Gate 3 transparency trust manifest JSON passed to `SyncInit` and enrollment.
@@ -106,9 +108,30 @@ impl AppDevice {
         user: &AppUser,
         server: &Arc<Mutex<SimServer>>,
         clock: &SimClock,
-        mut rng: SimRng,
+        rng: SimRng,
         database: PathBuf,
         is_genesis: bool,
+    ) -> Result<Self, SimError> {
+        let mut device = Self::blank(name, user, server, clock, rng, database)?;
+        device.session.token = lock_server(server)?.open_session(&user.user_id);
+        device.enroll(is_genesis)?;
+        let enrollment = device.enrollment()?;
+        let keys = decode_enrollment_keys(&enrollment)?;
+        let fp = hex_lower(&tearleads_core::hash::sha256_bytes(
+            &keys.signing_public_key,
+        ));
+        lock_server(server)?.bind_session_fingerprint(&device.session.token, &fp);
+        Ok(device)
+    }
+
+    /// Installs and opens the app on a device that nobody signed in on yet.
+    pub(crate) fn blank(
+        name: &str,
+        user: &AppUser,
+        server: &Arc<Mutex<SimServer>>,
+        clock: &SimClock,
+        mut rng: SimRng,
+        database: PathBuf,
     ) -> Result<Self, SimError> {
         let mut database_key = [0_u8; 32];
         RngPort::fill_bytes(&mut rng, &mut database_key)?;
@@ -118,11 +141,12 @@ impl AppDevice {
             name: name.to_owned(),
             user: user.clone(),
             server: Arc::clone(server),
+            api_origin: SIM_API_ORIGIN.to_owned(),
             clock: clock.clone(),
             peer_seed: random_uuid_v4(&mut rng)?,
             session: pb::SyncSetSessionRequest {
                 user_id: user.user_id.clone(),
-                token: lock_server(server)?.open_session(&user.user_id),
+                token: String::new(),
                 issued_at_ms: clock.now_ms(),
                 login_ws_ticket: None,
             },
@@ -137,13 +161,6 @@ impl AppDevice {
             transparency_trust_manifest_json,
         };
         device.open()?;
-        device.enroll(is_genesis)?;
-        let enrollment = device.enrollment()?;
-        let keys = decode_enrollment_keys(&enrollment)?;
-        let fp = hex_lower(&tearleads_core::hash::sha256_bytes(
-            &keys.signing_public_key,
-        ));
-        lock_server(server)?.bind_session_fingerprint(&device.session.token, &fp);
         Ok(device)
     }
 
@@ -200,7 +217,7 @@ impl AppDevice {
     pub(crate) fn enrollment(&mut self) -> Result<UserDeviceEnrollment, SimError> {
         let app = self.app.as_mut().ok_or_else(closed)?;
         let database = app.engine.host.database()?;
-        get_user_device_enrollment(database, SIM_API_ORIGIN, &self.user.user_id)?
+        get_user_device_enrollment(database, &self.api_origin, &self.user.user_id)?
             .ok_or_else(|| SimError::Internal(format!("{} is not enrolled", self.name)))
     }
 
@@ -284,7 +301,7 @@ impl AppDevice {
         self.sync_call(
             rpc!(Sync, SyncInit),
             &pb::SyncInitRequest {
-                api_origin: SIM_API_ORIGIN.to_owned(),
+                api_origin: self.api_origin.clone(),
                 app_kind: Some(APP_KIND.to_owned()),
                 user_id: self.user.user_id.clone(),
                 device_id,
@@ -440,7 +457,7 @@ impl AppDevice {
     }
 }
 
-fn closed() -> SimError {
+pub(crate) fn closed() -> SimError {
     SimError::Internal("the app is closed on this device".to_owned())
 }
 

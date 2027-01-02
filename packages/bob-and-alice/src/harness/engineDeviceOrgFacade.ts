@@ -1,32 +1,23 @@
 import type {
-  OrganizationMemberships,
+  LocalOrganizationSummary,
   Organizations,
 } from "@tearleads/client-sdk";
 import {
   createEngineOrgManagerActions,
   ensureAuthenticatedEngineSyncSession,
-  listEngineAccessiblePendingBlobDeletions,
   listEngineLocalOrganizations,
   listEngineOrgSyncPauses,
-  listEnginePendingBlobDeletions,
   listEngineUserOrganizations,
   refreshEngineUserOrganizations,
   setEngineOrganizationLeaveRequested,
   setEngineOrgSyncPause,
-  subscribeEngineOrgSyncPauses,
-  subscribeEngineUserOrganizations,
 } from "@tearleads/client-sdk/engine-workflows";
 import type { EngineAuthFacadeDeps } from "./engineDeviceTypes";
 
-function createEngineMembershipsFacade(
-  deps: EngineAuthFacadeDeps,
-): OrganizationMemberships {
+function createEngineMembershipsFacade(deps: EngineAuthFacadeDeps) {
   const { engine, origin, shell } = deps;
   const sessionCtx = { apiBaseUrl: origin, tearleads: shell };
   return {
-    appliedRevision() {
-      return undefined;
-    },
     async loadPausedOrganizationIds() {
       return listEngineOrgSyncPauses(engine);
     },
@@ -35,7 +26,7 @@ function createEngineMembershipsFacade(
       const list = await refreshEngineUserOrganizations(engine, sessionCtx);
       return list ?? (await listEngineUserOrganizations(engine, sessionCtx));
     },
-    async setLeaveRequested(organizationId, leaveRequested) {
+    async setLeaveRequested(organizationId: string, leaveRequested: boolean) {
       await ensureAuthenticatedEngineSyncSession(engine, origin, shell);
       return setEngineOrganizationLeaveRequested(
         engine,
@@ -45,7 +36,7 @@ function createEngineMembershipsFacade(
         origin,
       );
     },
-    async setSyncPaused(organizationId, syncPaused) {
+    async setSyncPaused(organizationId: string, syncPaused: boolean) {
       await ensureAuthenticatedEngineSyncSession(engine, origin, shell);
       return setEngineOrgSyncPause(
         engine,
@@ -54,28 +45,24 @@ function createEngineMembershipsFacade(
         sessionCtx,
       );
     },
-    subscribeToMemberships(listener) {
-      return subscribeEngineUserOrganizations(engine, listener);
-    },
-    subscribeToSyncPauses(listener) {
-      return subscribeEngineOrgSyncPauses(engine, listener);
-    },
   };
+}
+
+interface DeviceOrganizations extends Organizations {
+  readonly listLocalOrganizations: () => Promise<LocalOrganizationSummary[]>;
+  readonly memberships: ReturnType<typeof createEngineMembershipsFacade>;
 }
 
 export function createEngineOrganizationsFacade(
   deps: EngineAuthFacadeDeps,
-): Organizations {
+): DeviceOrganizations {
   const { engine, origin, shell } = deps;
   const actions = createEngineOrgManagerActions({
     apiBaseUrl: origin,
     client: engine,
     tearleads: shell,
   });
-  const sessionCtx = { apiBaseUrl: origin, tearleads: shell };
-
   return {
-    ...shell.organizations,
     ...actions,
     addUserToGroup(input) {
       return actions.addUserToGroup(
@@ -86,22 +73,6 @@ export function createEngineOrganizationsFacade(
     },
     listLocalOrganizations() {
       return listEngineLocalOrganizations(engine);
-    },
-    listPendingBlobDeletions(organizationId, query) {
-      return listEnginePendingBlobDeletions(
-        engine,
-        organizationId,
-        query,
-        sessionCtx,
-      );
-    },
-    listAccessiblePendingBlobDeletions(organizationId, query) {
-      return listEngineAccessiblePendingBlobDeletions(
-        engine,
-        organizationId,
-        query,
-        sessionCtx,
-      );
     },
     memberships: createEngineMembershipsFacade(deps),
     removeUserFromGroup(input) {

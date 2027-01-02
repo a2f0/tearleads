@@ -1,5 +1,4 @@
 import { afterEach, expect } from "bun:test";
-import { listServerAttachmentSlotIds } from "../harness/attachments";
 import type { Device } from "../harness/device";
 import { readText } from "../harness/documentReads";
 import {
@@ -7,7 +6,6 @@ import {
   expectNoSecurityIncidents,
 } from "../harness/expectations";
 import type { ObservedRequest } from "../harness/transport";
-import { until } from "../harness/until";
 import {
   type Folder,
   type Group,
@@ -266,22 +264,6 @@ export function epochsOf(
   path: readonly Folder[],
 ): Promise<number[]> {
   return Promise.all(path.map((folder) => current.keyEpoch(actor, folder)));
-}
-
-export async function detachAttachmentAndWait(
-  device: Device,
-  store: { removeAttachment(slotId: string): void },
-  documentId: string,
-  slotId: string,
-  label: string,
-): Promise<void> {
-  store.removeAttachment(slotId);
-  await until(
-    async () =>
-      !(await listServerAttachmentSlotIds(device, documentId)).includes(slotId),
-    label,
-  );
-  await device.idle();
 }
 
 export async function runConcurrentGrantRaceScenario(options: {

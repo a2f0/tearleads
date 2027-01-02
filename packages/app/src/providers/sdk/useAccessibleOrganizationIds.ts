@@ -1,75 +1,40 @@
-import type {
-  DomainScope,
-  EngineClient,
-  Tearleads,
-} from "@tearleads/client-sdk";
-import { listEngineLocalOrganizations } from "@tearleads/client-sdk/engine-workflows";
+import type { EngineClient } from "@tearleads/client-sdk";
+import {
+  listEngineLocalOrganizations,
+  subscribeEngineSliceInvalidations,
+} from "@tearleads/client-sdk/engine-workflows";
 import { useEffect, useState } from "react";
 import {
   buildAccessibleOrganizationIds,
   useStableOrganizationIds,
 } from "../../stores/sync-queues/useRecoverySummary";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
-import {
-  getScopeOrganizationMembershipIds,
-  recordScopeOrganizationMemberships,
-  subscribeScopeOrganizationMemberships,
-} from "./scopeOrganizationMemberships";
-import { useTearleads, useTearleadsRuntime } from "./TearleadsProvider";
+import { useTearleadsRuntime } from "./TearleadsProvider";
 
 const LOCAL_ORGS_COALESCE_MS = 350;
 
-function useServerMembershipOrganizationIds(
-  tearleads: Tearleads,
-  domainScope: DomainScope,
-): ReadonlyArray<string> | null {
-  const [serverIds, setServerIds] = useState<ReadonlyArray<string> | null>(() =>
-    getScopeOrganizationMembershipIds(domainScope),
-  );
-
-  useEffect(() => {
-    setServerIds(getScopeOrganizationMembershipIds(domainScope));
-    const unsubStore = subscribeScopeOrganizationMemberships(
-      domainScope,
-      () => {
-        setServerIds(getScopeOrganizationMembershipIds(domainScope));
-      },
-    );
-    const conduit = tearleads.organizations?.memberships;
-    const unsubConduit =
-      typeof conduit?.subscribeToMemberships === "function"
-        ? conduit.subscribeToMemberships((memberships) => {
-            recordScopeOrganizationMemberships(domainScope, memberships);
-          })
-        : undefined;
-    return () => {
-      unsubStore();
-      unsubConduit?.();
-    };
-  }, [domainScope, tearleads]);
-
-  return serverIds;
+interface RootOrganizations {
+  readonly engineClient: EngineClient;
+  readonly ids: ReadonlyArray<string>;
 }
 
 /**
- * Offline fallback before the server has reported memberships for this scope:
- * reads only organizations with a persisted workspace root (`rootContainerId !==
- * null`), coalescing sync-coordinator bursts and dropping out-of-order results.
- * Dangling non-root folders and `container_recovery_folders` rows are excluded
- * so detached organizations still surface in Recovery while offline.
+ * The organizations whose workspace root this device holds, or null until the
+ * current engine has listed them. Reads that bursts of sync ask for are joined into one, and an
+ * answer that a later read overtook is dropped. An organization of which only
+ * other folders or `container_recovery_folders` rows are left is not among
+ * them, so what it left behind shows in Recovery.
  */
-function useOfflineRootOrganizationIds(params: {
+function useRootOrganizationIds(params: {
   readonly enabled: boolean;
   readonly engineClient: EngineClient | null;
 }): ReadonlyArray<string> | null {
   const { enabled, engineClient } = params;
-  const [rootOrgIds, setRootOrgIds] = useState<ReadonlyArray<string> | null>(
-    null,
-  );
+  const [listed, setListed] = useState<RootOrganizations | null>(null);
 
   useEffect(() => {
     if (!enabled || !engineClient) {
-      setRootOrgIds(null);
+      setListed(null);
       return;
     }
 
@@ -82,17 +47,11 @@ function useOfflineRootOrganizationIds(params: {
       void listEngineLocalOrganizations(engineClient)
         .then((organizations) => {
           if (cancelled || version !== requestVersion) return;
-          const next = organizations
+          const ids = organizations
             .filter((org) => org.rootContainerId !== null)
             .map((org) => org.organizationId)
             .sort();
-          setRootOrgIds((current) =>
-            current !== null &&
-            current.length === next.length &&
-            current.every((id, index) => id === next[index])
-              ? current
-              : next,
-          );
+          setListed({ engineClient, ids });
         })
         .catch(() => undefined);
     };
@@ -106,7 +65,13 @@ function useOfflineRootOrganizationIds(params: {
     };
 
     loadRoots();
-    const unsubEngine = engineClient.subscribe("org-manager", scheduleReload);
+    // The engine reports a root that it takes off the device, or puts on it,
+    // as a change of the folders and not of the organizations.
+    const unsubEngine = subscribeEngineSliceInvalidations(
+      engineClient,
+      ["explorer"],
+      scheduleReload,
+    );
     return () => {
       cancelled = true;
       if (timer !== null) clearTimeout(timer);
@@ -114,35 +79,28 @@ function useOfflineRootOrganizationIds(params: {
     };
   }, [enabled, engineClient]);
 
-  return rootOrgIds;
+  return enabled && listed?.engineClient === engineClient ? listed.ids : null;
 }
 
 /**
  * Shared accessible-organization set for Recovery queries across Explorer,
  * Sync Status tray, and System Monitor.
  *
- * Uses the server-authoritative membership list whenever available so an
- * organization the user was removed from is immediately classified as detached
- * even if local-only or unpruned folders remain on disk. While offline (before
- * memberships have been reported), falls back to locally provisioned workspace
- * roots (`rootContainerId !== null`) plus the active/default session orgs.
+ * These are the organizations whose workspace root is on this device, which the
+ * engine takes off it once the user loses access, plus the active and default
+ * organizations of the session.
  */
 export function useAccessibleOrganizationIds(input?: {
   readonly ready?: boolean | undefined;
 }): ReadonlyArray<string> | undefined {
-  const tearleads = useTearleads();
   const runtime = useTearleadsRuntime();
   const engineClient = useIdentityEngineClient();
   const ready = input?.ready ?? true;
   const dbReady = runtime.infra.dbStatus === "ready";
-  const domainScope = runtime.state.domainScope;
-  const serverIds = useServerMembershipOrganizationIds(tearleads, domainScope);
-  const offlineRootIds = useOfflineRootOrganizationIds({
-    enabled: ready && dbReady && serverIds === null,
+  const knownOrganizationIds = useRootOrganizationIds({
+    enabled: ready && dbReady,
     engineClient,
   });
-
-  const knownOrganizationIds = serverIds ?? offlineRootIds;
   const resolved =
     ready && knownOrganizationIds !== null
       ? buildAccessibleOrganizationIds({

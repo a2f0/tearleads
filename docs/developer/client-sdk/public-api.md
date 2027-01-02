@@ -95,7 +95,9 @@ lists the documents that the device holds. Choose by what the caller shows:
 - `EngineClient.onPolicyHistoryUpdated` observes progressive local organization
   policy-history commits (from `loadPolicyHistory` and background warming)
   without invalidating unrelated `"org-manager"` ViewModel snapshots; pair it
-  with `Organizations.loadLocalPolicyHistory(beforeVersion?)` and
+  with `loadLocalPolicyHistory(beforeVersion?)` of
+  [`createEngineOrgManagerActions`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgManagerActions.ts)
+  and
   `OrganizationPolicyGroupDetailsStatus` (`"ready" | "pending" | "unavailable"`)
   for local-first progressive policy-history rendering.
 

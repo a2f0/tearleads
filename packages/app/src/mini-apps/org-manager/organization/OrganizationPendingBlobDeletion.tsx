@@ -3,6 +3,7 @@ import {
   listEnginePendingBlobDeletions,
 } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback } from "react";
+import { requireEngineClient } from "../../../providers/engine/requireEngineClient";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
@@ -24,41 +25,16 @@ export function OrganizationPendingBlobDeletion({
   const engineClient = useIdentityEngineClient();
   const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const request = useCallback(
-    (cursor: string | null) => {
-      const query = {
-        limit: 50,
-        ...(cursor === null ? {} : { cursor }),
-      };
-      if (isOrgAdmin) {
-        return engineClient
-          ? listEnginePendingBlobDeletions(
-              engineClient,
-              organizationId,
-              query,
-              {
-                apiBaseUrl,
-                tearleads,
-              },
-            )
-          : tearleads.organizations.listPendingBlobDeletions(
-              organizationId,
-              query,
-            );
-      }
-      return engineClient
-        ? listEngineAccessiblePendingBlobDeletions(
-            engineClient,
-            organizationId,
-            query,
-            {
-              apiBaseUrl,
-              tearleads,
-            },
-          )
-        : tearleads.organizations.listAccessiblePendingBlobDeletions(
-            organizationId,
-            query,
-          );
+    async (cursor: string | null) => {
+      const list = isOrgAdmin
+        ? listEnginePendingBlobDeletions
+        : listEngineAccessiblePendingBlobDeletions;
+      return list(
+        requireEngineClient(engineClient),
+        organizationId,
+        { limit: 50, ...(cursor === null ? {} : { cursor }) },
+        { apiBaseUrl, tearleads },
+      );
     },
     [apiBaseUrl, engineClient, isOrgAdmin, organizationId, tearleads],
   );

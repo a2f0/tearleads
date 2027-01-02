@@ -191,7 +191,6 @@ export {
   type OrganizationGroupSummary,
   type OrganizationLeaveRequestResult,
   type OrganizationMembership,
-  type OrganizationMemberships,
   type OrganizationPolicyGroupChange,
   type OrganizationPolicyGroupDetailsStatus,
   type OrganizationPolicyHistory,

@@ -10,7 +10,8 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use tearleads_client::ports::{HttpMethod, HttpRequest};
+use serde_json::Value;
+use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 
 use crate::error::SimError;
 
@@ -37,10 +38,14 @@ pub struct SimRequestRecord {
     pub body: Vec<u8>,
     /// How the request ended.
     pub outcome: SimRequestOutcome,
+    /// The `code` of a refusal, when the server names one.
+    pub code: Option<String>,
+    /// The folders and notes that a change listing named, sorted.
+    pub listed: Vec<String>,
 }
 
 /// Position in a [`SimRequestLog`], taken before the phase a budget covers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RequestMark(usize);
 
 /// Every request the simulated server has seen, in the order devices sent them.
@@ -55,14 +60,20 @@ impl SimRequestLog {
         device_id: &str,
         request: &HttpRequest,
         path: &str,
-        outcome: SimRequestOutcome,
+        answer: &Result<HttpResponse, PortError>,
     ) {
         self.records.push(SimRequestRecord {
             device_id: device_id.to_owned(),
             route: route_key(request.method, path),
             path: path.to_owned(),
             body: request.body.clone(),
-            outcome,
+            outcome: answer
+                .as_ref()
+                .map_or(SimRequestOutcome::Unreachable, |response| {
+                    SimRequestOutcome::Answered(response.status)
+                }),
+            code: answer.as_ref().ok().and_then(refusal_code),
+            listed: answer.as_ref().map(listed_items).unwrap_or_default(),
         });
     }
 
@@ -206,11 +217,67 @@ pub fn summarize_requests(requests: &[SimRequestRecord]) -> String {
 
 /// Origin of the object store in a logged path, whose signed URLs hold no
 /// secret here.
-pub(crate) const OBJECT_STORE: &str = "/object-store";
+const OBJECT_STORE: &str = "/object-store";
+
+/// The path to log for `url`: without the origin if it is the API's, and under
+/// [`OBJECT_STORE`] if it is any other.
+pub(crate) fn logged_path(api_origin: &str, url: &str) -> String {
+    if let Some(path) = url.strip_prefix(api_origin) {
+        return path.to_owned();
+    }
+    let host_and_path = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let path = host_and_path.split_once('/').map_or("", |(_, path)| path);
+    format!("{OBJECT_STORE}/{path}")
+}
+
+fn refusal_code(response: &HttpResponse) -> Option<String> {
+    if response.status < 400 {
+        return None;
+    }
+    let body: Value = serde_json::from_slice(&response.body).ok()?;
+    body.get("code")?.as_str().map(str::to_owned)
+}
+
+/// What the lanes of `POST /containers/…/query` name, as `<lane> items <id>`, and
+/// the lanes that were refused, as `<lane> failure <status>`.
+pub(crate) fn listed_items(response: &HttpResponse) -> Vec<String> {
+    let Ok(body) = serde_json::from_slice::<Value>(&response.body) else {
+        return Vec::new();
+    };
+    let text = |value: &Value, name: &str| value.get(name)?.as_str().map(str::to_owned);
+    let mut listed = Vec::new();
+    for lane in body
+        .get("results")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let lane_id = text(lane, "laneId").unwrap_or_default();
+        if let Some(status) = lane.pointer("/failure/status") {
+            listed.push(format!("{lane_id} failure {status}"));
+        }
+        for (kind, list) in [
+            ("items", "/page/items"),
+            ("heads", "/page/heads"),
+            ("tombstones", "/page/tombstones"),
+            ("ids", "/idsPage/items"),
+        ] {
+            let named = lane.pointer(list).and_then(Value::as_array);
+            for item in named.into_iter().flatten() {
+                let mut id_fields = ["id", "documentId", "containerId"].into_iter();
+                if let Some(id) = id_fields.find_map(|field| text(item, field)) {
+                    listed.push(format!("{lane_id} {kind} {id}"));
+                }
+            }
+        }
+    }
+    listed.sort();
+    listed
+}
 
 /// Paths that hold IDs. A segment that starts with a colon stands for any one
 /// segment, and every other path is its own route.
-const ROUTES: [&str; 32] = [
+const ROUTES: [&str; 33] = [
     "/auth/user-identity/:userId",
     "/auth/device-states/:userId",
     "/organizations/:organizationId/groups",
@@ -229,6 +296,7 @@ const ROUTES: [&str; 32] = [
     "/containers/:containerId/rekey",
     "/containers/:containerId/revoke",
     "/containers/:containerId/recite",
+    "/containers/:containerId/kek-log",
     "/documents/:documentId/sync",
     "/documents/:documentId/link",
     "/documents/:documentId/unlink",

@@ -6,10 +6,12 @@ import type { AccessLevel } from "@tearleads/bob-and-alice/harness/accessModel";
  */
 const OPERATION_FIELDS = {
   addToGroup: ["group", "user"],
+  attachFile: ["device", "document", "file", "line"],
   corruptNewestUpdate: ["document"],
   createDocument: ["actor", "document", "folder", "line"],
   createFolder: ["actor", "folder", "parent"],
   createGroup: ["group"],
+  detachFile: ["device", "document", "file"],
   dropRealtimeHub: ["device"],
   editDocument: ["device", "document", "line"],
   goOffline: ["device"],
