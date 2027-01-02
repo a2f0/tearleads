@@ -62,10 +62,9 @@ connection. The seams of
 
 `UnappliedLaneIsOwed` requires durable evidence that a lane still owes a
 listing whenever the projection lags the version observed by the tree crawl.
-`SettledLaneIsApplied` requires that a settled lane without a pending
-revalidation holds every version its tree crawl observed. `OwedListedOnce`
-requires that an attempt's catch-up never re-lists lanes the same start's
-resume listed while that attempt was pending.
+So a settled lane without a pending revalidation holds every version its tree
+crawl observed. `OwedListedOnce` requires that an attempt's catch-up never
+re-lists lanes the same start's resume listed while that attempt was pending.
 `UnacknowledgedStartCoversMovedLanes` requires an unacknowledged start's resume
 to crawl the tree so settled lanes whose server row moved are owed immediately.
 `Converges` requires every lane's latest server version to reach the projection
