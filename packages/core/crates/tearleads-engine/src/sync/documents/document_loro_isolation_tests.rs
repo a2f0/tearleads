@@ -7,7 +7,7 @@
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use tearleads_client::ports::{BulkCryptoBackend, BulkCryptoPort, PortError, StoragePort};
+use tearleads_client::ports::{BulkCryptoPort, PortError, StoragePort};
 use tearleads_client::repos::document_runtime::{
     DocumentLoroWindow, LoroRuntimeAttemptInput, LoroWindowKind, has_open_loro_window_for_lifetime,
     list_foreign_loro_windows, record_loro_runtime_attempt, write_loro_window,
@@ -62,9 +62,6 @@ impl AbortOnNthOpenCrypto {
 }
 
 impl BulkCryptoPort for AbortOnNthOpenCrypto {
-    fn backend(&self) -> BulkCryptoBackend {
-        PureRustBulkCrypto.backend()
-    }
     fn aes_256_gcm_seal(
         &self,
         k: &[u8],

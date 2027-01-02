@@ -1,6 +1,6 @@
 //! Property and fuzz harnesses for FTS5 hybrid search, ISO date math,
-//! fractional base-62 to-do order keys, `CatchUpCoordination` sync state
-//! machine invariants, and `ViewModelSession` slice revision isolation.
+//! fractional base-62 to-do order keys, and `CatchUpCoordination` sync state
+//! machine invariants.
 
 use tearleads_client::persistence::search::{fold_search_text, parse_hybrid_search_query};
 use tearleads_client::sync::catchup::{CatchUpEvent, CatchUpState, transition_catch_up};
@@ -9,8 +9,6 @@ use tearleads_core::dates::{
     parse_iso_ymd, start_of_week_iso, unix_days_to_ymd, weekday_utc, ymd_to_unix_days,
 };
 use tearleads_viewmodels::documents::todo::{is_valid_order_key, order_key_between};
-use tearleads_viewmodels::slice::{SliceId, SliceRevision};
-use tearleads_viewmodels::store::ViewModelSession;
 
 const BASE62_DIGITS: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
@@ -364,49 +362,4 @@ fn fuzz_catch_up_state_machine_tla_safety_invariants() {
     bolero::check!()
         .with_type::<Vec<(u8, u8, u8, u8, u8)>>()
         .for_each(|steps| check_catch_up_state_machine_tla_safety(steps));
-}
-
-#[test]
-fn fuzz_viewmodel_session_slice_revision_isolation() {
-    bolero::check!()
-        .with_type::<Vec<Vec<u8>>>()
-        .for_each(|batches| {
-            let mut session = ViewModelSession::new(1, "fuzz-scope".to_owned());
-            for batch in batches.iter().take(16) {
-                let before: Vec<(SliceId, SliceRevision)> = SliceId::ALL
-                    .iter()
-                    .map(|&s| (s, session.revision(s)))
-                    .collect();
-                let slices: Vec<SliceId> = batch
-                    .iter()
-                    .take(12)
-                    .map(|&b| SliceId::ALL[usize::from(b) % SliceId::ALL.len()])
-                    .collect();
-                let dirty = session.mark_dirty(&slices);
-
-                // Every touched slice is returned once, with its new revision.
-                let touched: Vec<(SliceId, SliceRevision)> = SliceId::ALL
-                    .into_iter()
-                    .filter(|slice| slices.contains(slice))
-                    .map(|slice| (slice, session.revision(slice)))
-                    .collect();
-                assert_eq!(dirty, touched);
-
-                for &(slice, prev_rev) in &before {
-                    let next_rev = session.revision(slice);
-                    if slices.contains(&slice) {
-                        assert_eq!(
-                            next_rev,
-                            SliceRevision(prev_rev.0 + 1),
-                            "touched slice must increment by exactly 1 even with duplicates"
-                        );
-                    } else {
-                        assert_eq!(
-                            next_rev, prev_rev,
-                            "untouched slice must preserve its exact revision"
-                        );
-                    }
-                }
-            }
-        });
 }

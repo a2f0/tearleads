@@ -1,15 +1,12 @@
 //! Sans-I/O Rust client engine for Tearleads.
 //!
 //! Holds the target-neutral I/O port traits ([`ports`]), Sans-I/O execution
-//! effects ([`execution`]), host capability evaluation ([`capabilities`]), and
-//! client-engine Protobuf RPC dispatchers. Deliberately keeps zero WebAssembly,
-//! DOM, or UI dependencies.
+//! effects ([`execution`]), and client-engine Protobuf RPC dispatchers.
+//! Deliberately keeps zero WebAssembly, DOM, or UI dependencies.
 
 /// Local `.tbu` v19 backup framing, SQLite DDL validation, and monotonic
 /// security-anchor restore merge logic.
 pub mod backup;
-/// Host capability matrix validation and execution profile resolution.
-pub mod capabilities;
 /// Target-neutral host-effect model.
 pub mod execution;
 mod handlers;
@@ -17,7 +14,7 @@ mod handlers;
 /// FTS5 hybrid search parsing, and projection normalization.
 pub mod persistence;
 /// Core I/O port traits (`StoragePort`, `HttpPort`, `WebSocketPort`,
-/// `ClockPort`, `RngPort`, `BulkCryptoPort`, `HostCapabilityPort`).
+/// `ClockPort`, `RngPort`, `BulkCryptoPort`).
 pub mod ports;
 /// All 26 Tearleads document projectors, validators, search/calendar
 /// extractors, and `contact_projection` row derivation.
@@ -40,14 +37,8 @@ pub mod sync;
 use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse};
 use thiserror::Error;
 
-/// Semantic version of `tearleads-client`.
-pub const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-
 /// Protobuf RPC method prefix owned by `tearleads-client`.
 pub const CLIENT_METHOD_PREFIX: &str = "tearleads.client.v1.";
-
-/// Version of the client-engine port/effect ABI.
-pub const CLIENT_ENGINE_ABI_VERSION: u32 = 1;
 
 /// Domain and RPC errors produced by `tearleads-client`.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -102,21 +93,14 @@ pub fn dispatch_bytes(request_bytes: &[u8]) -> Vec<u8> {
 mod test_rpc;
 #[cfg(test)]
 mod tests {
-    use tearleads_proto::client::v1::{
-        BulkCryptoBackend as ProtoBulkCryptoBackend, EvaluateCapabilitiesRequest,
-        EvaluateCapabilitiesResponse, GetEngineInfoRequest, GetEngineInfoResponse,
-        HostCapabilityMatrix, KeyMaterialStorage as ProtoKeyMaterialStorage,
-        StorageBackend as ProtoStorageBackend, TargetPlatform as ProtoTargetPlatform,
-    };
     use tearleads_proto::v1::ErrorCode;
 
-    use super::*;
     use crate::ports::{
         ClockPort, HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError,
         SqlQuery, SqlQueryResult, SqlValue, StoragePort, WebSocketFrame, WebSocketPort,
         WebSocketState,
     };
-    use crate::test_rpc::{call_rpc, call_rpc_err};
+    use crate::test_rpc::call_rpc_err;
 
     struct MemoryStorage {
         executed: Vec<SqlQuery>,
@@ -179,140 +163,6 @@ mod tests {
         fn close(&mut self, _code: Option<u16>, _reason: Option<&str>) {
             self.state = WebSocketState::Closed;
         }
-    }
-
-    #[test]
-    fn get_engine_info_reports_versions_and_all_ports() {
-        let info: GetEngineInfoResponse = call_rpc(
-            "tearleads.client.v1.ClientEngineService/GetEngineInfo",
-            &GetEngineInfoRequest {},
-        );
-        assert_eq!(info.client_version, CLIENT_VERSION);
-        assert_eq!(info.core_version, tearleads_core::CORE_VERSION);
-        assert_eq!(info.engine_abi_version, CLIENT_ENGINE_ABI_VERSION);
-        assert_eq!(info.supported_ports.len(), 7);
-        assert!(info.supported_ports.contains(&"StoragePort".to_owned()));
-        assert!(info.supported_ports.contains(&"BulkCryptoPort".to_owned()));
-        assert!(
-            info.supported_ports
-                .contains(&"HostCapabilityPort".to_owned())
-        );
-    }
-
-    #[test]
-    fn evaluate_capabilities_distinguishes_web_webview_and_native_hosts() {
-        let web: EvaluateCapabilitiesResponse = call_rpc(
-            "tearleads.client.v1.ClientEngineService/EvaluateCapabilities",
-            &EvaluateCapabilitiesRequest {
-                capabilities: Some(HostCapabilityMatrix {
-                    target_platform: ProtoTargetPlatform::Web.into(),
-                    storage_backend: ProtoStorageBackend::Unspecified.into(),
-                    bulk_crypto_backend: ProtoBulkCryptoBackend::Unspecified.into(),
-                    key_material_storage: ProtoKeyMaterialStorage::NonExtractableCryptoKey.into(),
-                    reuse_database_worker: false,
-                    persistent_storage: false,
-                    file_saver: true,
-                    file_viewer: false,
-                    password_keychain: true,
-                    scanner: false,
-                    purchases: false,
-                    direct_checkout: true,
-                    printing_enabled: true,
-                    native_cache_clear: false,
-                }),
-            },
-        );
-        assert!(web.valid);
-        assert_eq!(
-            web.resolved_storage_backend,
-            i32::from(ProtoStorageBackend::OpfsWorker)
-        );
-        assert_eq!(
-            web.resolved_bulk_crypto_backend,
-            i32::from(ProtoBulkCryptoBackend::WebCrypto)
-        );
-        assert!(web.requires_web_crypto_bulk_aead);
-        assert!(!web.supports_native_direct_io);
-        assert_eq!(web.warnings.len(), 0);
-
-        let native: EvaluateCapabilitiesResponse = call_rpc(
-            "tearleads.client.v1.ClientEngineService/EvaluateCapabilities",
-            &EvaluateCapabilitiesRequest {
-                capabilities: Some(HostCapabilityMatrix {
-                    target_platform: ProtoTargetPlatform::Native.into(),
-                    storage_backend: ProtoStorageBackend::NativeSqlite.into(),
-                    bulk_crypto_backend: ProtoBulkCryptoBackend::NativeRust.into(),
-                    key_material_storage: ProtoKeyMaterialStorage::NativeKeychain.into(),
-                    reuse_database_worker: false,
-                    persistent_storage: true,
-                    file_saver: true,
-                    file_viewer: true,
-                    password_keychain: true,
-                    scanner: true,
-                    purchases: true,
-                    direct_checkout: false,
-                    printing_enabled: false,
-                    native_cache_clear: true,
-                }),
-            },
-        );
-        assert!(native.valid);
-        assert!(!native.requires_web_crypto_bulk_aead);
-        assert!(native.supports_native_direct_io);
-        assert_eq!(native.warnings.len(), 0);
-
-        let invalid_web: EvaluateCapabilitiesResponse = call_rpc(
-            "tearleads.client.v1.ClientEngineService/EvaluateCapabilities",
-            &EvaluateCapabilitiesRequest {
-                capabilities: Some(HostCapabilityMatrix {
-                    target_platform: ProtoTargetPlatform::Web.into(),
-                    storage_backend: ProtoStorageBackend::NativeSqlite.into(),
-                    bulk_crypto_backend: ProtoBulkCryptoBackend::NativeRust.into(),
-                    key_material_storage: ProtoKeyMaterialStorage::NativeKeychain.into(),
-                    ..HostCapabilityMatrix::default()
-                }),
-            },
-        );
-        assert!(!invalid_web.valid);
-        assert_eq!(
-            invalid_web.resolved_bulk_crypto_backend,
-            i32::from(ProtoBulkCryptoBackend::WebCrypto)
-        );
-        assert!(invalid_web.requires_web_crypto_bulk_aead);
-        assert_eq!(invalid_web.warnings.len(), 3);
-    }
-
-    #[test]
-    fn evaluate_capabilities_checks_webview_key_material_storage() {
-        // Capacitor with unspecified key material defaults to NativeKeychain
-        // (no warning when reuse_database_worker=true), and NonExtractableCryptoKey
-        // is also accepted without raw-bytes warnings (e.g. headless Linux CEF).
-        let capacitor_default: EvaluateCapabilitiesResponse = call_rpc(
-            "tearleads.client.v1.ClientEngineService/EvaluateCapabilities",
-            &EvaluateCapabilitiesRequest {
-                capabilities: Some(HostCapabilityMatrix {
-                    target_platform: ProtoTargetPlatform::Capacitor.into(),
-                    reuse_database_worker: true,
-                    ..HostCapabilityMatrix::default()
-                }),
-            },
-        );
-        assert!(capacitor_default.valid);
-        assert_eq!(capacitor_default.warnings.len(), 0);
-
-        let capacitor_crypto_key: EvaluateCapabilitiesResponse = call_rpc(
-            "tearleads.client.v1.ClientEngineService/EvaluateCapabilities",
-            &EvaluateCapabilitiesRequest {
-                capabilities: Some(HostCapabilityMatrix {
-                    target_platform: ProtoTargetPlatform::Capacitor.into(),
-                    key_material_storage: ProtoKeyMaterialStorage::NonExtractableCryptoKey.into(),
-                    reuse_database_worker: true,
-                    ..HostCapabilityMatrix::default()
-                }),
-            },
-        );
-        assert!(capacitor_crypto_key.valid);
-        assert_eq!(capacitor_crypto_key.warnings.len(), 0);
     }
 
     #[test]

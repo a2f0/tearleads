@@ -10,9 +10,8 @@ repository.workspace = true
 
 [features]
 default = ["billing"]
-# Commercial hosted billing touchpoints (`BillingPaused`, `purchases`/
-# `direct_checkout`, `open_subscription_management`, and
-# `native_subscription_restore`). Disabled in open-source builds.
+# Commercial hosted billing touchpoints (moves that wait for a billing pause to
+# end, and `native_subscription_restore`). Disabled in open-source builds.
 billing = ["tearleads-proto/billing"]
 
 [dependencies]

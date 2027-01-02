@@ -8,16 +8,6 @@ export {
   createClientBackupServiceClient,
 } from "./generated/tearleads/client/v1/backup_client";
 export {
-  type ClientEngineServiceClient,
-  createClientEngineServiceClient,
-} from "./generated/tearleads/client/v1/engine_client";
-export {
-  BulkCryptoBackend,
-  KeyMaterialStorage,
-  StorageBackend,
-  TargetPlatform,
-} from "./generated/tearleads/client/v1/engine_pb";
-export {
   type ClientPersistenceServiceClient,
   createClientPersistenceServiceClient,
 } from "./generated/tearleads/client/v1/persistence_client";
@@ -174,11 +164,6 @@ export {
   SelfContactEventKind,
   SelfContactStatus,
 } from "./generated/tearleads/viewmodels/v1/slices_pb";
-export {
-  createViewModelServiceClient,
-  type ViewModelServiceClient,
-} from "./generated/tearleads/viewmodels/v1/viewmodel_client";
-export { SliceId } from "./generated/tearleads/viewmodels/v1/viewmodel_pb";
 export { createIdentityClient } from "./identityClient";
 export { createPqcClient } from "./pqcClient";
 export { TearleadsCoreError } from "./rpc";

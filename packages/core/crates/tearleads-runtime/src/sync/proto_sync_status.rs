@@ -33,7 +33,7 @@ fn encode_http_method(method: HttpMethod) -> i32 {
     proto.into()
 }
 
-fn encode_host_effect(effect: &ClientHostEffect) -> Option<ProtoHostEffect> {
+fn encode_host_effect(effect: &ClientHostEffect) -> ProtoHostEffect {
     let inner = match effect {
         ClientHostEffect::SendHttp {
             request_id,
@@ -88,13 +88,10 @@ fn encode_host_effect(effect: &ClientHostEffect) -> Option<ProtoHostEffect> {
                 slice_keys: slice_keys.clone(),
             })
         }
-        ClientHostEffect::ExecuteSql { .. }
-        | ClientHostEffect::SaveFile { .. }
-        | ClientHostEffect::ClearNativeCache { .. } => return None,
     };
-    Some(ProtoHostEffect {
+    ProtoHostEffect {
         effect: Some(inner),
-    })
+    }
 }
 
 fn val_str(v: &Value, key: &str) -> Option<String> {
@@ -310,7 +307,7 @@ pub(crate) fn encode_sync_status_proto(
         pending_document_syncs: encode_pending_syncs(rt.collect_pending_sync_pairs(false)),
         pending_attachment_syncs: encode_pending_syncs(rt.collect_pending_sync_pairs(true)),
         last_workflow_result: workflow_result.and_then(encode_workflow_result),
-        effects: effects.iter().filter_map(encode_host_effect).collect(),
+        effects: effects.iter().map(encode_host_effect).collect(),
         renewed_session_workflow_id: rt.session_renewal.renewed_workflow_id(),
         session_standing: session_standing.into(),
         active_http_request_ids: rt.driver.active_http_request_ids(),
