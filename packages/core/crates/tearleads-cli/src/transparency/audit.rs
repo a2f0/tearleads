@@ -17,13 +17,13 @@ use tearleads_client::repos::transparency_pins::{
     ExpectedTransparencyPin, TransparencyLogPin, TransparencyLogPinAdvance,
     VerifiedCandidateWitnessed, advance_transparency_log_pin_cas, get_transparency_log_pin,
 };
+use tearleads_core::dates::format_epoch_ms_iso;
 use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_core::transparency::{
     SignedTransparencyCheckpoint, TransparencyFreshnessStatus, TransparencyTrustManifest,
     TrustedTransparencyLog, UnwitnessedCheckpointQueue, VerifiedWitnessQuorum,
     evaluate_transparency_freshness,
 };
-use tearleads_engine::keyring::format_unix_ms_iso8601;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_host::keychain::KeychainBackend;
 
@@ -241,7 +241,7 @@ fn audit_single_log<H: HttpPort + ?Sized, K: ClockPort + ?Sized, S: StoragePort 
     })?;
     let now_ms = ctx.clock.now_ms();
     let now_unix_seconds = now_ms / 1_000;
-    let updated_at = format_unix_ms_iso8601(now_ms);
+    let updated_at = format_epoch_ms_iso(now_ms);
     let probe_ctx = ProbeContext {
         api_origin: ctx.api_origin,
         now_iso: &updated_at,

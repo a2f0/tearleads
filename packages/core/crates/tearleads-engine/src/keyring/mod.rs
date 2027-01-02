@@ -248,30 +248,5 @@ pub fn decode_sqlite_key(encoded: &str) -> Result<Zeroizing<[u8; 32]>, KeyringEr
     Ok(Zeroizing::new(bytes))
 }
 
-/// Formats a Unix epoch millisecond timestamp as ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SS.sssZ`),
-/// matching `Date.prototype.toISOString()`.
-#[must_use]
-pub fn format_unix_ms_iso8601(ms: u64) -> String {
-    let total_secs = ms / 1000;
-    let millis = ms % 1000;
-    let days = total_secs / 86_400;
-    let secs_of_day = total_secs % 86_400;
-    let hour = secs_of_day / 3600;
-    let minute = (secs_of_day % 3600) / 60;
-    let second = secs_of_day % 60;
-
-    let z = days.saturating_add(719_468);
-    let era = z / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if month <= 2 { y + 1 } else { y };
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
-}
-
 #[cfg(test)]
 mod keyring_tests;

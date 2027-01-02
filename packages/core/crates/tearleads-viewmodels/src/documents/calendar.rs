@@ -1,7 +1,7 @@
 //! Pure Gregorian calendar recurrence expansion and representative occurrence
 //! lookup (`packages/app/src/document-types/calendar/calendarRecurrence.ts`).
 
-use super::iso_date::{
+use tearleads_core::dates::{
     MAX_CALENDAR_ISO_DATE, add_days_iso, add_months_anchored_iso, diff_days_iso,
     is_valid_iso_calendar_date, parse_iso_ymd, weekday_utc,
 };
@@ -128,8 +128,8 @@ fn initial_step_index(
             else {
                 return 0;
             };
-            let anchor_months = i64::from(ay) * 12 + i64::from(am) - 1;
-            let target_months = i64::from(ty) * 12 + i64::from(tm) - 1;
+            let anchor_months = ay * 12 + i64::from(am) - 1;
+            let target_months = ty * 12 + i64::from(tm) - 1;
             (((target_months - anchor_months) / interval) - 1).max(0)
         }
         CalendarRepeat::Yearly => {
@@ -138,7 +138,7 @@ fn initial_step_index(
             else {
                 return 0;
             };
-            (((i64::from(ty) - i64::from(ay)) / interval) - 1).max(0)
+            (((ty - ay) / interval) - 1).max(0)
         }
     }
 }

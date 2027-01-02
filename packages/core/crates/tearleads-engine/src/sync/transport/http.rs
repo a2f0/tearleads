@@ -10,6 +10,7 @@ use serde_json::Value;
 use tearleads_client::ports::{
     ClockPort, HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse,
 };
+use tearleads_core::dates::format_epoch_ms_iso;
 use tearleads_core::transparency::TransparencyTrustManifest;
 
 use crate::transparency::VerifiedTransparencyCoordsCache;
@@ -166,7 +167,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         fallback_now_iso: &'b str,
     ) -> std::borrow::Cow<'b, str> {
         match self.http.answered_at_ms() {
-            Some(ms) => std::borrow::Cow::Owned(crate::keyring::format_unix_ms_iso8601(ms)),
+            Some(ms) => std::borrow::Cow::Owned(format_epoch_ms_iso(ms)),
             None => std::borrow::Cow::Borrowed(fallback_now_iso),
         }
     }

@@ -4,6 +4,7 @@
 //! founding-seed verification (`foundingSeed.ts`).
 
 use tearleads_core::canonical::StringMap;
+use tearleads_core::dates::format_epoch_ms_iso;
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::containers::list_child_containers;
@@ -12,7 +13,7 @@ use crate::blobs::BlobStorePort;
 use crate::sync::mutations::{PortTypes, SyncLanePorts};
 
 use super::SeedError;
-use super::calendar_resolve::{format_utc_iso_date, format_utc_iso_timestamp};
+use super::calendar_resolve::format_utc_iso_date;
 use super::document_local_helpers::{
     LocalSeedContainersContext, create_seeded_containers_local_with_sync_mode,
 };
@@ -189,7 +190,7 @@ where
     }
     let assets = load_continuity_assets(asset_source)?;
     let now_ms = clock.now_ms();
-    let timestamp_iso = format_utc_iso_timestamp(now_ms);
+    let timestamp_iso = format_epoch_ms_iso(now_ms);
     let reference_date = match input.reference_date {
         Some(d) => d.to_owned(),
         None => format_utc_iso_date(now_ms),

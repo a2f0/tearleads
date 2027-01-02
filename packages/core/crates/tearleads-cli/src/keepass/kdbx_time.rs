@@ -1,6 +1,7 @@
 //! KDBX 3.1 (ISO-8601) and KDBX 4 (base64 LE `i64` seconds since `0001-01-01`)
 //! timestamp conversions, signed Gregorian calendar math, and UUID validation.
 
+use tearleads_core::dates::{days_in_month, unix_days_to_ymd, ymd_to_unix_days};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 
 /// Seconds between `0001-01-01T00:00:00Z` (KDBX 4 epoch) and `1970-01-01T00:00:00Z`.
@@ -75,8 +76,8 @@ pub(crate) fn parse_iso_to_unix_secs(raw: &str) -> Option<i64> {
     {
         return None;
     }
-    let days = days_from_civil(year, month, day)?;
-    days.checked_mul(86_400)?
+    ymd_to_unix_days(year, month, day)
+        .checked_mul(86_400)?
         .checked_add(hour * 3_600 + minute * 60 + second)?
         .checked_sub(tz_offset_secs)
 }
@@ -107,8 +108,7 @@ fn parse_iso_date_parts(date: &str) -> Option<(i64, u32, u32)> {
     let year = if neg { -abs_year } else { abs_year };
     let month: u32 = m_str.parse().ok()?;
     let day: u32 = d_str.parse().ok()?;
-    let max_day = days_in_month(year, month)?;
-    if !(1..=max_day).contains(&day) {
+    if !(1..=days_in_month(year, month)).contains(&day) {
         return None;
     }
     Some((year, month, day))
@@ -147,7 +147,7 @@ pub(crate) fn format_unix_secs_iso(unix_secs: i64) -> String {
     let hour = rem / 3_600;
     let minute = (rem % 3_600) / 60;
     let second = rem % 60;
-    let (year, month, day) = civil_from_days(days);
+    let (year, month, day) = unix_days_to_ymd(days);
     if (0..=9999).contains(&year) {
         format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.000Z")
     } else if year > 9999 {
@@ -155,53 +155,5 @@ pub(crate) fn format_unix_secs_iso(unix_secs: i64) -> String {
     } else {
         let abs = year.unsigned_abs();
         format!("-{abs:06}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.000Z")
-    }
-}
-
-/// Returns `(year, month, day)` in UTC from signed days since `1970-01-01`.
-#[must_use]
-pub(crate) fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
-    let z = days_since_epoch + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097).cast_unsigned();
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe.cast_signed() + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = y + i64::from(m <= 2);
-    (
-        year,
-        u32::try_from(m).unwrap_or(1),
-        u32::try_from(d).unwrap_or(1),
-    )
-}
-
-/// Returns signed days since `1970-01-01` using Howard Hinnant's Gregorian formula.
-#[must_use]
-pub(crate) fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
-    let max_day = days_in_month(year, month)?;
-    if !(1..=max_day).contains(&day) {
-        return None;
-    }
-    let y = year - i64::from(month <= 2);
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = (y - era * 400).cast_unsigned();
-    let m = u64::from(month);
-    let d = u64::from(day);
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146_097 + doe.cast_signed() - 719_468)
-}
-
-fn days_in_month(year: i64, month: u32) -> Option<u32> {
-    let leap = year.rem_euclid(4) == 0 && (year.rem_euclid(100) != 0 || year.rem_euclid(400) == 0);
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => Some(31),
-        4 | 6 | 9 | 11 => Some(30),
-        2 if leap => Some(29),
-        2 => Some(28),
-        _ => None,
     }
 }
