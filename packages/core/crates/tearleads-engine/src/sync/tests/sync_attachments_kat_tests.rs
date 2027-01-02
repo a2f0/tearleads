@@ -520,7 +520,7 @@ fn verify_attachment_binding_enforces_write_authorization_anchor_and_signatures(
 
     // 1. Happy path succeeds.
     let verified = run_verify(&hdr_json, &blob_kek_targets).unwrap();
-    assert_eq!(verified.blob_key_target_hash, TS_KAT_TARGET_HASH);
+    assert_eq!(verified.blob_key_target_hash(), TS_KAT_TARGET_HASH);
 
     // 2. SECURITY: Unanchored same-org container in writeAuthorization MUST be rejected!
     let (rogue_hdr, rogue_write_auth) = build_rogue_write_auth(

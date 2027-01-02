@@ -303,7 +303,7 @@ pub(crate) fn decrypt_verified_binding_bytes<C: BulkCryptoPort + ?Sized>(
         .get("targets")
         .and_then(Value::as_array)
         .ok_or_else(|| SyncError::crypto("contentKeyBundle missing targets"))?;
-    let target_refs = parse_blob_target_refs(targets_arr, "contentKeyBundle")?;
+    let target_refs = parse_blob_target_refs(&binding.content_key_bundle, "contentKeyBundle")?;
     if super::keys::compute_blob_target_hash(&target_refs)? != claimed_target_hash {
         return Err(SyncError::Crypto(
             "attachment contentKeyBundle targetHash or epoch disagreed with verified targets"

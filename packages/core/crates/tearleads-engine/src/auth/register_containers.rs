@@ -3,20 +3,16 @@
 
 use serde_json::Value;
 use tearleads_client::ports::RngPort;
-use tearleads_core::canonical::{compare_canonical_strings, parse_canonical_json};
+use tearleads_core::canonical::compare_canonical_strings;
 use tearleads_core::envelope::dek::{DekRecipient, wrap_dek};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
-use tearleads_core::keying::container::access::{
-    AccessEvent, UnsignedAccessEvent, access_event_body_hash, access_event_hash,
-    access_event_signing_bytes, hash_access_manifest,
-};
+use tearleads_core::keying::container::access::hash_access_manifest;
 use tearleads_core::keying::container::grants::ContainerAccessManifestState;
 use tearleads_core::keying::container::kek::{
     container_kek_recipient_target_hash, container_key_epoch_hash,
     derive_principal_recipient_key_epoch_id,
 };
 use tearleads_core::keying::read_artifact;
-use tearleads_core::pqc::ml_dsa87_sign;
 use zeroize::Zeroizing;
 
 use super::register_policies::{BuiltPrincipalPolicy, RegistrationAuthorContext};
@@ -25,6 +21,9 @@ use crate::sync::crypto_kek::{
     wrap_container_kek_for_parent,
 };
 use crate::sync::document_write::random_uuid_v4;
+use crate::sync::mutations::author::{
+    AccessEventSignInput, AccessEventSigner, sign_access_event_as,
+};
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 use crate::{json_arr, json_obj};
 
@@ -333,57 +332,28 @@ pub(super) fn sign_access_event(
     dependency_manifest_hashes: &[String],
     body_json: &Value,
 ) -> Result<(Value, String), SyncError> {
-    let body_raw = serde_json::to_string(body_json).map_err(|err| {
-        SyncError::Protocol(format!("failed to serialize access event body: {err}"))
-    })?;
-    let body_canon = parse_canonical_json(&body_raw)
-        .map_err(|err| SyncError::Protocol(format!("invalid canonical event body: {err}")))?;
-    let body_hash = hex_lower(&access_event_body_hash(&body_canon));
-    let mut deps: Vec<String> = dependency_manifest_hashes.to_vec();
-    tearleads_core::canonical::sort_stable(&mut deps);
-    deps.dedup();
     let event_id = random_uuid_v4(rng)?;
-    let unsigned = json_obj! {
-        "version": 1,
-        "eventId": event_id,
-        "eventType": event_type,
-        "objectKind": object_kind,
-        "objectId": object_id,
-        "organizationId": ctx.organization_id,
-        "previousManifestHash": Value::Null,
-        "dependencyManifestHashes": deps,
-        "bodyHash": body_hash,
-        "signerUserId": ctx.user_id,
-        "signerDeviceId": ctx.signer_device_id,
-        "signerKeyFingerprint": ctx.signer_key_fingerprint,
-        "signedAt": ctx.signed_at,
-    };
-    let art = artifact_from_json(&unsigned)?;
-    let sign_bytes = read_artifact(Some(&art), "unsignedAccessEvent", |v| {
-        let ev = UnsignedAccessEvent::normalize(v)?;
-        access_event_signing_bytes(&ev)
-    })??;
-    let mut hedge = Zeroizing::new([0_u8; 32]);
-    rng.fill_bytes(&mut *hedge)?;
-    let sig_b64 = encode_canonical_base64(&ml_dsa87_sign(
-        &sign_bytes,
-        ctx.signer_signing_secret_key,
-        &*hedge,
-        &[],
-        false,
-    )?);
-    let mut obj = unsigned
-        .as_object()
-        .cloned()
-        .ok_or_else(|| SyncError::protocol("access event must be object"))?;
-    obj.insert("signature".to_owned(), Value::String(sig_b64));
-    let signed_val = Value::Object(obj);
-    let signed_art = artifact_from_json(&signed_val)?;
-    let event_hash = read_artifact(Some(&signed_art), "signedAccessEvent", |v| {
-        let ev = AccessEvent::normalize(v)?;
-        Ok::<_, tearleads_core::keying::KeyingRefusal>(hex_lower(&access_event_hash(&ev)?))
-    })??;
-    Ok((signed_val, event_hash))
+    let signed = sign_access_event_as(
+        rng,
+        &AccessEventSignInput {
+            object_kind,
+            object_id,
+            organization_id: ctx.organization_id,
+            event_type,
+            previous_manifest_hash: None,
+            dependency_manifest_hashes,
+            body: body_json,
+            event_id: &event_id,
+            signed_at: ctx.signed_at,
+        },
+        &AccessEventSigner {
+            user_id: ctx.user_id,
+            device_id: ctx.signer_device_id,
+            key_fingerprint: ctx.signer_key_fingerprint,
+            secret_key: ctx.signer_signing_secret_key,
+        },
+    )?;
+    Ok((signed.event, signed.event_hash))
 }
 
 struct InitialContainerManifestInput<'a> {

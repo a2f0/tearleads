@@ -17,6 +17,7 @@ use super::keys::{
     BlobAccessManifestInput, BlobContentKeyTargetRef, compute_blob_access_manifest_hash,
     compute_blob_target_hash, wrap_blob_content_key_targets,
 };
+use super::requests_wire::insert_document_version;
 use super::sign::{
     AttachmentEventSignInput, AttachmentEventSigner, BlobWriteHeaderSignInput,
     sign_blob_attachment_bind_event, sign_blob_attachment_write_header,
@@ -248,13 +249,8 @@ pub(crate) fn build_signed_bind_envelope<R: RngPort + ?Sized>(
             signed_at,
         },
     )?;
-    let mut base_body = Map::new();
-    base_body.insert("event".to_owned(), signed_ev.event_json);
-    base_body.insert("body".to_owned(), signed_ev.body_json);
-    base_body.insert(
-        "authorizingContainerPathRefs".to_owned(),
-        access.authorizing_container_path_refs.clone(),
-    );
+    let event_hash = signed_ev.event_hash.clone();
+    let mut base_body = signed_ev.into_request(access);
     base_body.insert(
         "contentKeyBundle".to_owned(),
         crate::json_obj! {
@@ -281,7 +277,7 @@ pub(crate) fn build_signed_bind_envelope<R: RngPort + ?Sized>(
         blob_access_manifest_hash,
         target_hash,
         content_key_epoch: plan.content_key_epoch,
-        event_hash: signed_ev.event_hash,
+        event_hash,
         write_header_hash: signed_hdr.header_hash,
     })
 }
@@ -319,13 +315,11 @@ where
             return Ok(BindLoopOutcome::Abandoned);
         };
         let mut req_map = env.base_body.clone();
-        req_map.insert(
-            "documentVersionVector".to_owned(),
-            Value::String(ver.document_version_vector),
+        insert_document_version(
+            &mut req_map,
+            &ver.document_version_vector,
+            ver.processed_through_update_id.as_deref(),
         );
-        if let Some(cursor) = ver.processed_through_update_id {
-            req_map.insert("processedThroughUpdateId".to_owned(), Value::String(cursor));
-        }
         let attempt = if let Some(sync_val) = carried {
             let mut carried_map = req_map.clone();
             carried_map.insert("documentSync".to_owned(), sync_val.to_owned_value());

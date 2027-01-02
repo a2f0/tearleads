@@ -1,21 +1,20 @@
 //! ML-DSA-87 signing for `attachment.bind`, `attachment.detach`, and blob
 //! `WriteHeader`s matching `packages/client-sdk/src/data/blobs/attachments/events.ts`.
 
-use serde_json::Value;
-use tearleads_client::ports::RngPort;
-use tearleads_core::canonical::parse_canonical_json;
+use serde_json::{Map, Value};
+use tearleads_client::ports::{RngPort, RngRef};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_core::keying::container::access::{
-    AccessEvent, UnsignedAccessEvent, access_event_body_hash, access_event_hash,
-    access_event_signing_bytes,
-};
-use tearleads_core::keying::read_artifact;
-use tearleads_core::pqc::ml_dsa87_sign;
-use zeroize::Zeroizing;
 
-use super::super::document_write::{SignedWriteHeader, WriteHeaderSignInput, sign_write_header};
-use super::super::{SyncError, artifact_from_json, hex_lower};
+use super::super::document_write::{
+    SignedWriteHeader, WriteHeaderSignInput, random_uuid_v4, sign_write_header,
+};
+use super::super::{SyncError, hex_lower};
+use super::upload::AttachmentAccessMaterial;
+use super::wire_types::BlobAttachmentSummaryWire;
+use crate::sync::mutations::author::{
+    AccessEventSignInput, AccessEventSigner, ContainerMutationAuthor, SignedAccessEventResult,
+    sign_access_event_as,
+};
 
 /// Author signing material for attachment bind/detach events and blob write headers.
 #[derive(Clone)]
@@ -34,6 +33,17 @@ tearleads_core::debug_fields! { AttachmentEventSigner<'_> {
     signer_user_id, signer_device_id, signer_secret_key: "[REDACTED]"
 } }
 
+impl<'a> From<&'a ContainerMutationAuthor> for AttachmentEventSigner<'a> {
+    fn from(author: &'a ContainerMutationAuthor) -> Self {
+        Self {
+            signer_user_id: &author.signer_user_id,
+            signer_device_id: &author.signer_device_id,
+            signer_public_key: &author.signer_public_key,
+            signer_secret_key: &author.signer_secret_key,
+        }
+    }
+}
+
 /// Signed `attachment.bind` or `attachment.detach` event + body + canonical `eventHash`.
 #[derive(Debug, Clone)]
 pub struct SignedAttachmentAccessEvent {
@@ -43,6 +53,18 @@ pub struct SignedAttachmentAccessEvent {
     pub body_json: Value,
     /// Canonical 64-hex `computeAccessEventHash`.
     pub event_hash: String,
+}
+
+impl SignedAttachmentAccessEvent {
+    /// The part of a bind or detach request that carries this event, signed under `access`.
+    pub(crate) fn into_request(self, access: &AttachmentAccessMaterial) -> Map<String, Value> {
+        let paths = access.authorizing_container_path_refs.clone();
+        Map::from_iter([
+            ("event".to_owned(), self.event_json),
+            ("body".to_owned(), self.body_json),
+            ("authorizingContainerPathRefs".to_owned(), paths),
+        ])
+    }
 }
 
 /// Parameters for signing an `attachment.bind` or `attachment.detach` event.
@@ -110,6 +132,29 @@ pub fn sign_blob_attachment_detach_event<R: RngPort + ?Sized>(
     sign_attachment_event_with_body(rng, signer, input, "attachment.detach", body_json)
 }
 
+/// Signs the detach of `binding` from `document_id`, under the verified `access`.
+pub(crate) fn sign_detach<R: RngPort + ?Sized>(
+    rng: &mut R,
+    signer: &AttachmentEventSigner<'_>,
+    access: &AttachmentAccessMaterial,
+    document_id: &str,
+    binding: &BlobAttachmentSummaryWire,
+    signed_at: &str,
+) -> Result<SignedAttachmentAccessEvent, SyncError> {
+    let input = AttachmentEventSignInput {
+        event_id: &random_uuid_v4(rng)?,
+        organization_id: &access.organization_id,
+        binding_id: &binding.binding_id,
+        blob_id: &binding.blob_id,
+        document_id,
+        slot_id: &binding.slot_id,
+        document_manifest_hash: &access.document_manifest_hash,
+        authorizing_container_manifest_hashes: &access.authorizing_container_manifest_hashes,
+        signed_at,
+    };
+    sign_blob_attachment_detach_event(rng, signer, &input)
+}
+
 fn sign_attachment_event_with_body<R: RngPort + ?Sized>(
     rng: &mut R,
     signer: &AttachmentEventSigner<'_>,
@@ -117,63 +162,30 @@ fn sign_attachment_event_with_body<R: RngPort + ?Sized>(
     event_type: &str,
     body_json: Value,
 ) -> Result<SignedAttachmentAccessEvent, SyncError> {
-    let body_raw = serde_json::to_string(&body_json)
-        .map_err(|e| SyncError::Protocol(format!("failed to serialize attachment body: {e}")))?;
-    let body_canonical = parse_canonical_json(&body_raw)
-        .map_err(|e| SyncError::Crypto(format!("invalid canonical attachment body: {e}")))?;
-    let body_hash = hex_lower(&access_event_body_hash(&body_canonical));
-    let mut deps: Vec<String> =
-        Vec::with_capacity(input.authorizing_container_manifest_hashes.len() + 1);
-    deps.push(input.document_manifest_hash.to_owned());
-    deps.extend(input.authorizing_container_manifest_hashes.iter().cloned());
-    tearleads_core::canonical::sort_stable(&mut deps);
-    deps.dedup();
-    let signer_fp = hex_lower(&sha256_bytes(signer.signer_public_key));
-    let unsigned_json = crate::json_obj! {
-        "version": 1,
-        "eventId": input.event_id,
-        "eventType": event_type,
-        "objectKind": "blob",
-        "objectId": input.blob_id,
-        "organizationId": input.organization_id,
-        "previousManifestHash": Value::Null,
-        "dependencyManifestHashes": deps,
-        "bodyHash": body_hash,
-        "signerUserId": signer.signer_user_id,
-        "signerDeviceId": signer.signer_device_id,
-        "signerKeyFingerprint": signer_fp,
-        "signedAt": input.signed_at,
-    };
-    let unsigned_art = artifact_from_json(&unsigned_json)?;
-    let signing_bytes = read_artifact(Some(&unsigned_art), "unsignedAccessEvent", |val| {
-        let unsigned = UnsignedAccessEvent::normalize(val)?;
-        access_event_signing_bytes(&unsigned)
-    })??;
-    let mut sign_rng = Zeroizing::new([0_u8; 32]);
-    rng.fill_bytes(&mut *sign_rng)?;
-    let sig_bytes = ml_dsa87_sign(
-        &signing_bytes,
-        signer.signer_secret_key,
-        &*sign_rng,
-        &[],
-        false,
+    let mut cited = input.authorizing_container_manifest_hashes.to_vec();
+    cited.push(input.document_manifest_hash.to_owned());
+    let SignedAccessEventResult { event, event_hash } = sign_access_event_as(
+        &mut RngRef(rng),
+        &AccessEventSignInput {
+            object_kind: "blob",
+            object_id: input.blob_id,
+            organization_id: input.organization_id,
+            event_type,
+            previous_manifest_hash: None,
+            dependency_manifest_hashes: &cited,
+            body: &body_json,
+            event_id: input.event_id,
+            signed_at: input.signed_at,
+        },
+        &AccessEventSigner {
+            user_id: signer.signer_user_id,
+            device_id: signer.signer_device_id,
+            key_fingerprint: &hex_lower(&sha256_bytes(signer.signer_public_key)),
+            secret_key: signer.signer_secret_key,
+        },
     )?;
-    let mut signed_obj = unsigned_json
-        .as_object()
-        .cloned()
-        .ok_or_else(|| SyncError::protocol("unsigned access event must be object"))?;
-    signed_obj.insert(
-        "signature".to_owned(),
-        Value::String(encode_canonical_base64(&sig_bytes)),
-    );
-    let event_json = Value::Object(signed_obj);
-    let event_art = artifact_from_json(&event_json)?;
-    let event_hash = read_artifact(Some(&event_art), "signedAccessEvent", |val| {
-        let normalized = AccessEvent::normalize(val)?;
-        Ok::<_, tearleads_core::keying::KeyingRefusal>(hex_lower(&access_event_hash(&normalized)?))
-    })??;
     Ok(SignedAttachmentAccessEvent {
-        event_json,
+        event_json: event,
         body_json,
         event_hash,
     })

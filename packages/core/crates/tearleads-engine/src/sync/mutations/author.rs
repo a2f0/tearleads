@@ -2,7 +2,7 @@
 //! derivation backed by `tearleads-core`.
 
 use serde_json::Value;
-use tearleads_client::ports::RngPort;
+use tearleads_client::ports::{RngPort, RngRef};
 use tearleads_core::canonical::{StringMap, compare_canonical_strings, parse_canonical_json};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -321,9 +321,9 @@ pub struct DerivedAccessManifestResult {
 /// Inputs for [`sign_access_event`].
 #[derive(Debug, Clone, Copy)]
 pub struct AccessEventSignInput<'a> {
-    /// `"container"` or `"document"`.
+    /// `"container"`, `"document"` or `"blob"`.
     pub object_kind: &'a str,
-    /// Target container or document ID.
+    /// Target container, document or blob ID.
     pub object_id: &'a str,
     /// Owning organization ID committed into the event.
     pub organization_id: &'a str,
@@ -341,6 +341,22 @@ pub struct AccessEventSignInput<'a> {
     pub signed_at: &'a str,
 }
 
+/// Who signs an access event.
+pub struct AccessEventSigner<'a> {
+    /// The signing user.
+    pub user_id: &'a str,
+    /// The signing device.
+    pub device_id: &'a str,
+    /// The lowercase 64-hex SHA-256 of the public key.
+    pub key_fingerprint: &'a str,
+    /// The ML-DSA-87 secret key of the device.
+    pub secret_key: &'a [u8],
+}
+
+tearleads_core::debug_fields! { AccessEventSigner<'_> {
+    user_id, device_id, key_fingerprint, secret_key: "[REDACTED]"
+} }
+
 /// Normalizes, frames, and ML-DSA-87 signs an access event via `tearleads-core`,
 /// returning the signed event JSON and its canonical 64-hex `eventHash`.
 ///
@@ -350,6 +366,25 @@ pub fn sign_access_event<R: RngPort + ?Sized>(
     rng: &mut R,
     input: &AccessEventSignInput<'_>,
     author: &ContainerMutationAuthor,
+) -> Result<SignedAccessEventResult, SyncError> {
+    let signer = AccessEventSigner {
+        user_id: &author.signer_user_id,
+        device_id: &author.signer_device_id,
+        key_fingerprint: &author.signer_key_fingerprint(),
+        secret_key: &author.signer_secret_key,
+    };
+    sign_access_event_as(&mut RngRef(rng), input, &signer)
+}
+
+/// [`sign_access_event`] for a signer that is not a [`ContainerMutationAuthor`].
+///
+/// # Errors
+/// Those of [`sign_access_event`].
+#[inline(never)]
+pub fn sign_access_event_as(
+    rng: &mut dyn RngPort,
+    input: &AccessEventSignInput<'_>,
+    signer: &AccessEventSigner<'_>,
 ) -> Result<SignedAccessEventResult, SyncError> {
     let body_raw = serde_json::to_string(input.body)
         .map_err(|err| SyncError::Protocol(format!("failed to serialize event body: {err}")))?;
@@ -371,9 +406,9 @@ pub fn sign_access_event<R: RngPort + ?Sized>(
         "previousManifestHash": input.previous_manifest_hash,
         "dependencyManifestHashes": deps,
         "bodyHash": body_hash,
-        "signerUserId": &author.signer_user_id,
-        "signerDeviceId": &author.signer_device_id,
-        "signerKeyFingerprint": author.signer_key_fingerprint(),
+        "signerUserId": signer.user_id,
+        "signerDeviceId": signer.device_id,
+        "signerKeyFingerprint": signer.key_fingerprint,
         "signedAt": input.signed_at,
     };
     let unsigned_art = artifact_from_json(&unsigned)?;
@@ -383,13 +418,7 @@ pub fn sign_access_event<R: RngPort + ?Sized>(
     })??;
     let mut hedge = Zeroizing::new([0_u8; 32]);
     rng.fill_bytes(&mut *hedge)?;
-    let sig = ml_dsa87_sign(
-        &signing_bytes,
-        &author.signer_secret_key,
-        &*hedge,
-        &[],
-        false,
-    )?;
+    let sig = ml_dsa87_sign(&signing_bytes, signer.secret_key, &*hedge, &[], false)?;
 
     let mut signed_obj = unsigned
         .as_object()

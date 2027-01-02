@@ -30,9 +30,9 @@ pub(super) struct BlobKekTargetsWire {
     /// Claimed linked container key epoch IDs.
     pub linked_container_key_epoch_ids: Vec<String>,
     /// Claimed `blobKeyTargetHash`.
-    pub claimed_target_hash: String,
+    pub blob_key_target_hash: String,
     /// Claimed `blobAccessManifestHash`.
-    pub claimed_manifest_hash: String,
+    pub blob_access_manifest_hash: String,
     /// Parsed target reference tuples.
     pub targets: Vec<BlobContentKeyTargetRef>,
 }
@@ -142,6 +142,14 @@ pub struct MultipartStageStatusWire {
     pub initial_part_grants: Vec<MultipartPartUploadGrantWire>,
 }
 
+impl MultipartStageStatusWire {
+    /// Whether the server has this part already.
+    pub(crate) fn has_part(&self, part_number: u32, byte_length: usize) -> bool {
+        let mut parts = self.uploaded_parts.iter();
+        parts.any(|part| part.part_number == part_number && part.byte_length == byte_length)
+    }
+}
+
 /// Descriptor for one part in `firstParts` of `POST /blobs/stages/multipart`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultipartFirstPartRequest {
@@ -181,19 +189,6 @@ pub struct BlobAttachmentBindAck {
     /// Optional carried `documentSync` response payload (unverified raw wire JSON;
     /// callers must run full document-sync verification before applying it).
     pub document_sync: Option<Value>,
-}
-
-/// Validated acknowledgement returned by `POST /blobs/{blobId}/attachment-bindings/{bindingId}/detach`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlobAttachmentDetachAck {
-    /// Detached binding ID.
-    pub binding_id: String,
-    /// Detached blob ID.
-    pub blob_id: String,
-    /// Target document ID.
-    pub document_id: String,
-    /// Target slot ID.
-    pub slot_id: String,
 }
 
 /// One active attachment binding summary returned by `GET /documents/{documentId}/attachments`.
