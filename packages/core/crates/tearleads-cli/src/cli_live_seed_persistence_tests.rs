@@ -37,12 +37,10 @@ use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::NativeClock;
 use tearleads_host::targets::TargetName;
 
-use crate::cli_live_keepass_auth_tests::{LiveOriginHttpFactory, TempDir, unique_phrase};
+use crate::cli_live_keepass_auth_tests::{TempDir, live_env, register, unique_phrase};
 use crate::io_ctx::{derive_identity_from_phrase, with_authenticated_session};
 use crate::sync_transfer::{ResolvePersonalAccountParams, resolve_personal_account};
-use crate::test_support::{
-    MockIo, empty_env, run_on, run_stdout, run_with_secret, write_seed_dataset,
-};
+use crate::test_support::{MockIo, run_on, run_stdout, write_seed_dataset};
 use crate::trace::Tracer;
 
 fn write_collab_seed_dataset(dir: &std::path::Path, seed_phrase: &str) {
@@ -100,12 +98,19 @@ fn roster_member_names(data_dir: &std::path::Path, seed_phrase: &str) -> Vec<Opt
 #[test]
 #[ignore = "requires live @tearleads/api server; run via `bun run test:rust-live-api`"]
 fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folder_skip() {
-    let origin = std::env::var("TEARLEADS_LIVE_API_ORIGIN")
-        .expect("TEARLEADS_LIVE_API_ORIGIN must be set; run via `bun run test:rust-live-api`");
     let tmp = TempDir::new("seed-persist");
-    let data_dir = tmp.0.join("data");
-    fs::create_dir_all(&data_dir).expect("mkdir data");
-    let mut env = empty_env(LiveOriginHttpFactory(origin.clone()), Some(data_dir));
+    let (origin, mut env) = live_env(&tmp);
+    let seed_roster = |env: &mut _, dataset: &str| {
+        let args = [
+            "seed",
+            "--roster",
+            "--accept-terms",
+            "--dataset-dir",
+            dataset,
+            "--trace",
+        ];
+        run_on(env, MockIo::new(), &args).expect("seed --roster")
+    };
 
     // 1. Persistent-store `seed --roster` rerun must refresh collaborative docs via owner
     //    and perform ZERO member sign-ins on the second run.
@@ -113,26 +118,9 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
     let ds1 = tmp.0.join("ds1");
     write_collab_seed_dataset(&ds1, &phrase1);
     let ds1_s = ds1.to_string_lossy().into_owned();
-    let _ = run_with_secret(
-        &mut env,
-        &phrase1,
-        &["register", "--label", "persist", "--accept-terms"],
-    )
-    .expect("register persist");
+    register(&mut env, &phrase1, "persist");
 
-    let run1 = run_on(
-        &mut env,
-        MockIo::new(),
-        &[
-            "seed",
-            "--roster",
-            "--accept-terms",
-            "--dataset-dir",
-            &ds1_s,
-            "--trace",
-        ],
-    )
-    .expect("seed --roster run 1");
+    let run1 = seed_roster(&mut env, &ds1_s);
     let count_sign_ins = |io: &MockIo| {
         io.stderr
             .iter()
@@ -147,19 +135,7 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
         run1.stderr.join("\n")
     );
 
-    let run2 = run_on(
-        &mut env,
-        MockIo::new(),
-        &[
-            "seed",
-            "--roster",
-            "--accept-terms",
-            "--dataset-dir",
-            &ds1_s,
-            "--trace",
-        ],
-    )
-    .expect("seed --roster run 2");
+    let run2 = seed_roster(&mut env, &ds1_s);
     assert!(run2.stdout_str().contains("0 new member lines"));
     assert_eq!(
         count_sign_ins(&run2),
@@ -186,12 +162,7 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
     let ds2 = tmp.0.join("ds2");
     write_collab_seed_dataset(&ds2, &phrase2);
     let ds2_s = ds2.to_string_lossy().into_owned();
-    let _ = run_with_secret(
-        &mut env,
-        &phrase2,
-        &["register", "--label", "moved", "--accept-terms"],
-    )
-    .expect("register moved");
+    register(&mut env, &phrase2, "moved");
     let _ = run_stdout(&mut env, &["seed", "--dataset-dir", &ds2_s]).expect("plain seed");
     let sec_dir = tmp.0.join("archive-src");
     fs::create_dir_all(&sec_dir).expect("mkdir archive-src");
@@ -270,18 +241,7 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
     .expect("move Family into Archive");
     mv_store.close_now();
 
-    let roster_after_move = run_on(
-        &mut env,
-        MockIo::new(),
-        &[
-            "seed",
-            "--roster",
-            "--accept-terms",
-            "--dataset-dir",
-            &ds2_s,
-        ],
-    )
-    .expect("seed --roster after moving folder must succeed");
+    let roster_after_move = seed_roster(&mut env, &ds2_s);
     assert!(
         roster_after_move
             .stdout_str()
@@ -400,15 +360,6 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
         "expected device folder {device_folder_id} in ls output:\n{ls_after_dev}"
     );
 
-    let _ = run_stdout(
-        &mut env,
-        &[
-            "seed",
-            "--roster",
-            "--accept-terms",
-            "--dataset-dir",
-            &ds2_s,
-        ],
-    )
-    .expect("seed --roster must verify enrolled-device-signed container");
+    // It must verify the container that the enrolled device signed.
+    seed_roster(&mut env, &ds2_s);
 }

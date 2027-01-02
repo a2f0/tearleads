@@ -1,11 +1,10 @@
-use tearleads_core::canonical::CanonicalJson;
-use tearleads_core::hash::sha256_bytes;
-
 use super::anchors::{merge_access_manifest_checkpoints, merge_principal_policy_checkpoints};
 use super::anchors_pins::{
     merge_organization_founders, merge_principal_grant_retirements, merge_trusted_identity_pins,
 };
-use super::anchors_terminal::{merge_security_incidents, retain_security_incident_rows};
+use super::anchors_terminal::{
+    derive_security_incident_id, merge_security_incidents, retain_security_incident_rows,
+};
 use super::header::{
     BACKUP_HEADER_SIZE, encode_backup_chunk_header, encode_backup_file_header,
     parse_backup_chunk_header, parse_backup_file_header,
@@ -28,13 +27,21 @@ pub(super) fn make_row(fields: Vec<(&str, BackupSqlValue)>) -> BackupRow {
     }
 }
 
-pub(super) fn make_table(name: &str, columns: &[&str], rows: Vec<BackupRow>) -> BackupTable {
+/// A table that has the columns of its first row.
+pub(super) fn make_table(name: &str, rows: Vec<BackupRow>) -> BackupTable {
+    let columns = rows[0].fields.iter().map(|(column, _)| column.clone());
     BackupTable {
         name: name.to_owned(),
         sql: format!("CREATE TABLE {name} (id TEXT)"),
-        columns: columns.iter().map(|c| (*c).to_owned()).collect(),
+        columns: columns.collect(),
         rows,
     }
+}
+
+/// A table with one row, which holds only text.
+fn text_table(name: &str, fields: &[(&str, &str)]) -> BackupTable {
+    let fields = fields.iter().map(|(column, text)| (*column, str_val(text)));
+    make_table(name, vec![make_row(fields.collect())])
 }
 
 #[test]
@@ -124,44 +131,21 @@ fn iso_timestamp_validation_handles_valid_and_invalid_dates() {
 fn a_file_changes_no_access_manifest_checkpoint_of_this_device() {
     let hash_a = "a".repeat(64);
     let hash_b = "b".repeat(64);
-    let access_cols = &[
-        "object_kind",
-        "organization_id",
-        "object_id",
-        "epoch",
-        "manifest_hash",
-        "updated_at",
-    ];
-    let access_row = |epoch: f64, hash: &str| {
-        make_row(vec![
+    let checkpoint = |epoch: f64, hash: &str| {
+        let row = make_row(vec![
             ("object_kind", str_val("document")),
             ("organization_id", str_val("org-1")),
             ("object_id", str_val("doc-1")),
             ("epoch", num_val(epoch)),
             ("manifest_hash", str_val(hash)),
             ("updated_at", str_val("2026-07-15T12:00:00.000Z")),
-        ])
+        ]);
+        make_table("access_manifest_checkpoints", vec![row])
     };
-    let cur = make_table(
-        "access_manifest_checkpoints",
-        access_cols,
-        vec![access_row(3.0, &hash_a)],
-    );
-    let older = make_table(
-        "access_manifest_checkpoints",
-        access_cols,
-        vec![access_row(2.0, &hash_b)],
-    );
-    let forked = make_table(
-        "access_manifest_checkpoints",
-        access_cols,
-        vec![access_row(3.0, &hash_b)],
-    );
-    let newer = make_table(
-        "access_manifest_checkpoints",
-        access_cols,
-        vec![access_row(4.0, &hash_b)],
-    );
+    let cur = checkpoint(3.0, &hash_a);
+    let older = checkpoint(2.0, &hash_b);
+    let forked = checkpoint(3.0, &hash_b);
+    let newer = checkpoint(4.0, &hash_b);
     let from_newer = RestoredCheckpoint {
         object_kind: "document".to_owned(),
         object_id: "doc-1".to_owned(),
@@ -189,40 +173,32 @@ fn a_file_changes_no_access_manifest_checkpoint_of_this_device() {
 fn a_file_changes_no_principal_policy_checkpoint_of_this_device() {
     let hash_a = "a".repeat(64);
     let hash_b = "b".repeat(64);
-    let policy_cols = &[
-        "principal_type",
-        "principal_id",
-        "organization_id",
-        "version",
-        "state_hash",
-        "updated_at",
-    ];
-    let pinned = make_row(vec![
-        ("principal_type", str_val("group")),
-        ("principal_id", str_val("grp-1")),
-        ("organization_id", str_val("org-1")),
-        ("version", num_val(2.0)),
-        ("state_hash", str_val(&hash_a)),
-        ("updated_at", str_val("2026-07-15T12:00:00.000Z")),
-    ]);
-    let unpinned = make_row(vec![
-        ("principal_type", str_val("group")),
-        ("principal_id", str_val("grp-1")),
-        ("organization_id", str_val("org-1")),
-        ("version", BackupSqlValue::Null),
-        ("state_hash", BackupSqlValue::Null),
-        ("updated_at", BackupSqlValue::Null),
-    ]);
-    let wrong_owner = make_row(vec![
-        ("principal_type", str_val("group")),
-        ("principal_id", str_val("grp-1")),
-        ("organization_id", str_val("org-2")),
-        ("version", num_val(5.0)),
-        ("state_hash", str_val(&hash_b)),
-        ("updated_at", str_val("2026-07-15T12:00:00.000Z")),
-    ]);
-    let cur_p = make_table("principal_policy_checkpoints", policy_cols, vec![pinned]);
-    let unpin_p = make_table("principal_policy_checkpoints", policy_cols, vec![unpinned]);
+    let group = |organization: &str, state: Option<(f64, &str)>| {
+        let (version, hash, time) = match state {
+            Some((version, hash)) => (
+                num_val(version),
+                str_val(hash),
+                str_val("2026-07-15T12:00:00.000Z"),
+            ),
+            None => (
+                BackupSqlValue::Null,
+                BackupSqlValue::Null,
+                BackupSqlValue::Null,
+            ),
+        };
+        let row = make_row(vec![
+            ("principal_type", str_val("group")),
+            ("principal_id", str_val("grp-1")),
+            ("organization_id", str_val(organization)),
+            ("version", version),
+            ("state_hash", hash),
+            ("updated_at", time),
+        ]);
+        make_table("principal_policy_checkpoints", vec![row])
+    };
+    let cur_p = group("org-1", Some((2.0, &hash_a)));
+    let unpin_p = group("org-1", None);
+    let bad_owner_p = group("org-2", Some((5.0, &hash_b)));
     let from_pinned = RestoredCheckpoint {
         object_kind: "group".to_owned(),
         object_id: "grp-1".to_owned(),
@@ -238,11 +214,6 @@ fn a_file_changes_no_principal_policy_checkpoint_of_this_device() {
     let merged = merge_principal_policy_checkpoints(None, Some(&unpin_p)).unwrap();
     assert_eq!(merged.own.unwrap().rows, []);
     assert_eq!(merged.from_file, []);
-    let bad_owner_p = make_table(
-        "principal_policy_checkpoints",
-        policy_cols,
-        vec![wrong_owner],
-    );
     // Unpinned never clears an existing pin.
     let kept = merge_principal_policy_checkpoints(Some(&cur_p), Some(&unpin_p)).unwrap();
     assert_eq!(kept.own.as_ref(), Some(&cur_p));
@@ -255,41 +226,26 @@ fn a_file_changes_no_principal_policy_checkpoint_of_this_device() {
 fn trusted_identity_pins_enforce_invariants() {
     let hash_a = "a".repeat(64);
     let hash_b = "b".repeat(64);
-    let pin_cols = &[
-        "identity_trust_domain",
-        "user_id",
-        "format_version",
-        "signing_suite",
-        "signing_public_key",
-        "signing_key_fingerprint",
-        "encapsulation_suite",
-        "encapsulation_public_key",
-        "encapsulation_key_fingerprint",
-        "first_seen_at",
-        "provenance",
-    ];
-    let pin_row = |user: &str, fp: &str, prov: &str| {
-        make_row(vec![
+    let pin_of = |user: &str, provenance: &str| {
+        let row = make_row(vec![
             ("identity_trust_domain", str_val("domain-1")),
             ("user_id", str_val(user)),
             ("format_version", num_val(1.0)),
             ("signing_suite", str_val("ML-DSA-87")),
             ("signing_public_key", str_val("pk-sig")),
-            ("signing_key_fingerprint", str_val(fp)),
+            ("signing_key_fingerprint", str_val(&hash_a)),
             ("encapsulation_suite", str_val("ML-KEM-1024")),
             ("encapsulation_public_key", str_val("pk-enc")),
             ("encapsulation_key_fingerprint", str_val(&hash_b)),
             ("first_seen_at", str_val("2026-07-15T12:00:00.000Z")),
-            ("provenance", str_val(prov)),
-        ])
+            ("provenance", str_val(provenance)),
+        ]);
+        make_table("trusted_user_identity_pins", vec![row])
     };
 
     // A file neither raises nor lowers how this device established a pin, and a pin that
     // only the file has is one that a server named.
-    let pin = |provenance: &str| {
-        let row = pin_row("u1", &hash_a, provenance);
-        make_table("trusted_user_identity_pins", pin_cols, vec![row])
-    };
+    let pin = |provenance: &str| pin_of("u1", provenance);
     let cur = pin("observed");
     for in_the_file in ["observed", "link", "self"] {
         let file = pin(in_the_file);
@@ -311,11 +267,7 @@ fn trusted_identity_pins_enforce_invariants() {
     assert!(merge_trusted_identity_pins(None, Some(&pin("checked"))).is_err());
 
     // One user per signing key within a trust domain.
-    let other_user_same_key = make_table(
-        "trusted_user_identity_pins",
-        pin_cols,
-        vec![pin_row("u2", &hash_a, "self")],
-    );
+    let other_user_same_key = pin_of("u2", "self");
     assert!(merge_trusted_identity_pins(Some(&cur), Some(&other_user_same_key)).is_err());
 }
 
@@ -324,61 +276,34 @@ fn founders_and_retirements_enforce_invariants() {
     let hash_a = "a".repeat(64);
     let hash_b = "b".repeat(64);
     // Founder disagreement refused.
-    let f_cols = &[
-        "organization_id",
-        "user_id",
-        "signing_key_fingerprint",
-        "genesis_state_hash",
-    ];
-    let f1 = make_table(
-        "organization_founders",
-        f_cols,
-        vec![make_row(vec![
-            ("organization_id", str_val("org-1")),
-            ("user_id", str_val("u1")),
-            ("signing_key_fingerprint", str_val(&hash_a)),
-            ("genesis_state_hash", str_val(&hash_b)),
-        ])],
-    );
-    let f2 = make_table(
-        "organization_founders",
-        f_cols,
-        vec![make_row(vec![
-            ("organization_id", str_val("org-1")),
-            ("user_id", str_val("u2")),
-            ("signing_key_fingerprint", str_val(&hash_a)),
-            ("genesis_state_hash", str_val(&hash_b)),
-        ])],
-    );
+    let founder = |user: &str| {
+        text_table(
+            "organization_founders",
+            &[
+                ("organization_id", "org-1"),
+                ("user_id", user),
+                ("signing_key_fingerprint", &hash_a),
+                ("genesis_state_hash", &hash_b),
+            ],
+        )
+    };
+    let (f1, f2) = (founder("u1"), founder("u2"));
     assert!(merge_organization_founders(Some(&f1), Some(&f2)).is_err());
 
     // Retirement union preserves local observation.
-    let r_cols = &[
-        "organization_id",
-        "container_id",
-        "principal_id",
-        "policy_state_hash",
-    ];
-    let r1 = make_table(
-        "principal_grant_retirements",
-        r_cols,
-        vec![make_row(vec![
-            ("organization_id", str_val("org-1")),
-            ("container_id", str_val("c-1")),
-            ("principal_id", str_val("p-local")),
-            ("policy_state_hash", str_val(&hash_a)),
-        ])],
-    );
-    let r2 = make_table(
-        "principal_grant_retirements",
-        r_cols,
-        vec![make_row(vec![
-            ("organization_id", str_val("org-1")),
-            ("container_id", str_val("c-1")),
-            ("principal_id", str_val("p-restored")),
-            ("policy_state_hash", str_val(&hash_b)),
-        ])],
-    );
+    let retirement = |principal: &str, hash: &str| {
+        text_table(
+            "principal_grant_retirements",
+            &[
+                ("organization_id", "org-1"),
+                ("container_id", "c-1"),
+                ("principal_id", principal),
+                ("policy_state_hash", hash),
+            ],
+        )
+    };
+    let r1 = retirement("p-local", &hash_a);
+    let r2 = retirement("p-restored", &hash_b);
     let merged_r = merge_principal_grant_retirements(Some(&r1), Some(&r2))
         .unwrap()
         .unwrap();
@@ -391,24 +316,17 @@ fn founders_and_retirements_enforce_invariants() {
 #[test]
 fn security_incidents_reject_a_future_clock_and_are_capped() {
     let build_incident = |obj_id: &str, detected: &str, last: &str| -> BackupRow {
-        let identity = CanonicalJson::Array(vec![
-            CanonicalJson::Null,
-            CanonicalJson::from("equivocation"),
-            CanonicalJson::from("sync"),
-            CanonicalJson::from("document"),
-            CanonicalJson::from(obj_id),
-            CanonicalJson::from("org-1"),
-            CanonicalJson::from("{}"),
-        ])
-        .to_canonical_string();
-        let digest = sha256_bytes(identity.as_bytes());
-        let mut hex = String::with_capacity(64);
-        for byte in digest {
-            use std::fmt::Write as _;
-            let _ = write!(hex, "{byte:02x}");
-        }
+        let id = derive_security_incident_id(
+            None,
+            "equivocation",
+            "sync",
+            "document",
+            Some(obj_id),
+            Some("org-1"),
+            "{}",
+        );
         make_row(vec![
-            ("id", str_val(&format!("incident_v1_{hex}"))),
+            ("id", str_val(&id)),
             ("trust_domain", BackupSqlValue::Null),
             ("code", str_val("equivocation")),
             ("operation", str_val("sync")),
@@ -421,21 +339,8 @@ fn security_incidents_reject_a_future_clock_and_are_capped() {
             ("occurrence_count", num_val(1.0)),
         ])
     };
-    let cols = &[
-        "id",
-        "trust_domain",
-        "code",
-        "operation",
-        "object_kind",
-        "object_id",
-        "organization_id",
-        "evidence_hashes",
-        "detected_at",
-        "last_detected_at",
-        "occurrence_count",
-    ];
     let future_row = build_incident("d1", "2099-01-01T00:00:00.000Z", "2099-01-01T00:00:00.000Z");
-    let future_table = make_table("security_incidents", cols, vec![future_row]);
+    let future_table = make_table("security_incidents", vec![future_row]);
     assert!(merge_security_incidents(None, Some(&future_table), 1_770_000_000_000.0).is_err());
 
     // Retention cap: 1,005 incidents capped to 1,000 per domain.

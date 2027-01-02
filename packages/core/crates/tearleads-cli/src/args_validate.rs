@@ -121,52 +121,60 @@ const fn moves_secrets(command: &Command) -> bool {
 }
 
 fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliError> {
-    refuse_if(
-        p.global.ephemeral && !syncs_into_saved_store(command) && !signs_in_without_org(command),
-        "--ephemeral is only supported on register, whoami, orgs, ls, backup, attribution, history, provenance export, transparency audit, seed, restore-keepass, and restore-matrix-secrets",
+    only_on(
+        p.global.ephemeral,
+        syncs_into_saved_store(command) || signs_in_without_org(command),
+        "--ephemeral",
+        "register, whoami, orgs, ls, backup, attribution, history, provenance export, transparency audit, seed, restore-keepass, and restore-matrix-secrets",
     )?;
-    refuse_if(
-        p.global.key_stdin && !is_online(command),
-        "--key-stdin is only supported on online commands (register, whoami, orgs, ls, backup, attribution, history, provenance export, transparency audit, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)",
+    only_on(
+        p.global.key_stdin,
+        is_online(command),
+        "--key-stdin",
+        "online commands (register, whoami, orgs, ls, backup, attribution, history, provenance export, transparency audit, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)",
     )?;
-    refuse_if(
-        p.global.org.is_some() && !takes_org(command),
-        "--org is only supported on ls, backup, attribution, history, provenance export, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, and export-matrix-secrets",
+    only_on(
+        p.global.org.is_some(),
+        takes_org(command),
+        "--org",
+        "ls, backup, attribution, history, provenance export, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, and export-matrix-secrets",
     )?;
     Ok(())
 }
 
 fn validate_provenance_and_output_flags(p: &FlagValues, command: &Command) -> Result<(), CliError> {
-    refuse_if(
-        p.output.is_some()
-            && !matches!(
-                command,
-                Command::Provenance(ProvenanceCommand::Export { .. })
-            ),
-        "-o / --output is only supported on `provenance export`",
+    only_on(
+        p.output.is_some(),
+        matches!(
+            command,
+            Command::Provenance(ProvenanceCommand::Export { .. })
+        ),
+        "-o / --output",
+        "`provenance export`",
     )?;
-    refuse_if(
-        p.trust_manifest.is_some()
-            && !matches!(
-                command,
-                Command::Provenance(_)
-                    | Command::Transparency(
-                        TransparencyCommand::VerifyManifest { .. }
-                            | TransparencyCommand::Audit { .. }
-                    )
-            ),
-        "--trust-manifest is only supported on `provenance export`, `provenance verify`, `transparency verify-manifest`, and `transparency audit`",
+    only_on(
+        p.trust_manifest.is_some(),
+        matches!(
+            command,
+            Command::Provenance(_)
+                | Command::Transparency(
+                    TransparencyCommand::VerifyManifest { .. } | TransparencyCommand::Audit { .. }
+                )
+        ),
+        "--trust-manifest",
+        "`provenance export`, `provenance verify`, `transparency verify-manifest`, and `transparency audit`",
     )?;
-    refuse_if(
-        p.has(FLAG_JSON)
-            && !matches!(
-                command,
-                Command::Attribution { .. }
-                    | Command::History(_)
-                    | Command::Provenance(_)
-                    | Command::Transparency(_)
-            ),
-        "--json is only supported on `attribution`, `history verify`, `provenance`, and `transparency`",
+    only_on(
+        p.has(FLAG_JSON),
+        matches!(
+            command,
+            Command::Attribution { .. }
+                | Command::History(_)
+                | Command::Provenance(_)
+                | Command::Transparency(_)
+        ),
+        "--json",
+        "`attribution`, `history verify`, `provenance`, and `transparency`",
     )?;
     Ok(())
 }
@@ -184,37 +192,47 @@ fn validate_command_specific_flags(p: &FlagValues, command: &Command) -> Result<
             "--label cannot be combined with --key-stdin",
         )?;
     }
-    refuse_if(
-        p.name.is_some() && !moves_secrets(command),
-        "--name is only supported on restore-keepass, export-keepass, restore-matrix-secrets, and export-matrix-secrets",
+    only_on(
+        p.name.is_some(),
+        moves_secrets(command),
+        "--name",
+        "restore-keepass, export-keepass, restore-matrix-secrets, and export-matrix-secrets",
     )?;
-    refuse_if(
-        p.key_file.is_some()
-            && !matches!(
-                command,
-                Command::RestoreKeepass { .. } | Command::ExportKeepass { .. }
-            ),
-        "--key-file is only supported on `restore-keepass` and `export-keepass`",
+    only_on(
+        p.key_file.is_some(),
+        matches!(
+            command,
+            Command::RestoreKeepass { .. } | Command::ExportKeepass { .. }
+        ),
+        "--key-file",
+        "`restore-keepass` and `export-keepass`",
     )?;
-    refuse_if(
-        p.has(FLAG_ALL) && !matches!(command, Command::Logout { .. }),
-        "--all is only supported on `logout`",
+    only_on(
+        p.has(FLAG_ALL),
+        matches!(command, Command::Logout { .. }),
+        "--all",
+        "`logout`",
     )?;
-    refuse_if(
-        p.has(FLAG_NO_BLOBS) && !matches!(command, Command::Backup { .. }),
-        "--no-blobs is only supported on `backup`",
+    only_on(
+        p.has(FLAG_NO_BLOBS),
+        matches!(command, Command::Backup { .. }),
+        "--no-blobs",
+        "`backup`",
     )?;
-    refuse_if(
-        p.has(FLAG_NO_PASSWORD)
-            && !matches!(
-                command,
-                Command::Backup { .. } | Command::SeedSyncRefusals { .. }
-            ),
-        "--no-password is only supported on `backup` and `seed-sync-refusals`",
+    only_on(
+        p.has(FLAG_NO_PASSWORD),
+        matches!(
+            command,
+            Command::Backup { .. } | Command::SeedSyncRefusals { .. }
+        ),
+        "--no-password",
+        "`backup` and `seed-sync-refusals`",
     )?;
-    refuse_if(
-        p.has(FLAG_INSPECT) && !matches!(command, Command::Restore { .. }),
-        "--inspect is only supported on `restore`",
+    only_on(
+        p.has(FLAG_INSPECT),
+        matches!(command, Command::Restore { .. }),
+        "--inspect",
+        "`restore`",
     )?;
     if p.has(FLAG_FORCE) {
         match command {
@@ -223,14 +241,13 @@ fn validate_command_specific_flags(p: &FlagValues, command: &Command) -> Result<
             | Command::Provenance(ProvenanceCommand::Export { .. })
             | Command::SeedSyncRefusals { .. } => {}
             Command::Restore { inspect: true, .. } => {
-                return Err(CliError::Usage(
-                    "--force cannot be combined with `restore --inspect`".to_owned(),
+                return Err(CliError::usage(
+                    "--force cannot be combined with `restore --inspect`",
                 ));
             }
             _ => {
-                return Err(CliError::Usage(
-                    "--force is only supported on `backup`, `restore`, `provenance export`, and `seed-sync-refusals`"
-                        .to_owned(),
+                return Err(CliError::usage(
+                    "--force is only supported on `backup`, `restore`, `provenance export`, and `seed-sync-refusals`",
                 ));
             }
         }
@@ -239,18 +256,23 @@ fn validate_command_specific_flags(p: &FlagValues, command: &Command) -> Result<
 }
 
 fn validate_seed_and_terms_flags(p: &FlagValues, command: &Command) -> Result<(), CliError> {
-    refuse_if(
-        p.has(FLAG_ROSTER) && !matches!(command, Command::Seed { .. }),
-        "--roster is only supported on `seed`",
+    only_on(
+        p.has(FLAG_ROSTER),
+        matches!(command, Command::Seed { .. }),
+        "--roster",
+        "`seed`",
     )?;
-    refuse_if(
-        p.has(FLAG_SKIP_REMOTE) && !matches!(command, Command::SeedSyncRefusals { .. }),
-        "--skip-remote is only supported on `seed-sync-refusals`",
+    only_on(
+        p.has(FLAG_SKIP_REMOTE),
+        matches!(command, Command::SeedSyncRefusals { .. }),
+        "--skip-remote",
+        "`seed-sync-refusals`",
     )?;
-    refuse_if(
-        p.dataset_dir.is_some()
-            && !matches!(command, Command::Seed { .. } | Command::VerifySeed { .. }),
-        "--dataset-dir is only supported on `seed` and `verify-seed`",
+    only_on(
+        p.dataset_dir.is_some(),
+        matches!(command, Command::Seed { .. } | Command::VerifySeed { .. }),
+        "--dataset-dir",
+        "`seed` and `verify-seed`",
     )?;
     if p.has(FLAG_ACCEPT_TERMS) {
         if matches!(
@@ -260,8 +282,8 @@ fn validate_seed_and_terms_flags(p: &FlagValues, command: &Command) -> Result<()
                 ..
             }
         ) {
-            return Err(CliError::Usage(
-                "--accept-terms cannot be combined with --skip-remote".to_owned(),
+            return Err(CliError::usage(
+                "--accept-terms cannot be combined with --skip-remote",
             ));
         }
         let allowed = matches!(
@@ -294,6 +316,14 @@ fn validate_identity_flag(p: &FlagValues, command: &Command) -> Result<(), CliEr
     refuse_if(
         p.global.identity.is_some() && !uses_saved_identity,
         "--identity is not supported with this command or flag combination",
+    )
+}
+
+/// Refuses `flag` when it is `given` with a command that is not one of `commands`.
+fn only_on(given: bool, allowed: bool, flag: &str, commands: &str) -> Result<(), CliError> {
+    refuse_if(
+        given && !allowed,
+        &format!("{flag} is only supported on {commands}"),
     )
 }
 

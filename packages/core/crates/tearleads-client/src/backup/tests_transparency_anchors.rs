@@ -11,13 +11,6 @@ use crate::repos::transparency_pins::tests::pinned_log;
 
 const LOG_ID: &str = "transparency.tearleads.com/v1/prod";
 const UPDATED_AT: &str = "2026-12-29T12:00:00.000Z";
-const COLS: &[&str] = &[
-    "log_id",
-    "latest_seen_checkpoint_json",
-    "latest_witnessed_checkpoint_json",
-    "unwitnessed_checkpoints_json",
-    "updated_at",
-];
 
 fn checkpoint_json(
     log_id: &str,
@@ -56,7 +49,7 @@ fn pin_row(
 }
 
 fn pin_table(rows: Vec<BackupRow>) -> BackupTable {
-    make_table("transparency_log_pins", COLS, rows)
+    make_table("transparency_log_pins", rows)
 }
 
 #[test]

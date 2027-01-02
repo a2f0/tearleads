@@ -19,7 +19,7 @@ use crate::keepass::{
 };
 use crate::secrets::documents::RestoreDocumentSpec;
 use crate::store_session::with_store_session;
-use crate::sync_transfer::{api_label, plural};
+use crate::sync_transfer::{LeftOut, api_label, plural};
 use crate::sync_transfer_restore::{RestoreSource, RestoredTree, name_or, restore_tree};
 use crate::trace::Tracer;
 
@@ -145,24 +145,19 @@ fn report_keepass_restore<I: CliIo>(
         plural(counts.groups, "folder", None),
         api_label(global),
     )))?;
-    let mut left_out = Vec::new();
-    if database.skipped.recycled_entries > 0 {
-        left_out.push(format!(
-            "{} in the recycle bin",
-            plural(database.skipped.recycled_entries, "entry", Some("entries"))
-        ));
-    }
-    if counts.attachments > 0 {
-        left_out.push(format!(
-            "{} (not imported yet)",
-            plural(counts.attachments, "attachment", None)
-        ));
-    }
-    if counts.history > 0 {
-        left_out.push(plural(counts.history, "history version", None));
-    }
-    if !left_out.is_empty() {
-        io.write_stdout_line(&format!("Left out: {}.", left_out.join(", ")))?;
-    }
-    Ok(())
+    let mut left_out = LeftOut::default();
+    left_out.add(
+        database.skipped.recycled_entries,
+        "entry",
+        Some("entries"),
+        " in the recycle bin",
+    );
+    left_out.add(
+        counts.attachments,
+        "attachment",
+        None,
+        " (not imported yet)",
+    );
+    left_out.add(counts.history, "history version", None, "");
+    left_out.report(io)
 }

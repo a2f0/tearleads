@@ -318,6 +318,34 @@ pub(crate) fn plural(count: usize, singular: &str, plural_form: Option<&str>) ->
     }
 }
 
+/// What a restore or an export did not take along.
+#[derive(Default)]
+pub(crate) struct LeftOut(Vec<String>);
+
+impl LeftOut {
+    /// Adds `count` things, if there are any, and then `detail` in the same words.
+    pub(crate) fn add(
+        &mut self,
+        count: usize,
+        singular: &str,
+        plural_form: Option<&str>,
+        detail: &str,
+    ) {
+        if count > 0 {
+            self.0
+                .push(format!("{}{detail}", plural(count, singular, plural_form)));
+        }
+    }
+
+    /// Prints one line, or nothing if everything was taken along.
+    pub(crate) fn report<I: CliIo>(&self, io: &mut I) -> Result<(), CliError> {
+        if !self.0.is_empty() {
+            io.write_stdout_line(&format!("Left out: {}.", self.0.join(", ")))?;
+        }
+        Ok(())
+    }
+}
+
 /// Refuses an export when `problems` names anything that cannot be written to `target`.
 /// `noun` is what one of them is called.
 ///
@@ -340,4 +368,28 @@ pub(crate) fn refuse_unwritable<I: CliIo>(
         target.display(),
         plural(problems.len(), noun, None)
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LeftOut;
+    use crate::test_support::MockIo;
+
+    #[test]
+    fn a_report_names_only_what_was_left_out() {
+        let mut io = MockIo::new();
+        let mut left_out = LeftOut::default();
+        left_out.add(0, "link", None, "");
+        left_out.report(&mut io).expect("report nothing");
+        assert_eq!(io.stdout_str(), "");
+
+        left_out.add(1, "entry", Some("entries"), " in the recycle bin");
+        left_out.add(2, "entry", Some("entries"), "");
+        left_out.add(3, "link", None, " (not followed)");
+        left_out.report(&mut io).expect("report");
+        assert_eq!(
+            io.stdout_str().trim_end(),
+            "Left out: 1 entry in the recycle bin, 2 entries, 3 links (not followed)."
+        );
+    }
 }

@@ -23,7 +23,7 @@ use crate::secrets::{
     MatrixSecretsOutputFile, MatrixSecretsOutputFolder, MatrixSecretsTree,
 };
 use crate::store_session::with_store_session;
-use crate::sync_transfer::{api_label, plural, refuse_unwritable};
+use crate::sync_transfer::{LeftOut, api_label, plural, refuse_unwritable};
 use crate::sync_transfer_doc_read::{
     ExportedFolder, PulledDocumentSnapshot, path_below, read_export_folder,
 };
@@ -139,50 +139,26 @@ fn report_restore<I: CliIo>(
         api_label(global),
     )))?;
 
-    let mut left_out = Vec::new();
-    if counts.comment_lines > 0 {
-        left_out.push(format!(
-            "{} in .env files",
-            plural(counts.comment_lines, "comment line", None)
-        ));
-    }
-    if counts.other_lines > 0 {
-        left_out.push(format!(
-            "{} in .env files that are not NAME=value",
-            plural(counts.other_lines, "line", None)
-        ));
-    }
-    if tree.skipped.hidden > 0 {
-        left_out.push(plural(
-            tree.skipped.hidden,
-            "hidden entry",
-            Some("hidden entries"),
-        ));
-    }
-    if tree.skipped.links > 0 {
-        left_out.push(format!(
-            "{} (not followed)",
-            plural(tree.skipped.links, "symbolic link", None)
-        ));
-    }
-    if tree.skipped.special > 0 {
-        left_out.push(plural(
-            tree.skipped.special,
-            "socket, pipe, or device",
-            Some("sockets, pipes, or devices"),
-        ));
-    }
-    if tree.skipped.too_large > 0 {
-        left_out.push(format!(
-            "{} over {} MiB",
-            plural(tree.skipped.too_large, "file", None),
-            MATRIX_SECRETS_MAX_FILE_BYTES / 1024 / 1024
-        ));
-    }
-    if !left_out.is_empty() {
-        io.write_stdout_line(&format!("Left out: {}.", left_out.join(", ")))?;
-    }
-    Ok(())
+    let mut left_out = LeftOut::default();
+    left_out.add(counts.comment_lines, "comment line", None, " in .env files");
+    left_out.add(
+        counts.other_lines,
+        "line",
+        None,
+        " in .env files that are not NAME=value",
+    );
+    let skipped = &tree.skipped;
+    left_out.add(skipped.hidden, "hidden entry", Some("hidden entries"), "");
+    left_out.add(skipped.links, "symbolic link", None, " (not followed)");
+    left_out.add(
+        skipped.special,
+        "socket, pipe, or device",
+        Some("sockets, pipes, or devices"),
+        "",
+    );
+    let limit = format!(" over {} MiB", MATRIX_SECRETS_MAX_FILE_BYTES / 1024 / 1024);
+    left_out.add(skipped.too_large, "file", None, &limit);
+    left_out.report(io)
 }
 
 /// `tearleads export-matrix-secrets <dir> [--name <folder>]`.

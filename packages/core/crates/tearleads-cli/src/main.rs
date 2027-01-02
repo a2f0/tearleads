@@ -215,6 +215,15 @@ use crate::trace::TraceLineWriter;
 
 struct StdCliIo;
 
+/// Writes `parts` to stderr at once, with nothing of another thread between them.
+fn write_stderr(parts: &[&str]) -> Result<(), io::Error> {
+    let mut err = io::stderr().lock();
+    for part in parts {
+        err.write_all(part.as_bytes())?;
+    }
+    err.flush()
+}
+
 impl CliIo for StdCliIo {
     fn write_stdout_bytes(&mut self, bytes: &[u8]) -> Result<(), io::Error> {
         let mut out = io::stdout().lock();
@@ -223,36 +232,27 @@ impl CliIo for StdCliIo {
     }
 
     fn write_stderr_line(&mut self, line: &str) -> Result<(), io::Error> {
-        let mut err = io::stderr().lock();
-        err.write_all(line.as_bytes())?;
-        err.write_all(b"\n")?;
-        err.flush()
+        write_stderr(&[line, "\n"])
     }
 
     fn read_secret(&mut self, prompt: &str) -> Result<Zeroizing<String>, CliError> {
         let interactive = io::stdin().is_terminal();
         if interactive {
-            let mut err = io::stderr().lock();
-            err.write_all(prompt.as_bytes())?;
-            err.flush()?;
+            write_stderr(&[prompt])?;
         }
         #[cfg(unix)]
         let _echo_guard = interactive.then(EchoOffGuard::disable_stdin);
 
         let result = read_bounded_secret(io::stdin().lock(), MAX_SECRET_BYTES);
         if interactive {
-            let mut err = io::stderr().lock();
-            let _ = err.write_all(b"\n");
-            let _ = err.flush();
+            let _ = write_stderr(&["\n"]);
         }
         result
     }
 
     fn read_line(&mut self, prompt: &str) -> Result<String, CliError> {
         if io::stdin().is_terminal() {
-            let mut err = io::stderr().lock();
-            err.write_all(prompt.as_bytes())?;
-            err.flush()?;
+            write_stderr(&[prompt])?;
         }
         let mut line = String::new();
         let bytes_read = io::stdin().lock().read_line(&mut line)?;
@@ -274,10 +274,7 @@ impl CliIo for StdCliIo {
 
     fn live_stderr_writer(&self) -> Option<TraceLineWriter> {
         Some(Box::new(|line: &str| {
-            let mut err = io::stderr().lock();
-            let _ = err.write_all(line.as_bytes());
-            let _ = err.write_all(b"\n");
-            let _ = err.flush();
+            let _ = write_stderr(&[line, "\n"]);
         }))
     }
 }

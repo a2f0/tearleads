@@ -42,6 +42,11 @@ pub(crate) enum CliError {
 }
 
 impl CliError {
+    /// A [`Usage`](Self::Usage) error.
+    pub(crate) fn usage(message: impl Into<String>) -> Self {
+        Self::Usage(message.into())
+    }
+
     /// A [`Runtime`](Self::Runtime) error with the text of `err`.
     pub(crate) fn runtime(err: impl std::fmt::Display) -> Self {
         Self::Runtime(err.to_string())

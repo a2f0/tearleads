@@ -19,7 +19,7 @@ use crate::keepass::{
 };
 use crate::secrets::write::resolve_abs_path;
 use crate::store_session::with_store_session;
-use crate::sync_transfer::{api_label, plural, refuse_unwritable};
+use crate::sync_transfer::{LeftOut, api_label, plural, refuse_unwritable};
 use crate::sync_transfer_doc_read::{ExportedFolder, read_export_folder};
 use crate::trace::Tracer;
 
@@ -158,26 +158,18 @@ fn report_keepass_export<I: CliIo>(
         api_label(global),
         file.display(),
     )))?;
-    let mut left_out = Vec::new();
-    if built.counts.not_passcodes > 0 {
-        let verb = if built.counts.not_passcodes == 1 {
-            "is"
-        } else {
-            "are"
-        };
-        left_out.push(format!(
-            "{} that {verb} not a passcode",
-            plural(built.counts.not_passcodes, "document", None)
-        ));
-    }
-    if built.counts.attachments > 0 {
-        left_out.push(format!(
-            "{} (not exported yet)",
-            plural(built.counts.attachments, "attachment", None)
-        ));
-    }
-    if !left_out.is_empty() {
-        io.write_stdout_line(&format!("Left out: {}.", left_out.join(", ")))?;
-    }
-    Ok(())
+    let mut left_out = LeftOut::default();
+    let detail = if built.counts.not_passcodes == 1 {
+        " that is not a passcode"
+    } else {
+        " that are not a passcode"
+    };
+    left_out.add(built.counts.not_passcodes, "document", None, detail);
+    left_out.add(
+        built.counts.attachments,
+        "attachment",
+        None,
+        " (not exported yet)",
+    );
+    left_out.report(io)
 }

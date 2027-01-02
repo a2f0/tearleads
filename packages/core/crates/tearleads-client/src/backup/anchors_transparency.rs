@@ -17,24 +17,26 @@ use tearleads_core::transparency::{
 };
 
 use super::BackupError;
-use super::table::{
-    BackupRow, BackupSqlValue, BackupTable, finish_backup_table, read_scoped_backup_rows,
-    require_string,
-};
+use super::anchor_table::AnchorTable;
+use super::table::{BackupRow, BackupSqlValue, BackupTable, finish_backup_table};
 use crate::repos::transparency_pin_codec::{
     parse_canonical_checkpoint_json, parse_unwitnessed_checkpoint_queue_json,
     validate_transparency_log_pin_fields,
 };
 
-const TRANSPARENCY_PINS_TABLE: &str = "transparency_log_pins";
-const TRANSPARENCY_PINS_LABEL: &str = "Transparency log pin";
-const TRANSPARENCY_PINS_COLUMNS: &[&str] = &[
-    "log_id",
-    "latest_seen_checkpoint_json",
-    "latest_witnessed_checkpoint_json",
-    "unwitnessed_checkpoints_json",
-    "updated_at",
-];
+const PINS: AnchorTable = AnchorTable {
+    name: "transparency_log_pins",
+    label: "Transparency log pin",
+    columns: &[
+        "log_id",
+        "latest_seen_checkpoint_json",
+        "latest_witnessed_checkpoint_json",
+        "unwitnessed_checkpoints_json",
+        "updated_at",
+    ],
+    key: &["log_id"],
+    validate: |row| parse_and_validate_row(row).map(drop),
+};
 
 struct ParsedPinNotes {
     seen: C2spCheckpointNote,
@@ -45,19 +47,17 @@ fn read_optional_checkpoint_json(row: &BackupRow) -> Result<Option<&str>, Backup
     match row.get("latest_witnessed_checkpoint_json") {
         None | Some(BackupSqlValue::Null) => Ok(None),
         Some(BackupSqlValue::String(text)) if !text.trim().is_empty() => Ok(Some(text.as_str())),
-        _ => Err(BackupError::invalid(
-            "Transparency log pin backup has an invalid latest_witnessed_checkpoint_json value",
-        )),
+        _ => Err(PINS.invalid_value("latest_witnessed_checkpoint_json")),
     }
 }
 
 #[inline(never)]
 fn parse_and_validate_row(row: &BackupRow) -> Result<ParsedPinNotes, BackupError> {
-    let log_id = require_string(row, "log_id", TRANSPARENCY_PINS_LABEL)?;
-    let seen_json = require_string(row, "latest_seen_checkpoint_json", TRANSPARENCY_PINS_LABEL)?;
+    let log_id = PINS.text(row, "log_id")?;
+    let seen_json = PINS.text(row, "latest_seen_checkpoint_json")?;
     let witnessed_json = read_optional_checkpoint_json(row)?;
-    let queue_json = require_string(row, "unwitnessed_checkpoints_json", TRANSPARENCY_PINS_LABEL)?;
-    let updated_at = require_string(row, "updated_at", TRANSPARENCY_PINS_LABEL)?;
+    let queue_json = PINS.text(row, "unwitnessed_checkpoints_json")?;
+    let updated_at = PINS.text(row, "updated_at")?;
 
     let seen: SignedTransparencyCheckpoint =
         parse_canonical_checkpoint_json(seen_json).map_err(BackupError::invalid)?;
@@ -76,11 +76,6 @@ fn parse_and_validate_row(row: &BackupRow) -> Result<ParsedPinNotes, BackupError
         seen: seen_note,
         witnessed: witnessed_note,
     })
-}
-
-fn validate_row(row: &BackupRow) -> Result<(), BackupError> {
-    let _ = parse_and_validate_row(row)?;
-    Ok(())
 }
 
 fn check_pair(a: &C2spCheckpointNote, b: &C2spCheckpointNote) -> Result<(), BackupError> {
@@ -122,24 +117,8 @@ pub fn merge_transparency_log_pins(
     current: Option<&BackupTable>,
     restored: Option<&BackupTable>,
 ) -> Result<Option<BackupTable>, BackupError> {
-    let own = read_scoped_backup_rows(
-        current,
-        TRANSPARENCY_PINS_TABLE,
-        TRANSPARENCY_PINS_LABEL,
-        TRANSPARENCY_PINS_COLUMNS,
-        &["log_id"],
-        validate_row,
-    )?;
-    for (key, restored_row) in read_scoped_backup_rows(
-        restored,
-        TRANSPARENCY_PINS_TABLE,
-        TRANSPARENCY_PINS_LABEL,
-        TRANSPARENCY_PINS_COLUMNS,
-        &["log_id"],
-        validate_row,
-    )?
-    .into_entries()
-    {
+    let own = PINS.rows(current)?;
+    for (key, restored_row) in PINS.rows(restored)?.into_entries() {
         let Some(current_row) = own.get(&key) else {
             continue;
         };

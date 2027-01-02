@@ -100,24 +100,12 @@ fn checked_js_u32(value: f64, max: u32, err_msg: &str) -> Result<u32, BackupErro
     Ok(value as u32)
 }
 
-fn read_be_u16(bytes: &[u8], offset: usize) -> Result<u16, BackupError> {
-    let slice = bytes
-        .get(offset..offset + 2)
-        .ok_or_else(|| BackupError::invalid("Backup file format is not supported."))?;
-    let array: [u8; 2] = slice
-        .try_into()
-        .map_err(|_| BackupError::invalid("Backup file format is not supported."))?;
-    Ok(u16::from_be_bytes(array))
-}
-
-fn read_be_u32(bytes: &[u8], offset: usize) -> Result<u32, BackupError> {
-    let slice = bytes
-        .get(offset..offset + 4)
-        .ok_or_else(|| BackupError::invalid("Backup file format is not supported."))?;
-    let array: [u8; 4] = slice
-        .try_into()
-        .map_err(|_| BackupError::invalid("Backup file format is not supported."))?;
-    Ok(u32::from_be_bytes(array))
+fn read_bytes<const N: usize>(bytes: &[u8], offset: usize) -> Result<[u8; N], BackupError> {
+    bytes
+        .get(offset..)
+        .and_then(<[u8]>::first_chunk)
+        .copied()
+        .ok_or_else(|| BackupError::invalid("Backup file format is not supported."))
 }
 
 /// Encodes a 56-byte `.tbu` v19 binary file header.
@@ -193,18 +181,18 @@ pub fn parse_backup_file_header(bytes: &[u8]) -> Result<ParsedBackupFileHeader, 
     if raw_header_bytes.get(..12) != Some(BACKUP_MAGIC_BYTES.as_slice()) {
         return Err(BackupError::invalid("Backup file format is not supported."));
     }
-    let version = read_be_u16(&raw_header_bytes, VERSION_OFFSET)?;
+    let version = u16::from_be_bytes(read_bytes(&raw_header_bytes, VERSION_OFFSET)?);
     if version != BACKUP_FORMAT_VERSION {
         return Err(BackupError::invalid(
             "Backup file version is not supported.",
         ));
     }
-    let flags = read_be_u16(&raw_header_bytes, FLAGS_OFFSET)?;
+    let flags = u16::from_be_bytes(read_bytes(&raw_header_bytes, FLAGS_OFFSET)?);
     if (flags & !BACKUP_FLAG_ENCRYPTED) != 0 {
         return Err(BackupError::invalid("Backup file flags are not supported."));
     }
     let encrypted = (flags & BACKUP_FLAG_ENCRYPTED) != 0;
-    let kdf_iterations = read_be_u32(&raw_header_bytes, ITERATIONS_OFFSET)?;
+    let kdf_iterations = u32::from_be_bytes(read_bytes(&raw_header_bytes, ITERATIONS_OFFSET)?);
 
     let mut salt = [0_u8; BACKUP_SALT_BYTES];
     salt.copy_from_slice(
@@ -324,7 +312,7 @@ pub fn parse_backup_chunk_header(
         _,
     ] = raw;
 
-    let payload_length = read_be_u32(&raw, 0)?;
+    let payload_length = u32::from_be_bytes(read_bytes(&raw, 0)?);
     if payload_length > MAX_BACKUP_CHUNK_PAYLOAD_BYTES {
         return Err(BackupError::invalid(
             "Backup chunk payload length exceeds maximum.",
@@ -343,7 +331,7 @@ pub fn parse_backup_chunk_header(
             "Backup chunk header reserved bytes are invalid.",
         ));
     }
-    let chunk_index = read_be_u32(&raw, 8)?;
+    let chunk_index = u32::from_be_bytes(read_bytes(&raw, 8)?);
     let expected = checked_js_u32(
         expected_chunk_index,
         u32::MAX,
@@ -382,7 +370,7 @@ pub fn derive_backup_chunk_iv(
         u32::MAX,
         "Backup chunk index exceeds the AES-GCM nonce space.",
     )?;
-    let tail = read_be_u32(&iv, 8)?;
+    let tail = u32::from_be_bytes(read_bytes(&iv, 8)?);
     write_slice(&mut iv, 8, &(tail ^ index).to_be_bytes())?;
     Ok(iv)
 }
