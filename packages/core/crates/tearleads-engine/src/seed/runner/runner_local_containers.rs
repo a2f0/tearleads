@@ -25,42 +25,37 @@ use super::runner_local_v9::{SeedDeterministicRng, effective_runtime_seed};
 
 struct SystemContainerCreateSpec<'a> {
     container_id: &'a str,
-    organization_id: &'a str,
-    root_id: &'a str,
     system_slot: String,
     display_name: &'a str,
     icon: &'a str,
     rng_purpose: &'a str,
-    signing_private_key: &'a [u8],
-    writer_user_id: &'a str,
-    runtime_peer_seed: Option<&'a str>,
-    sync_mode: LocalSeedSyncMode,
     defer_remote_sync: bool,
-    timestamp_iso: &'a str,
 }
 
 fn create_or_upsert_system_container<S: StoragePort + ?Sized>(
     storage: &mut S,
+    input: &SeedContinuityLocalInput<'_>,
     spec: SystemContainerCreateSpec<'_>,
+    timestamp_iso: &str,
 ) -> Result<String, SeedError> {
-    if spec.sync_mode == LocalSeedSyncMode::DeviceFirstSync {
+    if input.sync_mode == LocalSeedSyncMode::DeviceFirstSync {
         let rt_seed = effective_runtime_seed(
-            spec.runtime_peer_seed,
-            spec.signing_private_key,
-            spec.writer_user_id,
+            input.runtime_peer_seed,
+            input.signing_private_key,
+            input.writer_user_id,
         );
         let mut rng = SeedDeterministicRng::new(
-            spec.signing_private_key,
+            input.signing_private_key,
             spec.rng_purpose,
             spec.container_id,
-            spec.timestamp_iso,
+            timestamp_iso,
         );
         let _ = create_child_container(
             storage,
             &mut rng,
             &CreateChildContainerInput {
-                parent_id: spec.root_id,
-                organization_id: Some(spec.organization_id),
+                parent_id: input.root_id,
+                organization_id: Some(input.organization_id),
                 name: spec.display_name,
                 icon: Some(spec.icon),
                 system_slot: Some(&spec.system_slot),
@@ -68,8 +63,8 @@ fn create_or_upsert_system_container<S: StoragePort + ?Sized>(
                 defer_remote_sync: spec.defer_remote_sync,
                 await_parent_listing: false,
                 runtime_seed: &rt_seed,
-                user_id: Some(spec.writer_user_id),
-                now_iso: spec.timestamp_iso,
+                user_id: Some(input.writer_user_id),
+                now_iso: timestamp_iso,
             },
         )
         .map_err(|err| {
@@ -83,15 +78,15 @@ fn create_or_upsert_system_container<S: StoragePort + ?Sized>(
     upsert_container(
         storage,
         &ContainerRecord {
-            parent_id: Some(spec.root_id.to_owned()),
+            parent_id: Some(input.root_id.to_owned()),
             system_slot: Some(spec.system_slot),
             display_name: Some(spec.display_name.to_owned()),
             icon: Some(spec.icon.to_owned()),
             ..ContainerRecord::new(
                 spec.container_id,
-                spec.organization_id,
+                input.organization_id,
                 "admin",
-                spec.timestamp_iso,
+                timestamp_iso,
             )
         },
     )?;
@@ -227,21 +222,16 @@ pub(super) fn ensure_contacts_container_local<S: StoragePort + ?Sized>(
     }
     create_or_upsert_system_container(
         storage,
+        input,
         SystemContainerCreateSpec {
             container_id: &container_id,
-            organization_id: input.organization_id,
-            root_id: input.root_id,
             system_slot: active_slot,
             display_name: CONTACTS_CONTAINER_NAME,
             icon: CONTACTS_CONTAINER_ICON,
             rng_purpose: "contacts-create",
-            signing_private_key: input.signing_private_key,
-            writer_user_id: input.writer_user_id,
-            runtime_peer_seed: input.runtime_peer_seed,
-            sync_mode: input.sync_mode,
             defer_remote_sync: !queue_remote_create,
-            timestamp_iso,
         },
+        timestamp_iso,
     )
 }
 
@@ -253,24 +243,15 @@ pub(super) fn ensure_trash_container_local<S: StoragePort + ?Sized>(
     timestamp_iso: &str,
 ) -> Result<String, SeedError> {
     let trash_slot = derive_organization_trash_system_slot(input.organization_id);
-    let children = list_child_containers(storage, input.root_id)?;
-    if let Some(existing) = children
-        .iter()
-        .find(|c| c.system_slot.as_deref() == Some(trash_slot.as_str()))
-    {
-        if input.sync_mode == LocalSeedSyncMode::DeviceFirstSync {
-            ensure_local_container_create_intent(
-                storage,
-                existing,
-                input.root_id,
-                input.signing_private_key,
-                timestamp_iso,
-            )?;
-        }
-        return Ok(existing.id.clone());
-    }
     let container_id = derive_system_container_id(input.root_id, &trash_slot);
-    if let Some(existing) = get_container(storage, &container_id)? {
+    let in_slot = list_child_containers(storage, input.root_id)?
+        .into_iter()
+        .find(|c| c.system_slot.as_deref() == Some(trash_slot.as_str()));
+    let existing = match in_slot {
+        Some(container) => Some(container),
+        None => get_container(storage, &container_id)?,
+    };
+    if let Some(existing) = existing {
         if input.sync_mode == LocalSeedSyncMode::DeviceFirstSync {
             ensure_local_container_create_intent(
                 storage,
@@ -284,20 +265,15 @@ pub(super) fn ensure_trash_container_local<S: StoragePort + ?Sized>(
     }
     create_or_upsert_system_container(
         storage,
+        input,
         SystemContainerCreateSpec {
             container_id: &container_id,
-            organization_id: input.organization_id,
-            root_id: input.root_id,
             system_slot: trash_slot,
             display_name: TRASH_CONTAINER_NAME,
             icon: TRASH_CONTAINER_ICON,
             rng_purpose: "trash-create",
-            signing_private_key: input.signing_private_key,
-            writer_user_id: input.writer_user_id,
-            runtime_peer_seed: input.runtime_peer_seed,
-            sync_mode: input.sync_mode,
             defer_remote_sync: false,
-            timestamp_iso,
         },
+        timestamp_iso,
     )
 }

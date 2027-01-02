@@ -21,6 +21,7 @@ use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
+use crate::sync::tests::fixtures::served_folder::{accept_change, leaf_bundle};
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, authed_mock_client, status_resp,
 };
@@ -322,11 +323,10 @@ fn step_repair_yield_on_people_target_still_recites_both_folders_on_replay() {
     use crate::sync::steps::repair::step_repair_people::{KeptKeys, NeededBy};
     use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
     use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
-    use crate::sync::tests::sync_container_repair_tests::build_updated_proj_from_req;
     use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
-    use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, ack_from_mutation_request};
+    use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
     use crate::sync::tests::sync_transport_tests::json_resp;
-    use crate::sync::trust::recite_test_fixtures::{leaf_bundle, seed_pinned_projection};
+    use crate::sync::trust::recite_test_fixtures::seed_pinned_projection;
     use std::collections::VecDeque;
     use std::sync::Arc;
     use tearleads_client::ports::PortError;
@@ -421,20 +421,8 @@ fn step_repair_yield_on_people_target_still_recites_both_folders_on_replay() {
                     &f1_proj
                 }])
             }
-            Some("ctr-child/rekey") => {
-                let prev = leaf_bundle(&f1_proj)["state"].clone();
-                let ack =
-                    ack_from_mutation_request(&body, Some(&prev), None, Some("ctr-other"), None);
-                f1_proj = build_updated_proj_from_req(&f1_proj, &body, &ack);
-                json_resp(200, &ack)
-            }
-            Some("ctr-f2/rekey") => {
-                let prev = leaf_bundle(&f2_proj)["state"].clone();
-                let ack =
-                    ack_from_mutation_request(&body, Some(&prev), None, Some("ctr-other"), None);
-                f2_proj = build_updated_proj_from_req(&f2_proj, &body, &ack);
-                json_resp(200, &ack)
-            }
+            Some("ctr-child/rekey") => json_resp(200, &accept_change(&mut f1_proj, &body)),
+            Some("ctr-f2/rekey") => json_resp(200, &accept_change(&mut f2_proj, &body)),
             Some("ctr-d1/recite") => {
                 recited_urls.push("ctr-d1".to_owned());
                 json_resp(200, &recite_ack_for(&body, &d1_leaf, NOW, false))

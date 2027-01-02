@@ -22,7 +22,6 @@ use crate::crdt::document_shape::{
 use crate::crdt::{
     create_document, encode_version_vector, export_all_updates, export_full_history_snapshot,
 };
-use crate::sync::attachments::seed_file_key;
 
 use super::SeedError;
 use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid, derive_stable_document_id};
@@ -39,6 +38,7 @@ use super::document_local_persist::{
 };
 use super::documents::{OWNER_SEED_DOCUMENT_KEY, PreparedAttachment, SeedDocument};
 use super::owner_merge::{owner_seed_row_id, record_initial_owner_seeded_markers};
+use super::writes::AddedBlobs;
 
 /// Options controlling CRDT snapshot construction for a single seeded document.
 #[derive(Clone)]
@@ -330,9 +330,7 @@ where
         &written.blob_records,
         &written.pending_attachments,
     ) {
-        for key in written.newly_written_keys.iter().rev() {
-            let _ = blob_store.delete_blob(key);
-        }
+        written.added.take_back(blob_store);
         return Err(err);
     }
 
@@ -348,7 +346,7 @@ where
 struct WrittenSeedBlobs {
     blob_records: Vec<AttachmentBlobProjectionRecord>,
     pending_attachments: Vec<PendingAttachmentRecord>,
-    newly_written_keys: Vec<String>,
+    added: AddedBlobs,
 }
 
 fn write_seeded_document_blobs<B: BlobStorePort + ?Sized>(
@@ -363,19 +361,9 @@ fn write_seeded_document_blobs<B: BlobStorePort + ?Sized>(
     } else {
         0
     });
-    let mut newly_written_keys: Vec<String> = Vec::new();
+    let mut added = AddedBlobs::default();
     for att in attachments {
-        let storage_key = seed_file_key(&att.intent.content_sha256);
-        let existed = blob_store.open_byte_source(&storage_key)?.is_some();
-        if let Err(err) = blob_store.write_blob(&storage_key, &att.bytes) {
-            for key in newly_written_keys.iter().rev() {
-                let _ = blob_store.delete_blob(key);
-            }
-            return Err(SeedError::Blob(err));
-        }
-        if !existed {
-            newly_written_keys.push(storage_key.clone());
-        }
+        let storage_key = added.write(blob_store, att)?;
         let byte_length = i64::try_from(att.intent.byte_length).unwrap_or(i64::MAX);
         blob_records.push(AttachmentBlobProjectionRecord {
             local_id: params.local_id.to_owned(),
@@ -406,7 +394,7 @@ fn write_seeded_document_blobs<B: BlobStorePort + ?Sized>(
     Ok(WrittenSeedBlobs {
         blob_records,
         pending_attachments,
-        newly_written_keys,
+        added,
     })
 }
 

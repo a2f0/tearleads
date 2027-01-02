@@ -22,7 +22,7 @@ use super::deterministic::{derive_stable_document_id, seed_local_id};
 use super::runner::SeedContinuityOnlineReport;
 use super::spec::load_continuity_assets;
 use super::tests_online_helpers::{
-    OnlineSeedFixture, apply_container_move_http, count_pending_attachments,
+    OnlineSeedFixture, accept_folder_change, count_pending_attachments,
     document_sync_pull_response, extract_doc_id_from_url, handle_container_query_http,
     handle_create_container_with_meta_http, handle_document_create_with_projection,
     run_online_seed_pass,
@@ -111,7 +111,7 @@ fn handle_container_create_or_move(
     }
     if req.url.ends_with("/move") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let ack = apply_container_move_http(&body, &mut st.projections);
+        let ack = accept_folder_change(&body, &mut st.projections);
         return Some(status_resp(200, &ack));
     }
     None

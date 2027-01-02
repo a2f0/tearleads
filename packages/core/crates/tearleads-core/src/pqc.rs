@@ -33,8 +33,6 @@ pub const ML_KEM1024_CIPHERTEXT_BYTES: usize = ml_kem_1024::CT_LEN;
 pub const ML_KEM1024_SEED_BYTES: usize = 64;
 /// ML-KEM-1024 encapsulation randomness seed size in bytes.
 pub const ML_KEM1024_ENCAPS_SEED_BYTES: usize = 32;
-/// ML-KEM-1024 shared secret size in bytes.
-pub const ML_KEM1024_SHARED_SECRET_BYTES: usize = 32;
 
 /// Generates an ML-DSA-87 key pair from a 32-byte seed.
 ///

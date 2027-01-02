@@ -3,9 +3,8 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpResponse;
 
-use super::sync_container_test_helpers::{
-    SplitMixRng, UserActor, ack_from_mutation_request, make_root_plan, signer_keys_for,
-};
+use super::fixtures::served_folder::{accept_change, leaf_bundle};
+use super::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan, signer_keys_for};
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::WriterKeyMap;
@@ -218,42 +217,10 @@ pub(crate) fn share_container_to(
         },
     )
     .unwrap();
-    let prev_bundle = owner_proj["path"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap()
-        .clone();
-    let ack =
-        ack_from_mutation_request(&plan.request, Some(&prev_bundle["state"]), None, None, None);
-    let mut out = owner_proj.clone();
-    let new_bundle = json!({
-        "event": {
-            "body": plan.head.body,
-            "event": plan.head.event,
-            "eventHash": plan.head.event_hash,
-        },
-        "manifest": plan.head.manifest,
-        "manifestHash": plan.head.manifest_hash,
-        "state": plan.head.state,
-    });
-    *out["path"].as_array_mut().unwrap().last_mut().unwrap() = new_bundle;
-    let kek = out["containerKeks"]
-        .as_array_mut()
-        .unwrap()
-        .last_mut()
-        .unwrap();
-    kek["accessManifestHash"] = json!(plan.head.manifest_hash);
-    let mut hist = kek["containerManifestHistory"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    hist.push(prev_bundle);
-    kek["containerManifestHistory"] = Value::Array(hist);
-    kek["wraps"] = plan.request["wraps"].clone();
-    kek["keyTargetHash"] = ack["containerKek"]["keyTargetHash"].clone();
-    kek["recipientTargets"] = Value::Null;
-    (out, plan.head.manifest_hash)
+    let mut shared = owner_proj.clone();
+    let _ = accept_change(&mut shared, &plan.request);
+    assert_eq!(leaf_bundle(&shared)["state"], plan.head.state);
+    (shared, plan.head.manifest_hash)
 }
 
 /// Signs a valid `document.link` manifest (`DocumentLinkAccessEventBody`) linking

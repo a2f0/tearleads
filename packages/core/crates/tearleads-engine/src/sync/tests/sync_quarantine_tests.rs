@@ -16,7 +16,7 @@ use tearleads_client::repos::watermarks::{
     request_document_lane_revalidations,
 };
 
-use super::sync_document_voids_tests::{test_doc_lane_item, test_lane_page_resp};
+use super::sync_document_voids_tests::{crawl_notes, test_doc_lane_item, test_lane_page_resp};
 use super::sync_lane_guards_tests::document_lane;
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::sync::SyncError;
@@ -267,16 +267,7 @@ fn document_lane_never_resurrects_terminally_purged_document() {
     );
     let mut http = ScriptedHttp::new(vec![doc_page]);
     let mut client = authed_client(&mut http, &clock);
-    let live_out = crawl_container_document_lane(
-        &mut db,
-        &mut TestRng(7),
-        &mut client,
-        "ctr-live",
-        "notes",
-        None,
-        "2026-04-01T00:00:03Z",
-    )
-    .unwrap();
+    let live_out = crawl_notes(&mut db, &mut client, "ctr-live", "2026-04-01T00:00:03Z").unwrap();
     assert_eq!(live_out.discovered_document_ids, vec!["doc-alive"]);
     assert_eq!(live_out.unplaced_document_ids, Vec::<String>::new());
     assert!(

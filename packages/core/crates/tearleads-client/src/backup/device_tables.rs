@@ -195,13 +195,6 @@ pub const fn is_kept_by_restore_table_bytes(name: &[u8]) -> bool {
     contains_table_name_bytes(KEPT_BY_A_RESTORE, name)
 }
 
-/// Returns `true` when `name` (ASCII case-insensitive) is a device-local table
-/// whose local rows are preserved across a backup restore.
-#[must_use]
-pub const fn is_kept_by_restore_table_name(name: &str) -> bool {
-    is_kept_by_restore_table_bytes(name.as_bytes())
-}
-
 /// Classifies `name` (ASCII case-insensitive bytes) into its mutually exclusive
 /// backup export/restore disposition without heap allocation.
 #[must_use]

@@ -22,6 +22,7 @@ use crate::sync::hex_lower;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{SyncLanePorts, unwrap_container_kek_path_for_mutation};
 use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
+use crate::sync::tests::fixtures::served_folder::{change_ack, leaf_kek};
 use crate::sync::tests::sync_container_stale_projection_helpers::{World, folder_in, opened_with};
 use crate::sync::tests::sync_container_test_helpers::{
     RecordedRequest, SplitMixRng, make_ctx, signer_keys_for,
@@ -91,7 +92,7 @@ fn a_folder_between_two_granted_ones_gets_a_new_key_too() {
             body: Some(m.request),
         })
         .collect();
-    let level = between["containerKeks"].as_array().unwrap().last().unwrap();
+    let level = leaf_kek(&between);
     let old = old
         .get(level["containerKeyEpochId"].as_str().unwrap())
         .unwrap();
@@ -417,9 +418,9 @@ fn a_returned_ancestor_gets_a_new_key_before_a_granted_folder_below_it() {
 fn persist_committed_acks_isolates_401_429_500_recite_failures() {
     use super::personal_org_rotation::PersonalOrgRotationEffects;
     use super::personal_org_rotation_acks::persist_committed_acks;
-    use crate::sync::recite_test_fixtures::{leaf_bundle, seed_pinned_projection};
+    use crate::sync::recite_test_fixtures::seed_pinned_projection;
     use crate::sync::tests::sync_container_test_helpers::{
-        DynamicMockHttp, ack_from_mutation_request, authed_mock_client, status_resp,
+        DynamicMockHttp, authed_mock_client, status_resp,
     };
     use serde_json::json;
     use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
@@ -455,14 +456,7 @@ fn persist_committed_acks_isolates_401_429_500_recite_failures() {
             &mut plan_state,
         )
         .unwrap();
-        let prev_state = &leaf_bundle(&root)["state"];
-        let ack = ack_from_mutation_request(
-            &plan_state.mutations[0].request,
-            Some(prev_state),
-            None,
-            None,
-            None,
-        );
+        let ack = change_ack(&plan_state.mutations[0].request, Some(&root));
         let response = CommittedRotationResponse::from_test_value(
             json!({ "groupPolicy": { "containerMutations": [ack] } }),
         );

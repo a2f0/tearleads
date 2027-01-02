@@ -9,6 +9,7 @@ use tearleads_client::repos::typed_places::save_signed_place;
 use tearleads_client::repos::unused_files::queue_orphan_blob_reclaims;
 use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_replacement_id};
 use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
 use crate::auth::derive_stable_document_id;
@@ -63,7 +64,7 @@ fn texts(values: &[&str]) -> Vec<SqlValue> {
     values.iter().map(text).collect()
 }
 
-fn exec(db: &mut tearleads_sqlite::NativeSqliteConnection, sql: &str, bindings: Vec<SqlValue>) {
+fn exec(db: &mut NativeSqliteConnection, sql: &str, bindings: Vec<SqlValue>) {
     db.exec(&SqlQuery {
         sql: sql.to_owned(),
         bindings,
@@ -71,8 +72,33 @@ fn exec(db: &mut tearleads_sqlite::NativeSqliteConnection, sql: &str, bindings: 
     .unwrap();
 }
 
+fn insert_history(
+    db: &mut NativeSqliteConnection,
+    (app_kind, local_id): (&str, &str),
+    [snapshot, end_version]: [&str; 2],
+    revision: &str,
+) {
+    exec(
+        db,
+        r#"INSERT INTO "document_history_checkpoints" ("app_kind", "local_id", "snapshot", "end_version_vector", "revision", "updated_at")
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6)"#,
+        texts(&[app_kind, local_id, snapshot, end_version, revision, NOW_ISO]),
+    );
+}
+
+fn move_to_new_org(secret: Zeroizing<[u8; 32]>) -> RemoteResetInput {
+    RemoteResetInput {
+        organization_id: OLD_ORG.to_owned(),
+        replacement: Some(RemoteResetReplacement {
+            organization_id: NEW_ORG.to_owned(),
+            root_container_id: NEW_ROOT.to_owned(),
+            id_derivation_secret: secret,
+        }),
+    }
+}
+
 fn query_val(
-    db: &mut tearleads_sqlite::NativeSqliteConnection,
+    db: &mut NativeSqliteConnection,
     sql: &str,
     bindings: Vec<SqlValue>,
     col: &str,
@@ -89,7 +115,7 @@ fn query_val(
         .clone()
 }
 
-fn seed_containers_and_metadata(db: &mut tearleads_sqlite::NativeSqliteConnection) {
+fn seed_containers_and_metadata(db: &mut NativeSqliteConnection) {
     exec(
         db,
         r#"INSERT INTO "containers" ("id", "parent_id", "organization_id", "display_name", "server_created_at", "local_created_at", "local_updated_at")
@@ -103,15 +129,15 @@ fn seed_containers_and_metadata(db: &mut tearleads_sqlite::NativeSqliteConnectio
            VALUES ('container-metadata', ?1, 'meta-srv-1', ?2, ?3)"#,
         texts(&[OLD_CHILD, &meta_vv, NOW_ISO]),
     );
-    exec(
+    insert_history(
         db,
-        r#"INSERT INTO "document_history_checkpoints" ("app_kind", "local_id", "snapshot", "end_version_vector", "revision", "updated_at")
-           VALUES ('container-metadata', ?1, ?2, ?3, 'rev-meta', ?4)"#,
-        texts(&[OLD_CHILD, &meta_upd, &meta_vv, NOW_ISO]),
+        ("container-metadata", OLD_CHILD),
+        [&meta_upd, &meta_vv],
+        "rev-meta",
     );
 }
 
-fn seed_documents_and_attachments(db: &mut tearleads_sqlite::NativeSqliteConnection) {
+fn seed_documents_and_attachments(db: &mut NativeSqliteConnection) {
     let (note_snap, note_vv) = make_note_snapshot("My Note", "Hello world", Some("slot-live"));
     exec(
         db,
@@ -119,11 +145,11 @@ fn seed_documents_and_attachments(db: &mut tearleads_sqlite::NativeSqliteConnect
            VALUES ('documents', 'doc-local-1', 'doc-srv-1', ?1, ?1, ?2)"#,
         texts(&[&note_vv, NOW_ISO]),
     );
-    exec(
+    insert_history(
         db,
-        r#"INSERT INTO "document_history_checkpoints" ("app_kind", "local_id", "snapshot", "end_version_vector", "revision", "updated_at")
-           VALUES ('documents', 'doc-local-1', ?1, ?2, 'rev-1', ?3)"#,
-        texts(&[&note_snap, &note_vv, NOW_ISO]),
+        ("documents", "doc-local-1"),
+        [&note_snap, &note_vv],
+        "rev-1",
     );
     exec(
         db,
@@ -145,7 +171,7 @@ fn seed_documents_and_attachments(db: &mut tearleads_sqlite::NativeSqliteConnect
     );
 }
 
-fn seed_self_contact_and_checkpoints(db: &mut tearleads_sqlite::NativeSqliteConnection) {
+fn seed_self_contact_and_checkpoints(db: &mut NativeSqliteConnection) {
     let (sc_snap, sc_vv) = make_note_snapshot("Me", "Contact body", None);
     let sc_local = "self_contact_v1_user-alice";
     exec(
@@ -154,12 +180,7 @@ fn seed_self_contact_and_checkpoints(db: &mut tearleads_sqlite::NativeSqliteConn
            VALUES ('documents', ?1, NULL, ?2, ?3)"#,
         texts(&[sc_local, &sc_vv, NOW_ISO]),
     );
-    exec(
-        db,
-        r#"INSERT INTO "document_history_checkpoints" ("app_kind", "local_id", "snapshot", "end_version_vector", "revision", "updated_at")
-           VALUES ('documents', ?1, ?2, ?3, 'rev-sc', ?4)"#,
-        texts(&[sc_local, &sc_snap, &sc_vv, NOW_ISO]),
-    );
+    insert_history(db, ("documents", sc_local), [&sc_snap, &sc_vv], "rev-sc");
     exec(
         db,
         r#"INSERT INTO "document_projection" ("local_id", "document_id", "container_id", "organization_id", "document_kind", "title", "updated_at")
@@ -192,16 +213,13 @@ fn seed_self_contact_and_checkpoints(db: &mut tearleads_sqlite::NativeSqliteConn
     );
 }
 
-fn seed_org_data(db: &mut tearleads_sqlite::NativeSqliteConnection) {
+fn seed_org_data(db: &mut NativeSqliteConnection) {
     seed_containers_and_metadata(db);
     seed_documents_and_attachments(db);
     seed_self_contact_and_checkpoints(db);
 }
 
-fn seed_pre_hydrated_replacement(
-    db: &mut tearleads_sqlite::NativeSqliteConnection,
-    secret: &[u8; 32],
-) {
+fn seed_pre_hydrated_replacement(db: &mut NativeSqliteConnection, secret: &[u8; 32]) {
     let rep_child = derive_purge_replacement_id(
         PurgeReplacementDomain::Container,
         NEW_ORG,
@@ -229,11 +247,11 @@ fn seed_pre_hydrated_replacement(
            VALUES ('documents', 'hyd-local-1', ?1, ?2, ?3)"#,
         texts(&[&rep_doc, &hyd_vv, NOW_ISO]),
     );
-    exec(
+    insert_history(
         db,
-        r#"INSERT INTO "document_history_checkpoints" ("app_kind", "local_id", "snapshot", "end_version_vector", "revision", "updated_at")
-           VALUES ('documents', 'hyd-local-1', ?1, ?2, 'rev-hyd', ?3)"#,
-        texts(&[&hyd_snap, &hyd_vv, NOW_ISO]),
+        ("documents", "hyd-local-1"),
+        [&hyd_snap, &hyd_vv],
+        "rev-hyd",
     );
     exec(
         db,
@@ -272,20 +290,8 @@ fn clear_remote_sync_state_replacement_derives_ids_remaps_self_contact_and_prese
     let mut rng = TestRng(81);
     let secret = Zeroizing::new([0x55_u8; 32]);
 
-    let res = clear_remote_sync_state(
-        &mut db,
-        &mut rng,
-        &RemoteResetInput {
-            organization_id: OLD_ORG.to_owned(),
-            replacement: Some(RemoteResetReplacement {
-                organization_id: NEW_ORG.to_owned(),
-                root_container_id: NEW_ROOT.to_owned(),
-                id_derivation_secret: secret.clone(),
-            }),
-        },
-        NOW_ISO,
-    )
-    .unwrap();
+    let res = clear_remote_sync_state(&mut db, &mut rng, &move_to_new_org(secret.clone()), NOW_ISO)
+        .unwrap();
 
     assert_eq!(res.reset_container_count, 2);
     assert_eq!(res.reset_document_count, 3);
@@ -344,10 +350,7 @@ fn clear_remote_sync_state_replacement_derives_ids_remaps_self_contact_and_prese
     assert_derived_containers_and_self_contact(&mut db, &secret);
 }
 
-fn assert_derived_containers_and_self_contact(
-    db: &mut tearleads_sqlite::NativeSqliteConnection,
-    secret: &[u8; 32],
-) {
+fn assert_derived_containers_and_self_contact(db: &mut NativeSqliteConnection, secret: &[u8; 32]) {
     for left in [OLD_ROOT, OLD_CHILD, "never-held"] {
         assert!(is_container_binding_superseded(db, left, OLD_ORG).unwrap());
     }
@@ -439,20 +442,8 @@ fn clear_remote_sync_state_folds_pre_hydrated_replacement_rows_without_duplicate
     let secret = Zeroizing::new([0x55_u8; 32]);
     seed_pre_hydrated_replacement(&mut db, &secret);
 
-    let res = clear_remote_sync_state(
-        &mut db,
-        &mut rng,
-        &RemoteResetInput {
-            organization_id: OLD_ORG.to_owned(),
-            replacement: Some(RemoteResetReplacement {
-                organization_id: NEW_ORG.to_owned(),
-                root_container_id: NEW_ROOT.to_owned(),
-                id_derivation_secret: secret,
-            }),
-        },
-        NOW_ISO,
-    )
-    .unwrap();
+    let res =
+        clear_remote_sync_state(&mut db, &mut rng, &move_to_new_org(secret), NOW_ISO).unwrap();
 
     assert_eq!(res.queued_container_create_count, 1);
     assert_eq!(

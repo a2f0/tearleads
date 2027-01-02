@@ -33,9 +33,8 @@ use crate::sync::steps::step_http::{
 use crate::sync::steps::step_machine_repair_fixture::{
     TestActor, build_stale_ancestor_repair_sequence,
 };
-use crate::sync::tests::sync_container_test_helpers::{
-    UserActor, ack_from_mutation_request, make_root_plan,
-};
+use crate::sync::tests::fixtures::served_folder::change_ack;
+use crate::sync::tests::sync_container_test_helpers::{UserActor, make_root_plan};
 use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, pin_fixture_root_identity,
 };
@@ -249,8 +248,7 @@ fn an_acknowledged_ancestor_rekey_counts_as_a_trust_commit() {
         },
     )
     .unwrap();
-    let previous = &root.writer_projection["path"][0]["state"];
-    let answer = ack_from_mutation_request(&plan.request, Some(previous), None, None, None);
+    let answer = change_ack(&plan.request, Some(&root.writer_projection));
     let ack = parse_and_verify_container_rotation_ack(
         &plan.head,
         &[],

@@ -4,14 +4,11 @@ use tearleads_client::ports::{PortError, RngPort};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use zeroize::Zeroizing;
 
-use crate::blobs::envelope::{
-    BlobDecryptContext, ENCRYPTED_BLOB_CHUNK_SIZE, decrypt_blob_range, encrypt_blob_bytes,
-    read_encrypted_blob_envelope,
-};
+use crate::blobs::envelope::{ENCRYPTED_BLOB_CHUNK_SIZE, read_encrypted_blob_envelope};
 use crate::blobs::{
-    BlobByteSource, BlobError, BlobStorePort, EncryptedBlobKey, EncryptedBlobStore,
-    MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource, derive_pbkdf2_sha256_key,
-    for_each_blob_chunk, read_all_blob_source,
+    BlobByteSource, BlobError, BlobStorePort, DecryptedBlobByteSource, EncryptedBlobKey,
+    EncryptedBlobStore, MemoryBlobStore, OwnedBlobSource, PureRustBulkCrypto, SliceBlobSource,
+    derive_pbkdf2_sha256_key, encrypt_blob_from_source, for_each_blob_chunk, read_all_blob_source,
 };
 
 // Real TypeScript ground-truth v2 encrypted blobs produced by `wrapEncryptedBlobStore`.
@@ -108,74 +105,102 @@ fn decrypts_real_typescript_v2_encrypted_blobs_raw_key_and_passphrase() {
     assert_eq!(pass_plain, b"PBKDF2 protected v2 blob payload!");
 }
 
-#[test]
-fn multi_chunk_streaming_range_empty_blob_and_tamper_refusals() {
-    let crypto = PureRustBulkCrypto;
-    let key = [0x91_u8; 32];
-    let base_iv = [0x33_u8; 12];
+const RANGE_KEY: [u8; 32] = [0x91; 32];
 
-    // 0-byte blob must still authenticate chunk 0 on zero-length range reads.
-    let empty_enc =
-        encrypt_blob_bytes(&crypto, &key, &base_iv, "ns-1", "k-empty", None, b"").unwrap();
-    let empty_src = SliceBlobSource(&empty_enc);
-    let empty_parsed = read_encrypted_blob_envelope(&empty_src).unwrap();
-    assert_eq!(empty_parsed.envelope.chunk_count, 1);
-    let empty_ctx = BlobDecryptContext {
-        key: &key,
-        namespace: "ns-1",
-        storage_key: "k-empty",
-    };
+/// The bytes that the store writes for `plain`.
+fn sealed(namespace: &str, storage_key: &str, plain: &[u8]) -> Vec<u8> {
+    let plain = SliceBlobSource(plain);
+    let base_iv = [0x33_u8; 12];
+    let sealed = encrypt_blob_from_source(
+        &PureRustBulkCrypto,
+        &RANGE_KEY,
+        &base_iv,
+        namespace,
+        storage_key,
+        None,
+        &plain,
+    )
+    .unwrap();
+    read_all_blob_source(&sealed).unwrap()
+}
+
+/// Reads stored bytes as the store does.
+fn opened(
+    namespace: &str,
+    storage_key: &str,
+    stored: Vec<u8>,
+) -> DecryptedBlobByteSource<PureRustBulkCrypto> {
+    let stored = OwnedBlobSource(stored);
+    let parsed = read_encrypted_blob_envelope(&stored).unwrap();
+    DecryptedBlobByteSource::new(
+        Box::new(stored),
+        parsed,
+        PureRustBulkCrypto,
+        Zeroizing::new(RANGE_KEY),
+        namespace.to_owned(),
+        storage_key.to_owned(),
+    )
+}
+
+#[test]
+fn an_empty_blob_still_authenticates_its_chunk() {
+    let stored = sealed("ns-1", "k-empty", b"");
+    let chunks = read_encrypted_blob_envelope(&SliceBlobSource(&stored))
+        .unwrap()
+        .envelope
+        .chunk_count;
+    assert_eq!(chunks, 1);
+
+    let mut tampered = stored.clone();
+    *tampered.last_mut().unwrap() ^= 0x01;
     assert_eq!(
-        decrypt_blob_range(&empty_src, &empty_parsed, &crypto, &empty_ctx, 0, 0).unwrap(),
+        opened("ns-1", "k-empty", stored).read_range(0, 0).unwrap(),
         b""
     );
-    let mut tampered_empty = empty_enc.clone();
-    *tampered_empty.last_mut().unwrap() ^= 0x01;
-    let tampered_src = SliceBlobSource(&tampered_empty);
     assert!(matches!(
-        decrypt_blob_range(&tampered_src, &empty_parsed, &crypto, &empty_ctx, 0, 0),
+        opened("ns-1", "k-empty", tampered).read_range(0, 0),
         Err(BlobError::Integrity(_))
     ));
+}
 
-    // Multi-chunk blob (> 5 MiB) supports exact cross-chunk random-access decryption.
-    let total_len = ENCRYPTED_BLOB_CHUNK_SIZE + 4096;
-    let mut big_plain = vec![0_u8; total_len];
-    for (idx, b) in big_plain.iter_mut().enumerate() {
+#[test]
+fn a_range_across_two_chunks_is_read_and_a_changed_blob_is_refused() {
+    let mut plain = vec![0_u8; ENCRYPTED_BLOB_CHUNK_SIZE + 4096];
+    for (idx, b) in plain.iter_mut().enumerate() {
         *b = u8::try_from((idx * 31 + 7) % 251).unwrap_or(0);
     }
-    let enc =
-        encrypt_blob_bytes(&crypto, &key, &base_iv, "ns-big", "k-big", None, &big_plain).unwrap();
-    let src = SliceBlobSource(&enc);
-    let parsed = read_encrypted_blob_envelope(&src).unwrap();
-    assert_eq!(parsed.envelope.chunk_count, 2);
-
-    let boundary_offset = u64::try_from(ENCRYPTED_BLOB_CHUNK_SIZE - 512).unwrap();
-    let big_ctx = BlobDecryptContext {
-        key: &key,
-        namespace: "ns-big",
-        storage_key: "k-big",
-    };
-    let range =
-        decrypt_blob_range(&src, &parsed, &crypto, &big_ctx, boundary_offset, 1024).unwrap();
+    let stored = sealed("ns-big", "k-big", &plain);
     assert_eq!(
-        range.as_slice(),
-        &big_plain[ENCRYPTED_BLOB_CHUNK_SIZE - 512..ENCRYPTED_BLOB_CHUNK_SIZE + 512]
+        read_encrypted_blob_envelope(&SliceBlobSource(&stored))
+            .unwrap()
+            .envelope
+            .chunk_count,
+        2
     );
 
-    // Wrong namespace, flipped header byte, and truncated ciphertext are all refused.
-    let wrong_ns = BlobDecryptContext {
-        key: &key,
-        namespace: "ns-other",
-        storage_key: "k-big",
-    };
+    // Truncated ciphertext, another namespace and another storage key are refused.
     assert!(matches!(
-        decrypt_blob_range(&src, &parsed, &crypto, &wrong_ns, 0, 16),
+        read_encrypted_blob_envelope(&SliceBlobSource(&stored[..stored.len() - 1])),
         Err(BlobError::Integrity(_))
     ));
-    let truncated = SliceBlobSource(&enc[..enc.len() - 1]);
+    for (namespace, storage_key) in [("ns-other", "k-big"), ("ns-big", "k-other")] {
+        assert!(matches!(
+            opened(namespace, storage_key, stored.clone()).read_range(0, 16),
+            Err(BlobError::Integrity(_))
+        ));
+    }
+
+    let source = opened("ns-big", "k-big", stored);
+    let start = ENCRYPTED_BLOB_CHUNK_SIZE - 512;
+    assert_eq!(
+        source
+            .read_range(u64::try_from(start).unwrap(), 1024)
+            .unwrap(),
+        &plain[start..start + 1024]
+    );
     assert!(matches!(
-        read_encrypted_blob_envelope(&truncated),
-        Err(BlobError::Integrity(_))
+        source.read_range(source.byte_length() - 1, 2),
+        Err(BlobError::InvalidInput(_))
     ));
 }
 
@@ -220,7 +245,6 @@ fn encrypted_blob_store_round_trip_and_key_mode_mismatch() {
 #[test]
 fn encrypted_blob_byte_source_refuses_evicted_chunk_reseal() {
     use crate::blobs::envelope::AES_GCM_TAG_BYTES;
-    use crate::blobs::{BlobByteSource, encrypt_blob_from_source};
 
     let crypto = PureRustBulkCrypto;
     let key = [0x42_u8; 32];

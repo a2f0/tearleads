@@ -3,7 +3,7 @@
 //! and `BTreeMap::from_iter` monomorphizations in WASM bundles.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// Non-generic bottom-up stable merge sort returning the sorted index
 /// permutation `[0..len]` (compiled once for the entire binary).
@@ -155,16 +155,6 @@ pub fn collect_btree_map<K: Ord, V>(iter: impl IntoIterator<Item = (K, V)>) -> B
     map
 }
 
-/// Builds a [`BTreeSet`] via incremental `insert` instead of `BTreeSet::from_iter`.
-#[must_use]
-pub fn collect_btree_set<T: Ord>(iter: impl IntoIterator<Item = T>) -> BTreeSet<T> {
-    let mut set = BTreeSet::new();
-    for item in iter {
-        set.insert(item);
-    }
-    set
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,8 +231,6 @@ mod tests {
                 standard.sort_unstable();
                 assert_eq!(compact, standard);
 
-                let standard: BTreeSet<&str> = ids.iter().copied().collect();
-                assert_eq!(collect_btree_set(ids), standard);
                 let standard: BTreeMap<String, usize> = edges.iter().cloned().collect();
                 assert_eq!(collect_btree_map(edges), standard);
             }

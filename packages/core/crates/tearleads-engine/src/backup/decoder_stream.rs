@@ -106,14 +106,6 @@ impl<C: BulkCryptoPort + ?Sized, S: BlobByteSource + ?Sized> DecodedBackupStream
             cached_part: Mutex::new(None),
         }
     }
-
-    /// Opens a lazy pass-2 [`IndexedBlobByteSource`] by index into [`Self::blobs`].
-    #[must_use]
-    pub fn open_blob_source_at(&self, index: usize) -> Option<IndexedBlobByteSource<'_, C, S>> {
-        self.blobs
-            .get(index)
-            .map(|blob| self.open_blob_source(blob))
-    }
 }
 
 type SharedPlaintext = Arc<Zeroizing<Vec<u8>>>;

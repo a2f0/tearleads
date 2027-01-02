@@ -9,7 +9,6 @@ use tearleads_core::canonical::{
     ArtifactSigner, CanonicalJson, KeyingHashDomain, canonical_envelope_hash, canonicalize_json,
     check_signed_name, compare_canonical_strings, device_signer_name, encode_domain_payload,
     format_js_number, keying_domain_hash, parse_artifact_signer, parse_canonical_json,
-    same_artifact_signer_device,
 };
 
 pub(crate) fn check_parse_and_canonicalize_json(input: &str) {
@@ -163,7 +162,5 @@ fn fuzz_device_signer_name_roundtrip() {
                     state_hash: &state_hash,
                 }
             );
-            assert!(same_artifact_signer_device(&name, &name));
-            assert!(!same_artifact_signer_device(&name, "root"));
         });
 }

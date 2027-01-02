@@ -11,14 +11,13 @@ use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::admin::tests::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::tests::fixtures::served_folder::{accept_change, leaf_kek};
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_to,
 };
-use crate::sync::tests::sync_container_repair_tests::build_updated_proj_from_req;
 use crate::sync::tests::sync_container_stale_projection_helpers::rekeyed;
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, RecordedRequest, SplitMixRng, ack_from_mutation_request, authed_mock_client,
-    make_root_plan,
+    DynamicMockHttp, RecordedRequest, SplitMixRng, authed_mock_client, make_root_plan,
 };
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
@@ -351,24 +350,13 @@ pub(in crate::sync) fn keep(folders: &mut [Value], next: &Value) {
 }
 
 pub(crate) fn key_epoch_id(folder: &Value) -> &str {
-    let keks = folder["containerKeks"].as_array().unwrap();
-    keks.last().unwrap()["containerKeyEpochId"]
-        .as_str()
-        .unwrap()
+    leaf_kek(folder)["containerKeyEpochId"].as_str().unwrap()
 }
 
 fn accept_new_key(folders: &mut [Value], request: &Value) -> HttpResponse {
     let folder = find(folders, &request["event"]["objectId"]).unwrap();
-    let state = &folder["path"].as_array().unwrap().last().unwrap()["state"];
-    let parent = state["parentContainerId"].as_str();
-    let ack = ack_from_mutation_request(
-        request,
-        Some(state),
-        Some(&request["keyring"]),
-        parent,
-        None,
-    );
-    let next = build_updated_proj_from_req(folder, request, &ack);
+    let mut next = folder.clone();
+    let ack = accept_change(&mut next, request);
     keep(folders, &next);
     json_resp(200, &ack)
 }

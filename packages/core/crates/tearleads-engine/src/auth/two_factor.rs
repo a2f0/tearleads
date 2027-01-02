@@ -20,10 +20,6 @@ use crate::sync::{SyncError, hex_lower, is_sha256_hex};
 
 /// Server error code returned when a fresh root-key signature challenge is required.
 pub const TWO_FACTOR_ROOT_KEY_REQUIRED_CODE: &str = "two_factor_root_key_required";
-/// Server error code returned when a TOTP or recovery code is invalid.
-pub const TWO_FACTOR_INVALID_CODE: &str = "two_factor_invalid";
-/// Server error code returned when 2FA verification is temporarily rate-limited.
-pub const TWO_FACTOR_LOCKED_CODE: &str = "two_factor_locked";
 /// Server error code returned when an organization policy forbids disabling 2FA.
 pub const TWO_FACTOR_REQUIRED_BY_ORGANIZATION_CODE: &str = "two_factor_required_by_organization";
 

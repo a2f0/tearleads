@@ -6,16 +6,18 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::container::access::{
     AccessEvent, UnsignedAccessEvent, access_event_body_hash, access_event_hash,
-    access_event_signing_bytes, hash_access_manifest,
+    access_event_signing_bytes,
 };
-use tearleads_core::keying::container::grants::ContainerAccessManifestState;
 use tearleads_core::keying::document::DocumentContentKeyBundle;
-use tearleads_core::keying::document::access::DocumentLinkSetManifestState;
 use tearleads_core::keying::read_artifact;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_dsa87_sign};
 
 use crate::sync::crypto_records::derive_document_content_key_commitment;
 use crate::sync::ids::OrganizationId;
+use crate::sync::mutations::{
+    DerivedAccessManifestResult, derive_container_manifest_from_state,
+    derive_document_link_set_manifest_from_state,
+};
 use crate::sync::proj::projections_bundle_parse::parse_document_content_key_bundle_wire;
 use crate::sync::projections_verify::verify_signed_document_content_key_bundle;
 use crate::sync::{artifact_from_json, hex_lower};
@@ -96,33 +98,12 @@ pub(crate) fn sign_access_event_fixture(
     (unsigned, ev_hash)
 }
 
-fn build_manifest_bundle(
-    (object_kind, object_id, org_id): (&str, &str, &str),
-    (event, body, event_hash): (Value, Value, String),
-    (structural_hash, grant_root, key_target_hash): (String, String, String),
-    user_heads: &[Value],
-    manifest_hash: &str,
-    state: &Value,
-) -> Value {
-    let manifest_val = json!({
-        "version": 1,
-        "objectKind": object_kind,
-        "objectId": object_id,
-        "organizationId": org_id,
-        "epoch": 1,
-        "previousManifestHash": Value::Null,
-        "eventHash": event_hash,
-        "structuralHash": structural_hash,
-        "grantRoot": grant_root,
-        "referencedPrincipalHeads": [],
-        "referencedUserDeviceHeads": user_heads,
-        "keyTargetHash": key_target_hash,
-    });
+fn manifest_bundle(event: &Value, body: &Value, derived: &DerivedAccessManifestResult) -> Value {
     json!({
         "event": { "event": event, "body": body },
-        "manifest": manifest_val,
-        "manifestHash": manifest_hash,
-        "state": state,
+        "manifest": derived.manifest,
+        "manifestHash": derived.manifest_hash,
+        "state": derived.state,
     })
 }
 
@@ -188,30 +169,8 @@ pub(crate) fn build_signed_root_container_bundle(
         ("previousManifestHash".to_owned(), Value::Null),
         ("eventHash".to_owned(), json!(event_hash)),
     ]);
-    let st_art = artifact_from_json(&state).unwrap();
-    let (hashes, manifest_hash) = read_artifact(Some(&st_art), "state", |v| {
-        let derived = ContainerAccessManifestState::normalize(v)?.derive()?;
-        let manifest_hash =
-            hex_lower(&hash_access_manifest(derived.manifest(), None)?.manifest_hash);
-        Ok::<_, tearleads_core::keying::KeyingRefusal>((
-            (
-                derived.structural_hash,
-                derived.grant_root,
-                derived.key_target_hash,
-            ),
-            manifest_hash,
-        ))
-    })
-    .unwrap()
-    .unwrap();
-    build_manifest_bundle(
-        ("container", container_id, org_id),
-        (event, body, event_hash),
-        hashes,
-        &user_heads,
-        &manifest_hash,
-        &state,
-    )
+    let derived = derive_container_manifest_from_state(&state).unwrap();
+    manifest_bundle(&event, &body, &derived)
 }
 
 pub(crate) fn build_signed_doc_link_bundle(
@@ -248,30 +207,8 @@ pub(crate) fn build_signed_doc_link_bundle(
         "eventHash": event_hash,
         "linkedContainerIds": [container_id],
     });
-    let st_art = artifact_from_json(&state).unwrap();
-    let (hashes, manifest_hash) = read_artifact(Some(&st_art), "docState", |v| {
-        let derived = DocumentLinkSetManifestState::normalize(v)?.derive()?;
-        let manifest_hash =
-            hex_lower(&hash_access_manifest(derived.manifest(), None)?.manifest_hash);
-        Ok::<_, tearleads_core::keying::KeyingRefusal>((
-            (
-                derived.structural_hash,
-                derived.grant_root,
-                derived.key_target_hash,
-            ),
-            manifest_hash,
-        ))
-    })
-    .unwrap()
-    .unwrap();
-    build_manifest_bundle(
-        ("document", doc_id, org_id),
-        (event, body, event_hash),
-        hashes,
-        &[],
-        &manifest_hash,
-        &state,
-    )
+    let derived = derive_document_link_set_manifest_from_state(&state).unwrap();
+    manifest_bundle(&event, &body, &derived)
 }
 
 #[test]

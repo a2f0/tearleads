@@ -176,27 +176,6 @@ pub struct ProvenanceVerifyOptions {
     pub allow_expired_freshness: bool,
 }
 
-impl ProvenanceVerifyOptions {
-    /// Online export verification (`require_witnessed_inclusion: true`, fresh `<= 24h`).
-    #[must_use]
-    pub const fn strict_export(now_unix_seconds: u64) -> Self {
-        Self {
-            now_unix_seconds: Some(now_unix_seconds),
-            allow_expired_freshness: false,
-        }
-    }
-
-    /// Offline historical verification (`require_witnessed_inclusion: true`,
-    /// archival past 24h allowed).
-    #[must_use]
-    pub const fn offline_archival(now_unix_seconds: Option<u64>) -> Self {
-        Self {
-            now_unix_seconds,
-            allow_expired_freshness: true,
-        }
-    }
-}
-
 /// One cryptographically verified signer key derived from a verified
 /// `RootIdentityPop` and `UserDeviceState` chain, including its verified
 /// active state-hash window for revocation enforcement.

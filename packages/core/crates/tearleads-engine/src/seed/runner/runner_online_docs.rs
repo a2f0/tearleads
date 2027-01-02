@@ -7,8 +7,8 @@ use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, replace_document_container_links,
     upsert_document,
 };
-use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
-use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_client::repos::history::DocumentHistoryCheckpoint;
+use tearleads_client::repos::run_in_savepoint;
 
 use crate::blobs::BlobStorePort;
 use crate::crdt::encode_base64;
@@ -17,7 +17,7 @@ use crate::sync::SyncError;
 use crate::sync::mutations::PortTypes;
 
 use super::SeedError;
-use super::deterministic::derive_stable_document_id;
+use super::deterministic::{derive_stable_document_id, seed_local_id};
 use super::document_builder::{
     BuiltSeedDocument, SeedDocumentBuildInput, build_seeded_loro_document,
 };
@@ -26,18 +26,21 @@ use super::document_online_recovery::{
 };
 use super::documents::{
     OWNER_SEED_DOCUMENT_KEY, PreparedAttachment, SeedDocument, continuity_seed_tag,
-    prepare_continuity_attachments, with_continuity_avatar,
+    prepare_continuity_attachments, resolve_seed_document_for_account, with_continuity_avatar,
 };
 use super::held_containers::current_container_projection;
 use super::resilience::{
     SeededDocCreateOutcome, SeededDocCreateTarget, create_seeded_document_with_recovery,
 };
-use super::runner_online::{OnlineDocExec, OnlineSeedCtx, SeedContinuityOnlineReport};
+use super::runner_online::{
+    OnlineAccountResolver, OnlineDocExec, OnlineSeedCtx, SeedContinuityOnlineReport,
+};
 use super::runner_online_attachments::{
     SeedAttachmentDocTarget, resume_existing_doc_vacant_attachments, upload_vacant_seed_attachments,
 };
 use super::runner_online_purge::{PurgedSeedDocTarget, verify_and_pin_purged_online_document};
 use super::spec::SeedAssetSource;
+use super::writes::save_checkpoint;
 
 struct PreparedOnlineDoc<'a> {
     local_id: &'a str,
@@ -45,6 +48,37 @@ struct PreparedOnlineDoc<'a> {
     doc_with_avatar: &'a SeedDocument,
     seed_tag: &'a str,
     prepared: &'a [PreparedAttachment],
+}
+
+/// Seeds `doc_spec` the way it is for this account. Returns the ID of the document, or `None` if
+/// it was purged.
+pub(super) fn seed_account_document_online<P: PortTypes, B, A>(
+    ctx: &mut OnlineSeedCtx<'_, '_, '_, P, B, A>,
+    doc_spec: &SeedDocument,
+    container_id: &str,
+    resolver: &OnlineAccountResolver<'_>,
+    report: &mut SeedContinuityOnlineReport,
+) -> Result<Option<String>, SeedError>
+where
+    B: BlobStorePort + ?Sized,
+    A: SeedAssetSource + ?Sized,
+{
+    let local_id = seed_local_id(
+        ctx.exec.input.signing_private_key,
+        ctx.exec.input.root_id,
+        &ctx.assets.dataset_sha256,
+        &doc_spec.key,
+    )?;
+    let document_id = derive_stable_document_id(&local_id);
+    let document = resolve_seed_document_for_account(
+        doc_spec,
+        &document_id,
+        resolver.reference_date,
+        resolver.resolve_assignee,
+    )?;
+    let purged_before = report.documents_skipped_purged;
+    seed_one_document_online(ctx, &local_id, &document, container_id, report)?;
+    Ok((report.documents_skipped_purged == purged_before).then_some(document_id))
 }
 
 /// Creates the document `local_id` names unless this device, or the API, already
@@ -322,7 +356,7 @@ pub(super) fn persist_online_seeded_document<S: StoragePort + ?Sized>(
                 ..DocumentRecord::new("documents", doc.local_id, "admin", timestamp_iso)
             },
         )?;
-        let saved = save_history_checkpoint_cas(
+        save_checkpoint(
             tx,
             &DocumentHistoryCheckpoint {
                 app_kind: "documents".to_owned(),
@@ -333,13 +367,8 @@ pub(super) fn persist_online_seeded_document<S: StoragePort + ?Sized>(
                 updated_at: timestamp_iso.to_owned(),
             },
             None,
+            "history checkpoint CAS conflict persisting online seeded document",
         )?;
-        if !saved {
-            return Err(RepoError::Conflict(format!(
-                "history checkpoint CAS conflict persisting online seeded document {}",
-                doc.local_id
-            )));
-        }
         if let Some(cid) = doc.container_id {
             replace_document_container_links(tx, doc.document_id, &[cid], timestamp_iso)?;
         }

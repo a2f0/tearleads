@@ -23,6 +23,7 @@ use crate::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
 };
 use crate::sync::mutations::{build_container_parent_wrap, rebase_container_writer_projection};
+use crate::sync::tests::fixtures::served_folder::{leaf_bundle, leaf_kek};
 use crate::sync::tests::sync_container_query_helpers::share_container_at;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
 use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor, signer_keys_for};
@@ -105,14 +106,6 @@ pub(super) fn key_epoch_of(bundle: &Value) -> u32 {
     u32::try_from(epoch).unwrap()
 }
 
-pub(super) fn last_kek(projection: &Value) -> &Value {
-    projection["containerKeks"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap()
-}
-
 pub(super) fn epoch_id(level: &Value) -> String {
     level["containerKeyEpochId"].as_str().unwrap().to_owned()
 }
@@ -124,7 +117,7 @@ pub(super) fn open_below(
     folder: &Value,
 ) -> Zeroizing<[u8; 32]> {
     let pair = derive_container_kek_wrapping_key_pair(parent_id, parent_kek).unwrap();
-    let wraps = last_kek(folder)["wraps"].as_array().unwrap();
+    let wraps = leaf_kek(folder)["wraps"].as_array().unwrap();
     let wrap = wraps
         .iter()
         .find(|w| w["recipientKind"] == "container")
@@ -218,7 +211,7 @@ impl Removed {
         let sub = then(&world, sub);
         let stale = rebase_container_writer_projection(&sub, &world.current).unwrap();
         let bobs_keys = StringMap::from([(
-            epoch_id(last_kek(&sub)),
+            epoch_id(leaf_kek(&sub)),
             open_below(ROOT, &world.root.container_kek, &sub),
         )]);
         seed_folders(&mut world.db);
@@ -404,12 +397,12 @@ fn queue_the_edit(db: &mut NativeSqliteConnection, number: usize, edit: &[u8]) {
 /// `document` once its only folder is as it is in `folder`.
 pub(super) fn served_in(document: &Value, folder: &Value) -> Value {
     let mut out = document.clone();
-    let leaf = folder["path"].as_array().unwrap().last().unwrap();
+    let leaf = leaf_bundle(folder);
     let targets = json!([{
         "containerId": folder["containerId"],
         "containerManifestHash": leaf["manifestHash"],
-        "containerKeyEpochId": last_kek(folder)["containerKeyEpochId"],
-        "containerKeyEpoch": last_kek(folder)["containerKeyEpoch"],
+        "containerKeyEpochId": leaf_kek(folder)["containerKeyEpochId"],
+        "containerKeyEpoch": leaf_kek(folder)["containerKeyEpoch"],
     }]);
     let hash = compute_document_content_key_target_hash(&targets).unwrap();
     out["documentKekTargets"]["documentKeyTargetHash"] = json!(hash);

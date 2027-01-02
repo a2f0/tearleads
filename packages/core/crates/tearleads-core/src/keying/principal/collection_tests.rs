@@ -4,7 +4,7 @@
 
 use tearleads_proto::v1 as proto;
 
-use super::super::collection::{normalize, run_text};
+use super::super::collection::{RunError, normalize_run, run_text};
 use super::super::*;
 use super::port_tests::{note, plain_error, read, read_noted};
 use super::vector_tests::{hex, json};
@@ -14,7 +14,11 @@ use crate::keying::{Draft, KeyingRefusal, KeyingRefusalKind, KeyingResult, read_
 
 fn normalized(kind: PrincipalCollectionKind, args: Arguments<'_>) -> KeyingResult<Draft<'_>> {
     let items = args.value("items");
-    let text = run_text(&normalize(kind, items, false)?);
+    let text = match normalize_run(kind, items, None, kind.normalizer_refuses_duplicates()) {
+        Ok(run) => run_text(&run.items),
+        Err(RunError::Refused(refusal)) => return Err(refusal),
+        Err(RunError::OutOfOrder) => panic!("a whole collection follows nothing"),
+    };
     // The order the service answers with names the same items.
     let order = kind.normalized_order(items, None).unwrap()?;
     assert_eq!(
