@@ -9,6 +9,7 @@
     clippy::too_many_lines
 )]
 
+use loro::LoroDoc;
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpMethod;
 use tearleads_client::repos::attachments::{PendingAttachmentRecord, upsert_pending_attachment};
@@ -46,6 +47,39 @@ use crate::sync::steps::step_machine_repair_fixture::{
     TestActor, build_stale_ancestor_doc_fixture,
 };
 
+/// An unsent note whose only edit attaches `payload` at `slot_id`, sent as `u1`.
+pub(super) fn queue_note_with_file(
+    db: &mut NativeSqliteConnection,
+    local_id: &str,
+    slot_id: &str,
+    payload: &[u8],
+) -> LoroDoc {
+    let doc = create_document_with_peer_id(21).unwrap();
+    initialize_document_kind(&doc, "note").unwrap();
+    let file = DocumentAttachment {
+        slot_id: slot_id.to_owned(),
+        name: "f.bin".to_owned(),
+        mime_type: Some("application/octet-stream".to_owned()),
+        byte_length: payload.len() as u64,
+        content_sha256: hex_lower(&sha256_bytes(payload)),
+    };
+    add_document_attachments(&doc, &[file]).unwrap();
+    let edit = DocumentHistoryUpdate {
+        id: format!("row-{local_id}"),
+        app_kind: "note".to_owned(),
+        local_id: local_id.to_owned(),
+        update_data: encode_base64(&export_updates_since(&doc, None).unwrap()),
+        state: HistoryUpdateState::QueuedLocal {
+            update_id: "u1".to_owned(),
+            partial: None,
+            rekey_count: 0,
+        },
+        created_at: SEC_ENV.now_iso.to_owned(),
+    };
+    append_history_updates(db, &[edit]).unwrap();
+    doc
+}
+
 #[test]
 fn upload_pending_skips_list_bindings_when_all_fresh_and_lists_when_requeued() {
     let mut db = NativeSqliteConnection::open_memory().unwrap();
@@ -54,36 +88,7 @@ fn upload_pending_skips_list_bindings_when_all_fresh_and_lists_when_requeued() {
 
     let payload = b"fresh attachment payload bytes";
     let sha = hex_lower(&sha256_bytes(payload));
-    let doc = create_document_with_peer_id(21).unwrap();
-    initialize_document_kind(&doc, "note").unwrap();
-    add_document_attachments(
-        &doc,
-        &[DocumentAttachment {
-            slot_id: "slot-1".to_owned(),
-            name: "f.bin".to_owned(),
-            mime_type: Some("application/octet-stream".to_owned()),
-            byte_length: payload.len() as u64,
-            content_sha256: sha.clone(),
-        }],
-    )
-    .unwrap();
-    let blob = export_updates_since(&doc, None).unwrap();
-    append_history_updates(
-        &mut db,
-        &[DocumentHistoryUpdate {
-            id: "row-up-1".to_owned(),
-            app_kind: "note".to_owned(),
-            local_id: "loc-up".to_owned(),
-            update_data: encode_base64(&blob),
-            state: HistoryUpdateState::QueuedLocal {
-                update_id: "u1".to_owned(),
-                partial: None,
-                rekey_count: 0,
-            },
-            created_at: SEC_ENV.now_iso.to_owned(),
-        }],
-    )
-    .unwrap();
+    let _ = queue_note_with_file(&mut db, "loc-up", "slot-1", payload);
 
     let mut blobs = MemoryBlobStore::default();
     blobs.write_blob("blob-key-1", payload).unwrap();

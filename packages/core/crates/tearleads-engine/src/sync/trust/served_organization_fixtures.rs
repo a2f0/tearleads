@@ -209,14 +209,31 @@ pub(in crate::sync) fn opened_with(
     else {
         return Ok(None);
     };
+    Ok(Some(opened_text(
+        &key,
+        organization_id,
+        document_id,
+        1,
+        update,
+    )))
+}
+
+/// The text of `update`, opened with the `key` that its document has at `key_epoch`.
+pub(in crate::sync) fn opened_text(
+    key: &[u8; 32],
+    organization_id: &str,
+    document_id: &str,
+    key_epoch: u32,
+    update: &Value,
+) -> String {
     let field = |name: &str| update[name].as_str().unwrap();
     let opened = decrypt_document_loro_update(
         &PureRustBulkCrypto,
-        &key,
+        key,
         &DocumentUpdateRecordMeta {
             organization_id,
             document_id,
-            content_key_epoch: 1,
+            content_key_epoch: key_epoch,
             update_id: field("id"),
             partial_start_vv: field("partialStartVersionVector"),
             partial_end_vv: field("partialEndVersionVector"),
@@ -228,7 +245,7 @@ pub(in crate::sync) fn opened_with(
     .unwrap();
     let read = create_document_with_peer_id(9).unwrap();
     import_update_slice(&read, &opened).unwrap();
-    Ok(Some(read_document_text(&read)))
+    read_document_text(&read)
 }
 
 pub(in crate::sync) fn document_record(

@@ -185,30 +185,22 @@ fn policy_warmup_reads_the_authority_that_the_organization_names() {
     let mut deps = sec_deps(&mut exec, &mut db, None, &mut rng, &mut held);
     let mut step = GroupPolicyWarmupStep::for_projection(&deps, &citing_folder(&custom.head));
 
-    let SyncStepProgress::NeedHttp(req1) = step.step(&mut deps, None, &mut warmed).unwrap() else {
-        panic!("expected fetch for grp-custom");
-    };
-    assert!(req1.url.contains("/principals/group/grp-custom/policy"));
-
-    let SyncStepProgress::NeedHttp(req2) = step
-        .step(
-            &mut deps,
-            Some(Ok(json_resp(200, &served_policy(&custom, &[])))),
-            &mut warmed,
-        )
-        .unwrap()
-    else {
-        panic!("expected fetch for the organization's policy");
-    };
-    assert!(req2.url.contains("/principals/organization/org-1/policy"));
-
-    let SyncStepProgress::NeedHttp(req3) = step
-        .step(&mut deps, Some(Ok(json_resp(200, org_bundle))), &mut warmed)
-        .unwrap()
-    else {
-        panic!("expected fetch for the Admins group that the policy names");
-    };
-    assert!(req3.url.contains("/principals/group/grp-auth/policy"));
+    for (answer, asked_next) in [
+        (None, "/principals/group/grp-custom/policy"),
+        (
+            Some(&served_policy(&custom, &[])),
+            "/principals/organization/org-1/policy",
+        ),
+        (Some(org_bundle), "/principals/group/grp-auth/policy"),
+    ] {
+        let answer = answer.map(|body| Ok(json_resp(200, body)));
+        let SyncStepProgress::NeedHttp(request) =
+            step.step(&mut deps, answer, &mut warmed).unwrap()
+        else {
+            panic!("expected a read of {asked_next}");
+        };
+        assert!(request.url.contains(asked_next), "{}", request.url);
+    }
 
     let SyncStepProgress::Done(staged) = step
         .step(
