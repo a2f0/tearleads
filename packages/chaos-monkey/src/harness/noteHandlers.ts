@@ -1,3 +1,5 @@
+import type { Folder } from "@tearleads/bob-and-alice/harness/world";
+import { mayUse, ROOT, seeFolder, seeNote } from "./actors";
 import {
   type ChaosState,
   canOpenNote,
@@ -19,31 +21,71 @@ function placesOf(
   return note ? world.model.documentContainers(note.documentId) : [];
 }
 
+/** Where `moveFolder` puts a folder, if `actor` may put one there. */
+function destinationOf(
+  state: ChaosState,
+  actor: string,
+  parent: string,
+): Folder | null {
+  if (parent === ROOT) {
+    return actor === state.alice.name ? state.world.root(state.alice) : null;
+  }
+  return mayUse(state, actor, parent, "write")
+    ? named(state.folders, parent)
+    : null;
+}
+
+/** Whether `actor` may write to `document` through a place besides `except`. */
+function mayWriteElsewhere(
+  state: ChaosState,
+  actor: string,
+  document: string,
+  except: string,
+): boolean {
+  const places = placesOf(state, document);
+  return [...state.folders].some(
+    ([name, { id }]) =>
+      name !== except &&
+      places.includes(id) &&
+      mayUse(state, actor, name, "write"),
+  );
+}
+
 /** Folders, notes, and the devices that hold them. */
 export const noteHandlers: OperationHandlers<
   | "createDocument"
   | "createFolder"
   | "editDocument"
   | "linkDocument"
+  | "moveFolder"
   | "newDevice"
   | "restartDevice"
   | "unlinkDocument"
 > = {
   createDocument: {
-    canApply: ({ documents, folders }, { document, folder }) =>
-      folders.has(folder) && !documents.has(document),
-    async run({ alice, documents, folders, world }, operation) {
-      const folder = named(folders, operation.folder);
-      const note = await world.createDocument(alice, folder, operation.line);
-      documents.set(operation.document, note);
+    canApply: (state, { actor, document, folder }) =>
+      !state.documents.has(document) && mayUse(state, actor, folder, "write"),
+    async run(state, operation) {
+      const actor = namedUser(state, operation.actor);
+      const folder = named(state.folders, operation.folder);
+      await seeFolder(state.world, actor, folder);
+      state.documents.set(
+        operation.document,
+        await state.world.createDocument(actor, folder, operation.line),
+      );
     },
   },
   createFolder: {
-    canApply: ({ folders }, { folder, parent }) =>
-      folders.has(parent) && !folders.has(folder),
-    async run({ alice, folders, world }, { folder, parent }) {
-      const created = world.createFolder(alice, named(folders, parent), folder);
-      folders.set(folder, await created);
+    canApply: (state, { actor, folder, parent }) =>
+      !state.folders.has(folder) && mayUse(state, actor, parent, "write"),
+    async run(state, operation) {
+      const actor = namedUser(state, operation.actor);
+      const parent = named(state.folders, operation.parent);
+      await seeFolder(state.world, actor, parent);
+      state.folders.set(
+        operation.folder,
+        await state.world.createFolder(actor, parent, operation.folder),
+      );
     },
   },
   editDocument: {
@@ -57,19 +99,41 @@ export const noteHandlers: OperationHandlers<
     },
   },
   linkDocument: {
-    canApply(state, { document, folder }) {
-      const target = state.folders.get(folder);
-      const places = placesOf(state, document);
+    canApply: (state, { actor, document, folder }) =>
+      mayUse(state, actor, folder, "write") &&
+      !placesOf(state, document).includes(named(state.folders, folder).id) &&
+      mayWriteElsewhere(state, actor, document, folder),
+    async run(state, operation) {
+      const actor = namedUser(state, operation.actor);
+      const folder = named(state.folders, operation.folder);
+      const note = named(state.documents, operation.document);
+      await seeFolder(state.world, actor, folder);
+      await seeNote(state.world, actor, note);
+      await state.world.linkDocument(actor, note, folder);
+    },
+  },
+  moveFolder: {
+    canApply(state, operation) {
+      const { actor, folder: name } = operation;
+      const parent = destinationOf(state, actor, operation.parent);
+      if (!parent || !mayUse(state, actor, name, "admin")) return false;
+      const folder = named(state.folders, name);
+      const { model } = state.world;
       return (
-        target !== undefined && places.length > 0 && !places.includes(target.id)
+        // Not to where it is, and not into itself.
+        model.containerPath(folder.id)[1] !== parent.id &&
+        !model.containerPath(parent.id).includes(folder.id)
       );
     },
-    run: ({ alice, documents, folders, world }, { document, folder }) =>
-      world.linkDocument(
-        alice,
-        named(documents, document),
-        named(folders, folder),
-      ),
+    async run(state, operation) {
+      const actor = namedUser(state, operation.actor);
+      const folder = named(state.folders, operation.folder);
+      const parent = destinationOf(state, actor.name, operation.parent);
+      if (!parent) throw new Error(`The run has no ${operation.parent}`);
+      await seeFolder(state.world, actor, folder);
+      await seeFolder(state.world, actor, parent);
+      await state.world.moveFolder(actor, folder, parent);
+    },
   },
   newDevice: {
     canApply: ({ users }, { user }) =>
@@ -87,19 +151,18 @@ export const noteHandlers: OperationHandlers<
     },
   },
   unlinkDocument: {
-    canApply(state, { document, folder }) {
-      const target = state.folders.get(folder);
-      const places = placesOf(state, document);
-      // A note keeps at least one place.
-      return (
-        target !== undefined && places.length > 1 && places.includes(target.id)
-      );
+    canApply: (state, { actor, document, folder }) =>
+      mayUse(state, actor, folder, "write") &&
+      placesOf(state, document).includes(named(state.folders, folder).id) &&
+      // A note keeps at least one place, where the same person may write to it.
+      mayWriteElsewhere(state, actor, document, folder),
+    async run(state, operation) {
+      const actor = namedUser(state, operation.actor);
+      const folder = named(state.folders, operation.folder);
+      const note = named(state.documents, operation.document);
+      await seeFolder(state.world, actor, folder);
+      await seeNote(state.world, actor, note);
+      await state.world.unlinkDocument(actor, note, folder);
     },
-    run: ({ alice, documents, folders, world }, { document, folder }) =>
-      world.unlinkDocument(
-        alice,
-        named(documents, document),
-        named(folders, folder),
-      ),
   },
 };

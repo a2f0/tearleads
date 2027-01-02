@@ -123,21 +123,29 @@ export class AccessModel {
     return true;
   }
 
+  /** `containerId` and every container above it, nearest first. */
+  containerPath(containerId: string): readonly string[] {
+    const path = new Set<string>();
+    let current: string | null = containerId;
+    while (current !== null && !path.has(current)) {
+      path.add(current);
+      current = this.requireContainer(current).parentId;
+    }
+    return [...path];
+  }
+
   /** The highest level `userId` holds on `containerId`, through any path. */
   containerLevel(userId: string, containerId: string): AccessLevel | null {
     let best: AccessLevel | null = null;
-    const seen = new Set<string>();
-    let current: string | null = containerId;
-    while (current !== null && !seen.has(current)) {
-      seen.add(current);
-      const container = this.requireContainer(current);
-      for (const { subject, level } of container.grants.values()) {
+    for (const held of this.containerPath(containerId)) {
+      for (const { subject, level } of this.requireContainer(
+        held,
+      ).grants.values()) {
         if (!this.subjectIncludes(subject, userId)) continue;
         if (best === null || LEVEL_RANK[level] > LEVEL_RANK[best]) {
           best = level;
         }
       }
-      current = container.parentId;
     }
     return best;
   }

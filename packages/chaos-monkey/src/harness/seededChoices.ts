@@ -1,3 +1,4 @@
+import { ROOT } from "./actors";
 import { canApply } from "./applyOperation";
 import type { ChaosOperation } from "./chaosOperations";
 import { type ChaosState, canOpenNote } from "./chaosState";
@@ -21,9 +22,8 @@ interface Choice {
 /** One moment of a seeded run: what there is, and how to pick from it. */
 interface Turn {
   readonly state: ChaosState;
-  readonly next: () => number;
   readonly pick: <Item>(items: readonly Item[]) => Item;
-  /** A line of text that no other edit of the run writes. */
+  /** A line of text that no other edit of the run writes with this `tag`. */
   readonly line: (actor: string, tag: string) => string;
 }
 
@@ -51,52 +51,59 @@ function pairs<One, Other, Pair>(
   return [...ones].flatMap((one) => all.map((other) => pair(one, other)));
 }
 
+/** What each user could do to each place, whether they may or not. */
 function noteChoices(turn: Turn): readonly Choice[] {
-  const { line, pick, state } = turn;
+  const { line, state } = turn;
+  const users = state.users.map(({ name }) => name);
   const folders = [...state.folders.keys()];
   const documents = [...state.documents.keys()];
-  const places = pairs(documents, folders, (document, folder) => ({
-    document,
-    folder,
+  const deeds = pairs(users, folders, (actor, folder) => ({ actor, folder }));
+  const moves = pairs(deeds, [ROOT, ...folders], (deed, parent) => ({
+    ...deed,
+    parent,
   }));
-  const choices: Choice[] = [];
-  if (folders.length < MAX_FOLDERS) {
-    const folder = `Folder-${folders.length + 1}`;
-    choices.push({
-      choose: () => ({ folder, kind: "createFolder", parent: pick(folders) }),
-      weight: 1,
-    });
-  }
-  if (documents.length < MAX_DOCUMENTS) {
-    choices.push({
-      choose: () => ({
-        document: `note-${documents.length + 1}`,
-        folder: pick(folders),
+  const places = pairs(documents, deeds, (document, deed) => ({
+    ...deed,
+    document,
+  }));
+  const folder = `Folder-${folders.length + 1}`;
+  const document = `note-${documents.length + 1}`;
+  const lists: readonly (readonly [number, readonly ChaosOperation[]])[] = [
+    [
+      folders.length < MAX_FOLDERS ? 1 : 0,
+      deeds.map(({ actor, folder: parent }) => ({
+        actor,
+        folder,
+        kind: "createFolder",
+        parent,
+      })),
+    ],
+    [
+      documents.length < MAX_DOCUMENTS ? 2 : 0,
+      deeds.map((deed) => ({
+        ...deed,
+        document,
         kind: "createDocument",
-        line: line(state.alice.name, "create"),
-      }),
-      weight: 2,
-    });
-  }
-  return [
-    ...choices,
-    ...oneOf(
-      turn,
-      2,
-      places.map((place) => ({ ...place, kind: "linkDocument" })),
-    ),
-    ...oneOf(
-      turn,
-      2,
-      places.map((place) => ({ ...place, kind: "unlinkDocument" })),
-    ),
+        line: line(deed.actor, "create"),
+      })),
+    ],
+    [2, places.map((place) => ({ ...place, kind: "linkDocument" }))],
+    [2, places.map((place) => ({ ...place, kind: "unlinkDocument" }))],
+    [2, moves.map((move) => ({ ...move, kind: "moveFolder" }))],
   ];
+  return lists.flatMap(([weight, operations]) =>
+    weight > 0 ? oneOf(turn, weight, operations) : [],
+  );
 }
 
 function shareChoices(turn: Turn): readonly Choice[] {
-  const { peers, folders } = turn.state;
-  const shares = pairs(folders.keys(), peers, (folder, { name }) => ({
+  const { folders, peers, users } = turn.state;
+  const deeds = pairs(folders.keys(), users, (folder, { name }) => ({
+    actor: name,
     folder,
+  }));
+  const shares = pairs(deeds, peers, (deed, { name }) => ({
+    ...deed,
     user: name,
   }));
   return [
@@ -113,9 +120,9 @@ function shareChoices(turn: Turn): readonly Choice[] {
   ];
 }
 
-/** A group gets to read a folder in two of five cases, and to write in it else. */
+/** Each level is as likely as the next. */
 function grantChoices(
-  { next, pick, state }: Turn,
+  { pick, state }: Turn,
   shares: readonly { folder: string; group: string }[],
 ): readonly Choice[] {
   const possible = shares
@@ -129,7 +136,7 @@ function grantChoices(
     {
       choose: () => ({
         ...pick(possible),
-        level: next() < 0.4 ? "read" : "write",
+        level: pick(["admin", "read", "write"] as const),
       }),
       weight: 2,
     },
@@ -263,14 +270,9 @@ export function createSeededChooser(
   seed: number,
 ): (step: number) => ChaosOperation | Promise<ChaosOperation> {
   const next = createSeededRng(seed);
-  let edits = 0;
   return (step) => {
     const turn: Turn = {
-      line(actor, tag) {
-        edits += 1;
-        return `step-${step}-rev-${edits}-${actor}-${tag}\n`;
-      },
-      next,
+      line: (actor, tag) => `step-${step}-${actor}-${tag}\n`,
       pick(items) {
         const picked = items[Math.floor(next() * items.length)];
         if (picked === undefined) throw new Error("Nothing to pick from");
