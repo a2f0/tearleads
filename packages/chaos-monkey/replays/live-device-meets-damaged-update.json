@@ -1,0 +1,9 @@
+{
+  "failure": "bob: unexpected incident invalid_shape document.sync",
+  "operations": [
+    {
+      "document": "note-1",
+      "kind": "corruptNewestUpdate"
+    }
+  ]
+}
