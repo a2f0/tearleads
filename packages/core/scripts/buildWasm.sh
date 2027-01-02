@@ -84,9 +84,8 @@ build_wasm_variant "$OUT_DIR/tearleads_wasm_bg.wasm" "${TEARLEADS_WASM_MAX_GZIP_
 
 # Slim page-helpers WASM: browser and desktop/mobile renderer targets only
 # (strips PQC, envelope, canonical JSON/signer, HMAC, streaming SHA-256,
-# keying verification, transparency, non-State document projectors, and
-# stateful ViewModel sessions so browsers avoid downloading unused server/test
-# crypto).
+# keying verification, transparency, and non-State document projectors so
+# browsers avoid downloading unused server/test crypto).
 build_wasm_variant "$PAGE_OUT_DIR/tearleads_page_wasm_bg.wasm" "${TEARLEADS_PAGE_WASM_MAX_GZIP_BYTES:-118000}" --features page-only
 
 bun "$PKG_ROOT/scripts/emitInlineWasm.ts"

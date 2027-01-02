@@ -3,27 +3,17 @@
 //!
 //! Exposes the same unified Protobuf RPC routing as `tearleads-wasm` for native
 //! mobile (`UniFFI` Swift/Kotlin), desktop, and CLI hosts with zero `wasm-bindgen`
-//! or `WebView` dependencies, plus non-`wasm32` native bulk-crypto and host
-//! runtime composition (`native_crypto`, `native_host`, `native_drivers`).
+//! or `WebView` dependencies, plus non-`wasm32` bulk crypto (`native_crypto`).
 
 /// Native hardware-accelerated [`tearleads_client::ports::BulkCryptoPort`]
 /// adapter and `.tbu` v19 backup chunk AEAD helpers (non-`wasm32` targets).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native_crypto;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod native_drivers;
-/// Validated native host runtime composing all seven I/O ports and in-process
-/// `ViewModel` sessions (non-`wasm32` targets).
-#[cfg(not(target_arch = "wasm32"))]
-pub mod native_host;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod native_tests;
+mod native_crypto_tests;
 
 use tearleads_proto::v1::{RpcRequest, RpcResponse};
 use zeroize::Zeroize as _;
-
-/// Semantic version of the native FFI boundary crate.
-pub const FFI_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Dispatches an encoded `tearleads.core.v1.RpcRequest` across the core,
 /// client-engine, and `ViewModel` service namespaces, wiping the caller's request
@@ -106,12 +96,14 @@ pub fn dispatch_page_request(request: &RpcRequest) -> RpcResponse {
 
 #[cfg(test)]
 mod tests {
-    use tearleads_proto::client::v1::{GetEngineInfoRequest, GetEngineInfoResponse};
+    use tearleads_client::backup::header::encode_backup_file_header;
+    use tearleads_proto::client::v1::{
+        ParseBackupFileHeaderRequest, ParseBackupFileHeaderResponse,
+    };
     use tearleads_proto::v1::{PingRequest, PingResponse};
     use tearleads_proto::viewmodels::v1::{
-        AppRuntimeEffect, AppRuntimeEventKind, AppRuntimeStatus, CreateViewModelSessionRequest,
-        CreateViewModelSessionResponse, DisposeViewModelSessionRequest,
-        DisposeViewModelSessionResponse, TransitionAppRuntimeRequest, TransitionAppRuntimeResponse,
+        AppRuntimeEffect, AppRuntimeEventKind, AppRuntimeStatus, TransitionAppRuntimeRequest,
+        TransitionAppRuntimeResponse,
     };
 
     use super::*;
@@ -168,27 +160,15 @@ mod tests {
         );
         assert_eq!(ping.message, "native");
 
-        let info: GetEngineInfoResponse = call(
-            "tearleads.client.v1.ClientEngineService/GetEngineInfo",
-            &GetEngineInfoRequest {},
-        );
-        assert_eq!(info.supported_ports.len(), 7);
-
-        let session: CreateViewModelSessionResponse = call(
-            "tearleads.viewmodels.v1.ViewModelService/CreateViewModelSession",
-            &CreateViewModelSessionRequest {
-                scope_key: "native-test".to_owned(),
+        let parsed: ParseBackupFileHeaderResponse = call(
+            "tearleads.client.v1.ClientBackupService/ParseBackupFileHeader",
+            &ParseBackupFileHeaderRequest {
+                bytes: encode_backup_file_header(false, None, &[], &[])
+                    .unwrap()
+                    .to_vec(),
             },
         );
-        assert!(session.session_id > 0);
-        let disposed: DisposeViewModelSessionResponse = call(
-            "tearleads.viewmodels.v1.ViewModelService/DisposeViewModelSession",
-            &DisposeViewModelSessionRequest {
-                session_id: session.session_id,
-                scope_key: "native-test".to_owned(),
-            },
-        );
-        assert!(disposed.disposed);
+        assert!(!parsed.encrypted);
 
         let runtime: TransitionAppRuntimeResponse = call(
             "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionAppRuntime",
@@ -253,9 +233,7 @@ mod tests {
             "tearleads.core.v1.HashService/Sha256StreamUpdate",
             "tearleads.core.v1.HashService/Sha256StreamFinalize",
             "tearleads.core.v1.UserDeviceStateService/FormatDevicePairingToken",
-            "tearleads.client.v1.ClientEngineService/GetEngineInfo",
             "tearleads.client.v1.ClientSyncService/ClassifySyncRefusal",
-            "tearleads.viewmodels.v1.ViewModelService/CreateViewModelSession",
         ] {
             let code = page_refusal(excluded, &());
             assert_eq!(code, i32::from(ErrorCode::Unimplemented), "{excluded}");

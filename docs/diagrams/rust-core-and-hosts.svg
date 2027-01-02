@@ -74,7 +74,7 @@
 
   <rect x="510" y="184" width="182" height="72" rx="4" class="box"/>
   <text x="520" y="204" class="name">tearleads-ffi</text>
-  <text x="520" y="222" class="meta">NativeHostRuntime,</text>
+  <text x="520" y="222" class="meta">RPC router,</text>
   <text x="520" y="238" class="meta">NativeBulkCrypto</text>
 
   <rect x="28" y="266" width="326" height="64" rx="4" class="box"/>

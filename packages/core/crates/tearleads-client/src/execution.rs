@@ -7,18 +7,11 @@
 //! and Electrobun, or the Tokio/OS driver on native Rust hosts) executes them
 //! and feeds the results back as events.
 
-use crate::ports::{HttpRequest, SaveFileRequest, SqlQuery, WebSocketFrame};
+use crate::ports::{HttpRequest, WebSocketFrame};
 
 /// Explicit side effect requested by a Sans-I/O client engine transition.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HostEffect {
-    /// Execute a SQL query against [`crate::ports::StoragePort`].
-    ExecuteSql {
-        /// Correlation identifier echoed when results return.
-        request_id: u64,
-        /// SQL statement and bindings to run.
-        query: SqlQuery,
-    },
     /// Send an HTTP request through [`crate::ports::HttpPort`].
     SendHttp {
         /// Correlation identifier echoed when the response returns.
@@ -54,18 +47,6 @@ pub enum HostEffect {
     CancelTimer {
         /// Timer tag to cancel.
         timer_id: u64,
-    },
-    /// Invoke a host capability to save a user-visible file.
-    SaveFile {
-        /// Correlation identifier for completion tracking.
-        request_id: u64,
-        /// File payload and metadata.
-        request: SaveFileRequest,
-    },
-    /// Clear host native caches as part of device reset.
-    ClearNativeCache {
-        /// Correlation identifier for completion tracking.
-        request_id: u64,
     },
     /// Notify observers that one or more named state slices changed.
     InvalidateSlices {
