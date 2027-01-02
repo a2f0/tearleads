@@ -12,7 +12,6 @@
     "packages/app/src/mini-apps/org-manager": 181,
     "packages/app/src/mini-apps/shared/blob-pick/blob-list": 113,
     "packages/app/src/stores/document-history": 122,
-    "packages/app/test/helpers": 105,
     "packages/bob-and-alice/src/harness": 190,
     "packages/client-sdk/src/engine": 110,
     "packages/client-sdk/src/engine-workflows/auth": 114,

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createFakeIndexedDb } from "../../../test/helpers/data/localKeyringFakes";
+import { createFakeIndexedDb } from "@tearleads/test-utils";
 import {
   createBrowserLocalKeyring,
   createLocalKeyring,

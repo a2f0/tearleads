@@ -5,9 +5,9 @@ import {
   type LocalKeyringManifestStore,
   type WrappingKeyKeystore,
 } from "@tearleads/client-sdk";
+import { createFakeIndexedDb } from "@tearleads/test-utils";
 import { act, cleanup, waitFor } from "@testing-library/react";
 import { createStubBackgroundAudioPlayer } from "../../../test/helpers/backgroundAudioPlayerStub";
-import { createFakeIndexedDb } from "../../../test/helpers/fakeIndexedDb";
 import {
   BLOB_STORE_SCOPE,
   mountLocalKeyringLockWithPin,
