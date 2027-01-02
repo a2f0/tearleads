@@ -1,6 +1,6 @@
 //! Online owner self-contact seeding (`spec.owner`) for fresh and `"You"` accounts.
 
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::attachments::list_attachment_blob_projections;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, find_document_by_server_id, get_document,
@@ -22,6 +22,7 @@ use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::document_push::{DocumentPushOutcome, random_uuid_v4};
 use crate::sync::document_stale_heal::{StaleHealPushSpec, push_queued_document_updates_with_heal};
 use crate::sync::ids::DocumentId;
+use crate::sync::mutations::PortTypes;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::SeedError;
@@ -60,20 +61,15 @@ struct OwnerPreparedSeed<'a> {
     seed_tag: &'a str,
 }
 
-pub(super) fn seed_owner_contact_online<S, B, H, C, R, K, A>(
-    ctx: &mut OnlineSeedCtx<'_, '_, '_, S, B, H, C, R, K, A>,
+pub(super) fn seed_owner_contact_online<P: PortTypes, B, A>(
+    ctx: &mut OnlineSeedCtx<'_, '_, '_, P, B, A>,
     owner_user_id: &str,
     contacts_container_id: &str,
     report: &mut SeedContinuityOnlineReport,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<(), SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
     A: SeedAssetSource + ?Sized,
 {
     let Some(owner_doc) = owner_seed_document(
@@ -143,19 +139,14 @@ where
     Ok(())
 }
 
-fn merge_existing_owner_self_contact_online<S, B, H, C, R, K>(
-    exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
+fn merge_existing_owner_self_contact_online<P: PortTypes, B>(
+    exec: &mut OnlineDocExec<'_, '_, '_, P, B>,
     target: &OwnerSelfContactTarget<'_>,
     seed: &OwnerPreparedSeed<'_>,
     report: &mut SeedContinuityOnlineReport,
 ) -> Result<(), SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
 {
     let mut peer_seed = [0_u8; 32];
     exec.lane
@@ -295,8 +286,8 @@ where
     Ok(true)
 }
 
-fn push_and_persist_owner_merge_online<S, B, H, C, R, K>(
-    exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
+fn push_and_persist_owner_merge_online<P: PortTypes, B>(
+    exec: &mut OnlineDocExec<'_, '_, '_, P, B>,
     target: &OwnerSelfContactTarget<'_>,
     doc_projection: serde_json::Value,
     doc: &loro::LoroDoc,
@@ -304,12 +295,7 @@ fn push_and_persist_owner_merge_online<S, B, H, C, R, K>(
     peer_id: u64,
 ) -> Result<(), SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
 {
     let end_vv = encode_version_vector(doc);
     let manifest_hash = doc_projection
@@ -392,20 +378,13 @@ where
     )
 }
 
-fn pull_owner_remote_updates<S, H, C, R, K>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+fn pull_owner_remote_updates<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     local_id: &str,
     document_id: &str,
     input: &mut SeedContinuityOnlineInput<'_>,
     warmed_signers: &mut Option<crate::sync::WriterKeyMap>,
-) -> Result<(serde_json::Value, PulledDocSummary), SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
+) -> Result<(serde_json::Value, PulledDocSummary), SeedError> {
     let doc_projection = fetch_document_projection_warming_into(
         lane.storage,
         lane.client,

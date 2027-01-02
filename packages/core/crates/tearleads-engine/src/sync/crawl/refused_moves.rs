@@ -7,7 +7,7 @@
 //! moves.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_access::normalize_effective_access_level;
 use tearleads_client::repos::containers::get_container;
@@ -27,6 +27,7 @@ use crate::sync::mutations::move_intent_replay::ContainerMoveReplayOutcome;
 use crate::sync::mutations::plan_helpers::read_projection_leaf;
 use crate::sync::runner::executor_trust::fetch_and_verify_container_projection;
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
+use crate::sync::transport::lane_ports::PortTypes;
 
 const MAX_LISTED_MOVES: usize = 4_096;
 
@@ -261,18 +262,11 @@ pub(in crate::sync) fn is_moved_since(
 /// Fetches and verifies `intent.subject_id` alone to detect whether a newer
 /// verified server move superseded `intent`, even when the old destination is
 /// missing locally or unreadable remotely.
-pub(in crate::sync) fn fetch_superseded_source_projection<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+pub(in crate::sync) fn fetch_superseded_source_projection<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     intent: &LocalIntentRecord,
     now_iso: &str,
-) -> Result<Option<Value>, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<Option<Value>, SyncError> {
     ports
         .exec
         .remove_verified_container_projection(&intent.subject_id);

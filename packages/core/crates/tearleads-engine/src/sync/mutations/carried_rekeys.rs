@@ -34,69 +34,8 @@ use super::wire_types::{
 };
 use super::workflows::ContainerMutationContext;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
+use crate::sync::transport::lane_ports::{PortTypes, SyncLanePorts};
 use crate::sync::trust::served_organization::{ServedProjectionRef, hold_to_known_organization};
-
-/// Host I/O ports required for carried descendant rekey planning and staged submission.
-pub struct CarriedRekeyPorts<
-    'a,
-    'c,
-    S: ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: ?Sized,
-    R: ?Sized,
-> {
-    /// Local client SQLite storage port.
-    pub storage: &'a mut S,
-    /// Authenticated sync HTTP client.
-    pub client: &'a mut SyncHttpClient<'c, H, K>,
-    /// Bulk symmetric/PQC crypto port.
-    pub crypto: &'a C,
-    /// Cryptographic RNG port.
-    pub rng: &'a mut R,
-    /// Held projection citations accumulated across queries in this pass.
-    pub held: &'a mut HeldProjectionCitations,
-}
-
-impl<'a, 'c, S, H, K, C, R> CarriedRekeyPorts<'a, 'c, S, H, K, C, R>
-where
-    S: ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: ?Sized,
-    R: ?Sized,
-{
-    /// Constructs a [`CarriedRekeyPorts`] bundle from host I/O references.
-    #[must_use]
-    pub const fn new(
-        storage: &'a mut S,
-        client: &'a mut SyncHttpClient<'c, H, K>,
-        crypto: &'a C,
-        rng: &'a mut R,
-        held: &'a mut HeldProjectionCitations,
-    ) -> Self {
-        Self {
-            storage,
-            client,
-            crypto,
-            rng,
-            held,
-        }
-    }
-}
-
-impl<S, H, K, C, R> std::fmt::Debug for CarriedRekeyPorts<'_, '_, S, H, K, C, R>
-where
-    S: ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: ?Sized,
-    R: ?Sized,
-{
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CarriedRekeyPorts").finish_non_exhaustive()
-    }
-}
 
 /// Inputs for [`plan_served_descendant_rekeys`].
 pub(in crate::sync) struct ServedDescendantRekeyInput<'a> {
@@ -151,14 +90,8 @@ where
 /// Returns [`SyncError::ContainerCarriedRekeyLimit`] if the cap is exceeded,
 /// [`SyncError::Protocol`] if a served projection is unrelated or cross-org, or
 /// [`SyncError`] on HTTP/crypto/access failure.
-pub fn plan_carried_descendant_rekeys<
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
->(
-    ports: &mut CarriedRekeyPorts<'_, '_, S, H, K, C, R>,
+pub fn plan_carried_descendant_rekeys<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     primary_plan: &ContainerRotationPlan,
     required_container_ids: &[String],
     ctx: &ContainerMutationContext<'_>,
@@ -168,8 +101,12 @@ pub fn plan_carried_descendant_rekeys<
     if unique_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let served_by_id =
-        fetch_served_descendant_projections(ports.storage, ports.client, &unique_ids, ports.held)?;
+    let served_by_id = fetch_served_descendant_projections(
+        ports.storage,
+        ports.client,
+        &unique_ids,
+        ports.held_citations,
+    )?;
     plan_served_descendant_rekeys(
         ports.storage,
         ports.crypto,
@@ -389,20 +326,13 @@ pub struct SubmittedContainerRotation {
 /// # Errors
 /// Returns [`SyncError`] on HTTP failure, `ContainerCarriedRekeyLimit`,
 /// `ContainerPathTooDeep`, or ack correlation mismatch.
-pub fn submit_rotation_carrying_descendants<S, H, K, C, R>(
-    ports: &mut CarriedRekeyPorts<'_, '_, S, H, K, C, R>,
+pub fn submit_rotation_carrying_descendants<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     endpoint_path: &str,
     primary_plan: &ContainerRotationPlan,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<SubmittedContainerRotation, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<SubmittedContainerRotation, SyncError> {
     match ports.client.post_json_verified(
         ports.storage,
         endpoint_path,
@@ -432,7 +362,7 @@ where
                 ports.storage,
                 ports.client,
                 &unique_ids,
-                ports.held,
+                ports.held_citations,
             )?;
             let (carried_plans, verified_by_id) = plan_served_descendant_rekeys_verified(
                 ports.storage,

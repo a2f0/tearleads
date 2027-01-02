@@ -7,9 +7,7 @@ use std::sync::Arc;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::transparency::TransparencyTrustManifest;
 
-use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
-};
+use tearleads_client::ports::{ClockPort, RngPort, StoragePort, WebSocketPort};
 use tearleads_client::repos::container_restorations::renew_container_restoration_tries;
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
@@ -38,6 +36,7 @@ pub use crate::sync::transport::coordinator_types::{
 };
 use crate::sync::transport::coordinator_types::{LaneFailure, OrganizationPauseGate};
 use crate::sync::transport::http::SessionContext;
+use crate::sync::transport::lane_ports::PortTypes;
 use crate::sync::transport::realtime::RealtimeController;
 
 /// Top-level imperative Tearleads sync engine coordinator.
@@ -253,18 +252,13 @@ impl SyncEngine {
     ///
     /// # Errors
     /// Returns [`SyncError`] on SQLite or WebSocket send failure.
-    pub fn on_local_tree_hydrated<S, H, W, B, C, K, R>(
+    pub fn on_local_tree_hydrated<P: PortTypes, W, B>(
         &mut self,
-        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        deps: &mut SyncEngineDeps<'_, P, W, B>,
     ) -> Result<(), SyncError>
     where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
         W: WebSocketPort + ?Sized,
         B: BlobStorePort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
     {
         self.ensure_active()?;
         self.tree_ready = true;
@@ -387,18 +381,13 @@ impl SyncEngine {
     ///
     /// # Errors
     /// Returns [`SyncError`] if logged out, or on SQLite or WebSocket send failure.
-    pub fn on_ws_open<S, H, W, B, C, K, R>(
+    pub fn on_ws_open<P: PortTypes, W, B>(
         &mut self,
-        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        deps: &mut SyncEngineDeps<'_, P, W, B>,
     ) -> Result<(), SyncError>
     where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
         W: WebSocketPort + ?Sized,
         B: BlobStorePort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
     {
         self.ensure_active()?;
         self.attempted_fenced_root_fallbacks.clear();
@@ -426,21 +415,16 @@ impl SyncEngine {
     /// # Errors
     /// Returns [`SyncError`] if logged out or on fatal local client construction errors;
     /// lane HTTP/crypto failures record local backoff and attention codes cleanly.
-    pub fn step<S, H, W, B, C, K, R, E>(
+    pub fn step<P: PortTypes, W, B, E>(
         &mut self,
-        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        deps: &mut SyncEngineDeps<'_, P, W, B>,
         executor: &mut E,
         now_iso: &str,
     ) -> Result<SyncStepReport, SyncError>
     where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
         W: WebSocketPort + ?Sized,
         B: BlobStorePort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
-        E: SyncLaneExecutor<S, H, B, C, K, R> + ?Sized,
+        E: SyncLaneExecutor<P, B> + ?Sized,
     {
         self.ensure_active()?;
         let now_ms = deps.clock.now_ms();

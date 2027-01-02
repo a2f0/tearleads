@@ -16,6 +16,7 @@ use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
+use tearleads_engine::sync::mutations::SyncLanePorts;
 use tearleads_engine::sync::mutations::workflows::revoke_container;
 
 use super::harness::{APP_KIND, LiveClient, NOW_ISO, ProvisionData};
@@ -229,7 +230,7 @@ pub fn run_catchup_access_propagation_below_root_scenario(provision: &ProvisionD
             .unwrap();
         let ctx = alice.executor.mutation_context(&NOW_ISO);
         let mut known = alice.executor.known_container_keks().clone();
-        let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
+        let mut lane = SyncLanePorts::new(
             alice.store.db_mut(),
             &mut client,
             &alice.crypto,

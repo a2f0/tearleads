@@ -24,9 +24,9 @@ use crate::sync::hex_lower;
 use crate::sync::keys::epoch_keys::KeyringEntry;
 use crate::sync::mutations::{
     ContainerProjectionWire, ContainerRotationPlan, ContainerRotationPlanInput, MoveMode,
-    MovePlanOutcome, MovedContainerOutcome, build_container_move_plan, build_container_rekey_plan,
-    build_container_revoke_plan, derive_container_manifest_from_state, move_container,
-    recite_container, recite_held_descendants, rekey_container,
+    MovePlanOutcome, MovedContainerOutcome, SyncLanePorts, build_container_move_plan,
+    build_container_rekey_plan, build_container_revoke_plan, derive_container_manifest_from_state,
+    move_container, recite_container, recite_held_descendants, rekey_container,
 };
 use crate::sync::projections_wire::{
     compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
@@ -77,7 +77,7 @@ fn submit_rekey_ack(
         )
     });
     let mut client = authed_mock_client(&mut http, clock);
-    let mut lane = crate::sync::mutations::SyncLanePorts::new(db, &mut client, crypto, rng, held);
+    let mut lane = SyncLanePorts::new(db, &mut client, crypto, rng, held);
     rekey_container(
         &mut lane,
         crate::sync::mutations::ContainerProjectionWire::from_wire(projection),
@@ -110,7 +110,7 @@ fn verify_rekey_override_lineage(
     let mut http_unused = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
     {
         let mut cu = authed_mock_client(&mut http_unused, clock);
-        let mut lane = crate::sync::mutations::SyncLanePorts::new(db, &mut cu, crypto, rng, held);
+        let mut lane = SyncLanePorts::new(db, &mut cu, crypto, rng, held);
         let rk1_wire =
             crate::sync::mutations::ContainerProjectionWire::from_wire(&rk1.writer_projection);
         assert!(matches!(
@@ -213,7 +213,7 @@ fn verify_move_replay_and_depth_guard(
     });
     let moved = {
         let mut c_mv = authed_mock_client(&mut http_mv, clock);
-        let mut lane = crate::sync::mutations::SyncLanePorts::new(db, &mut c_mv, crypto, rng, held);
+        let mut lane = SyncLanePorts::new(db, &mut c_mv, crypto, rng, held);
         match move_container(
             &mut lane,
             crate::sync::mutations::ContainerProjectionWire::from_wire(&child.writer_projection),
@@ -245,8 +245,7 @@ fn verify_move_replay_and_depth_guard(
     });
     let replayed = {
         let mut c_rep = authed_mock_client(&mut http_replay, clock);
-        let mut lane =
-            crate::sync::mutations::SyncLanePorts::new(db, &mut c_rep, crypto, rng, held);
+        let mut lane = SyncLanePorts::new(db, &mut c_rep, crypto, rng, held);
         replay_move(&mut lane, ["ctr-movable", "ctr-root-b"], ctx, known_keks).unwrap()
     };
     assert!(matches!(replayed, MovedContainerOutcome::AlreadyApplied(_)));

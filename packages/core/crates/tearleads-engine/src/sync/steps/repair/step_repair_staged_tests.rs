@@ -22,7 +22,7 @@ use crate::test_support::FixedClock;
 use crate::sync::mutations::{
     CODE_CARRIED_REKEY_STAGE_EXPIRED, CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED,
     CODE_CARRIED_REKEY_STAGE_NOT_FOUND, CODE_CARRIED_REKEY_STAGE_STALE,
-    CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, MAX_ROTATION_CONTAINER_REKEYS,
+    CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, MAX_ROTATION_CONTAINER_REKEYS, SyncLanePorts,
     rebase_container_writer_projection,
 };
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
@@ -378,7 +378,7 @@ fn run_repair_with_mode(mode: Mode) -> (Result<Value, crate::sync::SyncError>, T
     let mut warmed = StringSet::new();
     let res = run_step_machine_blocking(
         &mut exec,
-        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+        &mut SyncLanePorts::new(
             &mut tree.world.db,
             &mut authed_mock_client(&mut http, &clock),
             &PureRustBulkCrypto,

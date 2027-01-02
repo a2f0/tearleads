@@ -12,7 +12,7 @@ use tearleads_core::canonical::StringMap;
 use zeroize::Zeroizing;
 
 use crate::admin::personal_org_rotation::{
-    OrgRotationContext, PersonalOrgRotationActor, PersonalOrgRotationEffects, RotationPorts,
+    OrgRotationContext, PersonalOrgRotationActor, PersonalOrgRotationEffects,
 };
 use crate::admin::personal_org_rotation_acks::{SignedPolicyRequest, VerifiedRotationProjection};
 use crate::admin::personal_org_rotation_remat::RekeyPlanState;
@@ -23,7 +23,7 @@ use crate::sync::ids::{OrganizationId, PrincipalId};
 use crate::sync::mutations::{
     CODE_CARRIED_REKEY_STAGE_STALE, ContainerMutationContext, ContainerRotationPlan,
     ContainerRotationPlanInput, ContainerShareRecipient, MAX_ROTATION_CONTAINER_REKEYS,
-    build_container_rekey_plan, rebase_container_writer_projection,
+    SyncLanePorts, build_container_rekey_plan, rebase_container_writer_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -337,13 +337,13 @@ fn run_personal_resign_scenario(
     });
     let mut held = HeldProjectionCitations::default();
     let mut effects = PersonalOrgRotationEffects::default();
-    let mut ports = RotationPorts {
-        storage: &mut db,
-        client: &mut client,
-        crypto: &PureRustBulkCrypto,
-        rng: &mut rng,
-        held: &mut held,
-    };
+    let mut ports = SyncLanePorts::new(
+        &mut db,
+        &mut client,
+        &PureRustBulkCrypto,
+        &mut rng,
+        &mut held,
+    );
     let org_policy_req = SignedPolicyRequest::from_test_value(org_req);
     let res = submit_with_carried_rekeys(
         &mut ports,
@@ -473,13 +473,7 @@ fn personal_org_rotation_retries_404_stage_not_found_and_backs_off_on_limit_reac
                    actor: &PersonalOrgRotationActor<'_>| {
         let mut held = HeldProjectionCitations::default();
         let mut client = admin_client(http, &clock);
-        let mut ports = RotationPorts {
-            storage: db,
-            client: &mut client,
-            crypto: &PureRustBulkCrypto,
-            rng,
-            held: &mut held,
-        };
+        let mut ports = SyncLanePorts::new(db, &mut client, &PureRustBulkCrypto, rng, &mut held);
         rotate_personal_org_after_device_removal(
             &mut ports,
             &OrgRotationContext {

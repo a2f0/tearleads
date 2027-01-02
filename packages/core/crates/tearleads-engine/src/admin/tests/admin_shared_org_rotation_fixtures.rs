@@ -24,9 +24,7 @@ use super::admin_shared_org_rotation_history_fixtures::{
     NewestStates, STATES_PER_PAGE, member_states, one_page_of, organization_states,
 };
 use crate::admin::member_key_look::UnfinishedKeyLook;
-use crate::admin::personal_org_rotation::{
-    OrgRotationContext, PersonalOrgRotationActor, RotationPorts,
-};
+use crate::admin::personal_org_rotation::{OrgRotationContext, PersonalOrgRotationActor};
 use crate::admin::policy_types::SignedPrincipalPolicyOutput;
 use crate::admin::shared_org_rotation::{
     KeyLookState, SharedOrgRotationOutcome, rotate_stale_shared_org_groups,
@@ -35,6 +33,7 @@ use crate::admin::shared_org_rotation_refusals::KeyRefusal;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::ids::OrganizationId;
+use crate::sync::mutations::SyncLanePorts;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::sync::{SyncError, hex_lower};
@@ -470,13 +469,13 @@ impl SharedOrg {
             signer_signing_secret_key: &self.bob.device_sig_sk,
             user_secret_keys_by_fingerprint: user_keys,
         };
-        let mut ports = RotationPorts {
-            storage: &mut self.bob_device.db,
-            client: &mut client,
-            crypto: &PureRustBulkCrypto,
+        let mut ports = SyncLanePorts::new(
+            &mut self.bob_device.db,
+            &mut client,
+            &PureRustBulkCrypto,
             rng,
-            held: &mut held,
-        };
+            &mut held,
+        );
         let outcome = rotate_stale_shared_org_groups(
             &mut ports,
             &mut look,

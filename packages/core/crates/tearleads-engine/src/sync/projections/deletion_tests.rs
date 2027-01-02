@@ -9,7 +9,7 @@ use tearleads_client::repos::refused_roots::ROOT_REFUSED;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode as Code};
 
-use super::{FolderDeletionProvePorts, FolderDeletions, ProvenDeletions};
+use super::{FolderDeletions, ProvenDeletions};
 use crate::admin::tests::admin_roster_vouching_fixtures::{
     ALICE, CAROL, EVE, MEMBER_GRP as TEAM, ORG_ID as ORG,
 };
@@ -28,6 +28,7 @@ use crate::sync::tests::sync_container_test_helpers::{
     signer_keys_for,
 };
 use crate::sync::tests::sync_folder_deletion_helpers::{encode_deletions, sign_deletion};
+use crate::sync::transport::lane_ports::SyncLanePorts;
 use crate::test_support::{FixedClock, TestRng, seed_founder};
 
 const QUERY: &str = "/containers/writer-projections/query";
@@ -91,13 +92,13 @@ fn check_unless_proven(
     let mut client = authed_mock_client(&mut http, &clock);
     let mut rng = SplitMixRng(0xDE2);
     let mut held = HeldProjectionCitations::default();
-    let mut del_ports = FolderDeletionProvePorts {
-        storage: &mut world.db,
-        client: &mut client,
-        crypto: &PureRustBulkCrypto,
-        rng: &mut rng,
-        held: &mut held,
-    };
+    let mut del_ports = SyncLanePorts::new(
+        &mut world.db,
+        &mut client,
+        &PureRustBulkCrypto,
+        &mut rng,
+        &mut held,
+    );
     let checked =
         FolderDeletions::new(proofs.collect(), used).prove(&mut del_ports, &ctx, None, proven);
     let asked = http.requests.into_iter().map(|request| request.url);

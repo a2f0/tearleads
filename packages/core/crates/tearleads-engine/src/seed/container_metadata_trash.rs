@@ -5,6 +5,7 @@ use tearleads_client::repos::containers::{get_container, list_child_containers};
 
 use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::http::SyncHttpClient;
+use crate::sync::mutations::PortTypes;
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
@@ -28,14 +29,8 @@ pub(super) struct SystemContainerEnsureSpec<'a> {
     pub(super) moved_error_detail: &'a str,
 }
 
-pub(super) fn ensure_system_container_online<
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
->(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(super) fn ensure_system_container_online<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     spec: &SystemContainerEnsureSpec<'_>,
     input: &mut SeedContinuityOnlineInput<'_>,
 ) -> Result<String, SeedError> {

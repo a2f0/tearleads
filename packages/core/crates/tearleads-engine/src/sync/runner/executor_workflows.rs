@@ -40,6 +40,7 @@ use crate::sync::transport::coordinator_types::{
 };
 use crate::sync::transport::false_deletions::DeletionCheckOutcome;
 use crate::sync::transport::http::SyncHttpClient;
+use crate::sync::transport::lane_ports::PortTypes;
 
 /// Outcome of a single [`DefaultSyncLaneExecutor::sync_document_with_prefetch`] pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -300,19 +301,12 @@ impl DefaultSyncLaneExecutor {
     /// # Errors
     /// Returns [`SyncError`] on purge refusal, verification failure, HTTP error,
     /// crypto failure, or SQLite failure.
-    pub fn sync_document_with_prefetch<S, H, C, K, R>(
+    pub fn sync_document_with_prefetch<P: PortTypes>(
         &mut self,
-        ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+        ports: &mut SyncLanePorts<'_, '_, P>,
         target: DocumentSyncTarget<'_>,
         options: DocumentSyncPrefetchOptions,
-    ) -> Result<DocumentSyncPassOutcome, SyncError>
-    where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
-    {
+    ) -> Result<DocumentSyncPassOutcome, SyncError> {
         let mut machine = DocumentSyncStepMachine::new(
             target.app_kind,
             target.local_id,
@@ -334,19 +328,14 @@ impl DefaultSyncLaneExecutor {
     /// # Errors
     /// Returns [`SyncError`] on purge refusal, verification failure, HTTP error,
     /// crypto failure, blob I/O error, or SQLite failure.
-    pub fn hydrate_attachments_with_downloads<S, H, B, C, K, R>(
+    pub fn hydrate_attachments_with_downloads<P: PortTypes, B>(
         &mut self,
-        ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+        ports: &mut SyncLanePorts<'_, '_, P>,
         blob_store: &mut B,
         target: AttachmentSyncTarget<'_>,
     ) -> Result<Vec<HydratedAttachmentDownload>, SyncError>
     where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
         B: BlobStorePort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
     {
         let mut machine =
             AttachmentSyncStepMachine::new(target.local_id, target.document_id.as_str())

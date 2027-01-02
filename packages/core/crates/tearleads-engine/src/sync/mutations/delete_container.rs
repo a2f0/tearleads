@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::StringMap;
 
 use super::super::SyncError;
@@ -33,6 +32,7 @@ use crate::sync::runner::executor_doc_purge::{
     DocumentPurgeSubmitSpec, submit_and_commit_document_purge, sync_document_links,
 };
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
+use crate::sync::transport::lane_ports::PortTypes;
 
 enum DocPurgeDisposition {
     /// Deleted from the selection, by its signed path.
@@ -50,22 +50,15 @@ enum DocPurgeDisposition {
 
 /// Purges a document that its fetched head `current_head` has in no folder outside the
 /// selection, or takes over the links that it has there.
-fn finish_synced_doc<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+fn finish_synced_doc<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     local_id: &str,
     document_id: &str,
     current_head: VerifiedDocumentHeadRef<'_>,
     shown: &ShownDocument,
     links: &PlacementLinks,
     now_iso: &str,
-) -> Result<DocPurgeDisposition, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<DocPurgeDisposition, SyncError> {
     if links.outside.is_empty() && !shown.is_elsewhere {
         return match submit_and_commit_document_purge(
             ports.exec,
@@ -101,22 +94,15 @@ const MAX_HEAD_READS: usize = 3;
 /// signed links that are still `expected` are removed, and the document is
 /// purged only if it has no others and this device does not show it elsewhere.
 /// One that this device takes out while the server answers is kept.
-fn purge_or_unlink_synced_doc<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+fn purge_or_unlink_synced_doc<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     run: &PurgeRun,
     local_id: &str,
     document_id: &str,
     shown: &ShownDocument,
     max_requests: usize,
     now_iso: &str,
-) -> Result<DocPurgeDisposition, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<DocPurgeDisposition, SyncError> {
     // Several links mean an unlink, which starts from a head this device holds.
     let mut cached = if shown.has_several_links {
         ports
@@ -224,22 +210,15 @@ where
 
 /// Deletes or unlinks one synced document. Keeps it if it changed meanwhile, if it
 /// is out of reach, or if the server only claims that it is gone.
-fn purge_synced_doc<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+fn purge_synced_doc<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     run: &PurgeRun,
     local_id: &str,
     document_id: &str,
     shown: &ShownDocument,
     max_requests: usize,
     now_iso: &str,
-) -> Result<DocPurgeDisposition, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<DocPurgeDisposition, SyncError> {
     let result = match purge_or_unlink_synced_doc(
         ports,
         run,
@@ -281,22 +260,15 @@ where
 
 /// Deletes one document that was never sent, if the folder it is in is still in
 /// the selection. Reads each folder once, into `signed_places`.
-fn purge_unsent_doc<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+fn purge_unsent_doc<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     run: &PurgeRun,
     place_now: &Arc<ExpectedPurgePlacement>,
     local_id: &str,
     shown: &ShownDocument,
     signed_places: &mut StringMap<bool>,
     now_iso: &str,
-) -> Result<DocPurgeDisposition, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: ?Sized,
-    R: ?Sized,
-{
+) -> Result<DocPurgeDisposition, SyncError> {
     let folder = shown.folder.clone().unwrap_or_default();
     let in_place = if let Some(known) = signed_places.get(&folder) {
         *known
@@ -348,19 +320,12 @@ where
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid target, HTTP refusal, crypto failure, or SQLite error.
-pub fn purge_container_tree_remote<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+pub fn purge_container_tree_remote<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     run: &PurgeRun,
     max_requests: usize,
     now_iso: &str,
-) -> Result<PurgeContainerOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<PurgeContainerOutcome, SyncError> {
     let selection = run.selection();
     let root_id = &selection.root_id;
     let now = Arc::new(run.place_now(ports.storage)?);

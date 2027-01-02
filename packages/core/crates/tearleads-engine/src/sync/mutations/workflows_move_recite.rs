@@ -2,7 +2,7 @@
 //! `recite_held_descendants` HTTP workflows.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::compare_canonical_strings;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
@@ -29,7 +29,7 @@ pub(in crate::sync) use super::workflows_recite_pinned::{
 pub use super::workflows_recite_pinned::{
     recite_held_pinned_descendants, recite_pinned_descendants_best_effort, rotation_changed_ids,
 };
-use crate::sync::transport::lane_ports::SyncLanePorts;
+use crate::sync::transport::lane_ports::{PortTypes, SyncLanePorts};
 use crate::sync::trust::group_owners::check_stored_group_owners;
 use crate::sync::trust::people_with_newer_keys::RESERVED_WORKFLOW_STEPS_AFTER_REPAIR;
 use crate::sync::trust::served_organization::ServedProjectionRef;
@@ -250,19 +250,12 @@ pub(in crate::sync) fn projection_path_intersects(
     projection.path_contains_any(pred)
 }
 
-pub(super) fn recite_moved_descendants<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+pub(super) fn recite_moved_descendants<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     organization_id: &str,
     ack: &ContainerRotationAck,
     now_iso: &str,
-) -> Result<(), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<(), SyncError> {
     let changed = rotation_changed_ids(ack);
     let author = ports.exec.author_for_organization(organization_id);
     let recited = ports
@@ -287,22 +280,15 @@ where
     Ok(())
 }
 
-pub(super) fn finish_repaired_ancestors<S, H, K, C, R>(
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(super) fn finish_repaired_ancestors<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     container_id: &str,
     loop_res: Result<Value, SyncError>,
     repaired_order: Vec<String>,
     changed_ids: &[String],
     skip_subtree: Option<&str>,
     ctx: &ContainerMutationContext<'_>,
-) -> Result<(Value, Vec<String>), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<(Value, Vec<String>), SyncError> {
     match loop_res {
         Ok(projection) => {
             if changed_ids.is_empty() {

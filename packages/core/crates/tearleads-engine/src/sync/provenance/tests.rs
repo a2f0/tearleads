@@ -24,9 +24,7 @@ use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource};
 use crate::sync::attachments::prepare_blob_encryption;
 use crate::sync::deletions::purge_world::{ALICE_, CAROL_, ROOT, SUB, World as DeletionWorld};
 use crate::sync::proj::projections_citations::UsedHeldCitations;
-use crate::sync::projections::deletion::{
-    FolderDeletionProvePorts, FolderDeletions, ProvenDeletions,
-};
+use crate::sync::projections::deletion::{FolderDeletions, ProvenDeletions};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::remote_reset::{RemoteResetInput, clear_remote_sync_state};
 use crate::sync::step_http::SyncStepProgress;
@@ -41,6 +39,7 @@ use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, make_ctx, make_root_plan, signer_keys_for,
 };
 use crate::sync::tests::sync_folder_deletion_helpers::sign_deletion;
+use crate::sync::transport::lane_ports::SyncLanePorts;
 use crate::sync::trust::parse::trust_projection_parse::DocumentProjectionWire;
 use crate::sync::trust::root_founders::Founders;
 use crate::sync::trust::served_organization_tests::fixtures::NOW;
@@ -206,13 +205,13 @@ fn deletion_proof_persists_verified_delete_and_excludes_uncited_history_bundles(
     let mut client = authed_mock_client(&mut http, &clock);
     let mut rng = SplitMixRng(0xDE2);
     let mut held = HeldProjectionCitations::default();
-    let mut del_ports = FolderDeletionProvePorts {
-        storage: &mut world.db,
-        client: &mut client,
-        crypto: &PureRustBulkCrypto,
-        rng: &mut rng,
-        held: &mut held,
-    };
+    let mut del_ports = SyncLanePorts::new(
+        &mut world.db,
+        &mut client,
+        &PureRustBulkCrypto,
+        &mut rng,
+        &mut held,
+    );
     FolderDeletions::new(
         [(SUB.to_owned(), proof)].into_iter().collect(),
         UsedHeldCitations::default(),

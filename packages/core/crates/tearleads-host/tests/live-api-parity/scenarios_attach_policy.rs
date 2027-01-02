@@ -209,15 +209,15 @@ pub fn run_principal_policy_and_org_read_model_scenario(provision: &ProvisionDat
 
     let first = {
         let (db, blobs) = alice.store.split_mut();
-        let mut deps = SyncEngineDeps {
-            storage: db,
-            http: &mut alice.http,
-            ws: &mut alice.ws,
-            blob_store: blobs,
-            crypto: &alice.crypto,
-            clock: &alice.clock,
-            rng: &mut alice.rng,
-        };
+        let mut deps = SyncEngineDeps::new(
+            db,
+            &mut alice.http,
+            &mut alice.ws,
+            blobs,
+            &alice.crypto,
+            &alice.clock,
+            &mut alice.rng,
+        );
         alice
             .engine
             .sync_principal(&mut deps, &req)
@@ -234,15 +234,15 @@ pub fn run_principal_policy_and_org_read_model_scenario(provision: &ProvisionDat
 
     let second = {
         let (db, blobs) = alice.store.split_mut();
-        let mut deps = SyncEngineDeps {
-            storage: db,
-            http: &mut alice.http,
-            ws: &mut alice.ws,
-            blob_store: blobs,
-            crypto: &alice.crypto,
-            clock: &alice.clock,
-            rng: &mut alice.rng,
-        };
+        let mut deps = SyncEngineDeps::new(
+            db,
+            &mut alice.http,
+            &mut alice.ws,
+            blobs,
+            &alice.crypto,
+            &alice.clock,
+            &mut alice.rng,
+        );
         alice
             .engine
             .sync_principal(&mut deps, &req)

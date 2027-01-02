@@ -247,14 +247,14 @@ fn send_move(
     let mut client = authed_mock_client(&mut http, &clock);
     let mut rng = SplitMixRng(3);
     let mut held = HeldProjectionCitations::default();
-    let mut ports = crate::sync::MutationPorts {
-        exec: &mut device.lane,
-        storage: db,
-        client: &mut client,
-        crypto: &PureRustBulkCrypto,
-        rng: &mut rng,
-        held: &mut held,
-    };
+    let mut ports = crate::sync::MutationPorts::new(
+        &mut device.lane,
+        db,
+        &mut client,
+        &PureRustBulkCrypto,
+        &mut rng,
+        &mut held,
+    );
     replay_document_placement_intent(&mut ports, &waiting, &after(1)).unwrap()
 }
 

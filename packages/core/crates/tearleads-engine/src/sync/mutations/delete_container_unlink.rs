@@ -1,6 +1,6 @@
 //! Taking a document of a confirmed deletion out of one of the selected folders.
 
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::container_hierarchy::repoint_unlinked_doc_primary;
 use tearleads_client::repos::documents::{
     list_document_container_links, replace_document_container_links,
@@ -18,6 +18,7 @@ use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::runner::executor_doc_adopt_move::has_replayable_placement_intent;
 use crate::sync::runner::executor_doc_purge::show_where_head_names;
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
+use crate::sync::transport::lane_ports::PortTypes;
 
 /// The folder that `head` allows a document to be taken out of next, if any.
 /// Its last folder is left for a purge. None is taken if this device showed the
@@ -58,21 +59,14 @@ fn next_unlink_at<S: StoragePort + ?Sized>(
 /// The answer brings the signed links. A move that the user has made meanwhile and
 /// that is not sent yet is in none of them, so this device's own links stay then,
 /// without the folder that the document has left.
-pub(super) fn take_out_of<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+pub(super) fn take_out_of<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     run: &PurgeRun,
     local_id: &str,
     document_id: &str,
     folder: &str,
     now_iso: &str,
-) -> Result<DocumentLinkSetOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<DocumentLinkSetOutcome, SyncError> {
     let mut unsent = None;
     if has_replayable_placement_intent(ports.storage, document_id)? {
         let mut shown = list_document_container_links(ports.storage, document_id)?;
@@ -83,7 +77,7 @@ where
         ports,
         document_id,
         folder,
-        DocumentLinkSetOp::Unlink.only_if(&|storage: &mut S, requests, head| {
+        DocumentLinkSetOp::Unlink.only_if(&|storage: &mut P::Storage, requests, head| {
             let next = next_unlink_at(
                 storage,
                 run,

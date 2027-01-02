@@ -14,14 +14,12 @@ use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::carried_rekey_stages_policy::PlannedContainerMutation;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, ContainerShareRecipient,
-    GroupPrincipalPolicyRef, MAX_STAGED_CARRIED_REKEYS, UserEncryptionTarget,
+    GroupPrincipalPolicyRef, MAX_STAGED_CARRIED_REKEYS, SyncLanePorts, UserEncryptionTarget,
     VerifiedWriterProjection, build_container_rekey_plan, build_container_revoke_plan,
     build_container_share_plan, check_served_descendant_placement, check_unread_people_of_folders,
     is_missing_projection_signer,
 };
-use tearleads_engine::sync::projections::deletion::{
-    FolderDeletionProvePorts, GroupsNow, ProvenDeletions,
-};
+use tearleads_engine::sync::projections::deletion::{GroupsNow, ProvenDeletions};
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::{
@@ -168,13 +166,13 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
     let raw = collect_btree_map(served);
     // First, as a proof can make this device read a newer state of a folder above.
     let verified = verify_projections_batch_owned(ports, inputs, ids, raw)?;
-    let mut del_ports = FolderDeletionProvePorts {
-        storage: ports.storage,
-        client: ports.client,
-        crypto: &PureRustBulkCrypto,
-        rng: ports.rng,
-        held: ports.held,
-    };
+    let mut del_ports = SyncLanePorts::new(
+        ports.storage,
+        ports.client,
+        &PureRustBulkCrypto,
+        ports.rng,
+        ports.held,
+    );
     let ctx = inputs.as_ctx(ports.signers);
     deletions.prove(&mut del_ports, &ctx, groups_now, proven)?;
     Ok(verified)

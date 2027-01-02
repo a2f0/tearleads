@@ -13,41 +13,27 @@ use crate::sync::steps::repair::step_recipient_refresh::{
 };
 use crate::sync::steps::step_http::run_step_machine_blocking;
 use crate::sync::transport::http::SyncHttpClient;
+use crate::sync::transport::lane_ports::{PortTypes, Ports, SyncLanePorts};
 use crate::sync::trust::recipient_checkpoints::Recipient;
 
 /// The ports that a blocking operation is planned and sent with.
 #[allow(missing_debug_implementations)]
-pub struct MutationPorts<
-    'p,
-    'c,
-    S: ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: ?Sized,
-    R: ?Sized,
-> {
+pub struct MutationPorts<'p, 'c, P: PortTypes> {
     /// Executor that holds the recipients.
     pub exec: &'p mut DefaultSyncLaneExecutor,
     /// Local database.
-    pub storage: &'p mut S,
+    pub storage: &'p mut P::Storage,
     /// API client.
-    pub client: &'p mut SyncHttpClient<'c, H, K>,
+    pub client: &'p mut SyncHttpClient<'c, P::Http, P::Clock>,
     /// Bulk crypto.
-    pub crypto: &'p C,
+    pub crypto: &'p P::Crypto,
     /// Randomness.
-    pub rng: &'p mut R,
+    pub rng: &'p mut P::Rng,
     /// Bundles held for citation.
     pub held: &'p mut HeldProjectionCitations,
 }
 
-impl<S, H, K, C, R> MutationPorts<'_, '_, S, H, K, C, R>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+impl<P: PortTypes> MutationPorts<'_, '_, P> {
     /// Runs `attempt`. If it fails because a recipient is out of date, or a folder is
     /// not verified yet, reads that one and runs it again.
     ///
@@ -149,13 +135,8 @@ where
             return Ok(true);
         }
         let mut step = RecipientRefreshStep::new(outdated);
-        let mut lane_ports = crate::sync::transport::lane_ports::SyncLanePorts::new(
-            self.storage,
-            self.client,
-            self.crypto,
-            self.rng,
-            self.held,
-        );
+        let mut lane_ports =
+            SyncLanePorts::new(self.storage, self.client, self.crypto, self.rng, self.held);
         run_step_machine_blocking(self.exec, &mut lane_ports, now_iso, |deps, incoming| {
             step.step(deps, incoming)
         })?;
@@ -163,8 +144,13 @@ where
     }
 }
 
-impl<'p, 'c, S: ?Sized, H: HttpPort + ?Sized, K: ClockPort + ?Sized, C: ?Sized, R: ?Sized>
-    MutationPorts<'p, 'c, S, H, K, C, R>
+impl<'p, 'c, S, H, K, C, R> MutationPorts<'p, 'c, Ports<S, H, C, K, R>>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
 {
     /// Bundles borrowed executor, storage, HTTP, crypto, RNG, and citation ports.
     #[inline]

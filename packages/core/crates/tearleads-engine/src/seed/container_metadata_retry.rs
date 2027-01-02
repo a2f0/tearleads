@@ -1,7 +1,7 @@
 //! Idempotent container metadata retry and local `containers` upsert helpers.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, list_queued_history_updates,
@@ -14,7 +14,7 @@ use crate::sync::document_push::DocumentPushOutcome;
 use crate::sync::document_stale_heal::{StaleHealPushSpec, push_queued_document_updates_with_heal};
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync::ids::DocumentId;
-use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
+use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef, PortTypes};
 
 use super::SeedError;
 use super::container_metadata::{
@@ -44,21 +44,14 @@ struct QueuedMetadataFlush<'a> {
 ///   verifies any existing remote metadata updates first so user renames are
 ///   preserved without overwriting, only pushing missing fields, and always
 ///   upserts the local `containers` row from the verified `writer_projection`.
-pub(super) fn ensure_container_metadata_committed<S, H, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(super) fn ensure_container_metadata_committed<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     container_id: &str,
     writer_projection: &Value,
     display: ContainerDisplayTarget<'_>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<(), SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<(), SeedError> {
     let existing = get_container(lane.storage, container_id)?;
     let queued =
         list_queued_history_updates(lane.storage, CONTAINER_METADATA_APP_KIND, container_id)?;
@@ -146,19 +139,12 @@ where
     )
 }
 
-fn flush_queued_display<S, H, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+fn flush_queued_display<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     flush: &QueuedMetadataFlush<'_>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<(Option<String>, Option<String>), SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<(Option<String>, Option<String>), SeedError> {
     let (queued_name, queued_icon) =
         read_display_from_storage(lane.storage, flush.pull.container_id)?;
     let local_vv = queued_end_version_vector(flush.last_queued);
@@ -182,22 +168,15 @@ where
     ))
 }
 
-fn push_and_require_settled<S, H, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+fn push_and_require_settled<P: PortTypes>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     container_id: &str,
     metadata_doc_id: &str,
     doc_projection: Value,
     local_vv: Option<String>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<bool, SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<bool, SeedError> {
     let base_frontier =
         build_frontier_from_doc_projection(metadata_doc_id, &doc_projection, local_vv)?;
     let doc_id = DocumentId::new(metadata_doc_id);

@@ -3,7 +3,7 @@
 //! `local_sync_notices`, and permanent 4xx parking.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::intent_ops::delete_local_intent_cas;
 use tearleads_client::repos::intents::{
@@ -39,7 +39,7 @@ use crate::sync::crawl::reverted_moves::{
 use crate::sync::crawl::signed_places::would_wait_for_signed_child_place;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_recipient_refresh::MutationPorts;
-use crate::sync::transport::lane_ports::SyncLanePorts;
+use crate::sync::transport::lane_ports::{PortTypes, SyncLanePorts};
 
 /// Outcome of replaying one `container.move` local intent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,19 +136,12 @@ fn prepare_move_replay<S: StoragePort + ?Sized>(
     })
 }
 
-fn load_move_projections<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+fn load_move_projections<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     intent: &LocalIntentRecord,
     allow_cached: bool,
     now_iso: &str,
-) -> Result<(Value, Value, bool), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<(Value, Value, bool), SyncError> {
     let mut cached = |container_id: &str| -> Result<Option<Value>, SyncError> {
         if !allow_cached {
             return Ok(None);
@@ -194,19 +187,12 @@ fn is_non_2fa_read_refusal(err: &SyncError) -> bool {
     is_forbidden_error(err) || matches!(err, SyncError::HttpStatus(http) if http.status == 404)
 }
 
-fn execute_move_with_primed_retry<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+fn execute_move_with_primed_retry<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     organization_id: &str,
     intent: &LocalIntentRecord,
     now_iso: &str,
-) -> Result<MoveAttempt, Box<(SyncError, Option<String>)>>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<MoveAttempt, Box<(SyncError, Option<String>)>> {
     let mut attempt = 0_u8;
     loop {
         let woken = is_woken(intent);
@@ -347,18 +333,11 @@ fn settle_move_outcome<S: StoragePort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError`] only on transient network/5xx/storage failures.
-pub fn replay_container_move_intent<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+pub fn replay_container_move_intent<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     intent: &LocalIntentRecord,
     now_iso: &str,
-) -> Result<ContainerMoveReplayOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<ContainerMoveReplayOutcome, SyncError> {
     if is_woken(intent) {
         let (ctr, dst) = (
             get_container(ports.storage, &intent.subject_id)?,

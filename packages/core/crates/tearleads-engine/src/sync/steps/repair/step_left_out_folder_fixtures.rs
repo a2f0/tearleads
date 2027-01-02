@@ -28,7 +28,7 @@ use crate::sync::documents::document_link_set::{
     DocumentLinkSetOp, DocumentLinkSetOutcome, mutate_document_link_set,
 };
 use crate::sync::mutations::{
-    ContainerCreatePlan, ContainerShareRecipient, GroupPrincipalPolicyRef,
+    ContainerCreatePlan, ContainerShareRecipient, GroupPrincipalPolicyRef, SyncLanePorts,
     rebase_container_writer_projection,
 };
 use crate::sync::proj::projection_cache_stale_tests::document_in;
@@ -154,7 +154,7 @@ impl LeftOut {
         self.run(|team, http| {
             run_step_machine_blocking(
                 &mut team.lane,
-                &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+                &mut SyncLanePorts::new(
                     &mut team.here.storage,
                     &mut authed_mock_client(http, &CLOCK),
                     &PureRustBulkCrypto,

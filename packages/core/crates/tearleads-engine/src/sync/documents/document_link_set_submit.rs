@@ -2,7 +2,7 @@
 //! link-set mutations (`POST /documents/{id}/link` and `/unlink`).
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::documents::find_document_by_server_id;
 
 use super::{DocumentLinkSetOp, DocumentLinkSetOutcome, PreparedLinkSetSubmission};
@@ -26,6 +26,7 @@ use crate::sync::steps::doc::step_doc_pull_dek::key_pin::{
     load_pinned_content_key_bundle, persist_content_key_bundle_if_current_or_newer,
     persist_healed_content_key_bundle, read_bundle_epoch_u32, record_rewind_evidence,
 };
+use crate::sync::transport::lane_ports::PortTypes;
 
 pub(super) struct LinkSetEventInput<'a> {
     pub(super) document_id: DocumentId<'a>,
@@ -248,20 +249,13 @@ pub(super) fn commit_link_set_pin<S: StoragePort + ?Sized>(
     }
 }
 
-pub(super) fn post_and_commit_link_set<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+pub(super) fn post_and_commit_link_set<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     path: &str,
     document_id: &str,
     sub: PreparedLinkSetSubmission,
     now_iso: &str,
-) -> Result<DocumentLinkSetOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<DocumentLinkSetOutcome, SyncError> {
     let app_kind = ports.exec.default_app_kind().to_owned();
     let _ = ports
         .client

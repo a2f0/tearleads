@@ -4,7 +4,6 @@
 
 use std::collections::BTreeMap;
 
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::attachments::{
     list_attachment_blob_projections, list_pending_attachments,
 };
@@ -32,6 +31,7 @@ use tearleads_engine::sync::document_push::{
 use tearleads_engine::sync::document_sync_wire::{
     DocumentPullFrontier, DocumentSyncResponseWire, DocumentWriteAuthorizationEvidence,
 };
+use tearleads_engine::sync::mutations::PortTypes;
 use tearleads_engine::sync::projections_logs::RecoveredDocumentDeks;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use zeroize::Zeroizing;
@@ -129,20 +129,13 @@ impl SimLaneExecutor {
         })
     }
 
-    fn push_or_pull_document<S, H, K, C, R>(
+    fn push_or_pull_document<P: PortTypes>(
         &mut self,
-        ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+        ports: &mut SyncLanePorts<'_, '_, P>,
         target: &DocumentSyncTarget<'_>,
         frontier: &DocumentPullFrontier,
         current_dek: &Zeroizing<[u8; 32]>,
-    ) -> Result<Option<DocumentSyncResponseWire>, SyncError>
-    where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        R: RngPort + ?Sized,
-    {
+    ) -> Result<Option<DocumentSyncResponseWire>, SyncError> {
         let auth_refs = serde_json::json!([[self.trust.container_manifest_hash]]);
         let dep_hashes = vec![self.trust.container_manifest_hash.clone()];
         let mut rekey_passes = 0_u32;
@@ -226,18 +219,10 @@ impl SimLaneExecutor {
     }
 }
 
-impl<S, H, B, C, K, R> SyncLaneExecutor<S, H, B, C, K, R> for SimLaneExecutor
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    B: BlobStorePort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+impl<P: PortTypes, B: BlobStorePort + ?Sized> SyncLaneExecutor<P, B> for SimLaneExecutor {
     fn sync_document(
         &mut self,
-        mut ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        mut ports: SyncLanePorts<'_, '_, P>,
         target: DocumentSyncTarget<'_>,
     ) -> Result<(), SyncError> {
         let document_id = target.document_id.as_str();
@@ -328,7 +313,7 @@ where
 
     fn sync_attachments(
         &mut self,
-        ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        ports: SyncLanePorts<'_, '_, P>,
         blob_store: &mut B,
         target: AttachmentSyncTarget<'_>,
     ) -> Result<(), SyncError> {

@@ -7,7 +7,7 @@
 //! the signer: with the grant, a folder that comes back would be renewed and reported.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::KeyingVerificationCode;
@@ -20,32 +20,13 @@ use crate::sync::crawl::container_path_access::{
 use crate::sync::deletions::purge_parse::{ParsedDeletionProof, VerifiedCurrentFolder};
 use crate::sync::deletions::purge_path::compare_path;
 use crate::sync::deletions::purge_wire::CanonicalContainerHead;
-use crate::sync::executor::DefaultSyncLaneExecutor;
-use crate::sync::http::SyncHttpClient;
 use crate::sync::ids::OrganizationId;
 use crate::sync::mutations::is_forbidden_error;
-use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::steps::policy::step_projection::{FetchVerifiedProjectionStep, ProjectionTarget};
 use crate::sync::steps::policy::step_projection_signers::record_projection_incident;
-
-/// Runtime ports bundle for [`signer_is_still_admin`].
-pub(super) struct DeletionStandingPorts<
-    'a,
-    'c,
-    S: ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: ?Sized,
-    R: ?Sized,
-> {
-    pub(super) exec: &'a mut DefaultSyncLaneExecutor,
-    pub(super) storage: &'a mut S,
-    pub(super) client: &'a mut SyncHttpClient<'c, H, K>,
-    pub(super) crypto: &'a C,
-    pub(super) rng: &'a mut R,
-    pub(super) held: &'a mut HeldProjectionCitations,
-}
+use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
+use crate::sync::transport::lane_ports::{PortTypes, SyncLanePorts};
 
 /// Target folder, parsed deletion proof, and current group directory for [`signer_is_still_admin`].
 pub(super) struct DeletionStandingTarget<'a> {
@@ -67,17 +48,10 @@ pub(super) struct DeletionStandingTarget<'a> {
 /// another state than the one in `target.proof`, both of which are recorded as a security
 /// incident, or another [`SyncError`] if the server cannot be asked or wants a second
 /// factor first.
-pub(super) fn signer_is_still_admin<S, H, K, C, R>(
-    ports: &mut DeletionStandingPorts<'_, '_, S, H, K, C, R>,
+pub(super) fn signer_is_still_admin<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     target: &DeletionStandingTarget<'_>,
-) -> Result<bool, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<bool, SyncError> {
     let Some(signer) = target.proof.signer_user_id.as_deref() else {
         return Ok(false);
     };
@@ -104,7 +78,7 @@ where
     };
     let mut step = FetchVerifiedProjectionStep::container(later.as_str());
     let mut warmed_users = StringSet::new();
-    let mut lane_ports = crate::sync::transport::lane_ports::SyncLanePorts::new(
+    let mut lane_ports = SyncLanePorts::new(
         ports.storage,
         ports.client,
         ports.crypto,

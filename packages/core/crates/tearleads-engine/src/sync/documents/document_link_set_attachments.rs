@@ -5,9 +5,7 @@
 //! checks, the server could list the key of any other attachment of that folder here.
 
 use serde_json::Value;
-use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpPort, PortError, RngPort, StoragePort,
-};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, PortError, StoragePort};
 use tearleads_client::repos::attachments::{
     list_attachment_blob_projections, list_pending_attachments,
 };
@@ -33,6 +31,7 @@ use crate::sync::runner::executor_peer_warmup::{
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
 use crate::sync::steps::step_http::run_step_machine_blocking;
 use crate::sync::transport::http::SyncHttpClient;
+use crate::sync::transport::lane_ports::{PortTypes, SyncLanePorts};
 use crate::sync::transport::remote_reset::run_sync_savepoint;
 use crate::sync::trust::held_people::HeldPeople;
 use crate::sync::trust::vouched_users::VouchedUsers;
@@ -59,22 +58,15 @@ impl LinkedAttachments {
     ///
     /// # Errors
     /// Those of [`check_bindings`].
-    pub(in crate::sync::documents) fn read<S, H, K, C, R>(
+    pub(in crate::sync::documents) fn read<P: PortTypes>(
         &mut self,
-        ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+        ports: &mut MutationPorts<'_, '_, P>,
         document_id: &str,
         organization_id: &str,
         document: &VerifiedLinkSetDocument,
         ask_again: bool,
         now_iso: &str,
-    ) -> Result<(), SyncError>
-    where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        R: RngPort + ?Sized,
-    {
+    ) -> Result<(), SyncError> {
         self.bound.clear();
         if !ask_again && is_known_to_have_none(ports.storage, document_id)? {
             return Ok(());
@@ -125,21 +117,14 @@ fn is_known_to_have_none<S: StoragePort + ?Sized>(
 /// # Errors
 /// Returns [`SyncError::Keying`] or [`SyncError::Crypto`] if one of them is not bound
 /// to the document, and the error of a request or the database.
-fn check_bindings<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+fn check_bindings<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     document_id: &str,
     organization_id: &str,
     document: &VerifiedLinkSetDocument,
     listed: Vec<BlobAttachmentSummaryWire>,
     now_iso: &str,
-) -> Result<Vec<BoundAttachment>, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<Vec<BoundAttachment>, SyncError> {
     let raw_doc = document.as_raw();
     let held = load_signers(ports, organization_id, &listed, now_iso)?;
     let vouched = if held.is_empty() {
@@ -183,23 +168,16 @@ where
     Ok(bound)
 }
 
-fn load_signers<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+fn load_signers<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     organization_id: &str,
     listed: &[BlobAttachmentSummaryWire],
     now_iso: &str,
-) -> Result<HeldPeople, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<HeldPeople, SyncError> {
     let mut asked = StringSet::new();
     let mut warmup: Option<PeerChainWarmupStep> = None;
     let org = Some(organization_id);
-    let mut lane_ports = crate::sync::transport::lane_ports::SyncLanePorts::new(
+    let mut lane_ports = SyncLanePorts::new(
         ports.storage,
         ports.client,
         ports.crypto,

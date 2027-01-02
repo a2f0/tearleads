@@ -5,7 +5,6 @@
 use std::borrow::Cow;
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use zeroize::Zeroizing;
 
 use super::super::epoch_keys::KeyringEntry;
@@ -19,7 +18,7 @@ use super::ack_verify::{ContainerMutationAckWire, parse_and_verify_container_mut
 use super::ancestor_repair::{
     RotationLeaf, projection_for_rotation, projection_with_current_ancestors,
 };
-use super::carried_rekeys::{CarriedRekeyPorts, submit_rotation_carrying_descendants};
+use super::carried_rekeys::submit_rotation_carrying_descendants;
 use super::plan_helpers::read_projection_leaf_wire;
 use super::plan_rekey::{ContainerRotationPlan, build_container_rekey_plan};
 use super::plan_revoke::build_container_revoke_plan;
@@ -35,7 +34,7 @@ use super::wire_types::{
 pub use super::workflows_context::ContainerMutationContext;
 pub use super::workflows_create::{CreateContainerSpec, CreatedContainerResult, create_container};
 use crate::sync::recipient_checkpoints::{Recipient, RecipientCheckpoints};
-use crate::sync::transport::lane_ports::SyncLanePorts;
+use crate::sync::transport::lane_ports::{PortTypes, SyncLanePorts};
 
 /// Output of [`rekey_container`], [`revoke_container`], and fresh move mutations.
 pub struct RotatedContainerResult {
@@ -67,22 +66,15 @@ enum ShareAttempt {
 /// # Errors
 /// Returns [`SyncError::ContainerKekRepairInaccessible`] if a required stale
 /// ancestor cannot be repaired, or [`SyncError`] on HTTP/ack/storage failure.
-pub fn share_container<S, H, K, C, R>(
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub fn share_container<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     container_id: &str,
     initial_projection: Value,
     recipient: &ContainerShareRecipient<'_>,
     read_model_cursor: Option<&str>,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<ContainerMutationAck, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<ContainerMutationAck, SyncError> {
     validate_path_segment(container_id, "containerId")?;
     let path = match read_model_cursor.filter(|s| !s.is_empty()) {
         Some(c) => format!(
@@ -179,20 +171,13 @@ where
 /// # Errors
 /// Returns [`SyncError`] on stale/forged override, `ContainerCarriedRekeyLimit`,
 /// HTTP error, ack mismatch, or SQLite persistence failure.
-pub fn rekey_container<S, H, K, C, R>(
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub fn rekey_container<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     projection: ContainerProjectionWire<'_>,
     keyring_entries_override: Option<&[KeyringEntry]>,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<RotatedContainerResult, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<RotatedContainerResult, SyncError> {
     let accepted = ports.accept_held(Cow::Borrowed(projection.as_raw()), ctx)?;
     let leaf = RotationLeaf::AncestorsOnly;
     let projection = projection_for_rotation(ports, accepted, leaf, ctx, known_keks)?;
@@ -219,21 +204,14 @@ where
 /// Returns [`SyncError::RecipientBehind`] if `projection` is stale, and otherwise
 /// [`SyncError`] on access refusal, missing grant, HTTP error, ack mismatch, or SQLite
 /// persistence failure.
-pub fn revoke_container<S, H, K, C, R>(
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub fn revoke_container<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     projection: ContainerProjectionWire<'_>,
     subject_type: &str,
     subject_id: &str,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<RotatedContainerResult, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<RotatedContainerResult, SyncError> {
     let chosen_for = projection;
     let container_id = read_projection_leaf_wire(projection)?
         .container_id
@@ -267,30 +245,15 @@ where
 }
 
 /// Submits `plan` to `POST /containers/{id}/{action}` and stores what the server accepted.
-pub(super) fn submit_rotation_plan<S, H, K, C, R>(
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(super) fn submit_rotation_plan<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     action: &str,
     plan: ContainerRotationPlan,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<RotatedContainerResult, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<RotatedContainerResult, SyncError> {
     let endpoint = plan.head.endpoint(action)?;
-    let mut rekey_ports = CarriedRekeyPorts::new(
-        ports.storage,
-        ports.client,
-        ports.crypto,
-        ports.rng,
-        ports.held_citations,
-    );
-    let submitted =
-        submit_rotation_carrying_descendants(&mut rekey_ports, &endpoint, &plan, ctx, known_keks)?;
+    let submitted = submit_rotation_carrying_descendants(ports, &endpoint, &plan, ctx, known_keks)?;
     let entries: Vec<(&ContainerMutationPlanHead, &ContainerMutationAck)> =
         std::iter::once((&plan.head, &submitted.ack.primary))
             .chain(

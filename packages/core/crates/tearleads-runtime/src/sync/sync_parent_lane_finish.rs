@@ -456,15 +456,15 @@ impl WasmSyncRuntime {
             let mut blobs = HostBlobStore::new(host);
             let mut rng = HostRng::new(host);
             let clock = FixedClock(now_ms);
-            let mut deps = SyncEngineDeps {
-                storage: &mut storage,
-                http: &mut http,
-                ws: &mut ws,
-                blob_store: &mut blobs,
-                crypto: &PureRustBulkCrypto,
-                clock: &clock,
-                rng: &mut rng,
-            };
+            let mut deps = SyncEngineDeps::new(
+                &mut storage,
+                &mut http,
+                &mut ws,
+                &mut blobs,
+                &PureRustBulkCrypto,
+                &clock,
+                &mut rng,
+            );
             self.engine.on_local_tree_hydrated(&mut deps)
         } else {
             load_interest_nodes(&mut storage).and_then(|nodes| {

@@ -21,7 +21,7 @@ use crate::sync::held_people_fixtures::two_danas;
 use crate::sync::keys::content_key_signer_fixture::{
     BundleSpec, LinkedDocument, content_key_bundle, document_projection, link_document,
 };
-use crate::sync::mutations::{ContainerCreatePlan, ContainerMutationAuthor};
+use crate::sync::mutations::{ContainerCreatePlan, ContainerMutationAuthor, SyncLanePorts};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::tests::sync_container_query_helpers::{
@@ -155,7 +155,7 @@ pub(super) fn run_read(
     let mut machine = ReadDocumentAccessStepMachine::new(document_id.to_owned());
     run_step_machine_blocking(
         exec,
-        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+        &mut SyncLanePorts::new(
             &mut world.db,
             &mut client,
             &PureRustBulkCrypto,
