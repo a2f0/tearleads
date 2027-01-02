@@ -77,7 +77,10 @@ async function policyChain() {
   return { signer, first, second, third };
 }
 
-/** `verify` of the core, after it accepted `what` here once. */
+/**
+ * `verify`, which says whether the core accepts `what`. Runs it once here, and
+ * throws if the core does not.
+ */
 function provenOnce(what: string, verify: () => boolean): () => boolean {
   crossCheck(
     verify(),
@@ -88,8 +91,8 @@ function provenOnce(what: string, verify: () => boolean): () => boolean {
 
 /**
  * Verifies `state` through `@tearleads/core` directly: the core reads the
- * state and names its signature, and the signature is then checked. Throws
- * if the state does not verify, which is checked once here.
+ * state and names its signature, and the signature is then checked. Returns
+ * that check, after the state passed it once here.
  */
 function coreVerifier(
   context: SuiteContext,
@@ -116,8 +119,8 @@ function coreVerifier(
  * Verifies a policy bundle through `@tearleads/core` directly: the core
  * reads the chain, its expected head, and its current artifacts in one
  * crossing and names the signature of each state, and the signatures are
- * then checked together. Throws if the bundle does not verify, which is
- * checked once here.
+ * then checked together. Returns that check, after the bundle passed it once
+ * here.
  */
 function coreBundleVerifier(
   context: SuiteContext,
@@ -161,7 +164,7 @@ function coreBundleVerifier(
  * with nothing accepted hands it one: the core walks the page's entries,
  * names the signature of each state, and appends them to an empty history
  * index, in one crossing, and the signatures are then checked together.
- * Throws if the page does not verify, which is checked once here.
+ * Returns that check, after the page passed it once here.
  */
 function coreHistoryVerifier(
   context: SuiteContext,

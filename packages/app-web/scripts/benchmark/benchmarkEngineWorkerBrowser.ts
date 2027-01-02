@@ -227,29 +227,40 @@ async function gotoBenchPage(page: Page): Promise<void> {
   );
 }
 
-interface BenchResults {
-  readonly runColdInit: ColdInitSample;
-  readonly runMemoryPass: BrowserMemorySnapshot;
-  readonly runWorkload: RawWorkloadOutput;
+interface WorkloadInput {
+  readonly probeMemory: boolean;
+  readonly queryOps: number;
+  readonly seedDocuments: number;
+  readonly txOps: number;
+  readonly warmupOps: number;
+}
+
+/** What each of the page's methods takes besides a database, and returns. */
+interface BenchMethods {
+  readonly runColdInit: {
+    readonly input: unknown;
+    readonly result: ColdInitSample;
+  };
+  readonly runMemoryPass: {
+    readonly input: WorkloadInput;
+    readonly result: BrowserMemorySnapshot;
+  };
+  readonly runWorkload: {
+    readonly input: WorkloadInput;
+    readonly result: RawWorkloadOutput;
+  };
 }
 
 /**
- * Has the page run `method` on a new database, named after the browser and
- * `label`. `input` is what the method needs besides that database.
+ * Has the page run `method` with the engine worker at `workerUrl`, on a new
+ * database whose name starts with `label`.
  */
-async function runOnPage<Method extends keyof BenchResults>(
+async function runOnPage<Method extends keyof BenchMethods>(
   page: Page,
   method: Method,
   label: string,
-  input: {
-    readonly probeMemory?: boolean;
-    readonly queryOps?: number;
-    readonly seedDocuments?: number;
-    readonly txOps?: number;
-    readonly warmupOps?: number;
-    readonly workerUrl: string;
-  },
-): Promise<BenchResults[Method]> {
+  input: { readonly workerUrl: string } & BenchMethods[Method]["input"],
+): Promise<BenchMethods[Method]["result"]> {
   const suffix = `${label}-${crypto.randomUUID().slice(0, 8)}`;
   const params = {
     ...input,
@@ -260,11 +271,15 @@ async function runOnPage<Method extends keyof BenchResults>(
   };
   return page.evaluate(
     (call) => {
-      const api = Reflect.get(globalThis, "__tearleadsEngineBench") as Record<
-        string,
-        (input: typeof call.params) => Promise<BenchResults[Method]>
-      >;
-      const run = api[call.method];
+      const api = Reflect.get(globalThis, "__tearleadsEngineBench") as
+        | Record<
+            string,
+            (
+              input: typeof call.params,
+            ) => Promise<BenchMethods[Method]["result"]>
+          >
+        | undefined;
+      const run = api?.[call.method];
       if (!run) throw new Error(`The page has no ${call.method}`);
       return run(call.params);
     },
