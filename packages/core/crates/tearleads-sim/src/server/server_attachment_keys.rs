@@ -93,7 +93,11 @@ pub(crate) fn check_blob_rewraps(
             return Err(json_response(409, &error));
         }
         let wanted = folder_keys(binding, list(content_key_bundle, "targets"));
-        if folder_keys(binding, list(rewrap, "targets")) != wanted {
+        let sent = list(rewrap, "targets");
+        let about_this_file = sent.iter().all(|target| {
+            text(target, "documentId") == doc_id && text(target, "bindingId") == binding.binding_id
+        });
+        if !about_this_file || folder_keys(binding, sent) != wanted {
             let error = json!({ "error": "Blob rewrap must cover the changed document" });
             return Err(json_response(409, &error));
         }

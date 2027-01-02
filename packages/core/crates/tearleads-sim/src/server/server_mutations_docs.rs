@@ -195,7 +195,6 @@ pub(crate) fn validate_sync_content_key_epoch(
             return Err(json_response(
                 400,
                 &json!({
-                    "code": "invalid_request",
                     "error": "Content key bundles require outgoing document writes",
                 }),
             ));
@@ -207,14 +206,13 @@ pub(crate) fn validate_sync_content_key_epoch(
         else {
             return Err(json_response(
                 400,
-                &json!({ "code": "invalid_request", "error": "invalid contentKeyBundle epoch" }),
+                &json!({ "error": "invalid contentKeyBundle epoch" }),
             ));
         };
         if bundle_epoch != request_content_key_epoch {
             return Err(json_response(
                 400,
                 &json!({
-                    "code": "invalid_request",
                     "error": "Content key bundle does not match sync request",
                 }),
             ));
@@ -337,10 +335,7 @@ fn validate_link_set_request(
     )?;
     if !user_can_write_document(srv, &doc, input.actor.authed_user) {
         srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
-        return Err(json_response(
-            403,
-            &json!({ "code": "forbidden", "error": "Forbidden" }),
-        ));
+        return Err(json_response(403, &json!({ "error": "Forbidden" })));
     }
     require_container_access_and_head(
         srv,

@@ -110,7 +110,7 @@ fn missing(id_field: &str, id: &str) -> Value {
 fn forbidden(id_field: &str, id: &str) -> Value {
     json!({
         id_field: id,
-        "failure": { "status": 403, "code": "forbidden", "error": "Forbidden" },
+        "failure": { "status": 403, "error": "Forbidden" },
     })
 }
 

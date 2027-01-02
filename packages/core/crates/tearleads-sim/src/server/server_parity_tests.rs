@@ -14,6 +14,7 @@ use crate::app_metadata_root_fixture::MetadataRootFixture;
 use crate::device_crypto::DeviceIdentityKeys;
 use crate::rng::{SimClock, SimRng};
 use crate::server_http::{SIM_API_ORIGIN, SimHttpPort};
+use crate::server_refusals::whole_body;
 use crate::server_types::SimServer;
 use crate::{SIM_CONTAINER_ID, SIM_DOC_ID, SimAction, SimCluster, SimError};
 
@@ -36,7 +37,7 @@ pub(crate) fn send_json(
             method: HttpMethod::Post,
             url: format!("{SIM_API_ORIGIN}{path}"),
             headers,
-            body: body.to_string().into_bytes(),
+            body: whole_body(path, body).to_string().into_bytes(),
         })
         .unwrap();
     (resp.status, serde_json::from_slice(&resp.body).unwrap())
@@ -121,27 +122,33 @@ fn auth_verify_enforces_real_ml_dsa87_challenge_and_rejects_tampering() -> Resul
         (401, &json!(false), None)
     );
 
-    // 4. Unregistered signing key returns 404 (matching routes/auth/verify.ts).
-    let mallory_sig = sign_challenge(&mut http, &mallory, &mut rng)?;
-    let unknown_expected = (
-        404,
-        json!({ "authenticated": false, "error": "Unknown fingerprint" }),
-    );
+    // 4. An unregistered key gets no challenge (matching routes/auth/challenge.ts).
+    let ask = |http: &mut SimHttpPort, fp: &str| {
+        let asked = json!({ "fingerprint": fp });
+        send_json(http, "/auth/challenge", None, &asked)
+    };
+    let unknown = (404, json!({ "error": "Unknown fingerprint" }));
+    assert_eq!(ask(&mut http, &mallory.signing_fingerprint), unknown);
     assert_eq!(
-        verify(&mut http, &mallory.signing_fingerprint, &mallory_sig),
-        unknown_expected
+        verify(&mut http, &mallory.signing_fingerprint, &bad_sig).0,
+        401
     );
 
-    // 5. Revoking Alice's key immediately returns 404 Unknown fingerprint.
+    // 5. Nor does Alice's key once it is revoked, and the challenge that it has is
+    //    no use to it (matching routes/auth/verify.ts).
+    let sig4 = sign_challenge(&mut http, &alice, &mut rng)?;
     server
         .lock()
         .unwrap()
         .revoke_signing_key(&alice.signing_fingerprint);
-    let sig4 = sign_challenge(&mut http, &alice, &mut rng)?;
     assert_eq!(
         verify(&mut http, &alice.signing_fingerprint, &sig4),
-        unknown_expected
+        (
+            404,
+            json!({ "authenticated": false, "error": "Unknown fingerprint" })
+        )
     );
+    assert_eq!(ask(&mut http, &alice.signing_fingerprint), unknown);
     assert_eq!(server.lock().unwrap().audit.auth_signature_rejections, 4);
     Ok(())
 }
@@ -266,11 +273,7 @@ fn document_sync_returns_403_for_revoked_writer_key_or_container_grant() -> Resu
     );
     assert_eq!(
         (status, resp["code"].as_str(), resp["error"].as_str()),
-        (
-            403,
-            Some("forbidden"),
-            Some("user lacks write access to document")
-        )
+        (403, None, Some("user lacks write access to document"))
     );
 
     // Restoring the grant makes the identical idempotent retry pass (proving only the grant blocked it).
@@ -306,7 +309,7 @@ fn document_sync_returns_403_for_revoked_writer_key_or_container_grant() -> Resu
     );
     assert_eq!(
         (status, resp["code"].as_str(), resp["error"].as_str()),
-        (403, Some("forbidden"), Some("Forbidden"))
+        (403, None, Some("Forbidden"))
     );
 
     let srv = seeded.cluster.server.lock().unwrap();

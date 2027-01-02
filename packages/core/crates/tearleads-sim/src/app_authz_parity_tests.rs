@@ -139,7 +139,7 @@ pub(crate) fn assert_parentless_and_wrong_org_rejected(
         },
     );
     assert_eq!(st_meta, 403);
-    assert_eq!(resp_meta["code"], "forbidden");
+    assert_eq!(resp_meta["code"], Value::Null);
 
     let mut wrong_org_author = bob_author.clone();
     wrong_org_author.organization_id = bob_personal_org;

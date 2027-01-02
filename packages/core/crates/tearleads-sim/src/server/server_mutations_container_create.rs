@@ -50,7 +50,7 @@ fn validate_create_parent(
         if raw_slot.is_none() || (raw_slot != meta.as_deref() && raw_slot != roster.as_deref()) {
             return Err(json_response(
                 400,
-                &json!({ "code": "invalid_request", "error": "container create requires a parent" }),
+                &json!({ "error": "container create requires a parent" }),
             ));
         }
         if !srv
@@ -59,10 +59,7 @@ fn validate_create_parent(
             .is_some_and(|rm| rm.is_org_admin(authed_user))
         {
             srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
-            return Err(json_response(
-                403,
-                &json!({ "code": "forbidden", "error": "Forbidden" }),
-            ));
+            return Err(json_response(403, &json!({ "error": "Forbidden" })));
         }
         validate_org_metadata_root_grants(srv, org_id, ctr_body)?;
     }
@@ -109,13 +106,13 @@ fn derive_created_container_bundle(
         "referencedPrincipalHeads": ctr_body.get("referencedPrincipalHeads").unwrap_or(&Value::Null),
         "referencedUserDeviceHeads": ctr_body.get("referencedUserDeviceHeads").unwrap_or(&Value::Null),
     }))
-    .map_err(|e| json_response(400, &json!({ "code": "invalid_request", "error": e.to_string() })))?;
+    .map_err(|e| json_response(400, &json!({ "error": e.to_string() })))?;
     if ctr_req.get("expectedManifestHash").and_then(Value::as_str)
         != Some(derived.manifest_hash.as_str())
     {
         return Err(json_response(
             400,
-            &json!({ "code": "invalid_request", "error": "expectedManifestHash mismatch" }),
+            &json!({ "error": "expectedManifestHash mismatch" }),
         ));
     }
     let full_ctr = json!({

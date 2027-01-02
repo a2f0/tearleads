@@ -208,6 +208,11 @@ action:
 - what both devices show, with the contents of files, and what they could not
   sync.
 
+It also sends requests that an app does not send: for things that do not exist,
+with an empty body, and with its own session, none, or an unknown one. Both have
+to refuse them alike. `SimServer` names a `code` only where the API does, so an
+app that waits for a code that never comes fails here too.
+
 `bun run test:rust-live-api` runs it. `AppWorld::register` makes such a world,
 with `AppApi::simulated()` or `AppApi::at(origin, …)`. Its devices have no
 WebSocket, so both APIs give the same order of requests. Paths of the object
@@ -220,6 +225,13 @@ and never teach the comparison to ignore it.
 
 The simulator does not share:
 
+- **Checking a body.** On the routes that
+  [`server_refusals.rs`](../../packages/core/crates/tearleads-sim/src/server/server_refusals.rs)
+  lists, `SimServer` refuses a body that lacks a required field at the top,
+  before it looks anything up. A test compares the list with the
+  [API description](../../generated/openapi.json), and `AppWorld::settle` fails
+  if an app ever sent such a body. What is in the fields it checks only where it
+  reads them, and then an error text may differ from the API's.
 - **Requests that TypeScript sends.** A device sends what the engine asks for.
   The app adds the billing read, a root listing when Explorer opens or system
   folders are set up, and every workflow outside sync, so the budgets of the

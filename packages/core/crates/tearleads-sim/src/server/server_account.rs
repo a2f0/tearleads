@@ -19,6 +19,7 @@ use tearleads_engine::sync::{SyncError, artifact_from_json, hex_lower};
 use crate::error::SimError;
 use crate::server_http::{audit_org_access, json_response};
 use crate::server_org_policy_routes::{commit_group_policy, sync_org_directory_on_device_state};
+use crate::server_refusals::refusal;
 use crate::server_types::{SimServer, sign_sim_root_identity_pop};
 
 /// Device chain of one user.
@@ -229,14 +230,15 @@ pub(crate) fn handle_account_route(
             return Some(json_response(200, &account.identity));
         }
         // Mirror Postgres rejecting malformed non-UUID syntax with 500 rather than 404.
-        let looks_like_uuid =
-            subject.len() == 36 && subject.bytes().filter(|&b| b == b'-').count() == 4;
-        if !looks_like_uuid {
+        if !is_uuid(subject) {
             return Some(json_response(500, &json!({ "error": "invalid uuid" })));
         }
         return Some(not_found());
     }
     if let Some(subject) = pathname.strip_prefix("/auth/device-states/") {
+        if !is_uuid(subject) {
+            return Some(refusal(400, "Invalid request"));
+        }
         return Some(list_device_states(srv, subject, query));
     }
     if let Some(resp) = handle_org_and_principal_get(srv, device_id, user_id, pathname, query) {
@@ -283,7 +285,7 @@ fn handle_org_and_principal_get(
             if !srv.has_active_org_membership(user_id, org_id) {
                 return Some(json_response(
                     403,
-                    &json!({ "code": "forbidden", "error": "organization access denied" }),
+                    &json!({ "error": "organization access denied" }),
                 ));
             }
             let cursor = query_param(query, "cursor");
@@ -300,7 +302,7 @@ fn handle_org_and_principal_get(
             if !srv.has_active_org_membership(user_id, org_id) {
                 return Some(json_response(
                     403,
-                    &json!({ "code": "forbidden", "error": "organization access denied" }),
+                    &json!({ "error": "organization access denied" }),
                 ));
             }
             let state_hash = query_param(query, "stateHash").unwrap_or("");
@@ -355,6 +357,10 @@ fn handle_org_and_principal_get(
     None
 }
 
+fn is_uuid(id: &str) -> bool {
+    id.len() == 36 && id.bytes().filter(|&byte| byte == b'-').count() == 4
+}
+
 fn not_found() -> HttpResponse {
     json_response(404, &json!({ "code": "not_found", "error": "not found" }))
 }
@@ -386,10 +392,7 @@ pub(crate) fn commit_device_state(srv: &mut SimServer, user: &str, body: &Value)
         return not_found();
     };
     let Ok((parsed_state, state_hash)) = parse_device_state(state) else {
-        return json_response(
-            400,
-            &json!({ "code": "invalid_device_state", "error": "unreadable device state" }),
-        );
+        return json_response(400, &json!({ "error": "unreadable device state" }));
     };
     let version = account.chain.links.len() + 1;
     let previous = account.chain.head.get("stateHash");

@@ -219,6 +219,8 @@ pub struct SimAuditLog {
     pub device_paused_orgs: BTreeMap<String, BTreeSet<String>>,
     /// Per-device `Unread`/`Failed` pause state (blocks ALL orgs when `true`).
     pub device_pauses_unreadable: BTreeMap<String, bool>,
+    /// Paths of requests whose body lacked a field that the API requires.
+    pub malformed_requests: Vec<String>,
     /// Count of `/auth/verify` requests rejected for bad/missing challenges or ML-DSA-87 signatures.
     pub auth_signature_rejections: u64,
     /// Count of `POST /documents/:id/sync` writes rejected for bad `WriteHeader`s or revoked writer keys.

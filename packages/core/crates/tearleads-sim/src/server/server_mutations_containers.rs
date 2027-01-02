@@ -221,7 +221,7 @@ pub(crate) fn load_and_authorize_target(
         srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
         return Err(json_response(
             403,
-            &json!({ "code": "forbidden", "error": "Container is revoked" }),
+            &json!({ "error": "Container is revoked" }),
         ));
     }
     require_org_and_manifest_head(
@@ -239,22 +239,19 @@ pub(crate) fn load_and_authorize_target(
     };
     if !user_has_container_access(srv, cid, authed_user, min_access) {
         srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
-        return Err(json_response(
-            403,
-            &json!({ "code": "forbidden", "error": "Forbidden" }),
-        ));
+        return Err(json_response(403, &json!({ "error": "Forbidden" })));
     }
     if event_type == "container.move" {
         if existing.parent_id.is_none() {
             return Err(json_response(
                 400,
-                &json!({ "code": "invalid_request", "error": "Root container cannot be moved" }),
+                &json!({ "error": "Root container cannot be moved" }),
             ));
         }
         if existing.system_slot.is_some() {
             return Err(json_response(
                 400,
-                &json!({ "code": "invalid_request", "error": "System container cannot be moved" }),
+                &json!({ "error": "System container cannot be moved" }),
             ));
         }
         validate_move_destination(srv, cid, &existing.organization_id, authed_user, body)?;
@@ -341,7 +338,7 @@ pub(crate) fn apply_container_mutation_entry(
     {
         return Err(json_response(
             400,
-            &json!({ "code": "invalid_request", "error": "expectedManifestHash mismatch" }),
+            &json!({ "error": "expectedManifestHash mismatch" }),
         ));
     }
     validate_org_metadata_root_grants(
@@ -473,7 +470,7 @@ fn validate_move_destination(
     let Some(dest_id) = body.get("parentContainerId").and_then(Value::as_str) else {
         return Err(json_response(
             400,
-            &json!({ "code": "invalid_request", "error": "move requires parentContainerId" }),
+            &json!({ "error": "move requires parentContainerId" }),
         ));
     };
     require_container_access_and_head(
@@ -491,7 +488,7 @@ fn validate_move_destination(
         if cid == container_id {
             return Err(json_response(
                 409,
-                &json!({ "code": "container_cycle", "error": "cannot move into descendant" }),
+                &json!({ "error": "cannot move into descendant" }),
             ));
         }
         cur = srv.containers.get(cid).and_then(|c| c.parent_id.as_deref());

@@ -464,7 +464,7 @@ fn revoked_device_session_expiry_transitions_to_sign_in_required() -> Result<(),
     ));
 
     // Revoke PHONE's enrolled signing key AND expire all user sessions:
-    // /auth/verify returns 404 (Final), so SessionRenewal escalates to SignInRequired.
+    // /auth/challenge returns 404 (Final), so SessionRenewal escalates to SignInRequired.
     {
         let mut srv = app.world.server()?;
         srv.revoke_signing_key(&phone_fp);
@@ -477,9 +477,10 @@ fn revoked_device_session_expiry_transitions_to_sign_in_required() -> Result<(),
     let phone_reqs = app.world.server()?.requests.since(mark, PHONE);
     assert!(
         phone_reqs.iter().any(|r| {
-            r.route == AUTH_VERIFY && matches!(r.outcome, crate::SimRequestOutcome::Answered(404))
+            r.route == AUTH_CHALLENGE
+                && matches!(r.outcome, crate::SimRequestOutcome::Answered(404))
         }),
-        "expected revoked device /auth/verify to answer 404: {phone_reqs:?}"
+        "expected revoked device /auth/challenge to answer 404: {phone_reqs:?}"
     );
     let queues = app
         .device(PHONE)

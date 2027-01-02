@@ -15,11 +15,8 @@ use crate::server_mutations_container_create::create_container_with_metadata;
 use crate::server_mutations_doc_create::create_and_store_document;
 use crate::server_org_read_model::{SimOrgDirectoryUser, SimOrgReadModel, SimPolicyVersion};
 use crate::server_projections::SimRequestActor;
+use crate::server_refusals::refusal;
 use crate::server_types::SimServer;
-
-fn refusal(status: u16, error: &str) -> HttpResponse {
-    json_response(status, &json!({ "error": error }))
-}
 
 fn text<'a>(body: &'a Value, pointer: &str) -> Result<&'a str, HttpResponse> {
     body.pointer(pointer)
@@ -97,6 +94,18 @@ fn register(
     let organization_id = text(body, "/organizationId").map_err(early)?;
     if srv.user_by_fingerprint.contains_key(&fingerprint) || srv.accounts.contains_key(user_id) {
         return Err(early(refusal(409, "Key already exists, try logging in")));
+    }
+    let device_keys = body
+        .pointer("/initialUserDeviceState/link/addedDeviceKeys")
+        .and_then(Value::as_array);
+    for device in device_keys.into_iter().flatten() {
+        let claimed = hex_lower(&sha256_bytes(
+            &key(device, "/signingPublicKey").map_err(early)?,
+        ));
+        if claimed == fingerprint || srv.user_by_fingerprint.contains_key(&claimed) {
+            let taken = "A device signing key in initialUserDeviceState is already registered";
+            return Err(early(refusal(400, taken)));
+        }
     }
     if srv.org_read_models.contains_key(organization_id) {
         // The real API has no answer for this: its insert fails.

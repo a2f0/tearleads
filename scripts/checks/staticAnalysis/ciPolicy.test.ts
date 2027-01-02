@@ -150,12 +150,14 @@ test("selects native, proof, and infrastructure checks without skipping their de
     proofs: false,
     terraform: false,
   });
-  // The core's tests replay the Lean vectors and read the schema reference.
+  // The core's tests replay the Lean vectors and read the schema and API
+  // references.
   for (const [path, bindings] of [
     ["packages/core/crates/tearleads-core/src/lib.rs", true],
     ["packages/core/crates/tearleads-core/src/transparency/verify.rs", true],
     ["formal/lean/vectors/transparency.json", false],
     ["generated/database/sqlite.json", false],
+    ["generated/openapi.json", false],
   ] as const) {
     expect(ciScopes([path])).toMatchObject({ bindings, core: true });
   }

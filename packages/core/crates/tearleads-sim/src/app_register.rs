@@ -4,7 +4,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use tearleads_client::ports::{ClockPort, HttpPort, HttpRequest, HttpResponse, PortError};
+use serde_json::Value;
+use tearleads_client::ports::{
+    ClockPort, HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError,
+};
 use tearleads_engine::auth::derive_registration_organization_id;
 use tearleads_engine::auth::device_enrollment::{
     EnrollUserDeviceInput, decode_enrollment_keys, enroll_user_device,
@@ -100,6 +103,60 @@ impl HttpPort for LoggedPort {
         let mut log = self.log.lock().map_err(poisoned)?;
         log.requests.record(&self.device, request, &path, &answer);
         answer
+    }
+}
+
+/// The session that a request names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestSession {
+    /// The one that the device signed in with.
+    Own,
+    /// None at all.
+    Missing,
+    /// One that the API does not know, like that of a removed device.
+    Unknown,
+}
+
+impl AppDevice {
+    /// Sends a request that the app itself would not send. The request log has
+    /// the answer.
+    ///
+    /// # Errors
+    /// Returns [`SimError`] if the request gets no answer.
+    pub fn send_request(
+        &mut self,
+        method: HttpMethod,
+        path: &str,
+        body: &Value,
+        session: RequestSession,
+    ) -> Result<(), SimError> {
+        let header = |name: &str, value: String| HttpHeader {
+            name: name.to_owned(),
+            value,
+        };
+        let mut headers = vec![header("Content-Type", "application/json".to_owned())];
+        let token = match session {
+            RequestSession::Own => Some(self.initial_session_token().to_owned()),
+            RequestSession::Missing => None,
+            RequestSession::Unknown => Some("0".repeat(64)),
+        };
+        if let Some(token) = token {
+            headers.push(header("Authorization", format!("Bearer {token}")));
+        }
+        let has_body = method != HttpMethod::Get;
+        let body = if has_body {
+            body.to_string()
+        } else {
+            String::new()
+        };
+        let request = HttpRequest {
+            method,
+            url: format!("{}{path}", self.api_origin),
+            headers,
+            body: body.into_bytes(),
+        };
+        self.network.http().send(&request)?;
+        Ok(())
     }
 }
 

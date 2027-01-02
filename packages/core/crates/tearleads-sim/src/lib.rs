@@ -140,6 +140,8 @@ mod server_mutations_proj;
 mod server_org_policy_routes;
 #[path = "server/server_org_read_model_wire.rs"]
 mod server_org_read_model_wire;
+#[path = "server/server_refusals.rs"]
+mod server_refusals;
 #[path = "server/server_register.rs"]
 mod server_register;
 #[path = "server/server_verify.rs"]
@@ -153,7 +155,7 @@ use tearleads_host as _;
 
 pub use app_device::AppDevice;
 pub use app_network::HttpDeliveryMode;
-pub use app_register::AppApi;
+pub use app_register::{AppApi, RequestSession};
 pub use app_slices::{SliceParams, SliceSnapshot};
 pub use app_world::AppWorld;
 pub use cluster::{SIM_CONTAINER_ID, SIM_DOC_ID, SIM_ORG_ID, SimAction, SimCluster};

@@ -133,7 +133,11 @@ fn violated(invariant: &'static str, detail: String) -> Result<(), SimError> {
 }
 
 /// Nothing that the server counts as a violation has happened.
-fn assert_clean_audit(server: &SimServer) -> Result<(), SimError> {
+pub(crate) fn assert_clean_audit(server: &SimServer) -> Result<(), SimError> {
+    if !server.audit.malformed_requests.is_empty() {
+        let paths = &server.audit.malformed_requests;
+        return violated("requests_are_whole", format!("the API refuses {paths:?}"));
+    }
     for (invariant, count, what) in [
         (
             "r2_zero_bearer_leaks",

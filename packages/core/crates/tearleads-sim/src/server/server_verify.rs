@@ -24,6 +24,7 @@ use tearleads_engine::sync::{artifact_from_json, hex_lower, verify_obligations};
 
 use crate::server_access::{user_can_write_document, user_has_container_access};
 use crate::server_http::json_response;
+use crate::server_refusals::refusal;
 use crate::server_types::{SimServer, SimServerDocument};
 
 /// Error message returned by the real API when a replica is behind `minLsn`.
@@ -116,10 +117,7 @@ pub(crate) fn min_lsn_unsatisfied_response() -> HttpResponse {
 
 /// Builds a `400` response for a malformed `minLsn` field.
 pub(crate) fn invalid_min_lsn_response() -> HttpResponse {
-    json_response(
-        400,
-        &json!({ "code": "invalid_request", "error": "invalid minLsn" }),
-    )
+    json_response(400, &json!({ "error": "invalid minLsn" }))
 }
 
 /// Verifies a `POST /auth/verify` ML-DSA-87 signature against the canonical
@@ -161,7 +159,7 @@ pub(crate) fn require_org_and_manifest_head(
         srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
         return Err(json_response(
             409,
-            &json!({ "code": "organization_mismatch", "error": "organization mismatch" }),
+            &json!({ "error": "organization mismatch" }),
         ));
     }
     if event_prev_hash != Some(current_manifest_hash) {
@@ -202,17 +200,14 @@ pub(crate) fn require_container_access_and_head(
         srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
         return Err(json_response(
             409,
-            &json!({ "code": "organization_mismatch", "error": "Container organization mismatch" }),
+            &json!({ "error": "Container organization mismatch" }),
         ));
     }
     if let Some(level) = min_level
         && !user_has_container_access(srv, container_id, authed_user, level)
     {
         srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
-        return Err(json_response(
-            403,
-            &json!({ "code": "forbidden", "error": "Forbidden" }),
-        ));
+        return Err(json_response(403, &json!({ "error": "Forbidden" })));
     }
     if expected_manifest_hash != Some(current_hash.as_str()) {
         let code = if for_document_route {
@@ -247,17 +242,12 @@ pub(crate) fn verify_signed_access_event(
     event: &Value,
     body: &Value,
 ) -> Result<VerifiedServerAccessEvent, HttpResponse> {
-    let reject = |srv: &mut SimServer, status: u16, code: &str, msg: String| {
+    let reject = |srv: &mut SimServer, status: u16, msg: String| {
         srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
-        json_response(status, &json!({ "code": code, "error": msg }))
+        refusal(status, &msg)
     };
     let Some(signer_fp) = event.get("signerKeyFingerprint").and_then(Value::as_str) else {
-        return Err(reject(
-            srv,
-            400,
-            "invalid_access_event",
-            "missing signerKeyFingerprint".to_owned(),
-        ));
+        return Err(reject(srv, 400, "missing signerKeyFingerprint".to_owned()));
     };
     let Some(public_key) = srv
         .user_by_fingerprint
@@ -266,12 +256,12 @@ pub(crate) fn verify_signed_access_event(
         .and_then(|_| srv.signing_public_keys.get(signer_fp))
         .cloned()
     else {
-        return Err(reject(srv, 403, "forbidden", "Forbidden".to_owned()));
+        return Err(reject(srv, 403, "Forbidden".to_owned()));
     };
-    let event_art = artifact_from_json(event)
-        .map_err(|e| reject(srv, 400, "invalid_access_event", format!("event JSON: {e}")))?;
-    let body_art = artifact_from_json(body)
-        .map_err(|e| reject(srv, 400, "invalid_access_event", format!("body JSON: {e}")))?;
+    let event_art =
+        artifact_from_json(event).map_err(|e| reject(srv, 400, format!("event JSON: {e}")))?;
+    let body_art =
+        artifact_from_json(body).map_err(|e| reject(srv, 400, format!("body JSON: {e}")))?;
     let mut obligations = Obligations::new();
     let parsed = read_artifacts(
         [(Some(&body_art), "body"), (Some(&event_art), "event")],
@@ -308,10 +298,9 @@ pub(crate) fn verify_signed_access_event(
             ))
         },
     )
-    .map_err(|e| reject(srv, 400, "invalid_access_event", format!("artifact: {e}")))?
-    .map_err(|e| reject(srv, 400, "invalid_access_event", format!("refusal: {e}")))?;
-    verify_obligations(&obligations)
-        .map_err(|e| reject(srv, 400, "invalid_access_event", format!("signature: {e}")))?;
+    .map_err(|e| reject(srv, 400, format!("artifact: {e}")))?
+    .map_err(|e| reject(srv, 400, format!("refusal: {e}")))?;
+    verify_obligations(&obligations).map_err(|e| reject(srv, 400, format!("signature: {e}")))?;
 
     let (event_hash, kind, ev_type, object_id, organization_id, signer_uid, prev_hash) = parsed;
     if kind != expected_object_kind
@@ -322,7 +311,6 @@ pub(crate) fn verify_signed_access_event(
         return Err(reject(
             srv,
             400,
-            "invalid_access_event",
             "access event does not match route or authenticated signer".to_owned(),
         ));
     }
@@ -357,18 +345,15 @@ pub(crate) fn verify_outgoing_updates_auth_and_headers(
         srv.audit.write_access_denials = srv.audit.write_access_denials.saturating_add(1);
         return Err(json_response(
             403,
-            &json!({ "code": "forbidden", "error": "user lacks write access to document" }),
+            &json!({ "error": "user lacks write access to document" }),
         ));
     }
     for upd in outgoing {
-        if let Err((status, code, err_msg)) =
+        if let Err((status, err_msg)) =
             verify_one_update_write_header(srv, doc, authed_user, request_content_key_epoch, upd)
         {
             srv.audit.write_header_rejections = srv.audit.write_header_rejections.saturating_add(1);
-            return Err(json_response(
-                status,
-                &json!({ "code": code, "error": err_msg }),
-            ));
+            return Err(refusal(status, &err_msg));
         }
     }
     Ok(())
@@ -416,14 +401,10 @@ fn parse_write_header(wh_val: &Value) -> Result<ParsedWriteHeader, String> {
     .map_err(|e| format!("writeHeader normalization failed: {e}"))
 }
 
-fn req_update_str<'a>(upd: &'a Value, field: &str) -> Result<&'a str, (u16, &'static str, String)> {
-    upd.get(field).and_then(Value::as_str).ok_or_else(|| {
-        (
-            400,
-            "invalid_write_header",
-            format!("missing or non-string {field}"),
-        )
-    })
+fn req_update_str<'a>(upd: &'a Value, field: &str) -> Result<&'a str, (u16, String)> {
+    upd.get(field)
+        .and_then(Value::as_str)
+        .ok_or_else(|| (400, format!("missing or non-string {field}")))
 }
 
 fn verify_one_update_write_header(
@@ -432,8 +413,8 @@ fn verify_one_update_write_header(
     authed_user: &str,
     request_content_key_epoch: u64,
     upd: &Value,
-) -> Result<(), (u16, &'static str, String)> {
-    let bad = |msg: String| (400_u16, "invalid_write_header", msg);
+) -> Result<(), (u16, String)> {
+    let bad = |msg: String| (400_u16, msg);
     let update_id = upd
         .get("id")
         .and_then(Value::as_str)
@@ -462,7 +443,7 @@ fn verify_one_update_write_header(
         .get(&parsed.writer_fp)
         .filter(|owner| owner.as_str() == authed_user)
         .and_then(|_| srv.signing_public_keys.get(&parsed.writer_fp))
-        .ok_or_else(|| (403_u16, "forbidden", "Forbidden".to_owned()))?;
+        .ok_or_else(|| (403_u16, "Forbidden".to_owned()))?;
     let sig_bytes = decode_canonical_base64(&parsed.sig_b64)
         .ok_or_else(|| bad("writeHeader signature is not canonical base64".to_owned()))?;
     if !ml_dsa87_verify(&sig_bytes, &parsed.signing_bytes, public_key, &[]) {

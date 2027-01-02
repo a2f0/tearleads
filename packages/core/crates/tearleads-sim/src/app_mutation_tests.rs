@@ -15,6 +15,7 @@ use crate::app_scenario_fixture::{LAPTOP, PHONE};
 use crate::error::SimError;
 use crate::rng::SimClock;
 use crate::server_http::{SIM_API_ORIGIN, SimHttpPort};
+use crate::server_refusals::whole_body;
 
 pub(crate) const BOB_LAPTOP: &str = "bob-laptop";
 
@@ -81,7 +82,7 @@ pub(crate) fn send_json_request(
                 name: "Authorization".to_owned(),
                 value: format!("Bearer {bearer}"),
             }],
-            body: body.map_or_else(Vec::new, |b| b.to_string().into_bytes()),
+            body: body.map_or_else(Vec::new, |b| whole_body(path, b).to_string().into_bytes()),
         })
         .unwrap();
     (resp.status, serde_json::from_slice(&resp.body).unwrap())
