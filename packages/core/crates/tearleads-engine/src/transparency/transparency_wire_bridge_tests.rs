@@ -10,21 +10,17 @@ use serde_json::{Value, json};
 use tearleads_client::ports::HttpMethod;
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::transparency_pins::get_transparency_log_pin;
-use tearleads_core::transparency::{
-    TransparencyLeaf, TransparencyProofEnvelope, TransparencyTrustManifest,
-    TransparencyVerificationPolicy,
-};
+use tearleads_core::transparency::{LogProofBundle, TransparencyLeaf, TransparencyTrustManifest};
 use tearleads_sqlite::NativeSqliteConnection;
 
-use super::transparency_enforce_tests::{GLOBAL_LOG, bundle_proof, make_ctx, open_db, trusted_log};
+use super::transparency_enforce_tests::{
+    GLOBAL_LOG, bundle_proof, commit_bundle, open_db, trusted_log,
+};
 use super::transparency_wire_tests::{
     NOW_UNIX, build_user_identity_payload, json_resp, prepare_request, wire_meta,
 };
 use crate::sync::SyncError;
-use crate::transparency::{
-    WireVerifyStep, capture_all_manifest_transparency_pins, enforce_transparency_proof_and_commit,
-    start_transparency_response_verify_dyn,
-};
+use crate::transparency::{WireVerifyStep, start_transparency_response_verify_dyn};
 use tearleads_core::transparency::test_log::TestLog;
 
 struct MixedBridgeCase {
@@ -45,19 +41,8 @@ pub(super) fn seed_pin_pair(
     leaf: &TransparencyLeaf,
     idx: usize,
 ) {
-    let cap = capture_all_manifest_transparency_pins(db, manifest).unwrap();
-    let env = TransparencyProofEnvelope {
-        logs: vec![fx.bundle(sizes, prev, NOW_UNIX - 30, &[idx])],
-    };
-    let ctx = make_ctx(
-        manifest,
-        &cap,
-        &env,
-        std::slice::from_ref(leaf),
-        TransparencyVerificationPolicy::default(),
-        NOW_UNIX,
-    );
-    let _ = enforce_transparency_proof_and_commit(db, &ctx).unwrap();
+    let bundle = fx.bundle(sizes, prev, NOW_UNIX - 30, &[idx]);
+    commit_bundle(db, manifest, bundle, leaf, NOW_UNIX);
 }
 
 fn parse_consistency_pair(url: &str) -> (usize, usize) {
@@ -74,101 +59,101 @@ fn parse_consistency_pair(url: &str) -> (usize, usize) {
     (first.unwrap(), second.unwrap())
 }
 
-fn drive_consistency_bridges(
-    db: &mut NativeSqliteConnection,
-    fx: &TestLog,
-    manifest: &Arc<TransparencyTrustManifest>,
-    path: &str,
-    resp_body: &Value,
-    advance_pin: impl FnOnce(&mut NativeSqliteConnection),
-) -> Result<Vec<(usize, usize)>, SyncError> {
-    let flight = prepare_request(db, manifest, HttpMethod::Get, path, Vec::new());
-    advance_pin(db);
-    let meta = wire_meta("tok-bridge");
-    let mut step =
-        start_transparency_response_verify_dyn(db, Arc::clone(manifest), flight, resp_body, meta)?;
-    let mut fetched = Vec::new();
-    while let WireVerifyStep::NeedFollowup { request, machine } = step {
-        let (first, second) = parse_consistency_pair(&request.url);
-        fetched.push((first, second));
-        let bridge_body = json!({ "nodeHashes": fx.consistency(first, second) });
-        step = machine.advance(db, &json_resp(200, &bridge_body))?;
-    }
-    assert!(matches!(step, WireVerifyStep::Complete { .. }));
-    Ok(fetched)
+/// A log of six users, `u-mix-1` onwards, and a client that pins its first leaf.
+struct SixUsers {
+    db: NativeSqliteConnection,
+    log: TestLog,
+    manifest: Arc<TransparencyTrustManifest>,
+    /// What the server returns for each user, and the user's leaf.
+    users: Vec<(Value, TransparencyLeaf)>,
 }
 
-/// What the server returns for a user, and the user's leaf with its index in the log.
-type LoggedUser = (Value, TransparencyLeaf, usize);
-
-/// A log of six users, and a database that pins its first leaf.
-fn build_six_leaf_fixture() -> (
-    NativeSqliteConnection,
-    TestLog,
-    Arc<TransparencyTrustManifest>,
-    Vec<LoggedUser>,
-) {
-    let (mut fx, manifest) = trusted_log(0xa1, 0xa2);
-    let mut items = Vec::new();
-    for i in 1_u8..=6 {
-        let (body, leaf) = build_user_identity_payload(&format!("u-mix-{i}"), [0xb0 + i; 32]);
-        let idx = fx.append(&leaf);
-        items.push((body, leaf, idx));
+impl SixUsers {
+    fn new() -> Self {
+        let (mut log, manifest) = trusted_log(0xa1, 0xa2);
+        let mut users = Vec::new();
+        for i in 1_u8..=6 {
+            let user = build_user_identity_payload(&format!("u-mix-{i}"), [0xb0 + i; 32]);
+            log.append(&user.1);
+            users.push(user);
+        }
+        let mut world = Self {
+            db: open_db(),
+            log,
+            manifest,
+            users,
+        };
+        world.pin((1, 1), (0, 0));
+        world
     }
-    let mut db = open_db();
-    let (_, leaf, idx) = &items[0];
-    seed_pin_pair(&mut db, &fx, &manifest, (1, 1), (0, 0), leaf, *idx);
-    (db, fx, manifest, items)
-}
 
-fn durable_sizes(db: &mut NativeSqliteConnection) -> (u64, u64) {
-    let pin = get_transparency_log_pin(db, GLOBAL_LOG).unwrap().unwrap();
-    (
-        pin.latest_seen_checkpoint.unsigned.tree_size,
-        pin.latest_witnessed_checkpoint
-            .as_ref()
-            .unwrap()
-            .unsigned
-            .tree_size,
-    )
+    /// Pins `sizes`, the newest and the witnessed size, after `prev`.
+    fn pin(&mut self, sizes: (usize, usize), prev: (usize, usize)) {
+        let newest = sizes.0 - 1;
+        let leaf = &self.users[newest].1;
+        let (log, manifest) = (&self.log, &self.manifest);
+        seed_pin_pair(&mut self.db, log, manifest, sizes, prev, leaf, newest);
+    }
+
+    /// Proves the newest leaf at `sizes` to the client, as it was when it asked.
+    fn proof(&self, sizes: (usize, usize), witnessed_at: u64) -> LogProofBundle {
+        self.log.bundle(sizes, (1, 1), witnessed_at, &[sizes.0 - 1])
+    }
+
+    /// Asks for the newest user that `proof` knows. Before the answer arrives, another
+    /// request pins `pinned`. Returns the sizes of the consistency proofs that are fetched.
+    fn answer_after_pin(
+        &mut self,
+        proof: LogProofBundle,
+        pinned: (usize, usize),
+    ) -> Result<Vec<(usize, usize)>, SyncError> {
+        let number = usize::try_from(proof.current_checkpoint.unsigned.tree_size).unwrap();
+        let path = format!("/auth/user-identity/u-mix-{number}");
+        let get = HttpMethod::Get;
+        let flight = prepare_request(&mut self.db, &self.manifest, get, &path, Vec::new());
+        self.pin(pinned, (1, 1));
+        let mut body = self.users[number - 1].0.clone();
+        body["transparencyProof"] = bundle_proof(proof);
+        let (db, manifest) = (&mut self.db, Arc::clone(&self.manifest));
+        let meta = wire_meta("tok-bridge");
+        let mut step = start_transparency_response_verify_dyn(db, manifest, flight, &body, meta)?;
+        let mut fetched = Vec::new();
+        while let WireVerifyStep::NeedFollowup { request, machine } = step {
+            let (first, second) = parse_consistency_pair(&request.url);
+            fetched.push((first, second));
+            let bridge_body = json!({ "nodeHashes": self.log.consistency(first, second) });
+            step = machine.advance(db, &json_resp(200, &bridge_body))?;
+        }
+        assert!(matches!(step, WireVerifyStep::Complete { .. }));
+        Ok(fetched)
+    }
+
+    /// The newest and the witnessed size that the client pins.
+    fn durable_sizes(&mut self) -> (u64, u64) {
+        let pin = get_transparency_log_pin(&mut self.db, GLOBAL_LOG).unwrap();
+        let pin = pin.unwrap();
+        let witnessed = pin.latest_witnessed_checkpoint.unwrap();
+        (
+            pin.latest_seen_checkpoint.unsigned.tree_size,
+            witnessed.unsigned.tree_size,
+        )
+    }
+
+    fn incidents(&mut self) -> usize {
+        list_security_incidents(&mut self.db, 10).unwrap().len()
+    }
 }
 
 fn run_honest_mixed_case(case: &MixedBridgeCase) {
-    let (mut db, fx, manifest, mut items) = build_six_leaf_fixture();
-    let resp_slot = case.resp_sizes.0 - 1;
-    let pin_slot = case.pin_sizes.0 - 1;
-    let resp_idx = items[resp_slot].2;
-    let path = format!("/auth/user-identity/u-mix-{}", case.resp_sizes.0);
-    items[resp_slot].0["transparencyProof"] =
-        bundle_proof(fx.bundle(case.resp_sizes, (1, 1), NOW_UNIX - 5, &[resp_idx]));
-    let (pin_leaf, pin_idx) = (items[pin_slot].1.clone(), items[pin_slot].2);
-    let mut fetched =
-        drive_consistency_bridges(&mut db, &fx, &manifest, &path, &items[resp_slot].0, |db| {
-            seed_pin_pair(
-                db,
-                &fx,
-                &manifest,
-                case.pin_sizes,
-                (1, 1),
-                &pin_leaf,
-                pin_idx,
-            );
-        })
-        .unwrap_or_else(|err| panic!("{}: unexpected error: {err:?}", case.label));
+    let (mut world, label) = (SixUsers::new(), case.label);
+    let proof = world.proof(case.resp_sizes, NOW_UNIX - 5);
+    let mut fetched = world
+        .answer_after_pin(proof, case.pin_sizes)
+        .unwrap_or_else(|err| panic!("{label}: unexpected error: {err:?}"));
     fetched.sort_unstable();
-    assert_eq!(fetched, case.expected_bridges, "{}", case.label);
-    assert_eq!(
-        durable_sizes(&mut db),
-        case.expected_durable,
-        "{}",
-        case.label
-    );
-    assert_eq!(
-        list_security_incidents(&mut db, 10).unwrap().len(),
-        0,
-        "{}",
-        case.label
-    );
+    assert_eq!(fetched, case.expected_bridges, "{label}");
+    assert_eq!(world.durable_sizes(), case.expected_durable, "{label}");
+    assert_eq!(world.incidents(), 0, "{label}");
 }
 
 #[test]
@@ -217,53 +202,32 @@ fn mixed_axis_concurrent_pin_advances_reconcile_without_false_refusal() {
 
 #[test]
 fn equal_size_witness_equivocation_on_advancing_seen_records_security_violation() {
-    let (mut db, fx, manifest, mut items) = build_six_leaf_fixture();
-    let idx4 = items[3].2;
-    let mut bundle = fx.bundle((4, 2), (1, 1), NOW_UNIX - 5, &[idx4]);
+    let mut world = SixUsers::new();
+    let mut proof = world.proof((4, 2), NOW_UNIX - 5);
     // Signed equivocating witnessed checkpoint at treeSize=2 with differing mapRoot.
-    bundle.witnessed_checkpoint = fx.checkpoint(2, Some("f".repeat(64)), Some(NOW_UNIX - 5));
-    items[3].0["transparencyProof"] = bundle_proof(bundle);
-    let (leaf3, idx3) = (items[2].1.clone(), items[2].2);
-    let err = drive_consistency_bridges(
-        &mut db,
-        &fx,
-        &manifest,
-        "/auth/user-identity/u-mix-4",
-        &items[3].0,
-        |db| seed_pin_pair(db, &fx, &manifest, (3, 2), (1, 1), &leaf3, idx3),
-    )
-    .unwrap_err();
+    let forked_root = Some("f".repeat(64));
+    proof.witnessed_checkpoint = world.log.checkpoint(2, forked_root, Some(NOW_UNIX - 5));
+    let err = world.answer_after_pin(proof, (3, 2)).unwrap_err();
     assert!(
         matches!(err, SyncError::TransparencySecurityViolation { .. }),
         "equal-size witness mapRoot equivocation must fire security violation: {err:?}"
     );
-    assert_eq!(durable_sizes(&mut db), (3, 2));
-    assert_eq!(list_security_incidents(&mut db, 10).unwrap().len(), 1);
+    assert_eq!(world.durable_sizes(), (3, 2));
+    assert_eq!(world.incidents(), 1);
 }
 
 #[test]
 fn dominated_log_with_stale_witness_returns_transient_freshness_expired() {
-    let (mut db, fx, manifest, mut items) = build_six_leaf_fixture();
-    let idx2 = items[1].2;
+    let mut world = SixUsers::new();
     // Dominated response (2, 2) whose witness cosignature is >24h stale (90,000s old).
-    items[1].0["transparencyProof"] =
-        bundle_proof(fx.bundle((2, 2), (1, 1), NOW_UNIX - 90_000, &[idx2]));
-    let (leaf3, idx3) = (items[2].1.clone(), items[2].2);
-    let err = drive_consistency_bridges(
-        &mut db,
-        &fx,
-        &manifest,
-        "/auth/user-identity/u-mix-2",
-        &items[1].0,
-        |db| seed_pin_pair(db, &fx, &manifest, (3, 3), (1, 1), &leaf3, idx3),
-    )
-    .unwrap_err();
+    let proof = world.proof((2, 2), NOW_UNIX - 90_000);
+    let err = world.answer_after_pin(proof, (3, 3)).unwrap_err();
     assert!(
         matches!(err, SyncError::TransparencyWitnessFreshnessExpired(_)),
         "dominated log with stale witness must classify as transient TransparencyWitnessFreshnessExpired, got {err:?}"
     );
     assert!(err.is_transient_failure());
-    assert_eq!(list_security_incidents(&mut db, 10).unwrap().len(), 0);
+    assert_eq!(world.incidents(), 0);
 }
 
 fn build_adopted_replacement_fixture() -> (

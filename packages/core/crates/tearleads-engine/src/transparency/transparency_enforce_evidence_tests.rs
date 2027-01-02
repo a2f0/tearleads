@@ -12,14 +12,14 @@ use tearleads_core::transparency::{
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::transparency_enforce_tests::{
-    GLOBAL_LOG, enforce_single, make_ctx, make_manifest, open_db, user_leaf, wire_log,
+    GLOBAL_LOG, enforce_single, make_ctx, make_manifest, open_db, wire_log,
 };
 use crate::transparency::{
     CapturedTransparencyPins, TransparencyEnforcementError, TransparencyIncidentReport,
     TransparencyLogScope, capture_expected_transparency_pins,
     enforce_transparency_proof_and_commit,
 };
-use tearleads_core::transparency::test_log::TestLog;
+use tearleads_core::transparency::test_log::{TestLog, user_leaf};
 
 const NOW_SEC: u64 = 1_798_545_600;
 
@@ -81,6 +81,7 @@ fn enforce_expect_violation(
     captured: &CapturedTransparencyPins,
     bundles: Vec<LogProofBundle>,
     leaf: &TransparencyLeaf,
+    expected_code: KeyingVerificationCode,
 ) -> Box<TransparencyIncidentReport> {
     let env = TransparencyProofEnvelope { logs: bundles };
     let ctx = make_ctx(
@@ -92,21 +93,12 @@ fn enforce_expect_violation(
         NOW_SEC,
     );
     match enforce_transparency_proof_and_commit(db, &ctx).unwrap_err() {
-        TransparencyEnforcementError::SecurityViolation { incident, .. } => incident,
+        TransparencyEnforcementError::SecurityViolation { incident, .. } => {
+            assert_eq!(incident.code, expected_code);
+            incident
+        }
         other => panic!("expected SecurityViolation, got {other:?}"),
     }
-}
-
-fn enforce_expect_equivocation(
-    db: &mut NativeSqliteConnection,
-    manifest: &TransparencyTrustManifest,
-    captured: &CapturedTransparencyPins,
-    bundles: Vec<LogProofBundle>,
-    leaf: &TransparencyLeaf,
-) -> Box<TransparencyIncidentReport> {
-    let incident = enforce_expect_violation(db, manifest, captured, bundles, leaf);
-    assert_eq!(incident.code, KeyingVerificationCode::Equivocation);
-    incident
 }
 
 #[test]
@@ -129,12 +121,13 @@ fn duplicate_bundle_unauthenticated_current_is_omitted_and_deduplicates_incident
         bundle_b.current_checkpoint.signature = fake_sig.to_owned();
         bundle_b.witnessed_checkpoint = signed_wit_b.clone();
 
-        let incident = enforce_expect_equivocation(
+        let incident = enforce_expect_violation(
             &mut db,
             &manifest,
             &cap1,
             vec![bundle_a.clone(), bundle_b],
             &l1,
+            KeyingVerificationCode::Equivocation,
         );
         for forbidden in [
             "candidateSeenTreeSize",
@@ -200,15 +193,22 @@ fn duplicate_bundle_equivocation_records_canonical_pair_and_dedups_swapped_order
 
     // Presenting `[A, B]` then `[B, A]` must emit identical canonically ordered
     // `forkCheckpointA*`/`forkCheckpointB*` evidence and deduplicate to 1 row.
-    let inc_ab = enforce_expect_equivocation(
+    let inc_ab = enforce_expect_violation(
         &mut db,
         &manifest,
         &cap1,
         vec![bundle_a.clone(), bundle_b.clone()],
         &l1,
+        KeyingVerificationCode::Equivocation,
     );
-    let inc_ba =
-        enforce_expect_equivocation(&mut db, &manifest, &cap1, vec![bundle_b, bundle_a], &l1);
+    let inc_ba = enforce_expect_violation(
+        &mut db,
+        &manifest,
+        &cap1,
+        vec![bundle_b, bundle_a],
+        &l1,
+        KeyingVerificationCode::Equivocation,
+    );
     assert_fork_pair_evidence(&inc_ab, &map_a, &map_b);
     assert_eq!(inc_ab.evidence_hashes, inc_ba.evidence_hashes);
     assert_eq!(
@@ -266,7 +266,14 @@ fn non_greenfield_genesis_violations_preserve_signed_candidate_evidence() {
         let mut bad_cur = fork_fx.bundle((2, 2), (0, 0), NOW_SEC - 20, &[1]);
         let expected_root = bad_cur.current_checkpoint.unsigned.log_root.clone();
         bad_cur.witnessed_checkpoint.signature = "invalid-witnessed-sig".to_owned();
-        let incident = enforce_expect_equivocation(&mut db, &manifest, &cap, vec![bad_cur], &l1);
+        let incident = enforce_expect_violation(
+            &mut db,
+            &manifest,
+            &cap,
+            vec![bad_cur],
+            &l1,
+            KeyingVerificationCode::Equivocation,
+        );
         assert_eq!(
             incident.evidence_hashes.get("candidateSeenLogRoot"),
             Some(&expected_root)
@@ -345,12 +352,18 @@ fn assert_uncaptured_shard_violation(
 ) {
     let (expected_code, expect_witnessed_sig) = expected;
     let bundles = vec![good_global, bad_shard];
-    let incident = enforce_expect_violation(db, manifest, cap_global, bundles, global_leaf);
+    let incident = enforce_expect_violation(
+        db,
+        manifest,
+        cap_global,
+        bundles,
+        global_leaf,
+        expected_code,
+    );
     assert_eq!(
         incident.log_id,
         super::transparency_enforce_tests::SHARD_LOG
     );
-    assert_eq!(incident.code, expected_code);
     let evidence = &incident.evidence_hashes;
     assert!(evidence.contains_key("candidateSeenSignatureSha256"));
     if expect_witnessed_sig {

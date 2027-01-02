@@ -3,9 +3,10 @@
 
 use serde_json::{Map, Value, json};
 
-use super::envelope_tests::{STAGING, append_root_pops, global_log, root_pop_leaf, shard_log};
+use super::envelope_tests::{STAGING, append_root_pops, global_log, shard_log};
 use super::kat_tests::hex64;
 use super::lineage_tests::assert_refused;
+use super::test_log::user_leaf;
 use super::*;
 use crate::keying::enums::ManagedPrincipalKind;
 use crate::keying::{KeyingRefusal, KeyingResult, KeyingVerificationCode, canonical_text};
@@ -429,7 +430,7 @@ fn a_leaf_is_not_written_with_a_bad_field() {
 
 #[test]
 fn a_root_identity_statement_follows_no_other_leaf() {
-    let json = canonical_text(root_pop_leaf("user-1", 1).draft()).unwrap();
+    let json = canonical_text(user_leaf("user-1", 1).draft()).unwrap();
     let hash = format!(r#""prevHash":"{}""#, hex64('1'));
     let following = json.replace(r#""prevHash":null"#, &hash);
     assert_ne!(following, json);

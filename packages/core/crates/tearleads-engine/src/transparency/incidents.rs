@@ -11,7 +11,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificatio
 use tearleads_core::transparency::{
     CheckpointSlot, ConflictingCheckpointRef, SignedTransparencyCheckpoint,
     TransparencyProofEnvelope, TransparencyProofError, TransparencyTrustManifest,
-    TransparencyVerificationPolicy, verify_transparency_proof_envelope_detailed,
+    TransparencyVerificationPolicy, verify_transparency_proof_envelope,
 };
 
 use super::types::{
@@ -361,7 +361,7 @@ pub(super) fn probe_envelope_checkpoint_violation(
 ) -> Option<SyncError> {
     manifest.validate().ok()?;
     let expected_anchors = in_flight.captured.expected_anchors_map();
-    let Err(err) = verify_transparency_proof_envelope_detailed(
+    let Err(err) = verify_transparency_proof_envelope(
         manifest,
         &expected_anchors,
         envelope,

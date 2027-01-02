@@ -7,14 +7,15 @@ use tearleads_client::repos::transparency_pins::get_transparency_log_pin;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::encode_lower_hex;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+use tearleads_core::transparency::test_log::user_leaf;
 use tearleads_core::transparency::{
     MAX_CHECKPOINT_AGE_SECONDS, MAX_WITNESS_LAG_SECONDS, TransparencyFreshnessStatus,
     TransparencyProofEnvelope, TransparencyVerificationPolicy,
 };
 
 use super::transparency_enforce_tests::{
-    GLOBAL_LOG, commit_bundle, enforce_single, global_log, global_log_with_users, make_ctx,
-    make_manifest, open_db, shard_log, user_leaf,
+    GLOBAL_LOG, commit_bundle, commit_captured, commit_first, enforce_single, global_log,
+    global_log_with_users, make_ctx, make_manifest, open_db, shard_log,
 };
 use crate::backup::IncidentRecordingOutcome;
 use crate::sync::SyncError;
@@ -34,30 +35,12 @@ fn concurrent_pin_advance_has_zero_false_incidents_while_concurrent_fork_records
     let default_policy = TransparencyVerificationPolicy::default();
 
     // Seed durable pin at (1, 1).
-    commit_bundle(
-        &mut db,
-        &manifest,
-        fx.bundle((1, 1), (0, 0), 1_000, &[0]),
-        &l0,
-        1_050,
-    );
+    commit_first(&mut db, &manifest, &fx, &l0);
 
     // Request A and Request B both capture (1, 1); Request B commits (3, 3) first.
     let stale_cap_a = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
     let b3 = fx.bundle((3, 3), (1, 1), 1_100, &[2]);
-    assert!(matches!(
-        enforce_single(
-            &mut db,
-            &manifest,
-            &stale_cap_a,
-            b3,
-            &l2,
-            default_policy,
-            1_150
-        )
-        .unwrap(),
-        TransparencyEnforcementOutcome::Committed { .. }
-    ));
+    commit_captured(&mut db, &manifest, &stale_cap_a, b3, &l2, 1_150);
 
     // Request A arrives with honest (2, 2) -> ConcurrentPinAdvance, ZERO incidents.
     let b2 = fx.bundle((2, 2), (1, 1), 1_080, &[1]);
@@ -369,10 +352,7 @@ fn unauthenticated_witnessed_noise_dedups_and_rollback_abort_propagates() {
         capture_expected_transparency_pins(&mut db, &manifest, &[TransparencyLogScope::Global])
             .unwrap();
     let b2 = global_fx.bundle((2, 2), (0, 0), 1_000, &[0, 1]);
-    assert!(matches!(
-        enforce_single(&mut db, &manifest, &cap0, b2, &l0, policy, 1_050).unwrap(),
-        TransparencyEnforcementOutcome::Committed { .. }
-    ));
+    commit_captured(&mut db, &manifest, &cap0, b2, &l0, 1_050);
     let cap2 =
         capture_expected_transparency_pins(&mut db, &manifest, &[TransparencyLogScope::Global])
             .unwrap();

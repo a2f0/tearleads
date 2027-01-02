@@ -13,52 +13,43 @@ pub(super) fn hex64(ch: char) -> String {
     std::iter::repeat_n(ch, 64).collect()
 }
 
+/// The rows of a table of tree sizes and their roots.
+pub(super) fn rows(table: &str) -> impl Iterator<Item = (usize, &str)> {
+    table.lines().map(|row| {
+        let (size, root) = row.split_once(' ').unwrap();
+        (size.parse().unwrap(), root)
+    })
+}
+
+/// The first policy of `org-1`, for the principal `principal_id`.
+fn organization_head(principal_id: &str) -> TransparencyLeaf {
+    TransparencyLeaf::PrincipalPolicyHead(PrincipalPolicyHeadLeaf {
+        organization_id: "org-1".to_owned(),
+        principal_type: ManagedPrincipalKind::Organization,
+        principal_id: principal_id.to_owned(),
+        policy_version: 1,
+        prev_hash: None,
+        key_epoch: 1,
+        state_hash: hex64('7'),
+        key_fingerprint: hex64('8'),
+    })
+}
+
 pub(super) fn kat_slot_id_hash() -> String {
     compute_attachment_slot_id_hash("org-1", "doc-1", "cover:primary/v1").unwrap()
 }
 
-const RFC6962_KAT_ROOTS: &[(usize, &str)] = &[
-    (
-        0,
-        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    ),
-    (
-        1,
-        "6e7a1aa40f71e32783a0ca009c00878a3954c1a353e19fb4c70ac02a595b99eb",
-    ),
-    (
-        2,
-        "9a97499308af2973302fc60e1e2eec20d61c1082d3265762785d857c86aeb822",
-    ),
-    (
-        3,
-        "b21e50b981f2768cb83416a7d52b441eac332f72e60f559c911e0395bb462e7d",
-    ),
-    (
-        4,
-        "0ef537b52b13b3e2c4cdc9937a0635f56961449f050a21440d1967b8d1ded267",
-    ),
-    (
-        5,
-        "871a9b25f5d0b41abae48a93071c2bd139a20fba806b29965ed7ea8e3ca6cbf0",
-    ),
-    (
-        6,
-        "e7d313c04e94558ef217d1b3f459b0402093b4fb74b2a389e35676fa26746c58",
-    ),
-    (
-        7,
-        "caffd55513d1b1ab1745b2ab7de5dad099f4f45c33da8ad07487fbaaf146c057",
-    ),
-    (
-        8,
-        "2e5a0b05b721d9cc102eebf510808cc0440e687225fb281debf07bc0cab5bcef",
-    ),
-    (
-        9,
-        "8e117f8315970400813832e7da66f21dce2e7c31ab64aa5799d4f8c57cf190de",
-    ),
-];
+const RFC6962_KAT_ROOTS: &str = "\
+0 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+1 6e7a1aa40f71e32783a0ca009c00878a3954c1a353e19fb4c70ac02a595b99eb
+2 9a97499308af2973302fc60e1e2eec20d61c1082d3265762785d857c86aeb822
+3 b21e50b981f2768cb83416a7d52b441eac332f72e60f559c911e0395bb462e7d
+4 0ef537b52b13b3e2c4cdc9937a0635f56961449f050a21440d1967b8d1ded267
+5 871a9b25f5d0b41abae48a93071c2bd139a20fba806b29965ed7ea8e3ca6cbf0
+6 e7d313c04e94558ef217d1b3f459b0402093b4fb74b2a389e35676fa26746c58
+7 caffd55513d1b1ab1745b2ab7de5dad099f4f45c33da8ad07487fbaaf146c057
+8 2e5a0b05b721d9cc102eebf510808cc0440e687225fb281debf07bc0cab5bcef
+9 8e117f8315970400813832e7da66f21dce2e7c31ab64aa5799d4f8c57cf190de";
 
 #[test]
 fn rfc6962_tree_roots_match_independent_vectors_and_stay_disjoint_from_canonical_json() {
@@ -72,7 +63,7 @@ fn rfc6962_tree_roots_match_independent_vectors_and_stay_disjoint_from_canonical
         node_hash(&leaves[0], &leaves[1])
     );
 
-    for &(count, expected_hex) in RFC6962_KAT_ROOTS {
+    for (count, expected_hex) in rows(RFC6962_KAT_ROOTS) {
         let root = rfc6962_merkle_root(&leaves[..count]);
         assert_eq!(encode_lower_hex(&root), expected_hex, "tree size {count}");
     }
@@ -175,16 +166,7 @@ fn canonical_v1_identity_and_policy_leaves_match_independent_kat_vectors() {
         "495284ae5f14a6039eab141df957eb207934165f8afda1782706d1ac0c534873",
     );
     assert_leaf_kat(
-        &TransparencyLeaf::PrincipalPolicyHead(PrincipalPolicyHeadLeaf {
-            organization_id: "org-1".to_owned(),
-            principal_type: ManagedPrincipalKind::Organization,
-            principal_id: "org-1".to_owned(),
-            policy_version: 1,
-            prev_hash: None,
-            key_epoch: 1,
-            state_hash: hex64('7'),
-            key_fingerprint: hex64('8'),
-        }),
+        &organization_head("org-1"),
         "principal:organization:org-1:org-1",
         Some("org-1"),
         "57f72990c323af7e64b1c924d80940cc9d42915c0fc56c471872925c17ef1365",
@@ -274,16 +256,7 @@ fn canonical_v1_dek_attachment_purge_and_content_leaves_match_independent_kat_ve
 
 #[test]
 fn leaf_validation_rejects_object_key_tampering_and_invalid_invariants() {
-    let valid = TransparencyLeaf::PrincipalPolicyHead(PrincipalPolicyHeadLeaf {
-        organization_id: "org-1".to_owned(),
-        principal_type: ManagedPrincipalKind::Organization,
-        principal_id: "org-1".to_owned(),
-        policy_version: 1,
-        prev_hash: None,
-        key_epoch: 1,
-        state_hash: hex64('7'),
-        key_fingerprint: hex64('8'),
-    });
+    let valid = organization_head("org-1");
     let tampered_key = canonical_text(valid.draft()).unwrap().replace(
         "principal:organization:org-1:org-1",
         "principal:organization:org-1:org-2",
@@ -295,16 +268,7 @@ fn leaf_validation_rejects_object_key_tampering_and_invalid_invariants() {
         Some(KeyingVerificationCode::ObjectMismatch)
     );
 
-    let bad_org = TransparencyLeaf::PrincipalPolicyHead(PrincipalPolicyHeadLeaf {
-        organization_id: "org-1".to_owned(),
-        principal_type: ManagedPrincipalKind::Organization,
-        principal_id: "org-2".to_owned(),
-        policy_version: 1,
-        prev_hash: None,
-        key_epoch: 1,
-        state_hash: hex64('7'),
-        key_fingerprint: hex64('8'),
-    });
+    let bad_org = organization_head("org-2");
     assert_eq!(
         bad_org.validate().unwrap_err().verification_code(),
         Some(KeyingVerificationCode::ObjectMismatch)

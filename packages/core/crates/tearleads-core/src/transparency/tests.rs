@@ -4,6 +4,7 @@
 //! in `lean_vectors`.
 
 use super::frame::{empty_tree_frame, node_frame};
+use super::kat_tests::rows;
 use super::*;
 use crate::encode_lower_hex;
 use crate::hash::sha256_bytes;
@@ -59,69 +60,23 @@ const EMPTY_TREE_HASH: &str = "726124de8f85dc8406ff9dab2c139d46e84480ec19a9be315
 const NODE_0_1: &str = "1fd385696b9bad460f8684dc62d26d56b6faebcb363d7828389f64593c464099";
 const NODE_1_0: &str = "bf42c1ce77e0e0d476b0915cb00b62dc3cacca67e86cc495a9dc3567506912f7";
 
-/// `(size, root)`: the root over the first `size` vector leaves.
-const ROOTS: &[(usize, &str)] = &[
-    (
-        0,
-        "726124de8f85dc8406ff9dab2c139d46e84480ec19a9be315acfe2096ac38861",
-    ),
-    (
-        1,
-        "db46e075ced3feffc2a84da0c2336dcfc55aadec83da5cd9735b399dc22bd089",
-    ),
-    (
-        2,
-        "1fd385696b9bad460f8684dc62d26d56b6faebcb363d7828389f64593c464099",
-    ),
-    (
-        3,
-        "f191517df7360dacc7046f6e228a759725d3226b0453fd542a24a35c107b68dd",
-    ),
-    (
-        4,
-        "00e8d9608550ab6e6f13b2cff13efd1143a9c7af0d22d412c37c4285b5c1e8b5",
-    ),
-    (
-        5,
-        "d6916ef5cfc1975809cba533e2942aa1615d1c1082ac30cb136adb5b2d5f7e15",
-    ),
-    (
-        6,
-        "74f83db3544d4804bdb8d811294694c5c3384750a3636e7e529eb519bfe60942",
-    ),
-    (
-        7,
-        "74d7c06702c2f5776153d176b422add2988b4c0937d81591f43e5e3795e6caa1",
-    ),
-    (
-        8,
-        "43b0116343aa98e5a306dfe9cf8caa580f5cda24f342ccdceecd1db2fb96300d",
-    ),
-    (
-        9,
-        "c96e375e3ac2f5f4f1cf110e364f9653572f8e7f3a439d542ba157a51b228359",
-    ),
-    (
-        31,
-        "4761c7a6b7381e0374c24f3010099c26c97aaa4a3673122b4e80c1d71b258f54",
-    ),
-    (
-        32,
-        "a3d8bfd64a4d3e3f5ba0d038e5856f4178f0fc803551042cb71fa2a4a0349923",
-    ),
-    (
-        33,
-        "ac7a55c5d55b50cd542ba80760c5b440e30952331de100ab6ac1a8129d48860d",
-    ),
-    (
-        64,
-        "71dffed796b35918c8e190e7798cebb1a36b79ba281080ea4c82d98048bc291b",
-    ),
-    (
-        100,
-        "91f7fd7b3b72e6bad8409cd8aae0a463d8ddabf6cc3764713cfcd6f007fd97f0",
-    ),
-];
+/// Each size, and the root over that many vector leaves.
+const ROOTS: &str = "\
+0 726124de8f85dc8406ff9dab2c139d46e84480ec19a9be315acfe2096ac38861
+1 db46e075ced3feffc2a84da0c2336dcfc55aadec83da5cd9735b399dc22bd089
+2 1fd385696b9bad460f8684dc62d26d56b6faebcb363d7828389f64593c464099
+3 f191517df7360dacc7046f6e228a759725d3226b0453fd542a24a35c107b68dd
+4 00e8d9608550ab6e6f13b2cff13efd1143a9c7af0d22d412c37c4285b5c1e8b5
+5 d6916ef5cfc1975809cba533e2942aa1615d1c1082ac30cb136adb5b2d5f7e15
+6 74f83db3544d4804bdb8d811294694c5c3384750a3636e7e529eb519bfe60942
+7 74d7c06702c2f5776153d176b422add2988b4c0937d81591f43e5e3795e6caa1
+8 43b0116343aa98e5a306dfe9cf8caa580f5cda24f342ccdceecd1db2fb96300d
+9 c96e375e3ac2f5f4f1cf110e364f9653572f8e7f3a439d542ba157a51b228359
+31 4761c7a6b7381e0374c24f3010099c26c97aaa4a3673122b4e80c1d71b258f54
+32 a3d8bfd64a4d3e3f5ba0d038e5856f4178f0fc803551042cb71fa2a4a0349923
+33 ac7a55c5d55b50cd542ba80760c5b440e30952331de100ab6ac1a8129d48860d
+64 71dffed796b35918c8e190e7798cebb1a36b79ba281080ea4c82d98048bc291b
+100 91f7fd7b3b72e6bad8409cd8aae0a463d8ddabf6cc3764713cfcd6f007fd97f0";
 
 /// `(size, leaf index, audit path)`.
 const INCLUSION_PROOFS: &[(usize, u64, &[&str])] = &[
@@ -250,7 +205,7 @@ fn the_empty_tree_and_node_hashes_match_the_typescript_engine() {
 
 #[test]
 fn roots_match_the_typescript_engine() {
-    for &(count, root) in ROOTS {
+    for (count, root) in rows(ROOTS) {
         assert_eq!(
             encode_lower_hex(&merkle_root(&leaves(count))),
             root,

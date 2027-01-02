@@ -225,6 +225,12 @@ fn validate_attachment_slot_transition(
     seen_binding_ids: &BTreeSet<String>,
     next: &AttachmentBindingEventLeaf,
 ) -> KeyingResult<()> {
+    let bind_unused = |message| {
+        if seen_binding_ids.contains(&next.binding_id) {
+            return refuse(KeyingVerificationCode::Equivocation, message);
+        }
+        Ok(())
+    };
     match (prior_slot, next.event_type) {
         (
             AttachmentSlotState::Bound {
@@ -239,13 +245,7 @@ fn validate_attachment_slot_transition(
                     "replacement attachment.bind must cite the active bindingId in previousBindingId",
                 );
             }
-            if seen_binding_ids.contains(&next.binding_id) {
-                return refuse(
-                    KeyingVerificationCode::Equivocation,
-                    "attachment.bind must not reuse a prior bindingId in the same slot",
-                );
-            }
-            Ok(())
+            bind_unused("attachment.bind must not reuse a prior bindingId in the same slot")
         }
         (
             AttachmentSlotState::Bound {
@@ -281,13 +281,9 @@ fn validate_attachment_slot_transition(
                     "post-detach attachment.bind must set previousBindingId to null",
                 );
             }
-            if seen_binding_ids.contains(&next.binding_id) {
-                return refuse(
-                    KeyingVerificationCode::Equivocation,
-                    "post-detach attachment.bind must not reuse a prior bindingId in the same slot",
-                );
-            }
-            Ok(())
+            bind_unused(
+                "post-detach attachment.bind must not reuse a prior bindingId in the same slot",
+            )
         }
         (AttachmentSlotState::Detached(_), TransparencyAttachmentEventType::Detach) => refuse(
             KeyingVerificationCode::StalePredecessor,

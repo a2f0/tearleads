@@ -8,16 +8,19 @@
 )]
 
 use super::{
-    Digest, GenesisSnapshotAnchor, LogProofBundle, PinnedWitnessKey, SignedTransparencyCheckpoint,
-    TRANSPARENCY_TRUST_MANIFEST_VERSION, TransparencyDeploymentTier,
-    TransparencyInclusionProofEntry, TransparencyLeaf, TransparencyTrustManifest,
-    TrustedTransparencyLog, UnsignedTransparencyCheckpoint, VerifiedWitnessQuorum,
-    WitnessCosignature, WitnessCosignatureAlgorithm, ed25519_public_key_from_seed,
-    rfc6962_create_consistency_proof, rfc6962_create_inclusion_proof, rfc6962_merkle_root,
-    sign_transparency_checkpoint, sign_witness_cosignature_ed25519, verify_witness_quorum,
+    Digest, GenesisSnapshotAnchor, LogProofBundle, PinnedWitnessKey, PrincipalPolicyHeadLeaf,
+    RootIdentityPopLeaf, SignedTransparencyCheckpoint, TRANSPARENCY_TRUST_MANIFEST_VERSION,
+    TransparencyDeploymentTier, TransparencyInclusionProofEntry, TransparencyLeaf,
+    TransparencyTrustManifest, TrustedTransparencyLog, UnsignedTransparencyCheckpoint,
+    VerifiedWitnessQuorum, WitnessCosignature, WitnessCosignatureAlgorithm,
+    ed25519_public_key_from_seed, rfc6962_create_consistency_proof, rfc6962_create_inclusion_proof,
+    rfc6962_merkle_root, sign_transparency_checkpoint, sign_witness_cosignature_ed25519,
+    verify_witness_quorum,
 };
 use crate::encode_lower_hex;
+use crate::hash::sha256_bytes;
 use crate::keying::canonical_text;
+use crate::keying::enums::ManagedPrincipalKind;
 use crate::pqc::ml_dsa87_keygen;
 
 /// An append-only log with its keys and those of its witnesses. Every seed is one byte,
@@ -286,4 +289,36 @@ pub fn cosign(checkpoint: &mut SignedTransparencyCheckpoint, name: &str, seed: u
     let note = checkpoint.unsigned.to_c2sp_note_body().unwrap();
     let signature = cosignature(&note, name, seed, at);
     checkpoint.witness_cosignatures.push(signature);
+}
+
+fn byte_hash(byte: u8) -> String {
+    encode_lower_hex(&sha256_bytes(&[byte]))
+}
+
+/// The identity of the user `user_id`. Its hashes are all that of `byte`.
+#[must_use]
+pub fn user_leaf(user_id: &str, byte: u8) -> TransparencyLeaf {
+    TransparencyLeaf::RootIdentityPop(RootIdentityPopLeaf {
+        user_id: user_id.to_owned(),
+        root_signing_key_fingerprint: byte_hash(byte),
+        root_recovery_key_fingerprint: byte_hash(byte),
+        identity_bundle_fingerprint: byte_hash(byte),
+        statement_hash: byte_hash(byte),
+    })
+}
+
+/// Version `version` of the policy of an organization. Its hashes are those of `byte`, and it
+/// follows the version with the byte before.
+#[must_use]
+pub fn organization_leaf(organization_id: &str, version: u64, byte: u8) -> TransparencyLeaf {
+    TransparencyLeaf::PrincipalPolicyHead(PrincipalPolicyHeadLeaf {
+        organization_id: organization_id.to_owned(),
+        principal_type: ManagedPrincipalKind::Organization,
+        principal_id: organization_id.to_owned(),
+        policy_version: version,
+        key_epoch: 1,
+        state_hash: byte_hash(byte),
+        key_fingerprint: byte_hash(byte),
+        prev_hash: (version > 1).then(|| byte_hash(byte.wrapping_sub(1))),
+    })
 }

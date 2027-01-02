@@ -78,6 +78,8 @@ mod witness_manifest_tests;
 
 use thiserror::Error;
 
+use crate::keying::{KeyingRefusal, KeyingVerificationCode};
+
 pub use c2sp::{
     C2SP_COSIGNATURE_V1_SIG_TYPE, C2SP_ED25519_SIG_TYPE, C2SP_KEY_ID_BYTES, C2spCheckpointNote,
     ED25519_PUBLIC_KEY_BYTES, ED25519_SECRET_KEY_BYTES, ED25519_SIGNATURE_BYTES,
@@ -96,13 +98,13 @@ pub(crate) use checkpoint_parse::parse_signed_transparency_checkpoint_value;
 pub use checkpoint_parse::{
     parse_canonical_signed_transparency_checkpoint, parse_signed_transparency_checkpoint,
 };
-pub(crate) use envelope::verify_transparency_proof_envelope_detailed_with_cap;
+pub(crate) use envelope::verify_transparency_proof_envelope_with_cap;
 pub use envelope::{
     CheckpointSlot, ConflictingCheckpointRef, ExpectedLogPinAnchor, TransparencyPinAnchor,
     TransparencyProofError, TransparencyProofFailureKind, TransparencyVerificationPolicy,
     VerifiedLeafInclusion, VerifiedLogProofBundle, VerifiedTransparencyProofEnvelope,
-    verify_bridge_consistency, verify_checkpoint_pair_consistency, verify_log_proof_bundle,
-    verify_transparency_proof_envelope, verify_transparency_proof_envelope_detailed,
+    verify_bridge_consistency, verify_checkpoint_pair_consistency,
+    verify_transparency_proof_envelope,
 };
 pub use envelope_encode::encode_transparency_proof_envelope_json;
 pub(crate) use envelope_parse::parse_transparency_proof_envelope_value_with_cap;
@@ -209,6 +211,20 @@ pub struct Refusal {
 impl Refusal {
     pub(crate) const fn new(code: RefusalCode, message: &'static str) -> Self {
         Self { code, message }
+    }
+}
+
+impl From<Refusal> for KeyingRefusal {
+    fn from(refusal: Refusal) -> Self {
+        let code = match refusal.code {
+            RefusalCode::Equivocation => KeyingVerificationCode::Equivocation,
+            RefusalCode::HashMismatch => KeyingVerificationCode::HashMismatch,
+            RefusalCode::InvalidShape => KeyingVerificationCode::InvalidShape,
+            RefusalCode::MissingDependency => KeyingVerificationCode::MissingDependency,
+            RefusalCode::ObjectMismatch => KeyingVerificationCode::ObjectMismatch,
+            RefusalCode::Rollback => KeyingVerificationCode::Rollback,
+        };
+        Self::verification(code, refusal.message)
     }
 }
 

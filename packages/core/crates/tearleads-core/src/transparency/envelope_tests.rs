@@ -4,21 +4,20 @@ use std::collections::BTreeMap;
 
 use super::envelope::{
     ExpectedLogPinAnchor, TransparencyPinAnchor, TransparencyProofError,
-    TransparencyVerificationPolicy, VerifiedTransparencyProofEnvelope, verify_log_proof_bundle,
-    verify_transparency_proof_envelope, verify_transparency_proof_envelope_detailed,
+    TransparencyVerificationPolicy, VerifiedLogProofBundle, VerifiedTransparencyProofEnvelope,
+    verify_log_proof_bundle, verify_transparency_proof_envelope,
 };
 use super::envelope_parse::{
-    KnownLogCheckpoint, LogProofBundle, TransparencyProofEnvelope, encode_known_checkpoints_json,
-    parse_known_checkpoints_json, parse_transparency_proof_envelope,
+    KnownLogCheckpoint, LogProofBundle, MAX_ENVELOPE_INCLUSIONS, TransparencyProofEnvelope,
+    encode_known_checkpoints_json, parse_known_checkpoints_json, parse_transparency_proof_envelope,
 };
 use super::freshness::{UnwitnessedCheckpointEntry, UnwitnessedCheckpointQueue};
-use super::leaf::{PrincipalPolicyHeadLeaf, RootIdentityPopLeaf, TransparencyLeaf};
+use super::leaf::{PrincipalPolicyHeadLeaf, TransparencyLeaf};
 use super::manifest::{TransparencyDeploymentTier, TransparencyTrustManifest};
-use super::test_log::TestLog;
+use super::test_log::{TestLog, organization_leaf, user_leaf};
 use crate::encode_lower_hex;
-use crate::hash::sha256_bytes;
 use crate::keying::enums::ManagedPrincipalKind;
-use crate::keying::{KeyingRefusalKind, KeyingVerificationCode};
+use crate::keying::{KeyingRefusal, KeyingRefusalKind, KeyingResult, KeyingVerificationCode};
 
 pub(super) const GLOBAL_LOG: &str = "transparency.tearleads.com/v1/staging";
 pub(super) const SHARD_LOG: &str = "transparency.tearleads.com/v1/staging/shards/org-alpha";
@@ -47,7 +46,7 @@ pub(super) fn append_root_pops(log: &mut TestLog, specs: &[(&str, u8)]) -> Vec<T
     specs
         .iter()
         .map(|&(user_id, byte)| {
-            let leaf = root_pop_leaf(user_id, byte);
+            let leaf = user_leaf(user_id, byte);
             log.append(&leaf);
             leaf
         })
@@ -97,7 +96,7 @@ pub(super) fn verify_envelope_default(
     required_log_ids: &[&str],
     now: u64,
 ) -> Result<VerifiedTransparencyProofEnvelope, TransparencyProofError> {
-    verify_transparency_proof_envelope_detailed(
+    verify_transparency_proof_envelope(
         manifest,
         expected_pins,
         &TransparencyProofEnvelope { logs },
@@ -108,40 +107,25 @@ pub(super) fn verify_envelope_default(
     )
 }
 
-pub(super) fn root_pop_leaf(user_id: &str, byte: u8) -> TransparencyLeaf {
-    let hex = encode_lower_hex(&sha256_bytes(&[byte]));
-    TransparencyLeaf::RootIdentityPop(RootIdentityPopLeaf {
-        user_id: user_id.to_owned(),
-        root_signing_key_fingerprint: hex.clone(),
-        root_recovery_key_fingerprint: hex.clone(),
-        identity_bundle_fingerprint: hex.clone(),
-        statement_hash: hex,
-    })
-}
-
-fn org_policy_leaf(org_id: &str, version: u64, byte: u8) -> TransparencyLeaf {
-    let hex = encode_lower_hex(&sha256_bytes(&[byte]));
-    TransparencyLeaf::PrincipalPolicyHead(PrincipalPolicyHeadLeaf {
-        organization_id: org_id.to_owned(),
-        principal_type: ManagedPrincipalKind::Organization,
-        principal_id: org_id.to_owned(),
-        policy_version: version,
-        key_epoch: 1,
-        state_hash: hex.clone(),
-        key_fingerprint: hex,
-        prev_hash: if version == 1 {
-            None
-        } else {
-            Some(encode_lower_hex(&sha256_bytes(&[byte.wrapping_sub(1)])))
-        },
-    })
-}
-
-pub(super) fn refusal_code(err: &crate::keying::KeyingRefusal) -> KeyingVerificationCode {
+pub(super) fn refusal_code(err: &KeyingRefusal) -> KeyingVerificationCode {
     match err.kind {
         KeyingRefusalKind::Verification(code) => code,
         other => panic!("expected Verification refusal, got {other:?}"),
     }
+}
+
+/// Verifies `bundle`, which has to prove `leaf`, for a client with the pins `expected`.
+pub(super) fn verify_bundle(
+    log: &TestLog,
+    expected: &ExpectedLogPinAnchor,
+    bundle: &LogProofBundle,
+    leaf: &TransparencyLeaf,
+    policy: TransparencyVerificationPolicy,
+    now: u64,
+) -> KeyingResult<VerifiedLogProofBundle> {
+    let policy = (policy, MAX_ENVELOPE_INCLUSIONS);
+    verify_log_proof_bundle(&log.trusted, expected, bundle, &[leaf], policy, now)
+        .map_err(Into::into)
 }
 
 #[test]
@@ -206,30 +190,27 @@ fn envelope_json_parser_roundtrips_and_rejects_malformed_shapes() {
 fn multi_log_envelope_verifies_global_and_org_shard_and_refuses_cross_log_replay() {
     let mut global_fx = global_log(0x11, 0x21);
     let mut shard_fx = shard_log(0x12, 0x22);
-    let user_leaf = root_pop_leaf("user-alice", 1);
-    let org_leaf = org_policy_leaf("org-alpha", 1, 2);
-    let unsharded_org_leaf = org_policy_leaf("org-beta", 1, 3);
-    global_fx.append(&user_leaf);
+    let alice_leaf = user_leaf("user-alice", 1);
+    let org_leaf = organization_leaf("org-alpha", 1, 2);
+    let unsharded_org_leaf = organization_leaf("org-beta", 1, 3);
+    global_fx.append(&alice_leaf);
     global_fx.append(&unsharded_org_leaf);
     shard_fx.append(&org_leaf);
 
     let manifest = global_fx.manifest(STAGING, &[("org-alpha", &shard_fx)]);
 
-    let envelope = TransparencyProofEnvelope {
-        logs: vec![
-            global_fx.bundle((2, 2), (0, 0), 1_700_000_000, &[0, 1]),
-            shard_fx.bundle((1, 1), (0, 0), 1_700_000_000, &[0]),
-        ],
-    };
-    let required = vec![user_leaf.clone(), org_leaf.clone(), unsharded_org_leaf];
+    let logs = vec![
+        global_fx.bundle((2, 2), (0, 0), 1_700_000_000, &[0, 1]),
+        shard_fx.bundle((1, 1), (0, 0), 1_700_000_000, &[0]),
+    ];
+    let required = vec![alice_leaf.clone(), org_leaf.clone(), unsharded_org_leaf];
     let unpinned_both = unpinned_map(&[GLOBAL_LOG, SHARD_LOG]);
-    let verified = verify_transparency_proof_envelope(
+    let verified = verify_envelope_default(
         &manifest,
         &unpinned_both,
-        &envelope,
+        logs,
         &required,
         &[],
-        TransparencyVerificationPolicy::default(),
         1_700_000_060,
     )
     .unwrap();
@@ -241,21 +222,19 @@ fn multi_log_envelope_verifies_global_and_org_shard_and_refuses_cross_log_replay
 
     // Cross-log replay: put org-alpha leaf into global log and omit shard bundle -> refused!
     global_fx.append(&org_leaf);
-    let replay_envelope = TransparencyProofEnvelope {
-        logs: vec![global_fx.bundle((3, 3), (0, 0), 1_700_000_000, &[0, 2])],
-    };
+    let replayed = vec![global_fx.bundle((3, 3), (0, 0), 1_700_000_000, &[0, 2])];
     assert_eq!(
         refusal_code(
-            &verify_transparency_proof_envelope(
+            &verify_envelope_default(
                 &manifest,
                 &unpinned_both,
-                &replay_envelope,
-                &[user_leaf, org_leaf],
+                replayed,
+                &[alice_leaf, org_leaf],
                 &[],
-                TransparencyVerificationPolicy::default(),
                 1_700_000_060,
             )
             .unwrap_err()
+            .refusal
         ),
         KeyingVerificationCode::MissingDependency
     );
@@ -283,11 +262,11 @@ fn bundle_refuses_equivocation_rollback_ordering_bad_consistency_and_bad_inclusi
 
     // Valid advance from (seen=2, wit=1) -> (seen=3, wit=2).
     let good = fx.bundle((3, 2), (2, 1), 1_100, &[2]);
-    let verified = verify_log_proof_bundle(
-        &fx.trusted,
+    let verified = verify_bundle(
+        &fx,
         &expected,
         &good,
-        &[leaf2],
+        leaf2,
         TransparencyVerificationPolicy::default(),
         1_150,
     )
@@ -319,11 +298,11 @@ fn bundle_refuses_equivocation_rollback_ordering_bad_consistency_and_bad_inclusi
         (bad_consistency, leaf2, KeyingVerificationCode::HashMismatch),
         (bad_inclusion, leaf2, KeyingVerificationCode::HashMismatch),
     ] {
-        let err = verify_log_proof_bundle(
-            &fx.trusted,
+        let err = verify_bundle(
+            &fx,
             &expected,
             &bundle,
-            &[leaf],
+            leaf,
             TransparencyVerificationPolicy::default(),
             1_150,
         )

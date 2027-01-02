@@ -4,11 +4,11 @@ use std::collections::BTreeMap;
 
 use super::envelope::{
     ExpectedLogPinAnchor, TransparencyProofFailureKind, TransparencyVerificationPolicy,
-    verify_bridge_consistency, verify_log_proof_bundle,
+    verify_bridge_consistency,
 };
 use super::envelope_tests::{
     GLOBAL_LOG, STAGING, append_root_pops, flip_first_char, global_log, pinned_anchor_at,
-    pinned_map, refusal_code, root_pop_leaf, shard_log, unpinned_map, verify_envelope_default,
+    pinned_map, refusal_code, shard_log, unpinned_map, verify_bundle, verify_envelope_default,
 };
 use super::freshness::{
     MAX_CHECKPOINT_AGE_SECONDS, MAX_WITNESS_LAG_SECONDS, TransparencyFreshnessStatus,
@@ -16,7 +16,7 @@ use super::freshness::{
 };
 use super::leaf::TransparencyLeaf;
 use super::manifest::{GenesisSnapshotAnchor, SourceCheckpointAnchor};
-use super::test_log::TestLog;
+use super::test_log::{TestLog, user_leaf};
 use crate::encode_lower_hex;
 use crate::keying::KeyingVerificationCode;
 
@@ -50,11 +50,11 @@ fn strict_witnessed_policy_refuses_unwitnessed_suffix_and_accepts_witnessed_leaf
     // Leaf 1 is in unwitnessed suffix (seen=2, wit=1): strict_witnessed refuses!
     let suffix_bundle = fx.bundle((2, 1), (0, 0), 1_000, &[1]);
     assert!(
-        verify_log_proof_bundle(
-            &fx.trusted,
+        verify_bundle(
+            &fx,
             &ExpectedLogPinAnchor::default(),
             &suffix_bundle,
-            &[&leaves[1]],
+            &leaves[1],
             TransparencyVerificationPolicy::strict_witnessed(),
             1_050,
         )
@@ -64,11 +64,11 @@ fn strict_witnessed_policy_refuses_unwitnessed_suffix_and_accepts_witnessed_leaf
     // Leaf 0 proven directly against witnessedCheckpoint (size 1): strict_witnessed accepts!
     let mut wit_bundle = fx.bundle((2, 1), (0, 0), 1_000, &[]);
     wit_bundle.inclusions = vec![fx.inclusion(0, 1)];
-    let verified = verify_log_proof_bundle(
-        &fx.trusted,
+    let verified = verify_bundle(
+        &fx,
         &ExpectedLogPinAnchor::default(),
         &wit_bundle,
-        &[&leaves[0]],
+        &leaves[0],
         TransparencyVerificationPolicy::strict_witnessed(),
         1_050,
     )
@@ -84,11 +84,11 @@ fn dual_freshness_warns_past_15m_and_fails_closed_past_24h_on_either_timer() {
 
     // Quorum timer degraded (> 15m, <= 24h) -> Degraded.
     let bundle = fx.bundle((2, 1), (0, 0), 1_000, &[0]);
-    let degraded = verify_log_proof_bundle(
-        &fx.trusted,
+    let degraded = verify_bundle(
+        &fx,
         &ExpectedLogPinAnchor::default(),
         &bundle,
-        &[&leaves[0]],
+        &leaves[0],
         TransparencyVerificationPolicy::default(),
         1_000 + MAX_WITNESS_LAG_SECONDS + 1,
     )
@@ -101,11 +101,11 @@ fn dual_freshness_warns_past_15m_and_fails_closed_past_24h_on_either_timer() {
     // Quorum timer expired (> 24h) -> MissingDependency fail-closed!
     assert_eq!(
         refusal_code(
-            &verify_log_proof_bundle(
-                &fx.trusted,
+            &verify_bundle(
+                &fx,
                 &ExpectedLogPinAnchor::default(),
                 &bundle,
-                &[&leaves[0]],
+                &leaves[0],
                 TransparencyVerificationPolicy::default(),
                 1_000 + MAX_CHECKPOINT_AGE_SECONDS + 1,
             )
@@ -130,11 +130,11 @@ fn dual_freshness_warns_past_15m_and_fails_closed_past_24h_on_either_timer() {
     };
     assert_eq!(
         refusal_code(
-            &verify_log_proof_bundle(
-                &fx.trusted,
+            &verify_bundle(
+                &fx,
                 &stale_queue_expected,
                 &quiet_bundle,
-                &[&leaves[0]],
+                &leaves[0],
                 TransparencyVerificationPolicy::default(),
                 now,
             )
@@ -146,9 +146,9 @@ fn dual_freshness_warns_past_15m_and_fails_closed_past_24h_on_either_timer() {
 
 #[test]
 fn genesis_snapshot_anchor_requires_consistency_from_genesis_and_bridge_consistency_works() {
-    let leaf0 = root_pop_leaf("u0", 40);
-    let leaf1 = root_pop_leaf("u1", 41);
-    let leaf2 = root_pop_leaf("u2", 42);
+    let leaf0 = user_leaf("u0", 40);
+    let leaf1 = user_leaf("u1", 41);
+    let leaf2 = user_leaf("u2", 42);
     let mut fx = genesis_fixture_for_two_leaves(0x16, 0x26, &leaf0, &leaf1);
     fx.append(&leaf2);
 
@@ -156,11 +156,11 @@ fn genesis_snapshot_anchor_requires_consistency_from_genesis_and_bridge_consiste
     let missing_genesis_proof = fx.bundle((3, 3), (0, 0), 1_000, &[2]);
     assert_eq!(
         refusal_code(
-            &verify_log_proof_bundle(
-                &fx.trusted,
+            &verify_bundle(
+                &fx,
                 &ExpectedLogPinAnchor::default(),
                 &missing_genesis_proof,
-                &[&leaf2],
+                &leaf2,
                 TransparencyVerificationPolicy::default(),
                 1_050,
             )
@@ -171,11 +171,11 @@ fn genesis_snapshot_anchor_requires_consistency_from_genesis_and_bridge_consiste
 
     let valid_from_genesis = fx.bundle((3, 3), (2, 2), 1_000, &[2]);
     assert!(
-        verify_log_proof_bundle(
-            &fx.trusted,
+        verify_bundle(
+            &fx,
             &ExpectedLogPinAnchor::default(),
             &valid_from_genesis,
-            &[&leaf2],
+            &leaf2,
             TransparencyVerificationPolicy::default(),
             1_050,
         )
@@ -192,8 +192,8 @@ fn genesis_snapshot_anchor_requires_consistency_from_genesis_and_bridge_consiste
 
 #[test]
 fn genesis_anchor_allows_map_root_at_genesis_and_rejects_unauthenticated_rollback() {
-    let leaf0 = root_pop_leaf("u0", 50);
-    let leaf1 = root_pop_leaf("u1", 51);
+    let leaf0 = user_leaf("u0", 50);
+    let leaf1 = user_leaf("u1", 51);
     let fx = genesis_fixture_for_two_leaves(0x17, 0x27, &leaf0, &leaf1);
     let manifest = fx.manifest(STAGING, &[]);
 

@@ -168,7 +168,10 @@ fn authenticate_bundle_checkpoints(
     Ok((current_note, witnessed_note))
 }
 
-fn verify_log_proof_bundle_detailed(
+/// Verifies a single [`LogProofBundle`] against a pinned
+/// [`TrustedTransparencyLog`], captured `expected` pins, required leaves, and
+/// freshness policy. The cap limits the inclusion proofs of the bundle.
+pub(super) fn verify_log_proof_bundle(
     trusted_log: &TrustedTransparencyLog,
     expected: &ExpectedLogPinAnchor,
     bundle: &LogProofBundle,
@@ -270,40 +273,16 @@ fn verify_log_proof_bundle_detailed(
     })
 }
 
-/// Verifies a single [`LogProofBundle`] against a pinned
-/// [`TrustedTransparencyLog`], captured `expected` pins, required leaves, and
-/// freshness `policy`.
-///
-/// # Errors
-///
-/// Refuses fail-closed on any signature, quorum, equivocation, rollback,
-/// consistency, inclusion, or expired-freshness failure.
-pub fn verify_log_proof_bundle(
-    trusted_log: &TrustedTransparencyLog,
-    expected: &ExpectedLogPinAnchor,
-    bundle: &LogProofBundle,
-    required_leaves: &[&TransparencyLeaf],
-    policy: TransparencyVerificationPolicy,
-    now_unix_seconds: u64,
-) -> KeyingResult<VerifiedLogProofBundle> {
-    verify_log_proof_bundle_detailed(
-        trusted_log,
-        expected,
-        bundle,
-        required_leaves,
-        (policy, super::envelope_parse::MAX_ENVELOPE_INCLUSIONS),
-        now_unix_seconds,
-    )
-    .map_err(Into::into)
-}
-
 /// Verifies a unified multi-log Gate 3 [`TransparencyProofEnvelope`] against
-/// `manifest`, returning structured [`TransparencyProofError`] attribution.
+/// `manifest`, enforcing authoritative scope-to-`logId` routing for every
+/// leaf in `required_leaves` and refusing duplicate or unpinned `logId`s.
 ///
 /// # Errors
-/// Returns [`TransparencyProofError`] on any manifest, routing, proof, or
-/// freshness failure.
-pub fn verify_transparency_proof_envelope_detailed(
+///
+/// Refuses fail-closed on manifest invalidity, unknown/duplicate/missing
+/// `logId`s, cross-log leaf replay, or any per-log proof/freshness failure.
+/// The [`TransparencyProofError`] says which log it is about.
+pub fn verify_transparency_proof_envelope(
     manifest: &TransparencyTrustManifest,
     expected_pins: &BTreeMap<String, ExpectedLogPinAnchor>,
     envelope: &TransparencyProofEnvelope,
@@ -312,7 +291,7 @@ pub fn verify_transparency_proof_envelope_detailed(
     policy: TransparencyVerificationPolicy,
     now_unix_seconds: u64,
 ) -> Result<VerifiedTransparencyProofEnvelope, TransparencyProofError> {
-    verify_transparency_proof_envelope_detailed_with_cap(
+    verify_transparency_proof_envelope_with_cap(
         manifest,
         expected_pins,
         envelope,
@@ -323,7 +302,7 @@ pub fn verify_transparency_proof_envelope_detailed(
     )
 }
 
-pub(crate) fn verify_transparency_proof_envelope_detailed_with_cap(
+pub(crate) fn verify_transparency_proof_envelope_with_cap(
     manifest: &TransparencyTrustManifest,
     expected_pins: &BTreeMap<String, ExpectedLogPinAnchor>,
     envelope: &TransparencyProofEnvelope,
@@ -383,7 +362,7 @@ pub(crate) fn verify_transparency_proof_envelope_detailed_with_cap(
         let leaf_refs: Vec<&TransparencyLeaf> =
             indexed_leaves.iter().map(|(_, leaf)| *leaf).collect();
 
-        match verify_log_proof_bundle_detailed(
+        match verify_log_proof_bundle(
             trusted_log,
             expected,
             bundle,
@@ -435,33 +414,4 @@ pub(crate) fn verify_transparency_proof_envelope_detailed_with_cap(
         bundles: verified_bundles,
         verified_leaves,
     })
-}
-
-/// Verifies a unified multi-log Gate 3 [`TransparencyProofEnvelope`] against
-/// `manifest`, enforcing authoritative scope-to-`logId` routing for every
-/// leaf in `required_leaves` and refusing duplicate or unpinned `logId`s.
-///
-/// # Errors
-///
-/// Refuses fail-closed on manifest invalidity, unknown/duplicate/missing
-/// `logId`s, cross-log leaf replay, or any per-log proof/freshness failure.
-pub fn verify_transparency_proof_envelope(
-    manifest: &TransparencyTrustManifest,
-    expected_pins: &BTreeMap<String, ExpectedLogPinAnchor>,
-    envelope: &TransparencyProofEnvelope,
-    required_leaves: &[TransparencyLeaf],
-    required_log_ids: &[&str],
-    policy: TransparencyVerificationPolicy,
-    now_unix_seconds: u64,
-) -> KeyingResult<VerifiedTransparencyProofEnvelope> {
-    verify_transparency_proof_envelope_detailed(
-        manifest,
-        expected_pins,
-        envelope,
-        required_leaves,
-        required_log_ids,
-        policy,
-        now_unix_seconds,
-    )
-    .map_err(Into::into)
 }

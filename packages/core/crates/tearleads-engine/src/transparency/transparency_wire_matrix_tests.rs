@@ -528,6 +528,11 @@ fn server_shaped_extractors_cover_purge_and_attachment_routes() {
             "epoch": 1, "previousManifestHash": Value::Null,
         },
     });
+    let document_purge = json!({
+        "documentId": "doc-1", "documentManifest": doc_manifest,
+        "purgeEvent": { "eventHash": h("doc-purge-ev"), "event": { "organizationId": "org-1" } },
+        "transparencyProof": f.all_proof,
+    });
     assert_all_complete(
         &f.manifest,
         vec![
@@ -535,21 +540,13 @@ fn server_shaped_extractors_cover_purge_and_attachment_routes() {
                 HttpMethod::Get,
                 "/documents/doc-1/purge",
                 None,
-                json!({
-                    "documentId": "doc-1", "documentManifest": doc_manifest,
-                    "purgeEvent": { "eventHash": h("doc-purge-ev"), "event": { "organizationId": "org-1" } },
-                    "transparencyProof": f.all_proof,
-                }),
+                document_purge.clone(),
             ),
             (
                 HttpMethod::Post,
                 "/documents/doc-1/purge",
                 None,
-                json!({
-                    "documentId": "doc-1", "documentManifest": doc_manifest,
-                    "purgeEvent": { "eventHash": h("doc-purge-ev"), "event": { "organizationId": "org-1" } },
-                    "transparencyProof": f.all_proof,
-                }),
+                document_purge.clone(),
             ),
             (
                 HttpMethod::Post,

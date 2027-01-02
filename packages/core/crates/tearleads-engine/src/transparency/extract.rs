@@ -26,6 +26,9 @@ use super::extract_documents::{
     extract_document_create_link, extract_document_dek_log, extract_document_pulls,
     extract_document_purge, extract_document_sync, extract_document_writer_projections,
 };
+use super::extract_fields::{
+    document_signed_bundle, opt_str, proof_refusal, req_str, req_u64, shape_refusal,
+};
 use super::route::{TransparencyRouteKind, path_segment};
 pub(super) use super::types::CompactLeafObligation;
 use super::types::TransparencyLogScope;
@@ -92,56 +95,6 @@ impl ExtractedObligation {
                 .push((document_id, ep, leaf_hash));
         }
     }
-}
-
-#[inline(never)]
-pub(super) fn proof_refusal(refusal: KeyingRefusal) -> SyncError {
-    SyncError::TransparencyProofRefused(Box::new(refusal))
-}
-
-#[inline(never)]
-pub(super) fn shape_refusal(msg: &str) -> SyncError {
-    proof_refusal(KeyingRefusal::verification(
-        KeyingVerificationCode::InvalidShape,
-        msg,
-    ))
-}
-
-#[inline(never)]
-fn missing_field_refusal(kind: &str, key: &str) -> SyncError {
-    shape_refusal(&format!("transparency leaf missing {kind} '{key}'"))
-}
-
-#[inline(never)]
-pub(super) fn req_str<'a>(obj: &'a Value, key: &str) -> Result<&'a str, SyncError> {
-    obj.get(key)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| missing_field_refusal("string", key))
-}
-
-/// The signed content key bundle of the document object in `parent[key]`.
-pub(super) fn document_signed_bundle<'a>(parent: &'a Value, key: &str) -> Option<&'a Value> {
-    signed_content_key_bundle(parent.get(key)?)
-}
-
-/// The signed content key bundle of the document object `document`.
-pub(super) fn signed_content_key_bundle(document: &Value) -> Option<&Value> {
-    document.get("contentKeyBundle")?.get("signedBundle")
-}
-
-#[inline(never)]
-pub(super) fn opt_str<'a>(obj: &'a Value, key: &str) -> Option<&'a str> {
-    obj.get(key)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-}
-
-#[inline(never)]
-pub(super) fn req_u64(obj: &Value, key: &str) -> Result<u64, SyncError> {
-    obj.get(key)
-        .and_then(Value::as_u64)
-        .ok_or_else(|| missing_field_refusal("u64", key))
 }
 
 #[inline(never)]
@@ -364,6 +317,20 @@ pub(super) fn push_manifest_bundle_leaf(
             manifest_hash: manifest_hash.to_owned(),
         },
     ))?;
+    Ok(())
+}
+
+/// Requires the leaf of the content key bundle of the document object in `parent[key]`, if
+/// there is one.
+pub(super) fn push_document_dek_leaf(
+    out: &mut ExtractedObligation,
+    parent: &Value,
+    key: &str,
+    leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
+) -> Result<(), SyncError> {
+    if let Some(signed_bundle) = document_signed_bundle(parent, key) {
+        let _ = push_dek_bundle_leaf(out, signed_bundle, None, leaf_index)?;
+    }
     Ok(())
 }
 

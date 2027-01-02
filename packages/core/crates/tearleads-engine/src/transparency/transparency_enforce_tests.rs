@@ -9,13 +9,11 @@ use tearleads_client::repos::transparency_pins::{
 };
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::encode_lower_hex;
-use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::KeyingVerificationCode;
-use tearleads_core::keying::enums::ManagedPrincipalKind;
 use tearleads_core::transparency::{
-    LogProofBundle, PrincipalPolicyHeadLeaf, RootIdentityPopLeaf, TransparencyDeploymentTier,
-    TransparencyLeaf, TransparencyProofEnvelope, TransparencyTrustManifest,
-    TransparencyVerificationPolicy, encode_transparency_proof_envelope_json,
+    LogProofBundle, TransparencyDeploymentTier, TransparencyLeaf, TransparencyProofEnvelope,
+    TransparencyTrustManifest, TransparencyVerificationPolicy,
+    encode_transparency_proof_envelope_json,
 };
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -27,7 +25,7 @@ use crate::transparency::{
     capture_expected_transparency_pins, enforce_transparency_proof_and_commit,
     enforce_transparency_proof_with_commit,
 };
-use tearleads_core::transparency::test_log::TestLog;
+use tearleads_core::transparency::test_log::{TestLog, organization_leaf, user_leaf};
 
 pub(crate) const GLOBAL_LOG: &str = "transparency.tearleads.com/v1/staging";
 pub(crate) const SHARD_LOG: &str = "transparency.tearleads.com/v1/staging/shards/org-alpha";
@@ -98,35 +96,6 @@ pub(crate) fn open_db() -> NativeSqliteConnection {
     db
 }
 
-pub(crate) fn user_leaf(id: &str, seed: u8) -> TransparencyLeaf {
-    let hex = encode_lower_hex(&sha256_bytes(&[seed]));
-    TransparencyLeaf::RootIdentityPop(RootIdentityPopLeaf {
-        user_id: id.to_owned(),
-        root_signing_key_fingerprint: hex.clone(),
-        root_recovery_key_fingerprint: hex.clone(),
-        identity_bundle_fingerprint: hex.clone(),
-        statement_hash: hex,
-    })
-}
-
-fn org_leaf(org_id: &str, version: u64, seed: u8) -> TransparencyLeaf {
-    let hex = encode_lower_hex(&sha256_bytes(&[seed]));
-    TransparencyLeaf::PrincipalPolicyHead(PrincipalPolicyHeadLeaf {
-        organization_id: org_id.to_owned(),
-        principal_type: ManagedPrincipalKind::Organization,
-        principal_id: org_id.to_owned(),
-        policy_version: version,
-        key_epoch: 1,
-        state_hash: hex.clone(),
-        key_fingerprint: hex,
-        prev_hash: if version == 1 {
-            None
-        } else {
-            Some(encode_lower_hex(&sha256_bytes(&[seed.wrapping_sub(1)])))
-        },
-    })
-}
-
 pub(crate) fn make_manifest(
     global: &TestLog,
     shard: Option<&TestLog>,
@@ -189,20 +158,37 @@ pub(crate) fn commit_bundle(
     now_unix_seconds: u64,
 ) {
     let captured = capture_all_manifest_transparency_pins(db, manifest).unwrap();
+    commit_captured(db, manifest, &captured, bundle, leaf, now_unix_seconds);
+}
+
+/// Like [`commit_bundle`], for a request that captured its pins earlier.
+#[track_caller]
+pub(crate) fn commit_captured(
+    db: &mut NativeSqliteConnection,
+    manifest: &TransparencyTrustManifest,
+    captured: &CapturedTransparencyPins,
+    bundle: LogProofBundle,
+    leaf: &TransparencyLeaf,
+    now: u64,
+) {
     let policy = TransparencyVerificationPolicy::default();
-    let outcome = enforce_single(
-        db,
-        manifest,
-        &captured,
-        bundle,
-        leaf,
-        policy,
-        now_unix_seconds,
-    );
+    let outcome = enforce_single(db, manifest, captured, bundle, leaf, policy, now);
     assert!(matches!(
         outcome.unwrap(),
         TransparencyEnforcementOutcome::Committed { .. }
     ));
+}
+
+/// Commits the first leaf of `log`, so that the client has a pin at size 1.
+#[track_caller]
+pub(crate) fn commit_first(
+    db: &mut NativeSqliteConnection,
+    manifest: &TransparencyTrustManifest,
+    log: &TestLog,
+    leaf: &TransparencyLeaf,
+) {
+    let bundle = log.bundle((1, 1), (0, 0), 1_000, &[0]);
+    commit_bundle(db, manifest, bundle, leaf, 1_050);
 }
 
 #[test]
@@ -211,7 +197,7 @@ fn multi_log_enforce_commits_atomically_and_rolls_back_on_caller_failure() {
     let mut global_fx = global_log(0x11, 0x21);
     let mut shard_fx = shard_log(0x12, 0x22);
     let u0 = user_leaf("alice", 1);
-    let o0 = org_leaf("org-alpha", 1, 2);
+    let o0 = organization_leaf("org-alpha", 1, 2);
     global_fx.append(&u0);
     shard_fx.append(&o0);
     let manifest = make_manifest(&global_fx, Some(&shard_fx));
@@ -358,19 +344,10 @@ fn cas_security_violation_preserved_with_failed_recording_when_savepoint_rollbac
     let (fx, manifest, [l0, l1]) = global_log_with_users(0x59, 0x69, [81, 82]);
     let policy = TransparencyVerificationPolicy::default();
 
-    commit_bundle(
-        &mut db,
-        &manifest,
-        fx.bundle((1, 1), (0, 0), 1_000, &[0]),
-        &l0,
-        1_050,
-    );
+    commit_first(&mut db, &manifest, &fx, &l0);
     let stale_cap1 = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
     let b2 = fx.bundle((2, 2), (1, 1), 1_060, &[1]);
-    assert!(matches!(
-        enforce_single(&mut db, &manifest, &stale_cap1, b2, &l1, policy, 1_070).unwrap(),
-        TransparencyEnforcementOutcome::Committed { .. }
-    ));
+    commit_captured(&mut db, &manifest, &stale_cap1, b2, &l1, 1_070);
 
     let mut fork2 = fx.bundle((2, 2), (1, 1), 1_080, &[1]);
     let forked_map_root = Some(encode_lower_hex(&[0xab; 32]));
