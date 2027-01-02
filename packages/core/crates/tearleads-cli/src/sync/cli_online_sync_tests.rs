@@ -71,7 +71,7 @@ fn online_backup_syncs_decrypts_hydrates_blobs_skips_paused_and_restores() -> Re
         .and_then(|(_, rest)| rest.split_once(" ("))
         .map_or("", |(counts, _)| counts);
     assert!(counts.ends_with(" rows, 1 blobs"), "inspected: {inspected}");
-    let size = format_bytes(std::fs::metadata(&archive)?.len());
+    let size = format_bytes(fs::metadata(&archive)?.len());
     assert!(
         out.contains(&format!("Wrote {archive_s} ({size}, {counts}).")),
         "stdout: {out}\nstderr:\n{}",
