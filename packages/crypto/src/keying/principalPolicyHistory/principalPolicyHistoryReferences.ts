@@ -79,14 +79,11 @@ export function verifyPrincipalPolicyHistoryReferences(input: {
     const accepted = selectHistoryEntriesInCore(selection, selected);
     for (const entry of accepted) entries.set(entry.state.version, entry);
     entries.set(treeSize, history.currentEntry);
-    return makeVerifiedPrincipalPolicyHistory(
-      {
-        ...history,
-        retainedEntries: [...entries.values()].sort(
-          (left, right) => left.state.version - right.state.version,
-        ),
-      },
-      history.latestAuthority,
-    );
+    return makeVerifiedPrincipalPolicyHistory({
+      ...history,
+      retainedEntries: [...entries.values()].sort(
+        (left, right) => left.state.version - right.state.version,
+      ),
+    });
   });
 }

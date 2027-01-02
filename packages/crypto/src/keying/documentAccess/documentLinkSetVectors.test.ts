@@ -1,9 +1,5 @@
 import { test } from "bun:test";
-import { verifyDocumentLinkSetSnapshot } from "../access/accessManifestSnapshot";
-import {
-  hash,
-  ORGANIZATION,
-} from "../containerAccess/containerAccessVectors.testFixtures";
+import { hash } from "../containerAccess/containerAccessVectors.testFixtures";
 import {
   fieldProbeCases,
   namedCases,
@@ -12,31 +8,15 @@ import {
   expectKeyingVectorFile,
   type KeyingVectorCase,
 } from "../core/keyingVectors.testFixtures";
-import type {
-  DocumentLinkSetManifestState,
-  DocumentLinkSetStructural,
-} from "./documentAccessTypes";
-import {
-  DOCUMENT,
-  linkSetState,
-  manifestHashOf,
-  manifestOf,
-  type Scene,
-} from "./documentAccessVectors.testFixtures";
-import {
-  computeDocumentLinkSetGrantRoot,
-  computeDocumentLinkSetKeyTargetHash,
-  computeDocumentLinkSetStructuralHash,
-  deriveDocumentLinkSetManifest,
-} from "./documentLinkSetManifest";
+import type { DocumentLinkSetManifestState } from "./documentAccessTypes";
+import { linkSetState } from "./documentAccessVectors.testFixtures";
+import { deriveDocumentLinkSetManifest } from "./documentLinkSetManifest";
 
 const DERIVE = "deriveDocumentLinkSetManifest";
 const STRUCTURAL = "documentLinkSetStructuralHash";
 const GRANT_ROOT = "documentLinkSetGrantRoot";
 const KEY_TARGET = "documentLinkSetKeyTargetHash";
 const SNAPSHOT = "verifyDocumentLinkSetSnapshot";
-
-type SnapshotInput = Parameters<typeof verifyDocumentLinkSetSnapshot>[0];
 
 const STATE = linkSetState(["container-first", "container-second"], {
   epoch: 2,
@@ -100,155 +80,10 @@ const STATES: readonly (readonly [string, unknown])[] = [
   ),
 ];
 
-const structuralCases: KeyingVectorCase[] = [
+const cases: KeyingVectorCase[] = [
   ...namedCases(DERIVE, STATES, (state) => ({ state })),
   ...fieldProbeCases(DERIVE, "state", STATE),
-  ...namedCases(STRUCTURAL, LINKED, (linkedContainerIds) => ({
-    structural: { linkedContainerIds },
-  })),
-  ...[
-    ["nothing", undefined],
-    ["null", null],
-    ["an empty object", {}],
-    ["a whole state", STATE],
-    ["an extra key", { linkedContainerIds: ["a"], extra: 1 }],
-  ].map(([name, structural]) => ({
-    name: `${STRUCTURAL} of ${name}`,
-    op: STRUCTURAL,
-    args: { structural },
-  })),
-  { name: GRANT_ROOT, op: GRANT_ROOT, args: {} },
-  { name: KEY_TARGET, op: KEY_TARGET, args: {} },
 ];
-
-const checkpoint = (fields: Scene = {}) => ({
-  objectKind: "document",
-  objectId: DOCUMENT,
-  organizationId: ORGANIZATION,
-  epoch: 2,
-  manifestHash: hash("c0"),
-  ...fields,
-});
-
-async function snapshotCases(): Promise<KeyingVectorCase[]> {
-  const manifest = await manifestOf(STATE);
-  const expectedManifestHash = await manifestHashOf(STATE);
-  const held = { state: STATE, manifest, expectedManifestHash };
-  const inputs: readonly (readonly [string, Scene])[] = [
-    ["a snapshot", held],
-    ["a snapshot with no checkpoint", { ...held, localCheckpoint: null }],
-    [
-      "a snapshot at its checkpoint",
-      {
-        ...held,
-        localCheckpoint: checkpoint({ manifestHash: expectedManifestHash }),
-      },
-    ],
-    [
-      "a snapshot beside its checkpoint",
-      { ...held, localCheckpoint: checkpoint() },
-    ],
-    [
-      "a snapshot behind its checkpoint",
-      { ...held, localCheckpoint: checkpoint({ epoch: 3 }) },
-    ],
-    [
-      "a snapshot ahead of its checkpoint",
-      { ...held, localCheckpoint: checkpoint({ epoch: 1 }) },
-    ],
-    [
-      "a snapshot one ahead of its checkpoint",
-      {
-        ...held,
-        localCheckpoint: checkpoint({ epoch: 1, manifestHash: hash("d1") }),
-      },
-    ],
-    [
-      "a snapshot with a checkpoint of another document",
-      { ...held, localCheckpoint: checkpoint({ objectId: "x" }) },
-    ],
-    [
-      "a snapshot with a checkpoint that is no object",
-      { ...held, localCheckpoint: 1 },
-    ],
-    [
-      "a snapshot of another hash",
-      { ...held, expectedManifestHash: hash("00") },
-    ],
-    ["a snapshot of no hash", { ...held, expectedManifestHash: undefined }],
-    [
-      "a snapshot of a bad state and another hash",
-      {
-        state: { ...STATE, epoch: 0 },
-        manifest,
-        expectedManifestHash: hash("00"),
-      },
-    ],
-    [
-      "a snapshot of another hash and a bad manifest",
-      { ...held, manifest: 1, expectedManifestHash: hash("00") },
-    ],
-    [
-      "a snapshot with a manifest of another epoch",
-      { ...held, manifest: { ...manifest, epoch: 3 } },
-    ],
-    [
-      "a snapshot with a manifest of another document",
-      { ...held, manifest: { ...manifest, objectId: "x" } },
-    ],
-    [
-      "a snapshot with a manifest that cites a head",
-      {
-        ...held,
-        manifest: {
-          ...manifest,
-          referencedUserDeviceHeads: [
-            {
-              userId: "alice",
-              userDeviceStateHash: hash("ef"),
-              userKeyEpoch: 1,
-              keyFingerprint: hash("12"),
-            },
-          ],
-        },
-      },
-    ],
-    [
-      "a snapshot with a manifest that cites a bad head",
-      { ...held, manifest: { ...manifest, referencedUserDeviceHeads: [1] } },
-    ],
-    ["a snapshot with a manifest that is no object", { ...held, manifest: 1 }],
-    ["a snapshot with no manifest", { ...held, manifest: undefined }],
-    [
-      "a snapshot with a manifest with an extra key",
-      { ...held, manifest: { ...manifest, extra: 1 } },
-    ],
-    [
-      "a snapshot with a bad manifest and a bad checkpoint",
-      { ...held, manifest: { ...manifest, epoch: 0 }, localCheckpoint: 1 },
-    ],
-    [
-      "a snapshot with its containers out of order",
-      {
-        ...held,
-        state: {
-          ...STATE,
-          linkedContainerIds: ["container-second", "container-first"],
-        },
-      },
-    ],
-  ];
-  return [
-    ...namedCases(SNAPSHOT, inputs, (input) => ({ input })),
-    ...fieldProbeCases(SNAPSHOT, "state", STATE).map(
-      ({ name, args: { state } }) => ({
-        name,
-        op: SNAPSHOT,
-        args: { input: { ...held, state } },
-      }),
-    ),
-  ];
-}
 
 test("document link sets answer as their recorded vectors say", async () => {
   await expectKeyingVectorFile(
@@ -260,20 +95,11 @@ test("document link sets answer as their recorded vectors say", async () => {
       "keying/access/accessManifestSnapshot.ts at c03bd462e, before the core",
       "replaced them, under Bun 1.4.3.",
     ],
-    [...structuralCases, ...(await snapshotCases())],
+    cases,
     {
       [DERIVE]: (args: { state: DocumentLinkSetManifestState }) =>
         deriveDocumentLinkSetManifest(args.state),
-      [STRUCTURAL]: (args: { structural: DocumentLinkSetStructural }) =>
-        computeDocumentLinkSetStructuralHash(args.structural),
-      [GRANT_ROOT]: () => computeDocumentLinkSetGrantRoot(),
-      [KEY_TARGET]: () => computeDocumentLinkSetKeyTargetHash(),
-      [SNAPSHOT]: async (args: { input: SnapshotInput }) => {
-        const result = await verifyDocumentLinkSetSnapshot(args.input);
-        if (!result.ok) throw result.error;
-        const { manifest, manifestHash, state, checkpoint } = result.value;
-        return { manifest, manifestHash, state, checkpoint };
-      },
     },
+    { coreOnly: [STRUCTURAL, GRANT_ROOT, KEY_TARGET, SNAPSHOT] },
   );
 });

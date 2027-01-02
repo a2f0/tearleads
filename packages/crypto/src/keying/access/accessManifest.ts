@@ -187,7 +187,7 @@ async function readInParts(
  * The manifest `manifest` holds, normalized, and its hash, once the core has
  * answered `ask` for it.
  */
-export async function readAccessManifest(
+async function readAccessManifest(
   manifest: unknown,
   ask: AskCore,
 ): Promise<ReadManifest> {

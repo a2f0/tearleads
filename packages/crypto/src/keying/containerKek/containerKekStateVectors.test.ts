@@ -1,15 +1,11 @@
 import { test } from "bun:test";
-import { userHead } from "../containerAccess/containerAccessVectors.testFixtures";
 import { fieldProbeCases } from "../core/keyingVectorProbes.testFixtures";
 import {
   expectKeyingVectorFile,
   type KeyingVectorCase,
 } from "../core/keyingVectors.testFixtures";
 import { verifyContainerKekState } from "./containerKek";
-import {
-  containerKekRecipientEvidence,
-  containerKekStateEvidence,
-} from "./containerKekEvidence";
+import { containerKekStateEvidence } from "./containerKekEvidence";
 import {
   HISTORY_SCENES,
   PARENT_SCENES,
@@ -21,19 +17,13 @@ import {
   RECIPIENT_SCENES,
 } from "./containerKekStateVectorScenes.testFixtures";
 import { WRAP_SCENES } from "./containerKekStateVectorWraps.testFixtures";
-import type {
-  DeriveContainerKekRecipientTargetsInput,
-  VerifyContainerKekStateInput,
-} from "./containerKekTypes";
+import type { VerifyContainerKekStateInput } from "./containerKekTypes";
 import {
-  ALICE_KEY,
   type NamedScene,
   ROOT_WRAP,
   rootScene,
   type Scene,
-  userKeyOf,
 } from "./containerKekVectors.testFixtures";
-import { deriveContainerKekRecipientTargets } from "./recipientTargets";
 
 const VERIFY = "verifyContainerKekState";
 const DERIVE = "deriveContainerKekRecipientTargets";
@@ -97,86 +87,6 @@ function withPublicKey(args: {
   } as unknown as VerifyContainerKekStateInput;
 }
 
-/**
- * What a scene derives its recipients from: of its manifest, only the fields
- * the derivation reads.
- */
-function deriveCase([name, scene]: NamedScene): KeyingVectorCase {
-  const {
-    containerManifest,
-    parentKekState,
-    principalPolicies,
-    userRecipientKeys,
-  } = scene as unknown as VerifyContainerKekStateInput;
-  const { state } = containerManifest;
-  const input = {
-    containerManifest: {
-      state: {
-        parentContainerId: state.parentContainerId,
-        directGrants: state.directGrants,
-        referencedPrincipalHeads: state.referencedPrincipalHeads,
-        referencedUserDeviceHeads: state.referencedUserDeviceHeads,
-      },
-    },
-    parentKekState,
-    principalPolicies,
-    userRecipientKeys,
-  };
-  return {
-    name: `${DERIVE} of ${name}`,
-    op: DERIVE,
-    args: {
-      input,
-      crossing: containerKekRecipientEvidence(
-        input as unknown as DeriveContainerKekRecipientTargetsInput,
-      ),
-    },
-  };
-}
-
-/** A container nobody holds, handed `key` as the one user key. */
-const keyCase = (name: string, key: unknown): KeyingVectorCase =>
-  deriveCase([
-    name,
-    {
-      containerManifest: {
-        state: {
-          parentContainerId: null,
-          directGrants: [],
-          referencedPrincipalHeads: [],
-          referencedUserDeviceHeads: [],
-        },
-      },
-      userRecipientKeys: [key],
-    },
-  ]);
-
-/** Each field of a user's key probed, and keys at the edges of what one is. */
-function userKeyCases(): KeyingVectorCase[] {
-  return [
-    ...fieldProbeCases(DERIVE, "key", ALICE_KEY).map(
-      ({ name, args: { key } }) =>
-        keyCase(`a user key ${name.slice(DERIVE.length + 1)}`, key),
-    ),
-    keyCase(
-      "a user key at the last key epoch",
-      userKeyOf(userHead("alice", { userKeyEpoch: 4096 })),
-    ),
-    keyCase(
-      "a user key with its keys in another order",
-      Object.fromEntries(Object.entries(ALICE_KEY).reverse()),
-    ),
-    keyCase("a user key whose epoch id names another user", {
-      ...ALICE_KEY,
-      userId: "bob",
-    }),
-    keyCase("a user key whose epoch id names another epoch", {
-      ...ALICE_KEY,
-      userKeyEpoch: 2,
-    }),
-  ];
-}
-
 /** The root's scene with each field of its one wrap probed. */
 function wrapProbeCases(): KeyingVectorCase[] {
   return fieldProbeCases(VERIFY, "wrap", ROOT_WRAP).map(
@@ -198,17 +108,7 @@ test("container KEK states answer as their recorded vectors say", async () => {
     ...PINNED_SCENES,
     ...HISTORY_SCENES,
   ];
-  const deriveScenes = [
-    ...ACCEPTED.slice(0, 3),
-    ...RECIPIENT_SCENES,
-    ...PARENT_SCENES.slice(0, 7),
-  ];
-  const cases = [
-    ...verifyScenes.map(verifyCase),
-    ...wrapProbeCases(),
-    ...deriveScenes.map(deriveCase),
-    ...userKeyCases(),
-  ];
+  const cases = [...verifyScenes.map(verifyCase), ...wrapProbeCases()];
   await expectKeyingVectorFile(
     "container/container_kek_state.jsonl",
     [
@@ -228,12 +128,7 @@ test("container KEK states answer as their recorded vectors say", async () => {
         if (!result.ok) throw result.error;
         return { ...result.value };
       },
-      [DERIVE]: (args: { input: DeriveContainerKekRecipientTargetsInput }) => {
-        const result = deriveContainerKekRecipientTargets(args.input);
-        if (!result.ok) throw result.error;
-        return result.value;
-      },
     },
-    { ignoreCrossing: true },
+    { ignoreCrossing: true, coreOnly: [DERIVE] },
   );
 });

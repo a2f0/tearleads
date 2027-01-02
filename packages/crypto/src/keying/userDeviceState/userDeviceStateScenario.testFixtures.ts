@@ -5,7 +5,7 @@ import {
   type KeyingVectorOperations,
 } from "../core/keyingVectors.testFixtures";
 import { KeyingVerificationError } from "../core/verificationError";
-import { advanceUserDeviceChain } from "./userDeviceChain";
+import { verifyUserDeviceChain } from "./userDeviceChain";
 import {
   normalizeUnsignedUserDeviceState,
   signUserDeviceState,
@@ -63,14 +63,16 @@ export async function defaceDeviceFieldAndRevokeWriter(
     },
     phone.signingKeyPair.signingPrivateKey,
   );
-  const accepted = await advanceUserDeviceChain({
+  const accepted = await verifyUserDeviceChain({
     identity: chain.identity,
     progress: rotated.progress,
-    link: {
-      state: defaced,
-      addedDeviceKeys: [],
-      userEncryptionPublicKey: null,
-    },
+    links: [
+      {
+        state: defaced,
+        addedDeviceKeys: [],
+        userEncryptionPublicKey: null,
+      },
+    ],
   });
   if (!accepted.ok) throw accepted.error;
   chain.progress = accepted.value;
@@ -156,6 +158,7 @@ export async function expectUserDeviceSceneVectors(
     scene: UserDeviceVectorScene,
   ) => readonly KeyingVectorCase[])[],
   operations: KeyingVectorOperations,
+  options?: Parameters<typeof expectKeyingVectorFile>[4],
 ): Promise<void> {
   const scene = await loadUserDeviceVectorScene();
   await expectKeyingVectorFile(
@@ -163,5 +166,6 @@ export async function expectUserDeviceSceneVectors(
     header,
     sceneCases(builders.flatMap((build) => build(scene))),
     operations,
+    options,
   );
 }

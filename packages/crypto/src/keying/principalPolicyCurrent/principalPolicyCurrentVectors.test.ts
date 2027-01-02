@@ -3,11 +3,8 @@ import { expectKeyingVectorFile } from "../core/keyingVectors.testFixtures";
 import { casesOf } from "../principalPolicy/principalPolicyVectorCases.testFixtures";
 import { policyCurrentCases } from "./principalPolicyCurrentCases.testUtils";
 import {
-  type SuccessorVectorArgs,
   verifyBundleAgainstHistory,
   verifyCurrent,
-  verifyMutation,
-  verifySuccessor,
 } from "./principalPolicyCurrentVectors.testFixtures";
 
 const CURRENT = "verifyPrincipalPolicyCurrent";
@@ -28,19 +25,11 @@ test("current policies answer as their recorded vectors say", async () => {
       "Recorded from packages/crypto/src/keying at d9db84d1e, before the core",
       "replaced these verifiers, under Bun 1.4.3.",
     ],
-    [
-      ...casesOf(CURRENT, cases.current),
-      ...casesOf(SUCCESSOR, cases.successor),
-      ...casesOf(MUTATION, cases.mutation),
-      ...casesOf(BUNDLE, cases.bundle),
-    ],
+    [...casesOf(CURRENT, cases.current), ...casesOf(BUNDLE, cases.bundle)],
     {
       [CURRENT]: verifyCurrent,
-      [SUCCESSOR]: (args: SuccessorVectorArgs) => verifySuccessor(true, args),
-      [`${SUCCESSOR}.signatureRefused`]: (args: SuccessorVectorArgs) =>
-        verifySuccessor(false, args),
-      [MUTATION]: verifyMutation,
       [BUNDLE]: verifyBundleAgainstHistory,
     },
+    { coreOnly: [SUCCESSOR, `${SUCCESSOR}.signatureRefused`, MUTATION] },
   );
 });

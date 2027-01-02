@@ -2,9 +2,7 @@ import { expect, test } from "bun:test";
 import * as fc from "fast-check";
 import type { UserDeviceKeys } from "../../identity/userDeviceKeys";
 import {
-  assertUserDeviceChainExtendsCheckpoint,
   resolveUserDeviceSigner,
-  userDeviceStateCheckpoint,
   verifyUserDeviceChain,
 } from "./userDeviceChain";
 import {
@@ -94,8 +92,7 @@ test("any honest history replays to the chain its authors hold", async () => {
       });
       expect(replayed).toEqual({ ok: true, value: chain.verified });
 
-      // Resuming from any verified prefix reaches the same head, and every
-      // prefix is a checkpoint the head extends.
+      // Resuming from any verified prefix reaches the same head.
       for (const [position, snapshot] of snapshots.entries()) {
         const resumed = await verifyUserDeviceChain({
           identity: chain.identity,
@@ -103,10 +100,6 @@ test("any honest history replays to the chain its authors hold", async () => {
           links: chain.links.slice(position + 1),
         });
         expect(resumed).toEqual(replayed);
-        assertUserDeviceChainExtendsCheckpoint(
-          chain.verified,
-          userDeviceStateCheckpoint(snapshot),
-        );
       }
     }),
     { numRuns: PROPERTY_RUNS },

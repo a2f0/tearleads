@@ -149,7 +149,7 @@ export async function manifestOf(state: Scene) {
   );
 }
 
-export async function manifestHashOf(state: Scene): Promise<string> {
+async function manifestHashOf(state: Scene): Promise<string> {
   return computeAccessManifestHash(await manifestOf(state));
 }
 

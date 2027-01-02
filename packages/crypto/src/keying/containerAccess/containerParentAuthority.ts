@@ -14,8 +14,7 @@ import type { VerifiedContainerAccessManifest } from "./containerAccessTypes";
  * individually verified container heads.
  *
  * Empty paths return without throwing (an empty path carries no authority;
- * callers requiring a path, such as `requireContainerPathUserAccess`, refuse
- * empty paths first).
+ * a caller that requires a path refuses an empty one first).
  *
  * Non-empty paths are checked synchronously in exact precedence order:
  * 1. **Root check** (`path[0]`): throws `KeyingVerificationError("missing_dependency",

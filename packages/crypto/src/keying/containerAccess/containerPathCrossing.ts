@@ -77,7 +77,7 @@ export function resolveContainerPathAccessInCore(input: {
  * halves, split again until each does. One item that alone does not fit is a
  * part of its own, for its caller's bound to refuse.
  */
-export function partsThatCross<Item>(
+function partsThatCross<Item>(
   items: readonly Item[],
   crosses: (part: readonly Item[]) => boolean,
 ): (readonly Item[])[] {
