@@ -5,6 +5,7 @@ import type {
 import { useDocument } from "../../../stores/documents/DocumentsProvider";
 import { useDocumentRowWriters } from "../../../stores/documents/useDocumentRowWriters";
 import { useDocumentRowEditing } from "../useDocumentRowEditing";
+import { readStructuredTrackerField } from "./trackerRows";
 import { useTargetedTrackerEditing } from "./useTargetedTrackerEditing";
 
 /** Store and edit operations shared by tracker document containers. */
@@ -51,5 +52,36 @@ export function useTrackerDocument(initialEditing = false) {
         void document.updateRowFields(id, { [field]: value });
       }
     },
+  };
+}
+
+type TrackerStore = ReturnType<typeof useTrackerDocument>;
+
+/** What every tracker's fields take from its document in the same way. */
+export function trackerFieldsState(tracker: TrackerStore) {
+  return {
+    currentAuthorId: tracker.currentAuthorId,
+    disabled: !tracker.ready || !tracker.canWrite,
+    editingRowId: tracker.editingRowId,
+    isEditing: tracker.isEditing && tracker.canWrite,
+    onEnterEdit: tracker.enterRowEdit,
+    onRemoveRow: tracker.removeRow,
+    onToggleEditing: tracker.toggleEditing,
+    onUpdateRow: tracker.updateRow,
+    ready: tracker.ready,
+    resolveRowWriter: tracker.resolveRowWriter,
+  };
+}
+
+/** The same for a tracker that has a name, kept in `nameField`. */
+export function namedTrackerFieldsState(
+  tracker: TrackerStore,
+  kind: Exclude<StoredDocumentKind, "note">,
+  nameField: string,
+) {
+  return {
+    ...trackerFieldsState(tracker),
+    name: readStructuredTrackerField(tracker.structuredFields, nameField),
+    onRename: (name: string) => tracker.setFields(kind, { [nameField]: name }),
   };
 }

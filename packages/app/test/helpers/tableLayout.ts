@@ -34,3 +34,18 @@ export function expectEmptyRow(
       ?.getAttribute("colspan"),
   ).toBe(String(columnCount));
 }
+
+/**
+ * Every body row's cell under the named column. The column is found by its
+ * accessible name rather than by position, so switching another column on or off
+ * does not silently move which cell an assertion reads.
+ */
+export function cellsUnder(view: RenderResult, name: string) {
+  const index = view
+    .getAllByRole("columnheader")
+    .indexOf(view.getByRole("columnheader", { name }));
+  return view
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) => row.querySelectorAll("td")[index]?.textContent);
+}

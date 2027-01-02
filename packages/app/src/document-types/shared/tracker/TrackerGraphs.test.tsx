@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, render, within } from "@testing-library/react";
+import { trackerFieldsProps } from "../../../../test/helpers/trackers/trackerDocumentSuite";
 import { WithWindowToolbar } from "../../../../test/helpers/windowToolbarProbe";
 import { BloodPressureFields } from "../../blood-pressure/BloodPressure";
 import type { BloodPressureReadingRow } from "../../blood-pressure/bloodPressureReadings";
@@ -19,14 +20,6 @@ const metadata = {
   updatedByPeer: null,
   fieldEditors: {},
 };
-const controls = {
-  onRenameTracker: () => undefined,
-  onToggleEditing: () => undefined,
-  ready: true,
-  trackerName: "Test tracker",
-  trackerNameInputId: "tracker-name",
-};
-
 function weightFields(
   entries: WeightEntryRow[],
   ready = true,
@@ -35,16 +28,11 @@ function weightFields(
   return (
     <WithWindowToolbar>
       <WeightFields
-        {...controls}
-        entries={entries}
-        ready={ready}
+        {...trackerFieldsProps({ name: "Test tracker", rows: entries })}
         isEditing={isEditing}
-        unit="kg"
-        unitInputId="unit"
-        onAddEntry={() => Promise.resolve(null)}
         onChangeUnit={() => undefined}
-        onRemoveEntry={() => undefined}
-        onUpdateEntry={() => undefined}
+        ready={ready}
+        unit="kg"
       />
     </WithWindowToolbar>
   );
@@ -93,12 +81,8 @@ test("blood pressure shares a pressure scale and keeps optional pulse in bpm", (
   const view = render(
     <WithWindowToolbar>
       <BloodPressureFields
-        {...controls}
-        readings={readings}
+        {...trackerFieldsProps({ name: "Test tracker", rows: readings })}
         isEditing={false}
-        onAddReading={() => Promise.resolve(null)}
-        onRemoveReading={() => undefined}
-        onUpdateReading={() => undefined}
       />
     </WithWindowToolbar>,
   );

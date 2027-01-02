@@ -6,26 +6,23 @@ import {
 } from "../../../components/icons/themedIcons";
 import { MiniAppButton } from "../../../components/mini-app/MiniAppLayout";
 import { classNames } from "../../../components/shared/classNames";
+import type { TrackerQuickAddProps } from "./TrackerDocument";
 import { useClearPendingOnUnmount } from "./usePendingTrackerEntry";
-import type { AddTrackerRow } from "./useSavedTrackerRows";
 
-export function TrackerQuickAdd<
-  Entry extends Record<keyof Entry, string>,
->(params: {
-  addLabel: string;
-  className: string;
-  controlsDisabled: boolean;
-  createEntry?: () => Entry;
-  emptyEntry: Entry;
-  isValid: (entry: Entry) => boolean;
-  onAddEntry: AddTrackerRow<Entry>;
-  onPendingChange: (pending: boolean) => void;
-  renderFields: (
-    entry: Entry,
-    onChange: (field: keyof Entry, value: string) => void,
-  ) => ReactNode;
-  saveLabel: string;
-}) {
+export function TrackerQuickAdd<Entry extends Record<keyof Entry, string>>(
+  params: TrackerQuickAddProps<Entry> & {
+    addLabel: string;
+    className: string;
+    createEntry?: () => Entry;
+    emptyEntry: Entry;
+    isValid: (entry: Entry) => boolean;
+    renderFields: (
+      entry: Entry,
+      onChange: (field: keyof Entry, value: string) => void,
+    ) => ReactNode;
+    saveLabel: string;
+  },
+) {
   const {
     addLabel,
     className,
@@ -33,7 +30,7 @@ export function TrackerQuickAdd<
     createEntry,
     emptyEntry,
     isValid,
-    onAddEntry,
+    onAddRow,
     onPendingChange,
     renderFields,
     saveLabel,
@@ -56,7 +53,7 @@ export function TrackerQuickAdd<
       return;
     }
 
-    void onAddEntry(entry);
+    void onAddRow(entry);
     close();
   }
 

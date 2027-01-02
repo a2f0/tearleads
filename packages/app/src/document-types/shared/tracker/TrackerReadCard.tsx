@@ -1,10 +1,13 @@
 import type { ReactNode } from "react";
 import { classNames } from "../../../components/shared/classNames";
-import type { RowWriterResolver } from "../../../stores/documents/useDocumentRowWriters";
 import { formatRowAttribution } from "../blame/rowAttribution";
 import { DocumentRowDetail, type RowDetailField } from "../DocumentRowDetail";
 import { useDocumentRowPlace } from "../DocumentRowPlace";
-import { TrackerReadActions } from "./TrackerReadActions";
+import type { TrackerReadRowProps } from "./TrackerDocument";
+import {
+  type TrackerDetailLabel,
+  TrackerReadActions,
+} from "./TrackerReadActions";
 import { resolveTrackerRowWriter, type TrackerRow } from "./trackerRows";
 
 interface TrackerReadCardCell {
@@ -14,38 +17,33 @@ interface TrackerReadCardCell {
   title?: string | undefined;
 }
 
-export function TrackerReadCard<Row extends TrackerRow>(params: {
-  actionsAriaLabel: string;
-  cells: ReadonlyArray<TrackerReadCardCell>;
-  className?: string | undefined;
-  currentAuthorId: string | null;
-  detailFields: ReadonlyArray<RowDetailField>;
-  detailLabel: string;
-  detailTitle: string;
-  directAriaLabel: string;
-  index: number;
-  notes?: string | undefined;
-  onEnterEdit?: (() => void) | undefined;
-  resolveRowWriter?: RowWriterResolver | undefined;
-  row: Row;
-  showFieldValues?: boolean | undefined;
-}) {
+export function TrackerReadCard<Row extends TrackerRow>(
+  params: TrackerReadRowProps<Row> & {
+    cells: ReadonlyArray<TrackerReadCardCell>;
+    className?: string | undefined;
+    detailFields: ReadonlyArray<RowDetailField>;
+    detailLabel: TrackerDetailLabel;
+    /** What the details are headed by, when not by the row's number. */
+    detailTitle?: string | undefined;
+    notes?: string | undefined;
+    /** What a row is called, as in "Reading". */
+    rowLabel: string;
+  },
+) {
   const {
-    actionsAriaLabel,
     cells,
     className,
     currentAuthorId,
     detailFields,
     detailLabel,
-    detailTitle,
-    directAriaLabel,
     index,
     notes,
     onEnterEdit,
     resolveRowWriter,
     row,
-    showFieldValues,
+    rowLabel,
   } = params;
+  const name = `${rowLabel} ${index + 1}`;
   const { openRow, openRowId } = useDocumentRowPlace();
   const updatedBy = resolveTrackerRowWriter(
     row.updatedByPeer,
@@ -74,9 +72,8 @@ export function TrackerReadCard<Row extends TrackerRow>(params: {
         ))}
         <span className="tracker-read-index">{index + 1}</span>
         <TrackerReadActions
-          actionsAriaLabel={actionsAriaLabel}
           detailLabel={detailLabel}
-          directAriaLabel={directAriaLabel}
+          rowName={name}
           onEnterEdit={onEnterEdit}
           onOpenDetails={(opener) => openRow(row.id, opener)}
         />
@@ -99,10 +96,10 @@ export function TrackerReadCard<Row extends TrackerRow>(params: {
           )}
           currentAuthorId={currentAuthorId}
           fields={detailFields}
-          title={detailTitle}
+          title={params.detailTitle ?? name}
           updatedAt={row.updatedAt}
           updatedBy={updatedBy}
-          {...(showFieldValues === undefined ? {} : { showFieldValues })}
+          showFieldValues={detailLabel === "Details"}
         />
       ) : null}
     </>

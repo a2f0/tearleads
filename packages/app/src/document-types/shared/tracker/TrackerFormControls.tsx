@@ -55,14 +55,16 @@ export function TrackerRowActions(params: {
   disabled: boolean;
   onRemove: () => void;
   onSave: () => void;
-  removeAriaLabel: string;
-  saveAriaLabel: string;
+  /** The row as its controls name it, as in "reading 1". */
+  rowName: string;
   /** Holds Save (not Remove) while the row has a cell it would reject. */
   saveDisabled?: boolean | undefined;
 }) {
   // Cell edits persist as they change; Save completes this row's edit state and
   // returns it to its read presentation without closing the surrounding form.
-  const { disabled, onRemove, onSave, removeAriaLabel, saveAriaLabel } = params;
+  const { disabled, onRemove, onSave, rowName } = params;
+  const removeAriaLabel = `Remove ${rowName}`;
+  const saveAriaLabel = `Save ${rowName}`;
 
   return (
     <div className="tracker-row-actions">

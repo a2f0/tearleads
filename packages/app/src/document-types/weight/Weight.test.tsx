@@ -6,9 +6,9 @@ import {
   clickButton,
   getButton,
   getInput,
-  sharedFieldsProps,
   type TrackerFieldsTestParams,
   testMeasurementTracker,
+  trackerFieldsProps,
 } from "../../../test/helpers/trackers/trackerDocumentSuite";
 import {
   attributedMetadata,
@@ -16,7 +16,7 @@ import {
   makeEntry,
 } from "../../../test/helpers/trackers/trackerRowFixtures";
 import { WeightFields } from "./Weight";
-import type { WeightQuickEntry } from "./WeightQuickAdd";
+import type { WeightQuickEntry } from "./WeightInputs";
 import type { WeightEntryRow } from "./weightEntries";
 
 afterEach(cleanup);
@@ -51,23 +51,18 @@ const attributedEntry = makeEntry({
 function renderWeightFields(
   params?: TrackerFieldsTestParams<WeightEntryRow, WeightQuickEntry> & {
     onChangeUnit?: (unit: WeightUnit) => void;
+    unit?: WeightUnit;
   },
 ) {
   return render(
     <DocumentRowHost>
       <WeightFields
-        {...sharedFieldsProps(params)}
-        editingEntryId={params?.editingRowId}
-        entries={params?.rows ?? entries}
-        onAddEntry={params?.onAddRow ?? (() => Promise.resolve("new-entry"))}
         onChangeUnit={params?.onChangeUnit ?? (() => undefined)}
-        onRemoveEntry={params?.onRemoveRow ?? (() => undefined)}
-        onRenameTracker={params?.onRename ?? (() => undefined)}
-        onUpdateEntry={params?.onUpdateRow ?? (() => undefined)}
-        trackerName={params?.name ?? "Morning weigh-ins"}
-        trackerNameInputId="weight-name"
-        unit="lb"
-        unitInputId="weight-unit"
+        unit={params?.unit ?? "lb"}
+        {...trackerFieldsProps(
+          { name: "Morning weigh-ins", rows: entries },
+          params,
+        )}
       />
     </DocumentRowHost>,
   );
@@ -125,6 +120,7 @@ test("renders entries as editable rows", () => {
     (view.getByLabelText("New entry unit") as HTMLSelectElement).value,
   ).toBe("lb");
   expect(getInput(view, "Entry 1 weight").value).toBe("180.5");
+  expect(getInput(view, "Entry 1 weight").pattern).toBe("\\d*(\\.\\d{1,2})?");
   expect(getInput(view, "Entry 1 measured at").value).toBe("2026-07-16T08:30");
   expect(getInput(view, "Entry 2 weight").value).toBe("179");
 });
@@ -237,3 +233,33 @@ test("a targeted entry saves independently beside Remove", () => {
   clickButton(view, "Remove entry 1");
   expect(removals).toEqual(["e1"]);
 });
+
+test("a saved entry reports its change while its tracker is still edited", () => {
+  const view = renderWeightFields();
+
+  clickButton(view, "Save entry 2");
+
+  expect(view.getByText("−1.5 lb")).toBeTruthy();
+});
+
+test.each([
+  ["lb", "180.5"],
+  ["kg", "82.5"],
+] as const)(
+  "a new entry asks for the weight in the tracker's %s",
+  (unit, example) => {
+    const view = renderWeightFields({
+      isEditing: false,
+      onEnterEdit: () => undefined,
+      unit,
+    });
+
+    clickButton(view, "Add Entry");
+
+    expect(view.getByText(`Weight (${unit})`)).toBeTruthy();
+    expect(getInput(view, "Quick add weight").placeholder).toBe(example);
+    expect(getInput(view, "Quick add notes").placeholder).toBe(
+      "Before breakfast",
+    );
+  },
+);

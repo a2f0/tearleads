@@ -7,6 +7,8 @@ import {
   UNKNOWN_WRITER,
   UNPROVEN_WRITER,
 } from "../../../../test/helpers/rowWriters";
+import { cellsUnder } from "../../../../test/helpers/tableLayout";
+import { trackerFieldsProps } from "../../../../test/helpers/trackers/trackerDocumentSuite";
 import { makeReading } from "../../../../test/helpers/trackers/trackerRowFixtures";
 import type { RowWriterResolver } from "../../../stores/documents/useDocumentRowWriters";
 import { BloodPressureFields } from "../../blood-pressure/BloodPressure";
@@ -55,18 +57,13 @@ function renderReadTable(params?: {
   return render(
     <DocumentRowHost>
       <BloodPressureFields
+        {...trackerFieldsProps({
+          name: "Home log",
+          rows: params?.rows ?? readings,
+        })}
         currentAuthorId="user-alice"
         isEditing={false}
-        onAddReading={() => Promise.resolve("new-reading")}
-        onRemoveReading={() => undefined}
-        onRenameTracker={() => undefined}
-        onToggleEditing={() => undefined}
-        onUpdateReading={() => undefined}
-        readings={params?.rows ?? readings}
-        ready
         resolveRowWriter={params?.resolveRowWriter}
-        trackerName="Home log"
-        trackerNameInputId="blood-pressure-name"
       />
     </DocumentRowHost>,
   );
@@ -82,21 +79,6 @@ function toggleColumn(view: ReturnType<typeof render>, label: string) {
   fireEvent.click(
     view.getByRole("checkbox", { name: new RegExp(`^${label} `, "u") }),
   );
-}
-
-/**
- * Every body row's cell under the named column, found by the column's accessible
- * name rather than by position — so switching another column on or off does not
- * silently move which cell an assertion reads.
- */
-function cellsUnder(view: ReturnType<typeof render>, name: string) {
-  const index = view
-    .getAllByRole("columnheader")
-    .indexOf(view.getByRole("columnheader", { name }));
-  return view
-    .getAllByRole("row")
-    .slice(1)
-    .map((row) => row.querySelectorAll("td")[index]?.textContent);
 }
 
 test("read mode lists every entry under one set of column headers", () => {

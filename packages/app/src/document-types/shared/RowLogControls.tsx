@@ -15,6 +15,11 @@ import {
 } from "../../components/mini-app/MiniAppLayout";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
 import type { RowDetailField } from "./DocumentRowDetail";
+import type {
+  TrackerEditRowProps,
+  TrackerQuickAddProps,
+  TrackerReadRowProps,
+} from "./tracker/TrackerDocument";
 import {
   TrackerInputField,
   TrackerRowActions,
@@ -29,7 +34,6 @@ import {
   trackerRowMetadata,
 } from "./tracker/trackerRows";
 import { TRACKER_ABSENT_VALUE } from "./tracker/trackerValues";
-import type { AddTrackerRow } from "./tracker/useSavedTrackerRows";
 
 /** A row in the log: shared row metadata and its cells by field key. */
 export interface RowLogEntry extends TrackerRow {
@@ -132,16 +136,10 @@ function RowLogFieldControl(params: {
 }
 
 /** One saved row being edited: every cell, plus Save and Remove. */
-export function RowLogEditRow(params: {
-  controlsDisabled: boolean;
-  definition: RowLogDefinition;
-  entry: RowLogEntry;
-  index: number;
-  onRemove: (id: string) => void;
-  onSave: () => void;
-  onUpdate: (id: string, field: string, value: string) => void;
-}) {
-  const { controlsDisabled, definition, entry, index } = params;
+export function RowLogEditRow(
+  params: TrackerEditRowProps<RowLogEntry> & { definition: RowLogDefinition },
+) {
+  const { controlsDisabled, definition, index, row } = params;
   const name = `${definition.entryLabel} ${index + 1}`;
   return (
     <div className="row-log-entry tracker-edit-row">
@@ -152,54 +150,50 @@ export function RowLogEditRow(params: {
           disabled={controlsDisabled}
           field={field}
           invalid={
-            getRowLogCellIssue(field, rowLogCell(entry.cells, field.key)) !==
-            null
+            getRowLogCellIssue(field, rowLogCell(row.cells, field.key)) !== null
           }
-          onChange={(value) => params.onUpdate(entry.id, field.key, value)}
-          value={rowLogCell(entry.cells, field.key)}
+          onChange={(value) => params.onUpdate(field.key, value)}
+          value={rowLogCell(row.cells, field.key)}
         />
       ))}
       <TrackerRowActions
         disabled={controlsDisabled}
-        onRemove={() => params.onRemove(entry.id)}
+        onRemove={params.onRemove}
         onSave={params.onSave}
-        removeAriaLabel={`Remove ${name.toLowerCase()}`}
-        saveAriaLabel={`Save ${name.toLowerCase()}`}
-        saveDisabled={!isRowLogEntryComplete(definition.fields, entry.cells)}
+        rowName={name.toLowerCase()}
+        saveDisabled={!isRowLogEntryComplete(definition.fields, row.cells)}
       />
     </div>
   );
 }
 
 /** The form that adds a row, seeded by the definition from earlier rows. */
-export function RowLogQuickAdd(params: {
-  controlsDisabled: boolean;
+export function RowLogQuickAdd({
+  definition,
+  entries,
+  ...form
+}: TrackerQuickAddProps<Record<string, string>> & {
   definition: RowLogDefinition;
   entries: ReadonlyArray<RowLogEntry>;
-  onAddRow: AddTrackerRow<Record<string, string>>;
-  onPendingChange: (pending: boolean) => void;
 }) {
-  const { controlsDisabled, definition } = params;
   const emptyCells = emptyRowLogCells(definition.fields);
   return (
     <TrackerQuickAdd<Record<string, string>>
+      {...form}
       addLabel={definition.addLabel}
       className="row-log-entry"
-      controlsDisabled={controlsDisabled}
       createEntry={() => ({
         ...emptyCells,
-        ...definition.createEntry(params.entries.map((entry) => entry.cells)),
+        ...definition.createEntry(entries.map((entry) => entry.cells)),
       })}
       emptyEntry={emptyCells}
       isValid={(cells) => isRowLogEntryComplete(definition.fields, cells)}
-      onAddEntry={params.onAddRow}
-      onPendingChange={params.onPendingChange}
       renderFields={(cells, onChange) =>
         definition.fields.map((field) => (
           <RowLogFieldControl
             key={field.key}
             ariaLabel={`New ${definition.entryLabel.toLowerCase()} ${field.label.toLowerCase()}`}
-            disabled={controlsDisabled}
+            disabled={form.controlsDisabled}
             field={field}
             // A new row's blank cells are not yet mistakes; Add waits for them.
             invalid={
@@ -216,43 +210,31 @@ export function RowLogQuickAdd(params: {
 }
 
 /** A saved row while the document is being edited, reopened by its Edit. */
-export function RowLogSavedCard(params: {
-  currentAuthorId: string | null;
-  definition: RowLogDefinition;
-  entry: RowLogEntry;
-  index: number;
-  onEnterEdit?: (() => void) | undefined;
-  resolveRowWriter?: RowWriterResolver | undefined;
-}) {
-  const { definition, entry, index } = params;
-  const name = `${definition.entryLabel} ${index + 1}`;
+export function RowLogSavedCard({
+  definition,
+  ...card
+}: TrackerReadRowProps<RowLogEntry> & { definition: RowLogDefinition }) {
   // The card shows the columns a phone fold leads with.
   const primaryColumns: ReadonlyArray<RowLogColumn> = definition.columns.filter(
     (column) => column.fold === "primary",
   );
   return (
     <TrackerReadCard
-      actionsAriaLabel={`${name} actions`}
+      {...card}
       cells={primaryColumns.map((column) => ({
         label: column.header,
-        text: column.text(entry.cells) || TRACKER_ABSENT_VALUE,
+        text: column.text(card.row.cells) || TRACKER_ABSENT_VALUE,
       }))}
       className={
         primaryColumns.length === 2 ? "tracker-read-row--two-cells" : undefined
       }
-      currentAuthorId={params.currentAuthorId}
       detailFields={rowLogDetailFields(
         definition,
-        entry,
-        params.resolveRowWriter,
+        card.row,
+        card.resolveRowWriter,
       )}
       detailLabel="Details"
-      detailTitle={name}
-      directAriaLabel={`${name} details`}
-      index={index}
-      onEnterEdit={params.onEnterEdit}
-      resolveRowWriter={params.resolveRowWriter}
-      row={entry}
+      rowLabel={definition.entryLabel}
     />
   );
 }

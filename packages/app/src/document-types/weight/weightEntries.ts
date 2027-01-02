@@ -12,10 +12,9 @@ import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWri
 import type { RowDetailField } from "../shared/DocumentRowDetail";
 import {
   type ReadTrackerRowCell,
-  readTrackerRowCell,
   type TrackerRow,
+  toTrackerRows,
   trackerDetailFields,
-  trackerRowMetadata,
 } from "../shared/tracker/trackerRows";
 import {
   formatTrackerMeasuredAt,
@@ -46,11 +45,10 @@ export function toWeightEntryRows(
   readCell: ReadTrackerRowCell,
   trackerUnit: WeightUnit,
 ): WeightEntryRow[] {
-  return rows.map((row) => ({
-    ...trackerRowMetadata(row),
-    measuredAt: readTrackerRowCell(row, readCell, WEIGHT_MEASURED_AT_FIELD),
-    notes: readTrackerRowCell(row, readCell, WEIGHT_NOTES_FIELD),
-    weight: readTrackerRowCell(row, readCell, WEIGHT_MEASUREMENT_FIELD),
+  return toTrackerRows(rows, readCell, (read, row) => ({
+    measuredAt: read(WEIGHT_MEASURED_AT_FIELD),
+    notes: read(WEIGHT_NOTES_FIELD),
+    weight: read(WEIGHT_MEASUREMENT_FIELD),
     // A row written before this document type carried per-entry units, or by a
     // client that omitted it, reads as the tracker's unit.
     unit: toWeightUnit(row.fields[WEIGHT_UNIT_FIELD] ?? trackerUnit),

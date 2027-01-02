@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { ROUTED_TABLET_QUERY } from "@tearleads/windowing";
-import { cleanup, render } from "@testing-library/react";
+import { render } from "@testing-library/react";
+import { mockPhoneRoutedLayout } from "../../../test/helpers/compactTableFold";
 import { makeVariable } from "../../../test/helpers/trackers/trackerRowFixtures";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import { EnvFileReadTable } from "./EnvFileReadTable";
 
 /**
@@ -11,54 +12,21 @@ import { EnvFileReadTable } from "./EnvFileReadTable";
  * controls, and the identifying suffix is the end that gets truncated away.
  */
 
-const originalMatchMediaDescriptor = Object.getOwnPropertyDescriptor(
-  globalThis.window ?? {},
-  "matchMedia",
-);
+const restores = undoAfterEach();
 
-afterEach(() => {
-  cleanup();
-  globalThis.localStorage.clear();
-  if (typeof window === "undefined") {
-    return;
-  }
-
-  document.documentElement.removeAttribute("data-navigation-mode");
-  if (originalMatchMediaDescriptor) {
-    Object.defineProperty(window, "matchMedia", originalMatchMediaDescriptor);
-    return;
-  }
-
-  Object.defineProperty(window, "matchMedia", {
-    configurable: true,
-    value: undefined,
-  });
-});
+afterEach(() => globalThis.localStorage.clear());
 
 const variables = [
   makeVariable({ id: "v1", key: "API_URL", value: "https://api.example.test" }),
 ];
 
 function renderFoldedEnvTable() {
-  document.documentElement.setAttribute("data-navigation-mode", "routed");
-  Object.defineProperty(window, "matchMedia", {
-    configurable: true,
-    value: (query: string) => ({
-      addEventListener: () => undefined,
-      addListener: () => undefined,
-      dispatchEvent: () => false,
-      matches: query !== ROUTED_TABLET_QUERY,
-      media: query,
-      onchange: null,
-      removeEventListener: () => undefined,
-      removeListener: () => undefined,
-    }),
-  });
+  restores.push(mockPhoneRoutedLayout());
   return render(
     <EnvFileReadTable
       currentAuthorId="user-alice"
       onEnterEdit={() => undefined}
-      variables={variables}
+      rows={variables}
     />,
   );
 }
@@ -99,7 +67,7 @@ test("the value column's edges cannot be dragged, so its controls are never cut 
     "[]",
   );
   const view = render(
-    <EnvFileReadTable currentAuthorId={null} variables={variables} />,
+    <EnvFileReadTable currentAuthorId={null} rows={variables} />,
   );
 
   expect(
