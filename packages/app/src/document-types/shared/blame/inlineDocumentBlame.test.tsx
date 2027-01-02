@@ -9,7 +9,7 @@ import {
   DocumentIsHistoricalContext,
   DocumentLocalIdContext,
 } from "../../../stores/documents/DocumentsProvider";
-import { DriverLicenseFields } from "../../drivers-license/DriverLicense";
+import { DriverLicenseFields } from "../../drivers-license/DriverLicenseApp";
 import { NoteEditorFields } from "../../note/NoteEditorFields";
 import { SuppressDocumentFind } from "../find/DocumentFindScope";
 import {
@@ -210,13 +210,10 @@ describe("inline document blame toggles", () => {
       <StructuredDocument
         fields={
           <DriverLicenseFields
+            disabled={false}
             fields={{
               expirationDate: "2030-01-01",
               licenseId: "DL-999",
-            }}
-            inputIds={{
-              expirationDate: "dl-exp",
-              licenseId: "dl-id",
             }}
             isEditing={false}
             onChange={() => undefined}

@@ -3,28 +3,16 @@ import {
   readVehicleFieldValues,
   type VehicleDocumentFields,
 } from "@tearleads/app-domain/document-types/vehicle/vehicleDocumentDefinition";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
-import { renderLifecyclePane } from "../../../test/helpers/pane/paneLifecycleTestUtils";
+import {
+  createDocumentInExplorer,
+  fillTextbox,
+} from "../../../test/helpers/pane/documentRestart";
 import {
   cleanupPaneTestEnvironment,
-  createTestHostConfig,
-  generateIdentityAndWaitForDb,
-  getPaneStatusText,
-  openExplorer,
-  openExplorerNewStructuredDocumentRoute,
   PANE_ASYNC_TEST_TIMEOUT_MS,
-  renderPane,
-  waitForPersistedPaneLocalIdentity,
 } from "../../../test/helpers/pane/paneTestUtils";
-import { createPersistedPaneStorage } from "../../../test/helpers/persistedPaneStorage";
-import { hasPendingPageDocumentWrites } from "../../providers/db/pageDocumentWrites";
 import { VehicleFields } from "./VehicleApp";
 
 afterEach(async () => {
@@ -65,30 +53,17 @@ test("the editor uppercases the VIN and currency and dates use date inputs", () 
 test(
   "Explorer logs a service and an untyped PDF title and reads both back after a restart",
   async () => {
-    const storage = createPersistedPaneStorage();
-    const localIdentityNamespace = "vehicle-reopen";
-    const hostConfig = createTestHostConfig({
-      localIdentityNamespace,
-    }).withOverrides(storage.hostOverrides());
-    const { view } = renderLifecyclePane(hostConfig);
-    await generateIdentityAndWaitForDb(view);
-    const explorer = await openExplorer(view);
-    const panel = within(explorer);
-    await openExplorerNewStructuredDocumentRoute(explorer);
-    fireEvent.click(panel.getByRole("button", { name: "Vehicle" }));
+    const { panel, reopen } = await createDocumentInExplorer(
+      "Vehicle",
+      "vehicle-reopen",
+    );
 
     for (const [name, value] of [
       ["Year", "2021"],
       ["Make", "Toyota"],
       ["Model", "RAV4"],
     ] as const) {
-      const input = await waitFor(() => {
-        const control = panel.getByRole<HTMLInputElement>("textbox", { name });
-        expect(control.disabled).toBe(false);
-        return control;
-      });
-      fireEvent.change(input, { target: { value } });
-      await waitFor(() => expect(input.value).toBe(value));
+      await fillTextbox(panel, name, value);
     }
     fireEvent.change(panel.getByLabelText("Title"), {
       target: { files: [new File(["%PDF-1.7"], "title.pdf", { type: "" })] },
@@ -116,26 +91,7 @@ test(
     await panel.findByDisplayValue("Oil change");
     fireEvent.click(panel.getByRole("button", { name: "Save" }));
     expect(await panel.findByText("PDF document")).toBeTruthy();
-    await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
-    await waitForPersistedPaneLocalIdentity(localIdentityNamespace);
-    view.unmount();
-    await waitFor(() => expect(storage.closedEngineClients.size).toBe(1), {
-      timeout: PANE_ASYNC_TEST_TIMEOUT_MS,
-    });
-
-    const reopened = renderPane({ hostConfig });
-    await waitFor(
-      () =>
-        expect(getPaneStatusText(reopened)).toMatch(/sqlite worker:\s*ready/u),
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-    );
-    const restarted = await openExplorer(reopened);
-    fireEvent.click(
-      await within(restarted).findByRole("button", {
-        name: "2021 Toyota RAV4",
-      }),
-    );
-    const restored = within(restarted);
+    const restored = await reopen("2021 Toyota RAV4");
     await waitFor(() => {
       const table = restored.getByRole("table", { name: "Service History" });
       expect(table.textContent).toContain("Oil change");

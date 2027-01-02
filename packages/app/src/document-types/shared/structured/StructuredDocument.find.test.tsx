@@ -137,19 +137,13 @@ test("skips masked env file values and credit card secrets until revealed", asyn
             }}
           />
           <CreditCardFields
+            disabled={false}
             fields={{
               cardNumber: "4111 2222 3333 4444",
               cvvCode: "789",
               expirationDate: "2030-05",
               issuer: "Bank",
               nameOnCard: "Ada",
-            }}
-            inputIds={{
-              cardNumber: "cc-num",
-              cvvCode: "cc-cvv",
-              expirationDate: "cc-exp",
-              issuer: "cc-issuer",
-              nameOnCard: "cc-name",
             }}
             isEditing={false}
             onChange={() => undefined}

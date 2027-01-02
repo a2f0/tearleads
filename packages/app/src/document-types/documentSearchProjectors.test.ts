@@ -70,6 +70,20 @@ function projectSearch(input: {
   };
 }
 
+/** What search finds a document by, and what it must never index. */
+function expectIndexed(
+  projection: ReturnType<typeof projectSearch>,
+  text: {
+    readonly found: ReadonlyArray<string>;
+    readonly hidden: ReadonlyArray<string>;
+  },
+) {
+  expect(projection).not.toBeNull();
+  const combined = `${projection?.title} ${projection?.structuredText} ${projection?.bodyText}`;
+  for (const part of text.found) expect(combined).toContain(part);
+  for (const part of text.hidden) expect(combined).not.toContain(part);
+}
+
 describe("app document search projectors exclude sensitive fields", () => {
   test("passcode excludes password, otp, and protected attribute values", () => {
     const projection = projectSearch({
@@ -101,18 +115,22 @@ describe("app document search projectors exclude sensitive fields", () => {
         username: "admin@acme.example",
       },
     });
-    expect(projection).not.toBeNull();
-    const combined = `${projection?.title} ${projection?.structuredText} ${projection?.bodyText}`;
-    expect(combined).toContain("Acme Portal");
-    expect(combined).toContain("admin@acme.example");
-    expect(combined).toContain("portal.acme.example");
-    expect(combined).toContain("Primary admin account");
-    expect(combined).toContain("Region");
-    expect(combined).toContain("us-east-1");
-    expect(combined).toContain("Security Question");
-    expect(combined).not.toContain("MyUltraSecretPassword");
-    expect(combined).not.toContain("JBSWY3DPEHPK3PXP");
-    expect(combined).not.toContain("SecretPetNameFluffy");
+    expectIndexed(projection, {
+      found: [
+        "Acme Portal",
+        "admin@acme.example",
+        "portal.acme.example",
+        "Primary admin account",
+        "Region",
+        "us-east-1",
+        "Security Question",
+      ],
+      hidden: [
+        "MyUltraSecretPassword",
+        "JBSWY3DPEHPK3PXP",
+        "SecretPetNameFluffy",
+      ],
+    });
   });
 
   test("credit_card excludes cardNumber and cvvCode", () => {
@@ -126,15 +144,10 @@ describe("app document search projectors exclude sensitive fields", () => {
         nameOnCard: "Jane Doe",
       },
     });
-    expect(projection).not.toBeNull();
-    const combined = `${projection?.title} ${projection?.structuredText} ${projection?.bodyText}`;
-    expect(combined).toContain("Corporate Visa");
-    expect(combined).toContain("Jane Doe");
-    expect(combined).toContain("2029-12");
-    expect(combined).not.toContain("4111");
-    expect(combined).not.toContain("2222");
-    expect(combined).not.toContain("3333");
-    expect(combined).not.toContain("987");
+    expectIndexed(projection, {
+      found: ["Corporate Visa", "Jane Doe", "2029-12"],
+      hidden: ["4111", "2222", "3333", "987"],
+    });
   });
 
   test("env_file indexes file name and variable keys but excludes variable values", () => {
@@ -161,13 +174,10 @@ describe("app document search projectors exclude sensitive fields", () => {
         [ENV_FILE_NAME_FIELD]: ".env.production",
       },
     });
-    expect(projection).not.toBeNull();
-    const combined = `${projection?.title} ${projection?.structuredText} ${projection?.bodyText}`;
-    expect(combined).toContain(".env.production");
-    expect(combined).toContain("DATABASE_URL");
-    expect(combined).toContain("STRIPE_API_KEY");
-    expect(combined).not.toContain("supersecret");
-    expect(combined).not.toContain("sk_live_51SuperSecretValue");
+    expectIndexed(projection, {
+      found: [".env.production", "DATABASE_URL", "STRIPE_API_KEY"],
+      hidden: ["supersecret", "sk_live_51SuperSecretValue"],
+    });
   });
 
   test("contact indexes display fields and rows while excluding internal key and identity metadata", () => {
@@ -193,15 +203,10 @@ describe("app document search projectors exclude sensitive fields", () => {
         userId: "usr_internal_998877",
       },
     });
-    expect(projection).not.toBeNull();
-    const combined = `${projection?.title} ${projection?.structuredText} ${projection?.bodyText}`;
-    expect(combined).toContain("Grace");
-    expect(combined).toContain("Hopper");
-    expect(combined).toContain("Admiral");
-    expect(combined).toContain("1906-12-09");
-    expect(combined).toContain("grace@navy.example");
-    expect(combined).not.toContain("mlkem768_raw_public_key_blob_xyz");
-    expect(combined).not.toContain("usr_internal_998877");
+    expectIndexed(projection, {
+      found: ["Grace", "Hopper", "Admiral", "1906-12-09", "grace@navy.example"],
+      hidden: ["mlkem768_raw_public_key_blob_xyz", "usr_internal_998877"],
+    });
     expect(projection?.typeText).toBe("contact contacts");
   });
 });

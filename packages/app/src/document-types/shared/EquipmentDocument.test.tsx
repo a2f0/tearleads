@@ -1,15 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  APPLIANCE_TYPE_OPTIONS,
-  applianceDocumentProjectorDefinition,
-} from "@tearleads/app-domain/document-types/appliance/applianceDocumentDefinition";
+import { APPLIANCE_TYPE_OPTIONS } from "@tearleads/app-domain/document-types/appliance/applianceDocumentDefinition";
 import type { EquipmentDocumentFields } from "@tearleads/app-domain/document-types/shared/equipmentDocumentDefinition";
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
-import {
-  EquipmentDocumentFieldsPane,
-  EquipmentFields,
-} from "./EquipmentDocument";
+import { EquipmentFields } from "./EquipmentDocument";
 
 afterEach(cleanup);
 
@@ -22,23 +15,14 @@ const fields: EquipmentDocumentFields = {
   warrantyExpirationDate: "2027-05-01",
 };
 
-const inputIds = {
-  equipmentType: "appliance-type",
-  make: "appliance-make",
-  model: "appliance-model",
-  purchaseDate: "appliance-purchase-date",
-  serialNumber: "appliance-serial-number",
-  warrantyExpirationDate: "appliance-warranty-expiration",
-};
-
 function renderEquipmentFields(
   overrides: Partial<Parameters<typeof EquipmentFields>[0]> = {},
 ) {
   return render(
     <EquipmentFields
       ariaLabelPrefix="Appliance"
+      disabled={false}
       fields={fields}
-      inputIds={inputIds}
       isEditing={false}
       onChange={() => undefined}
       ready
@@ -202,68 +186,12 @@ test("re-selecting the current type writes nothing", () => {
   expect(patches).toEqual([]);
 });
 
-test("edit toggle lives in the toolbar, not the document body", () => {
-  let toggles = 0;
-  const view = render(
-    <WithWindowToolbar>
-      <EquipmentDocumentFieldsPane
-        canWrite
-        definition={applianceDocumentProjectorDefinition}
-        fields={fields}
-        inputIds={inputIds}
-        isEditing={false}
-        onToggleEditing={() => {
-          toggles += 1;
-        }}
-        ready
-        setStructuredFields={async () => undefined}
-      />
-    </WithWindowToolbar>,
-  );
-
-  expect(view.queryByRole("button", { name: "Edit" })).toBeNull();
-  fireEvent.click(view.getByRole("button", { name: "Toolbar Edit" }));
-
-  expect(toggles).toBe(1);
-});
-
-test("toolbar edit action reads Done while editing", () => {
-  const view = render(
-    <WithWindowToolbar>
-      <EquipmentDocumentFieldsPane
-        canWrite
-        definition={applianceDocumentProjectorDefinition}
-        fields={fields}
-        inputIds={inputIds}
-        isEditing
-        onToggleEditing={() => undefined}
-        ready
-        setStructuredFields={async () => undefined}
-      />
-    </WithWindowToolbar>,
-  );
-
-  expect(view.getByRole("button", { name: "Toolbar Done" })).toBeTruthy();
-});
-
-test("field edits are written under the definition's kind", () => {
-  const writes: Array<[string, Partial<EquipmentDocumentFields>]> = [];
-  const view = render(
-    <WithWindowToolbar>
-      <EquipmentDocumentFieldsPane
-        canWrite
-        definition={applianceDocumentProjectorDefinition}
-        fields={fields}
-        inputIds={inputIds}
-        isEditing
-        onToggleEditing={() => undefined}
-        ready
-        setStructuredFields={async (kind, patch) => {
-          writes.push([kind, patch]);
-        }}
-      />
-    </WithWindowToolbar>,
-  );
+test("each text and date input patches its own field", () => {
+  const patches: Array<Partial<EquipmentDocumentFields>> = [];
+  const view = renderEquipmentFields({
+    isEditing: true,
+    onChange: (next) => patches.push(next),
+  });
 
   fireEvent.change(view.getByLabelText("Appliance serial number"), {
     target: { value: "SN-1" },
@@ -282,31 +210,9 @@ test("field edits are written under the definition's kind", () => {
     (view.getByLabelText("Appliance warranty expiration") as HTMLInputElement)
       .type,
   ).toBe("date");
-  expect(writes).toEqual([
-    ["appliance", { serialNumber: "SN-1" }],
-    ["appliance", { purchaseDate: "2025-01-15" }],
-    ["appliance", { warrantyExpirationDate: "2028-01-15" }],
+  expect(patches).toEqual([
+    { serialNumber: "SN-1" },
+    { purchaseDate: "2025-01-15" },
+    { warrantyExpirationDate: "2028-01-15" },
   ]);
-});
-
-test("toolbar edit action is disabled without write access", () => {
-  const view = render(
-    <WithWindowToolbar>
-      <EquipmentDocumentFieldsPane
-        canWrite={false}
-        definition={applianceDocumentProjectorDefinition}
-        fields={fields}
-        inputIds={inputIds}
-        isEditing={false}
-        onToggleEditing={() => undefined}
-        ready
-        setStructuredFields={async () => undefined}
-      />
-    </WithWindowToolbar>,
-  );
-
-  expect(
-    (view.getByRole("button", { name: "Toolbar Edit" }) as HTMLButtonElement)
-      .disabled,
-  ).toBe(true);
 });
