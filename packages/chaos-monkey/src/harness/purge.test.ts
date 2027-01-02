@@ -114,14 +114,40 @@ test("an admin purges a folder only if they may write where its notes stay", asy
   });
 }, 120_000);
 
-test("a folder is purged with what somebody else moved into it", async () => {
+/** Makes Bob an admin of both folders. */
+const BOB_IS_ADMIN = [
+  { group: "Group-1", kind: "createGroup" },
+  { group: "Group-1", kind: "addToGroup", user: "bob" },
+  ...["Shared", "Aux"].map(
+    (folder) =>
+      ({
+        folder,
+        group: "Group-1",
+        kind: "shareWithGroup",
+        level: "admin",
+      }) as const,
+  ),
+] as const;
+
+test("a folder is purged without what somebody else has just moved out", async () => {
   await inRun(async (state, apply) => {
-    const group = { group: "Group-1" } as const;
+    const move = { actor: "alice", document: "note-1" } as const;
+    await apply(...BOB_IS_ADMIN, create("note-2", "Shared"), VERIFY);
     await apply(
-      { ...group, kind: "createGroup" },
-      { ...group, kind: "addToGroup", user: "bob" },
-      { ...group, folder: "Shared", kind: "shareWithGroup", level: "admin" },
-      { ...group, folder: "Aux", kind: "shareWithGroup", level: "admin" },
+      { ...move, folder: "Aux", kind: "linkDocument" },
+      { ...move, folder: "Shared", kind: "unlinkDocument" },
+      { actor: "bob", folder: "Shared", kind: "purgeFolder" },
+      VERIFY,
+    );
+    expect([...state.documents.keys()]).toEqual(["note-1"]);
+    expect([...state.purged.documents.keys()]).toEqual(["note-2"]);
+  });
+}, 120_000);
+
+test("a folder is purged with what somebody else has just moved into it", async () => {
+  await inRun(async (state, apply) => {
+    await apply(
+      ...BOB_IS_ADMIN,
       create("note-2", "Aux"),
       VERIFY,
       { actor: "alice", folder: "Aux", kind: "moveFolder", parent: "Shared" },

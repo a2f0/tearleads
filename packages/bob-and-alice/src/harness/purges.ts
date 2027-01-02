@@ -24,9 +24,13 @@ export async function purgeDocument(
   world.model.purgeDocument(document.documentId);
 }
 
+/** How often somebody tries to purge a folder that others are changing. */
+const PURGE_TRIES = 3;
+
 /**
  * Deletes `folder` and all that is in it for good. The device goes by what it
- * shows, so it has to know all of that first.
+ * shows, and keeps what is not as it shows it, for example because somebody else
+ * has just moved it out. Its user then looks at the folder again and repeats it.
  */
 export async function purgeFolder(
   world: World,
@@ -35,8 +39,13 @@ export async function purgeFolder(
 ): Promise<void> {
   trace("purgeFolder");
   const device = primary(actor);
-  if (!(await (await device.tree()).purgeContainer(folder.id))) {
-    throw device.failure(`could not purge ${folder.name}`);
+  const tree = await device.tree();
+  for (let tries = 1; !(await tree.purgeContainer(folder.id)); tries += 1) {
+    if (tries === PURGE_TRIES) {
+      throw device.failure(`could not purge ${folder.name}`);
+    }
+    await tree.refresh();
+    await device.idle();
   }
   await device.idle();
   world.model.purgeContainer(folder.id);

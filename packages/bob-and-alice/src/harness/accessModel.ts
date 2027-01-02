@@ -102,7 +102,9 @@ export class AccessModel {
 
   linkDocument(documentId: string, containerId: string): void {
     this.requireContainer(containerId);
-    this.requireDocument(documentId).containerIds.add(containerId);
+    const document = this.requireDocument(documentId);
+    if (document.purgedFor) throw new Error(`${documentId} is purged already`);
+    document.containerIds.add(containerId);
     this.moved.add(documentId);
     this.observeCurrentAccess();
   }

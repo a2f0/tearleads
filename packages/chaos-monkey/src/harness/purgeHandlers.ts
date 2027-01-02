@@ -2,7 +2,7 @@ import {
   purgeDocument,
   purgeFolder,
 } from "@tearleads/bob-and-alice/harness/purges";
-import { mayUse, seeFolder, seeInside, seeNote } from "./actors";
+import { mayUse, seeFolder, seeNote } from "./actors";
 import { type ChaosState, named, namedUser, placesOf } from "./chaosState";
 import type { OperationHandlers } from "./operationHandler";
 
@@ -91,12 +91,11 @@ export const purgeHandlers: OperationHandlers<"purgeDocument" | "purgeFolder"> =
         const inside = foldersIn(state, operation.folder).map((name) =>
           named(state.folders, name),
         );
-        // A device deletes what it shows in the folder, and nothing else.
+        // A device deletes only what it shows in the folder.
         for (const folder of inside) {
           await seeFolder(state.world, actor, folder);
         }
         const folder = named(state.folders, operation.folder);
-        await seeInside(actor, folder, inside);
         const ids = inside.map(({ id }) => id);
         for (const [name, note] of state.documents) {
           if (placesOf(state, name).some((id) => ids.includes(id))) {
