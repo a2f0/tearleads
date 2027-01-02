@@ -14,7 +14,8 @@ pub const MAX_DOCUMENT_SYNC_REQUEST_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_DOCUMENT_PEER_FRONTIERS: usize = 64;
 
 /// Pull frontier parameters shared by batched pulls and single-document sync.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
+#[cfg_attr(test, derive(Default))]
 pub struct DocumentPullFrontier {
     /// Server document ID.
     pub document_id: String,

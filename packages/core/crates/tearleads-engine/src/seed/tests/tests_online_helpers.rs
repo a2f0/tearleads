@@ -243,6 +243,8 @@ pub(super) fn handle_create_container_with_meta_http(
     {
         return status_resp(409, &json!({ "code": "conflict", "error": err_msg }));
     }
+    // The server refuses a slot that the signed change does not name.
+    assert_eq!(body["systemSlot"], ctr_req["body"]["systemSlot"]);
     let parent = &projections[ctr_req["body"]["parentContainerId"].as_str().unwrap()];
     let (child_proj, ctr_ack) = accept_new_folder(parent, ctr_req);
     if let Some(docs) = doc_projections {
