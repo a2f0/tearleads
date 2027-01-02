@@ -15,7 +15,7 @@ use tearleads_client::repos::watermarks::{
 };
 
 use super::sync_document_voids_tests::{
-    lane_page, lane_results, test_doc_lane_item, test_lane_page_resp,
+    crawl_notes, lane_page, lane_results, test_doc_lane_item, test_lane_page_resp,
 };
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::sync::SyncError;
@@ -272,16 +272,7 @@ fn standalone_404_never_tears_down_container_without_parent_tombstone() {
     let mut http = ScriptedHttp::new(vec![json_resp(200, &bare_404), json_resp(200, &auth_404)]);
     let mut client = authed_client(&mut http, &clock);
 
-    let out_bare = crawl_container_document_lane(
-        &mut db,
-        &mut TestRng(7),
-        &mut client,
-        "ctr-target",
-        "notes",
-        None,
-        "2026-04-01T00:00:01Z",
-    )
-    .unwrap();
+    let out_bare = crawl_notes(&mut db, &mut client, "ctr-target", "2026-04-01T00:00:01Z").unwrap();
     assert_eq!(
         out_bare.lane_failure,
         Some(ContainerLaneFailure {
@@ -300,16 +291,7 @@ fn standalone_404_never_tears_down_container_without_parent_tombstone() {
             .is_none()
     );
 
-    let out_auth = crawl_container_document_lane(
-        &mut db,
-        &mut TestRng(7),
-        &mut client,
-        "ctr-target",
-        "notes",
-        None,
-        "2026-04-01T00:00:02Z",
-    )
-    .unwrap();
+    let out_auth = crawl_notes(&mut db, &mut client, "ctr-target", "2026-04-01T00:00:02Z").unwrap();
     assert_eq!(
         out_auth
             .lane_failure
@@ -418,16 +400,7 @@ fn lane_queries_refuse_unexpected_or_missing_lanes_mismatched_parent_and_stale_d
 
     seed_container(&mut db, "ctr-1", "org-1", None, true);
     for is_read in [true, false] {
-        let _ = crawl_container_document_lane(
-            &mut db,
-            &mut TestRng(7),
-            &mut client,
-            "ctr-1",
-            "notes",
-            None,
-            "2026-04-01T00:00:03Z",
-        )
-        .unwrap();
+        let _ = crawl_notes(&mut db, &mut client, "ctr-1", "2026-04-01T00:00:03Z").unwrap();
         if is_read {
             read_document_head(&mut db, "notes", "doc-ep", 5, &["ctr-1"]);
         }

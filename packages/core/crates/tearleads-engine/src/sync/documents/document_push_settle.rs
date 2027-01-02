@@ -392,10 +392,7 @@ mod tests {
             expected_link_set_manifest_hash: "m".to_owned(),
             expected_target_hash: "t".to_owned(),
             local_version_vector: Some(end_vv.clone()),
-            max_page_updates: None,
-            min_lsn: None,
-            processed_through_update_id: None,
-            pull_cursor: None,
+            ..DocumentPullFrontier::default()
         };
         let req = DocumentPushRequest {
             app_kind: "documents",

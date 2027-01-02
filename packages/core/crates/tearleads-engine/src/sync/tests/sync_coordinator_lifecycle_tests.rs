@@ -8,14 +8,13 @@ use tearleads_core::canonical::StringSet;
 
 use super::sync_coordinator_tests::{RecordingExecutor, notes_engine};
 use super::sync_document_voids_tests::{
-    lane_page, lane_results, test_doc_lane_item, test_lane_page_resp,
+    crawl_notes, lane_page, lane_results, test_doc_lane_item, test_lane_page_resp,
 };
 use super::sync_realtime_tests::MockWs;
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::SyncError;
 use crate::sync::auth::AuthenticateOptions;
-use crate::sync::containers::crawl_container_document_lane;
 use crate::sync::coordinator::{SyncEngineDeps, SyncEngineLifecycle};
 use crate::sync::http::SessionContext;
 use crate::test_support::{
@@ -160,16 +159,7 @@ fn document_lane_tombstone_compares_iso8601_instants_not_lexicographic_strings()
         )]),
     )]);
     let mut client = authed_client(&mut http, &clock);
-    let out = crawl_container_document_lane(
-        &mut db,
-        &mut TestRng(7),
-        &mut client,
-        "ctr-iso",
-        "notes",
-        None,
-        "2026-04-01T00:00:05Z",
-    )
-    .unwrap();
+    let out = crawl_notes(&mut db, &mut client, "ctr-iso", "2026-04-01T00:00:05Z").unwrap();
     assert_eq!(out.discovered_document_ids, vec!["doc-iso-1"]);
     assert_eq!(
         list_document_container_links(&mut db, "doc-iso-1").unwrap(),

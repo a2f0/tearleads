@@ -16,8 +16,9 @@ use crate::auth::device_enrollment::{
 use crate::auth::tests::auth_device_enrollment_tests::StatefulDeviceChainHttp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::http::SyncHttpClient;
+use crate::sync::tests::fixtures::served_folder::change_ack;
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
-use crate::sync::tests::sync_container_test_helpers::{UserActor, ack_from_mutation_request};
+use crate::sync::tests::sync_container_test_helpers::UserActor;
 use crate::sync::tests::sync_folder_deletion_helpers::encode_deletions;
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -271,9 +272,7 @@ impl StatefulPersonalOrgHttp {
                     } else {
                         &self.extra_containers[cid]
                     };
-                    let prev = &proj["path"].as_array().unwrap().last().unwrap()["state"];
-                    let parent_id = prev.get("parentContainerId").and_then(Value::as_str);
-                    ack_from_mutation_request(req, Some(prev), None, parent_id, None)
+                    change_ack(req, Some(proj))
                 })
                 .collect();
             gp_ack

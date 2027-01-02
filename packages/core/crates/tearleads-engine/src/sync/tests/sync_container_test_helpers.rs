@@ -13,23 +13,18 @@ use zeroize::Zeroizing;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
-use crate::sync::crypto_kek_wrap::{
-    compute_container_kek_keyring_hash, compute_container_kek_recipient_target_hash,
-    compute_container_key_epoch_hash, derive_principal_recipient_key_epoch_id,
-};
+use crate::sync::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use crate::sync::document_sync_wire::WriterKeyIdentity;
 use crate::sync::hex_lower;
 use crate::sync::mutations::{
     CallerUnwrapKeys, ChildContainerCreateInput, ContainerCreatePlan, ContainerMutationAuthor,
-    ContainerMutationContext, ContainerRotationPlan, ContainerRotationPlanInput,
-    GroupPrincipalPolicyRef, UserEncryptionTarget, build_child_container_create_plan,
-    build_container_rekey_plan, build_root_container_create_plan,
-    derive_container_manifest_from_state, derive_document_link_set_manifest_from_state,
+    ContainerMutationContext, ContainerProjectionWire, ContainerRotationPlan,
+    ContainerRotationPlanInput, GroupPrincipalPolicyRef, RotatedContainerResult, SyncLanePorts,
+    UserEncryptionTarget, build_child_container_create_plan, build_container_rekey_plan,
+    build_root_container_create_plan, derive_document_link_set_manifest_from_state,
+    rekey_container,
 };
-use crate::sync::projections_wire::{
-    HeldProjectionCitations, compute_access_manifest_bundle_digest,
-    to_served_access_manifest_bundle,
-};
+use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 pub(crate) use crate::test_support::{
@@ -266,196 +261,6 @@ pub(crate) fn build_doc_link_set_manifest_bundle(req: &Value) -> (String, String
     (ev_hash, derived.manifest_hash, full)
 }
 
-pub(crate) fn ack_from_mutation_request(
-    req: &Value,
-    prev_state: Option<&Value>,
-    prev_keyring: Option<&Value>,
-    parent_id: Option<&str>,
-    system_slot: Option<&str>,
-) -> Value {
-    let (body, event, key_epoch) = (&req["body"], &req["event"], &req["keyEpoch"]);
-    let ev_str = serde_json::to_string(event).unwrap();
-    let event_hash = hex_lower(&keying_domain_hash(
-        KeyingHashDomain::AccessEvent,
-        &parse_canonical_json(&ev_str).unwrap(),
-    ));
-    let cid = event["objectId"].as_str().unwrap();
-    let oid = event["organizationId"].as_str().unwrap();
-    let epoch = prev_state.map_or(1, |s| s["epoch"].as_u64().unwrap() + 1);
-    let (grants, pheads, uheads, eff_parent_id, eff_parent_hash, meta_doc_id) =
-        next_state_fields_for_event(body, prev_state);
-    let derived = derive_container_manifest_from_state(&json!({
-        "version": 1,
-        "containerId": cid,
-        "organizationId": oid,
-        "epoch": epoch,
-        "previousManifestHash": event["previousManifestHash"],
-        "eventHash": event_hash,
-        "parentContainerId": eff_parent_id,
-        "parentManifestHash": eff_parent_hash,
-        "metadataDocumentId": meta_doc_id,
-        "systemSlot": system_slot,
-        "containerKeyEpochId": body["containerKeyEpochId"],
-        "containerKeyPublicKey": body["containerKeyPublicKey"],
-        "directGrants": grants,
-        "referencedPrincipalHeads": pheads,
-        "referencedUserDeviceHeads": uheads,
-    }))
-    .unwrap();
-    let full = json!({
-        "event": { "body": body, "event": event, "eventHash": event_hash },
-        "manifest": derived.manifest,
-        "manifestHash": derived.manifest_hash,
-        "state": derived.state,
-    });
-    let bundle_digest =
-        compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(&full).unwrap())
-            .unwrap();
-    let targets: Vec<Value> = req["wraps"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|w| {
-            json!({
-                "recipientKind": w["recipientKind"],
-                "recipientId": w["recipientId"],
-                "recipientKeyEpochId": w["recipientKeyEpochId"],
-                "recipientKeyFingerprint": w["recipientKeyFingerprint"],
-            })
-        })
-        .collect();
-    let kr_val = if req["keyring"].is_null() {
-        prev_keyring
-    } else {
-        Some(&req["keyring"])
-    };
-    json!({
-        "bundleDigest": bundle_digest,
-        "containerId": cid,
-        "organizationId": oid,
-        "parentId": parent_id.map(Value::from).unwrap_or(eff_parent_id),
-        "systemSlot": system_slot,
-        "manifestHead": { "epoch": epoch, "manifestHash": derived.manifest_hash },
-        "eventHash": event_hash,
-        "createdAt": "2026-04-01T00:00:00.000Z",
-        "updatedAt": "2026-04-01T00:00:00.000Z",
-        "containerKek": {
-            "containerKeyEpoch": key_epoch["keyEpoch"],
-            "containerKeyEpochId": key_epoch["id"],
-            "keyEpochHash": compute_container_key_epoch_hash(key_epoch).unwrap(),
-            "keyringHash": kr_val.map(|kr| compute_container_kek_keyring_hash(kr).unwrap()),
-            "keyTargetHash": compute_container_kek_recipient_target_hash(&Value::Array(targets)).unwrap(),
-            "parentContainerKeyEpochId": key_epoch["parentContainerKeyEpochId"],
-        },
-    })
-}
-
-pub(crate) fn next_state_fields_for_event(
-    body: &Value,
-    prev_state: Option<&Value>,
-) -> (Value, Value, Value, Value, Value, Value) {
-    match body["eventType"].as_str().unwrap() {
-        "container.create" => (
-            body["directGrants"].clone(),
-            body["referencedPrincipalHeads"].clone(),
-            body["referencedUserDeviceHeads"].clone(),
-            body["parentContainerId"].clone(),
-            body["parentManifestHash"].clone(),
-            body["metadataDocumentId"].clone(),
-        ),
-        "container.rekey" => {
-            let ps = prev_state.unwrap();
-            (
-                ps["directGrants"].clone(),
-                body["referencedPrincipalHeads"].clone(),
-                body["referencedUserDeviceHeads"].clone(),
-                ps["parentContainerId"].clone(),
-                body["parentManifestHash"].clone(),
-                ps["metadataDocumentId"].clone(),
-            )
-        }
-        "container.revoke" => {
-            let ps = prev_state.unwrap();
-            let (st, sid) = (
-                body["subjectType"].as_str().unwrap(),
-                body["subjectId"].as_str().unwrap(),
-            );
-            let grants: Vec<Value> = ps["directGrants"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|g| {
-                    !(g["subjectType"].as_str() == Some(st) && g["subjectId"].as_str() == Some(sid))
-                })
-                .cloned()
-                .collect();
-            let ph: Vec<Value> = ps["referencedPrincipalHeads"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|h| !(st == "group" && h["principalId"].as_str() == Some(sid)))
-                .cloned()
-                .collect();
-            (
-                Value::Array(grants),
-                Value::Array(ph),
-                body["referencedUserDeviceHeads"].clone(),
-                ps["parentContainerId"].clone(),
-                body["parentManifestHash"].clone(),
-                ps["metadataDocumentId"].clone(),
-            )
-        }
-        "container.move" => {
-            let ps = prev_state.unwrap();
-            (
-                ps["directGrants"].clone(),
-                ps["referencedPrincipalHeads"].clone(),
-                body["referencedUserDeviceHeads"].clone(),
-                body["parentContainerId"].clone(),
-                body["parentManifestHash"].clone(),
-                ps["metadataDocumentId"].clone(),
-            )
-        }
-        "container.grant" => {
-            let ps = prev_state.unwrap();
-            let g = &body["grant"];
-            let (st, sid) = (
-                g["subjectType"].as_str().unwrap(),
-                g["subjectId"].as_str().unwrap(),
-            );
-            let mut grants: Vec<Value> = ps["directGrants"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|x| {
-                    !(x["subjectType"].as_str() == Some(st) && x["subjectId"].as_str() == Some(sid))
-                })
-                .cloned()
-                .collect();
-            grants.push(g.clone());
-            let mut ph = ps["referencedPrincipalHeads"].as_array().unwrap().clone();
-            if !body["referencedPrincipalHead"].is_null() {
-                ph.retain(|h| h["principalId"].as_str() != Some(sid));
-                ph.push(body["referencedPrincipalHead"].clone());
-            }
-            let mut uh = ps["referencedUserDeviceHeads"].as_array().unwrap().clone();
-            if !body["referencedUserDeviceHead"].is_null() {
-                uh.retain(|h| h["userId"].as_str() != Some(sid));
-                uh.push(body["referencedUserDeviceHead"].clone());
-            }
-            (
-                Value::Array(grants),
-                Value::Array(ph),
-                Value::Array(uh),
-                ps["parentContainerId"].clone(),
-                ps["parentManifestHash"].clone(),
-                ps["metadataDocumentId"].clone(),
-            )
-        }
-        other => panic!("unexpected eventType {other}"),
-    }
-}
-
 pub(crate) fn signer_keys_for(actors: &[&UserActor]) -> crate::sync::WriterKeyMap {
     let mut map = crate::sync::WriterKeyMap::new();
     for actor in actors {
@@ -594,9 +399,40 @@ impl ContainerTestDb {
         }
     }
 
+    /// Gives the folder that `projection` shows a new key.
+    pub(crate) fn rekey(
+        &mut self,
+        http: &mut impl HttpPort,
+        rng: &mut impl RngPort,
+        projection: &Value,
+        ctx: &ContainerMutationContext<'_>,
+    ) -> Result<RotatedContainerResult, SyncError> {
+        let mut client = authed_mock_client(http, &self.clock);
+        rekey_container(
+            &mut SyncLanePorts::new(
+                &mut self.db,
+                &mut client,
+                &PureRustBulkCrypto,
+                rng,
+                &mut self.held,
+            ),
+            ContainerProjectionWire::from_wire(projection),
+            None,
+            ctx,
+            &mut self.known_keks,
+        )
+    }
+
     pub(crate) fn open_extra_db(&self, db_name: &str, db_seed: u8) -> NativeSqliteConnection {
         open_chacha_db(&self.dir, db_name, db_seed)
     }
+}
+
+/// Alice, and the root folder that she made.
+pub(crate) fn alice_root(rng: &mut TestRng) -> (ContainerCtxBundle, ContainerCreatePlan) {
+    let alice = UserActor::new(rng, "org-1", "alice", "dev-a");
+    let root = make_root_plan(rng, "org-1", "ctr-root", &alice);
+    (ContainerCtxBundle::alice_only(alice), root)
 }
 
 pub(crate) fn alice_bob_root(rng: &mut TestRng) -> (UserActor, UserActor, ContainerCreatePlan) {

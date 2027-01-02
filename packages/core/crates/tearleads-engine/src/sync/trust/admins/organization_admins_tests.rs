@@ -30,10 +30,10 @@ use crate::admin::tests::admin_roster_vouching_fixtures::{
     init_group,
 };
 use crate::sync::http::SyncHttpClient;
+use crate::sync::tests::fixtures::served_folder::change_ack;
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, ack_from_mutation_request,
-    authed_mock_client,
+    DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client,
 };
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, author_with_keys, open_chacha_db};
@@ -215,8 +215,6 @@ impl Install {
     pub(in crate::sync) fn rekey_folder(&mut self) -> Repaired {
         let forged = group_ref(&self.server, self.group);
         let server = RefCell::new(&mut self.server);
-        let before = self.folder.needs_key["path"].as_array().unwrap();
-        let before = before.last().unwrap()["state"].clone();
         let folder = &self.folder.needs_key;
         repair_document_while(
             &mut self.lane,
@@ -229,8 +227,7 @@ impl Install {
             },
             |body| {
                 if cited_version(body) == Some(forged.version) {
-                    let ack = ack_from_mutation_request(body, Some(&before), None, None, None);
-                    json_resp(200, &ack)
+                    json_resp(200, &change_ack(body, Some(folder)))
                 } else {
                     cites_an_older_group(&forged)
                 }

@@ -7,17 +7,17 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_kem1024_keygen;
 use tearleads_core::verification::KeyingVerificationCode;
 
+use super::fixtures::served_folder::forge_state;
 use super::sync_container_query_helpers::{LinkedDocPairFixture, build_single_root_doc_projection};
 use super::sync_container_stale_projection_helpers::rekeyed;
 use super::sync_container_test_helpers::{
     ContainerCtxBundle, ContainerTestDb, DynamicMockHttp, SplitMixRng, UserActor, alice_bob_root,
-    authed_mock_client, make_rekey_plan, make_root_plan, signer_keys_for,
+    alice_root, make_rekey_plan, signer_keys_for,
 };
 use super::sync_document_stale_heal_keyring_helpers::{
     push_stale_heal_bundle, push_stale_heal_bundle_with_http, push_stale_heal_for_actor,
 };
 use super::sync_transport_tests::json_resp;
-use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::crypto_dek::derive_document_content_key_commitment;
 use crate::sync::crypto_dek_wrap::{DocumentDekWrapTarget, wrap_document_dek_for_container};
@@ -26,15 +26,14 @@ use crate::sync::mutations::projection_verify::{
     ContainerProjectionWire, verify_container_writer_projection,
 };
 use crate::sync::mutations::{
-    AccessEventSignInput, ContainerCreatePlan, SyncLanePorts, build_metadata_document_create_plan,
-    derive_container_manifest_from_state, rekey_container, sign_access_event,
+    AccessEventSignInput, ContainerCreatePlan, build_metadata_document_create_plan,
+    derive_container_manifest_from_state, sign_access_event,
 };
 use crate::test_support::{FixedClock, TestRng};
 
 #[test]
 fn forged_direct_grants_on_rekey_leaf_and_mismatched_parent_kek_refused() {
     let mut env = ContainerTestDb::new("ctr-replay-sec", "client.db", 13, 13_000);
-    let crypto = PureRustBulkCrypto;
     let mut rng = TestRng(103);
     let (alice, bob, root) = alice_bob_root(&mut rng);
     let bundle = ContainerCtxBundle::with_extras(alice, &[&bob], &[&bob], StringMap::new());
@@ -53,19 +52,16 @@ fn forged_direct_grants_on_rekey_leaf_and_mismatched_parent_kek_refused() {
 
     // Attack 1: inject direct grant for Bob into rekey leaf state.
     let mut injected = honest.clone();
-    let mut forged_state = injected["path"][0]["state"].clone();
-    forged_state["directGrants"] = json!([
-        { "subjectType": "user", "subjectId": "alice", "accessLevel": "admin" },
-        { "subjectType": "user", "subjectId": "bob", "accessLevel": "admin" },
-    ]);
-    forged_state["referencedUserDeviceHeads"] = json!([
-        bundle.alice.target.referenced_user_device_head_json(),
-        bob.target.referenced_user_device_head_json(),
-    ]);
-    let forged_derived = derive_container_manifest_from_state(&forged_state).unwrap();
-    injected["path"][0]["state"] = forged_derived.state;
-    injected["path"][0]["manifest"] = forged_derived.manifest;
-    injected["path"][0]["manifestHash"] = json!(forged_derived.manifest_hash);
+    forge_state(&mut injected, |state| {
+        state["directGrants"] = json!([
+            { "subjectType": "user", "subjectId": "alice", "accessLevel": "admin" },
+            { "subjectType": "user", "subjectId": "bob", "accessLevel": "admin" },
+        ]);
+        state["referencedUserDeviceHeads"] = json!([
+            bundle.alice.target.referenced_user_device_head_json(),
+            bob.target.referenced_user_device_head_json(),
+        ]);
+    });
     assert!(matches!(
         verify_container_writer_projection(
             ContainerProjectionWire::from_wire(&injected),
@@ -76,16 +72,8 @@ fn forged_direct_grants_on_rekey_leaf_and_mismatched_parent_kek_refused() {
         Err(SyncError::Keying(_))
     ));
     let mut http_unused = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
-    let mut client = authed_mock_client(&mut http_unused, &env.clock);
-    let mut lane = SyncLanePorts::new(&mut env.db, &mut client, &crypto, &mut rng, &mut env.held);
     assert!(matches!(
-        rekey_container(
-            &mut lane,
-            ContainerProjectionWire::from_wire(&injected),
-            None,
-            &ctx,
-            &mut env.known_keks,
-        ),
+        env.rekey(&mut http_unused, &mut rng, &injected, &ctx),
         Err(SyncError::Keying(_))
     ));
 
@@ -249,9 +237,7 @@ fn trusted_non_admin_rekey_refused() {
 fn dek_log_unauthenticated_target_backstop_refused() {
     let mut key_rng = TestRng(129);
     let mut rng = SplitMixRng(0xF00D_0000_0000_0005);
-    let alice = UserActor::new(&mut key_rng, "org-1", "alice", "dev-a");
-    let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
-    let bundle = ContainerCtxBundle::alice_only(alice);
+    let (bundle, root) = alice_root(&mut key_rng);
     let ctx = bundle.ctx();
     let known_keks = StringMap::new();
     let clock = FixedClock(16_000);

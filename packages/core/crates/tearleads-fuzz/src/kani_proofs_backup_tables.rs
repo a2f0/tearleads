@@ -131,7 +131,7 @@ fn kani_backup_table_classification_disjoint_and_partitioned() {
 #[test]
 fn kani_predicate_backup_table_classification_invariants() {
     use tearleads_client::backup::device_tables::{
-        classify_backup_table, is_kept_by_restore_table_name, is_security_anchor_table_name,
+        classify_backup_table, is_kept_by_restore_table_bytes, is_security_anchor_table_name,
     };
     use tearleads_client::schema::{TableKind, all_tables};
 
@@ -157,11 +157,11 @@ fn kani_predicate_backup_table_classification_invariants() {
             BackupTableDisposition::SecurityAnchor
         );
         assert!(!is_device_local_table_name(sa));
-        assert!(!is_kept_by_restore_table_name(sa));
+        assert!(!is_kept_by_restore_table_bytes(sa.as_bytes()));
     }
     for &dl in DEVICE_LOCAL_TABLE_NAMES {
         assert!(!is_security_anchor_table_name(dl));
-        let expected = if is_kept_by_restore_table_name(dl) {
+        let expected = if is_kept_by_restore_table_bytes(dl.as_bytes()) {
             BackupTableDisposition::DeviceLocalKept
         } else {
             BackupTableDisposition::DeviceLocalDropped

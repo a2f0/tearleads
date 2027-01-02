@@ -15,7 +15,7 @@ use tearleads_core::pqc::ml_dsa87_keygen;
 use zeroize::Zeroizing;
 
 use super::sync_document_voids_tests::{
-    make_note_update_bytes, query_doc_container_links, seed_note_history_update,
+    crawl_notes, make_note_update_bytes, query_doc_container_links, seed_note_history_update,
     test_doc_lane_item, test_lane_page_resp, test_pull_frontier,
 };
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
@@ -26,7 +26,6 @@ use crate::crdt::{
     export_full_history_snapshot, export_updates_since, import_snapshot, import_update_slice,
 };
 use crate::sync::SyncError;
-use crate::sync::containers::crawl_container_document_lane;
 use crate::sync::document_push::{DocumentPushRequest, push_queued_document_updates};
 use crate::sync::document_sync_wire::{DocumentPeerFrontier, parse_document_sync_response};
 use crate::sync::peer_rebase::{PeerRefusalKind, PeerRefusalRecovery, plan_peer_refusal_recovery};
@@ -285,16 +284,7 @@ fn document_lane_links_and_unlinks_use_server_document_id_when_local_id_differs(
     ]);
     let mut client = authed_client(&mut http, &clock);
 
-    let out_disc = crawl_container_document_lane(
-        &mut db,
-        &mut TestRng(7),
-        &mut client,
-        "ctr-live",
-        "notes",
-        None,
-        "2026-04-01T00:00:01Z",
-    )
-    .unwrap();
+    let out_disc = crawl_notes(&mut db, &mut client, "ctr-live", "2026-04-01T00:00:01Z").unwrap();
     assert_eq!(out_disc.discovered_document_ids, vec!["doc-srv-99"]);
     let in_both = ["ctr-live", "ctr-extra"];
     read_document_head(&mut db, "notes", "doc-srv-99", 2, &in_both);
@@ -307,16 +297,7 @@ fn document_lane_links_and_unlinks_use_server_document_id_when_local_id_differs(
         Vec::<String>::new()
     );
 
-    let out_unlink = crawl_container_document_lane(
-        &mut db,
-        &mut TestRng(7),
-        &mut client,
-        "ctr-live",
-        "notes",
-        None,
-        "2026-04-01T00:00:02Z",
-    )
-    .unwrap();
+    let out_unlink = crawl_notes(&mut db, &mut client, "ctr-live", "2026-04-01T00:00:02Z").unwrap();
     assert_eq!(out_unlink.unplaced_document_ids, vec!["doc-srv-99"]);
     assert_eq!(
         list_shown_document_container_links(&mut db, "doc-srv-99").unwrap(),

@@ -3,7 +3,7 @@
 use std::sync::{Mutex, OnceLock};
 
 use crate::ViewModelError;
-use crate::slice::{SliceId, SliceObserver, SliceRevision};
+use crate::slice::{SliceId, SliceRevision};
 
 /// Maximum concurrent `ViewModel` sessions retained in the FFI registry to bound
 /// linear memory on `wasm32`.
@@ -75,19 +75,6 @@ impl ViewModelSession {
                 *rev = rev.next();
                 updated.push((slice, *rev));
             }
-        }
-        updated
-    }
-
-    /// Marks `slices` dirty and notifies `observer` for each bumped slice.
-    pub fn mark_dirty_and_notify<O: SliceObserver>(
-        &mut self,
-        slices: &[SliceId],
-        observer: &mut O,
-    ) -> Vec<(SliceId, SliceRevision)> {
-        let updated = self.mark_dirty(slices);
-        for &(slice, revision) in &updated {
-            observer.on_slice_changed(slice, revision);
         }
         updated
     }

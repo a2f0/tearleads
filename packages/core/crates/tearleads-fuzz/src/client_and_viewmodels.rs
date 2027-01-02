@@ -9,7 +9,7 @@ use tearleads_core::dates::{
     parse_iso_ymd, start_of_week_iso, unix_days_to_ymd, weekday_utc, ymd_to_unix_days,
 };
 use tearleads_viewmodels::documents::todo::{is_valid_order_key, order_key_between};
-use tearleads_viewmodels::slice::{SliceId, SliceObserver, SliceRevision};
+use tearleads_viewmodels::slice::{SliceId, SliceRevision};
 use tearleads_viewmodels::store::ViewModelSession;
 
 const BASE62_DIGITS: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -366,14 +366,6 @@ fn fuzz_catch_up_state_machine_tla_safety_invariants() {
         .for_each(|steps| check_catch_up_state_machine_tla_safety(steps));
 }
 
-struct RecordingObserver(Vec<(SliceId, SliceRevision)>);
-
-impl SliceObserver for RecordingObserver {
-    fn on_slice_changed(&mut self, slice: SliceId, revision: SliceRevision) {
-        self.0.push((slice, revision));
-    }
-}
-
 #[test]
 fn fuzz_viewmodel_session_slice_revision_isolation() {
     bolero::check!()
@@ -390,11 +382,15 @@ fn fuzz_viewmodel_session_slice_revision_isolation() {
                     .take(12)
                     .map(|&b| SliceId::ALL[usize::from(b) % SliceId::ALL.len()])
                     .collect();
-                let mut observer = RecordingObserver(Vec::new());
-                let dirty = session.mark_dirty_and_notify(&slices, &mut observer);
+                let dirty = session.mark_dirty(&slices);
 
-                // Observer notifications match returned dirty revisions 1-to-1.
-                assert_eq!(observer.0, dirty);
+                // Every touched slice is returned once, with its new revision.
+                let touched: Vec<(SliceId, SliceRevision)> = SliceId::ALL
+                    .into_iter()
+                    .filter(|slice| slices.contains(slice))
+                    .map(|slice| (slice, session.revision(slice)))
+                    .collect();
+                assert_eq!(dirty, touched);
 
                 for &(slice, prev_rev) in &before {
                     let next_rev = session.revision(slice);

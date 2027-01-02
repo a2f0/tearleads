@@ -26,9 +26,7 @@ mod write;
 
 use sha2::{Digest as _, Sha256};
 
-pub use self::artifact_signer::{
-    ArtifactSigner, device_signer_name, parse_artifact_signer, same_artifact_signer_device,
-};
+pub use self::artifact_signer::{ArtifactSigner, device_signer_name, parse_artifact_signer};
 pub use self::domain::{KeyingHashDomain, encode_domain_payload, keying_domain_hash};
 pub use self::ordering::compare_canonical_strings;
 pub use self::parse::{
@@ -36,9 +34,7 @@ pub use self::parse::{
 };
 pub use self::signed_name::check_signed_name;
 pub(crate) use self::sort::apply_permutation_swaps;
-pub use self::sort::{
-    collect_btree_map, collect_btree_set, sort_stable, sort_stable_by, sort_stable_by_key,
-};
+pub use self::sort::{collect_btree_map, sort_stable, sort_stable_by, sort_stable_by_key};
 pub use self::string_map::{StringMap, StringMapIter};
 pub use self::string_set::{StringSet, StringSetDifference};
 pub use self::value::{CanonicalJson, CanonicalNumber, CanonicalObject};

@@ -12,16 +12,16 @@ use tearleads_client::repos::intents::{
 };
 
 use super::sync_document_voids_tests::{
-    query_doc_container_links, test_doc_lane_item, test_lane_page_resp,
+    crawl_notes, query_doc_container_links, test_doc_lane_item, test_lane_page_resp,
 };
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::sync::SyncError;
 use crate::sync::containers::{
-    ContainerDocumentLaneRequest, ContainerParentLaneRequest, crawl_container_document_lane,
-    crawl_container_parent_lane, query_container_document_lanes, query_container_parent_lanes,
+    ContainerDocumentLaneRequest, ContainerParentLaneRequest, crawl_container_parent_lane,
+    query_container_document_lanes, query_container_parent_lanes,
 };
 use crate::test_support::{
-    FixedClock, TempTestDir, TestRng, open_chacha_db, read_document_head, seed_document_stub,
+    FixedClock, TempTestDir, open_chacha_db, read_document_head, seed_document_stub,
     seed_unlisted_container,
 };
 
@@ -80,29 +80,12 @@ fn document_lane_refuses_unlinked_container_and_local_id_collision() {
     let mut client = authed_client(&mut http, &clock);
 
     assert!(matches!(
-        crawl_container_document_lane(
-            &mut db,
-            &mut TestRng(7),
-            &mut client,
-            "ctr-1",
-            "notes",
-            None,
-            "2026-04-01T00:00:00Z",
-        ),
+        crawl_notes(&mut db, &mut client, "ctr-1", "2026-04-01T00:00:00Z"),
         Err(SyncError::Protocol(_))
     ));
 
     seed_document_stub(&mut db, "notes", "loc-clash", "doc-different");
-    let clash_out = crawl_container_document_lane(
-        &mut db,
-        &mut TestRng(7),
-        &mut client,
-        "ctr-1",
-        "notes",
-        None,
-        "2026-04-01T00:00:01Z",
-    )
-    .unwrap();
+    let clash_out = crawl_notes(&mut db, &mut client, "ctr-1", "2026-04-01T00:00:01Z").unwrap();
     assert_eq!(clash_out.discovered_document_ids, vec!["doc-sibling-ok"]);
     assert_eq!(
         get_document(&mut db, "notes", "loc-clash")
@@ -150,27 +133,9 @@ fn document_lane_preserves_container_links_on_stale_access_epoch() {
     let mut client = authed_client(&mut http, &clock);
 
     // The head at epoch 5 links to ["ctr-1", "ctr-2"]; stale epoch 2 MUST NOT drop "ctr-2"!
-    let _ = crawl_container_document_lane(
-        &mut db,
-        &mut TestRng(7),
-        &mut client,
-        "ctr-1",
-        "notes",
-        None,
-        "2026-04-01T00:00:02Z",
-    )
-    .unwrap();
+    let _ = crawl_notes(&mut db, &mut client, "ctr-1", "2026-04-01T00:00:02Z").unwrap();
     read_document_head(&mut db, "notes", "doc-ep-links", 5, &["ctr-1", "ctr-2"]);
-    let _ = crawl_container_document_lane(
-        &mut db,
-        &mut TestRng(7),
-        &mut client,
-        "ctr-1",
-        "notes",
-        None,
-        "2026-04-01T00:00:03Z",
-    )
-    .unwrap();
+    let _ = crawl_notes(&mut db, &mut client, "ctr-1", "2026-04-01T00:00:03Z").unwrap();
     assert_eq!(
         query_doc_container_links(&mut db, "doc-ep-links"),
         vec!["ctr-1".to_owned(), "ctr-2".to_owned()]
@@ -218,15 +183,7 @@ fn lane_tombstones_and_pull_batch_refuse_cross_lane_and_unrequested_ids() {
         Err(SyncError::Protocol(_))
     ));
     assert!(matches!(
-        crawl_container_document_lane(
-            &mut db,
-            &mut TestRng(7),
-            &mut client,
-            "ctr-1",
-            "notes",
-            None,
-            "2026-04-01T00:00:00Z",
-        ),
+        crawl_notes(&mut db, &mut client, "ctr-1", "2026-04-01T00:00:00Z"),
         Err(SyncError::Protocol(_))
     ));
 }

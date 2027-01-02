@@ -7,10 +7,6 @@ use serde_json::Value;
 use tearleads_core::canonical::{CanonicalJson, CanonicalNumber, CanonicalObject};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 
-pub use super::stream::{
-    BlobDecryptContext, chunk_additional_data, decrypt_blob_range, derive_chunk_iv,
-    encrypt_blob_bytes,
-};
 use super::{BlobByteSource, BlobError};
 
 /// Format identifier stored in the v2 JSON header.
@@ -23,8 +19,6 @@ pub const ENCRYPTED_BLOB_CHUNK_SIZE: usize = 5 * 1024 * 1024;
 pub const AES_GCM_TAG_BYTES: usize = 16;
 /// AES-256-GCM base IV length in bytes (`12`).
 pub const AES_GCM_IV_BYTES: usize = 12;
-/// Default PBKDF2-HMAC-SHA256 iteration count (`310,000`).
-pub const DEFAULT_BLOB_KDF_ITERATIONS: u32 = 310_000;
 /// Maximum allowed JSON header byte length (`64 KiB`).
 pub const MAX_BLOB_HEADER_BYTES: usize = 64 * 1024;
 /// Upper bound on PBKDF2 iterations accepted from a blob envelope (matching

@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::sync::SyncError;
 use crate::sync::mutations::UserEncryptionTarget;
+use crate::sync::tests::fixtures::served_folder::leaf_kek;
 use crate::sync::tests::sync_container_test_helpers::UserActor;
 use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, device_chain_fixture_for,
@@ -15,7 +16,6 @@ use crate::sync::tests::sync_device_chain_tests::{
 };
 use crate::test_support::TestRng;
 
-use super::super::fixture::last_kek;
 use super::super::new_device_tests::share_at;
 use super::super::server_fixture::{Lane, Sent};
 use super::super::{FolderForShare, FolderShareProjection};
@@ -183,7 +183,7 @@ fn another_level_alone_keeps_the_key_that_was_wrapped_before() {
         let label = format!("{before} to {after}: {:?}", sent.result);
         assert!(sent.result.is_ok(), "{label}");
         assert_eq!(sent.steps(), [SHARE_SUB], "{label}");
-        let wraps = |folder: &Value| last_kek(folder)["wraps"].clone();
+        let wraps = |folder: &Value| leaf_kek(folder)["wraps"].clone();
         assert_eq!(wraps(&server.folder(&json!(SUB))), wraps(&held), "{label}");
         assert_eq!(named_in_sub(&server, "carol")[0], after, "{label}");
     }
@@ -227,7 +227,7 @@ fn a_refused_key_stops_only_a_share_that_gives_more() {
 /// The keys of `user_id` that `SUB` is wrapped for.
 fn keys_in_sub(server: &Server, user_id: &str) -> Vec<Value> {
     let folder = server.folder(&json!(SUB));
-    let wraps = last_kek(&folder)["wraps"].as_array().unwrap().iter();
+    let wraps = leaf_kek(&folder)["wraps"].as_array().unwrap().iter();
     let theirs = wraps.filter(|wrap| wrap["recipientId"] == user_id);
     theirs
         .map(|wrap| wrap["recipientKeyFingerprint"].clone())

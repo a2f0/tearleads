@@ -102,7 +102,7 @@ produces it. A keying verifier written in Rust builds on these:
 | `encode_domain_payload(domain, &payload) -> Vec<u8>` | The bytes a signature covers. |
 | `keying_domain_hash(domain, &payload) -> [u8; 32]` | SHA-256 of those bytes. |
 | `compare_canonical_strings(&str, &str) -> Ordering` | UTF-16 code unit order. Sort every set a hash covers with it; `str` order differs for supplementary characters. |
-| `check_signed_name`, `parse_artifact_signer`, `device_signer_name`, `same_artifact_signer_device` | Signed device names and the key one designates. |
+| `check_signed_name`, `parse_artifact_signer`, `device_signer_name` | Signed device names and the key one designates. |
 | `MAX_CANONICAL_JSON_DEPTH` | 128 levels of arrays and objects. |
 
 Canonical JSON has object keys in UTF-16 code unit order, strings and numbers

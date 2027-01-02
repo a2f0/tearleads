@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{HttpPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
 };
@@ -10,6 +10,8 @@ use tearleads_client::repos::verdicts::{
     list_recorded_import_voids,
 };
 
+use tearleads_sqlite::NativeSqliteConnection;
+
 use super::written_document::{WrittenDocument, authorizations, first_dek};
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
@@ -17,11 +19,13 @@ use crate::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
 };
 use crate::sync::SyncError;
+use crate::sync::containers::{DocumentLaneCrawlOutcome, crawl_container_document_lane};
 use crate::sync::document_pull::{
     ApplyPulledPageInput, DOCUMENT_VERDICT_JUDGE, judge_and_apply_pulled_document_page,
 };
 use crate::sync::document_sync_wire::DocumentPullFrontier;
-use crate::test_support::{TempTestDir, open_chacha_db};
+use crate::sync::http::SyncHttpClient;
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 pub(crate) fn make_note_update_bytes(peer_id: u64, text: &str) -> Vec<u8> {
     let doc = create_document_with_peer_id(peer_id).unwrap();
@@ -45,16 +49,12 @@ pub(crate) fn test_pull_frontier(
         content_key_epoch,
         expected_link_set_manifest_hash: manifest_ch.repeat(64),
         expected_target_hash: target_ch.repeat(64),
-        local_version_vector: None,
-        max_page_updates: None,
-        min_lsn: None,
-        processed_through_update_id: None,
-        pull_cursor: None,
+        ..DocumentPullFrontier::default()
     }
 }
 
 pub(crate) fn seed_note_history_update(
-    db: &mut tearleads_sqlite::NativeSqliteConnection,
+    db: &mut NativeSqliteConnection,
     id: &str,
     local_id: &str,
     (peer_id, text): (u64, &str),
@@ -74,6 +74,16 @@ pub(crate) fn seed_note_history_update(
         }],
     )
     .unwrap();
+}
+
+/// Reads the list of the notes in `folder`, at `now`.
+pub(crate) fn crawl_notes(
+    db: &mut NativeSqliteConnection,
+    client: &mut SyncHttpClient<'_, impl HttpPort, FixedClock>,
+    folder: &str,
+    now: &str,
+) -> Result<DocumentLaneCrawlOutcome, SyncError> {
+    crawl_container_document_lane(db, &mut TestRng(7), client, folder, "notes", None, now)
 }
 
 /// The server answer to one request, with an entry for each lane asked for.

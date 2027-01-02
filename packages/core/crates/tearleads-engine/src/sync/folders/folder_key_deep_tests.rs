@@ -10,12 +10,13 @@ use tearleads_client::repos::intents::upsert_local_intent;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::mutations::rebase_container_writer_projection;
+use crate::sync::tests::fixtures::served_folder::leaf_kek;
 use crate::sync::tests::sync_container_query_helpers::share_container_at;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, folder_in};
 use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
 use crate::test_support::{TestRng, seed_container};
 
-use super::fixture::{DOCUMENT, HOME, NOTE, Removed, SUB, epoch_id, last_kek, served_in};
+use super::fixture::{DOCUMENT, HOME, NOTE, Removed, SUB, epoch_id, served_in};
 use super::repair_tests::sync_the_note;
 use super::server_fixture::{Sent, Server, sync_the_file};
 use crate::sync::SyncError;
@@ -116,7 +117,7 @@ fn rekeys(sent: &Sent) -> Vec<&str> {
 
 /// That `folder` has the key that a document's key is wrapped for in `bundle`.
 fn assert_for_the_key_of(server: &Server, folder: &str, bundle: &Value) {
-    let now = epoch_id(last_kek(&server.folder(&json!(folder))));
+    let now = epoch_id(leaf_kek(&server.folder(&json!(folder))));
     let targets = bundle["targets"].as_array().unwrap();
     let target = targets
         .iter()

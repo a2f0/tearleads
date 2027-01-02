@@ -2,12 +2,10 @@
 
 use crate::canonical::{
     ArtifactSigner, check_signed_name, device_signer_name, parse_artifact_signer,
-    same_artifact_signer_device,
 };
 use crate::verification::KeyingVerificationCode;
 
 const DEVICE_ID: &str = "1111aaaa-1111-4111-8111-11111111ffff";
-const OTHER_DEVICE_ID: &str = "22222222-2222-4222-8222-222222222222";
 
 fn refusal(name: &str, max_length: usize) -> String {
     let refusal = check_signed_name(name, max_length, "access event.eventId").unwrap_err();
@@ -145,24 +143,4 @@ fn a_malformed_device_or_state_is_refused_when_naming() {
         device_signer_name(&format!("{DEVICE_ID}:"), &state_hash),
         None
     );
-}
-
-#[test]
-fn two_root_names_match_and_a_device_name_matches_only_itself() {
-    let state_hash = "a".repeat(64);
-    let other_state_hash = "b".repeat(64);
-    let root_key = format!("signing-key:{state_hash}");
-    assert!(same_artifact_signer_device("root", "root"));
-    assert!(same_artifact_signer_device("root", &root_key));
-    assert!(same_artifact_signer_device(&root_key, "root"));
-    assert!(same_artifact_signer_device("", "laptop"));
-
-    let first = device_signer_name(DEVICE_ID, &state_hash).unwrap();
-    let other_state = device_signer_name(DEVICE_ID, &other_state_hash).unwrap();
-    let other_device = device_signer_name(OTHER_DEVICE_ID, &state_hash).unwrap();
-    assert!(same_artifact_signer_device(&first, &first));
-    assert!(!same_artifact_signer_device(&first, &other_state));
-    assert!(!same_artifact_signer_device(&first, &other_device));
-    assert!(!same_artifact_signer_device(&first, "root"));
-    assert!(!same_artifact_signer_device("root", &first));
 }

@@ -202,25 +202,14 @@ pub(super) fn out_of_order() -> CoreError {
     )
 }
 
-/// A collection given whole, normalized as its root (`for_root`) or its
-/// normalizer reads it.
-pub(super) fn normalize(
-    kind: PrincipalCollectionKind,
-    items: JsValue<'_>,
-    for_root: bool,
-) -> KeyingResult<Vec<Normalized<'_>>> {
-    let refuse_duplicates = for_root || kind.normalizer_refuses_duplicates();
-    match normalize_run(kind, items, None, refuse_duplicates) {
-        Ok(run) => Ok(run.items),
+/// The root of a collection given whole.
+pub(super) fn root(kind: PrincipalCollectionKind, items: JsValue<'_>) -> KeyingResult<[u8; 32]> {
+    match normalize_run(kind, items, None, true) {
+        Ok(run) => Ok(sha256_bytes(run_text(&run.items).as_bytes())),
         Err(RunError::Refused(refusal)) => Err(refusal),
         // A whole collection follows nothing, so it is never out of order.
         Err(RunError::OutOfOrder) => Err(kind.duplicate()),
     }
-}
-
-/// The root of a collection given whole.
-pub(super) fn root(kind: PrincipalCollectionKind, items: JsValue<'_>) -> KeyingResult<[u8; 32]> {
-    normalize(kind, items, true).map(|normalized| sha256_bytes(run_text(&normalized).as_bytes()))
 }
 
 /// A well-formed string property of an item, or `None`.
