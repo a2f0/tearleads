@@ -113,6 +113,28 @@ test("useOutsideLapsedOrganizationIds drops stale responses across A -> B -> A s
   expect(result.current).toEqual([]);
 });
 
+test("an organization that was blocked before there was an engine is read once there is one", async () => {
+  const gate = new SyncBillingGate();
+  const read = async (organizationId: string) =>
+    billing(organizationId, "disabled");
+  const { result, rerender } = renderHook(
+    (props: { loadBilling: typeof read | null }) =>
+      useOutsideLapsedOrganizationIds({
+        activeOrganizationId: "active-org",
+        gate,
+        identityKey: "user-1",
+        loadBilling: props.loadBilling,
+      }),
+    { initialProps: { loadBilling: null as typeof read | null } },
+  );
+  act(() => gate.notifyPaymentRequired("lapsed-org"));
+  await act(async () => undefined);
+  expect(result.current).toEqual([]);
+
+  rerender({ loadBilling: read });
+  await waitFor(() => expect(result.current).toEqual(["lapsed-org"]));
+});
+
 test("two consumers sharing one SyncBillingGate trigger only a single billing fetch per blocked org", async () => {
   const gate = new SyncBillingGate();
   let reads = 0;

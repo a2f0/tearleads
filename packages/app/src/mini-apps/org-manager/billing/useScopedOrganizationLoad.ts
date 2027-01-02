@@ -21,7 +21,7 @@ interface ScopedOrganizationLoadInput<Value> {
    */
   source: unknown;
   /** Value recorded while disabled; omit to keep the prior state. */
-  whenDisabled?: Value;
+  whenDisabled?: Value | undefined;
 }
 
 /**

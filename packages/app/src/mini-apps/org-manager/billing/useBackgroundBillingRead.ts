@@ -11,9 +11,11 @@ import { useScopedOrganizationLoad } from "./useScopedOrganizationLoad";
  * event.
  */
 export function useBackgroundBillingRead<Value>({
+  enabled,
   failed,
   failureMessage,
   read,
+  whenDisabled,
   ...scope
 }: Omit<
   Parameters<typeof useScopedOrganizationLoad<Value>>[0],
@@ -28,7 +30,7 @@ export function useBackgroundBillingRead<Value>({
   const { logError } = useLog();
   return useScopedOrganizationLoad<Value>({
     ...scope,
-    enabled: scope.enabled && engineClient !== null,
+    enabled: enabled && engineClient !== null,
     load: async () => {
       if (!engineClient) return failed;
       try {
@@ -41,5 +43,7 @@ export function useBackgroundBillingRead<Value>({
       }
     },
     source: engineClient,
+    // A read that waits for an engine is still to come, not turned off.
+    whenDisabled: enabled ? undefined : whenDisabled,
   });
 }

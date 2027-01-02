@@ -1,6 +1,9 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { act, waitFor } from "@testing-library/react";
-import { billingRequest } from "../../../../test/helpers/billing/billingEngine";
+import {
+  billingRequest,
+  createBillingEngine,
+} from "../../../../test/helpers/billing/billingEngine";
 import {
   capabilityWith,
   createCapturingDiagnostics,
@@ -13,6 +16,7 @@ import {
   openCollectingCheckout,
   openControlledDirectCheckout,
 } from "../../../../test/helpers/org-manager/directCheckoutHarness";
+import * as IdentityEngine from "../../../providers/engine/useIdentityEngineClient";
 import { CHECKOUT_LABELS } from "./checkoutCopy";
 
 afterEach(restoreDirectCheckoutSpies);
@@ -25,6 +29,29 @@ test("loads the purchasable option when the platform supports checkout", async (
   await waitFor(() => expect(result.current.options).toEqual([OPTION]));
   expect(result.current.available).toBe(true);
   expect(result.current.phase.kind).toBe("idle");
+});
+
+test("the plans load once the identity has an engine", async () => {
+  const engine = spyOn(
+    IdentityEngine,
+    "useIdentityEngineClient",
+  ).mockReturnValue(null);
+  try {
+    const { capability } = capabilityWith({});
+    const { rerender, result } = renderFlow(capability);
+    await act(async () => undefined);
+    expect(result.current.error).toBeNull();
+    expect(result.current.options).toEqual([]);
+
+    engine.mockReturnValue(
+      createBillingEngine({ getStripeOptions: () => ({ options: [OPTION] }) }),
+    );
+    rerender();
+    await waitFor(() => expect(result.current.options).toEqual([OPTION]));
+    expect(result.current.error).toBeNull();
+  } finally {
+    engine.mockRestore();
+  }
 });
 
 test("begin mounts into the panel's host and tracks the form's email", async () => {

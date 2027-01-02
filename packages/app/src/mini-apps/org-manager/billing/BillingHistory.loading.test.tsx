@@ -84,7 +84,7 @@ test("the history loads once the identity has an engine", async () => {
     useBillingHistory("org-1", true),
   );
   await act(async () => undefined);
-  expect(result.current).toEqual(NOTHING);
+  expect(result.current).toEqual(LOADING);
 
   engine.mockReturnValue(
     createBillingEngine({

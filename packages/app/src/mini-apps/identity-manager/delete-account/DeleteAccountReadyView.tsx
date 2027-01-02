@@ -12,7 +12,6 @@ import {
   MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
 import { capacitorNativePlatform } from "../../../host/isCapacitor";
-import { requireEngineClient } from "../../../providers/engine/requireEngineClient";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
@@ -35,11 +34,11 @@ function resolveNativeSubscriptionManagementFallbackUrl(): string | null {
 
 async function loadNativeManagementUrl(input: {
   readonly defaultOrganizationId: string;
-  readonly engineClient: EngineClient | null;
+  readonly engineClient: EngineClient;
 }): Promise<string | null> {
   try {
     const result = await loadEngineBillingManagementUrl(
-      requireEngineClient(input.engineClient),
+      input.engineClient,
       input.defaultOrganizationId,
     );
     const url = result?.managementUrl ?? null;
@@ -77,6 +76,7 @@ function useNativeSubscriptionManagement(input: {
     }
     let cancelled = false;
     setManagementUrl(resolveNativeSubscriptionManagementFallbackUrl());
+    if (!engineClient) return;
     void loadNativeManagementUrl({
       defaultOrganizationId: deletionStatus.defaultOrganizationId,
       engineClient,
