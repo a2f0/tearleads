@@ -52,6 +52,8 @@ mod bolero_tests;
 #[cfg(test)]
 mod convergence_tests;
 #[cfg(test)]
+mod invariants_tests;
+#[cfg(test)]
 mod request_log_tests;
 #[cfg(test)]
 #[path = "server/server_lane_tests.rs"]
