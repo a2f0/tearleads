@@ -12,6 +12,7 @@ pub use crate::sync::documents::document_sync_types::{
     MAX_DOCUMENT_PULL_BATCH_ITEMS, MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
     MAX_DOCUMENT_SYNC_REQUEST_BYTES, MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES, WriterKeyIdentity,
 };
+use crate::sync::mutations::CODE_DOCUMENT_SYNC_DESCENDANT_REKEYS_REQUIRED;
 use crate::sync::transport::fields_parse::{req_epoch, req_str};
 pub use crate::sync::transport::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
 
@@ -365,7 +366,7 @@ pub fn parse_document_sync_conflict(
     match code {
         Some("document_sync_conflict") => Ok(DocumentSyncConflictKind::Conflict),
         Some("document_sync_update_id_conflict") => Ok(DocumentSyncConflictKind::UpdateIdConflict),
-        Some("document_sync_descendant_rekeys_required") => {
+        Some(CODE_DOCUMENT_SYNC_DESCENDANT_REKEYS_REQUIRED) => {
             Ok(DocumentSyncConflictKind::DescendantRekeysRequired)
         }
         Some("document_sync_state_stale") => {

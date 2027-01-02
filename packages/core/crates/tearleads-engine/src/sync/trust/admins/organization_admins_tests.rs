@@ -17,7 +17,7 @@ use zeroize::Zeroizing;
 
 use crate::admin::policy_history::{
     PrincipalHistoryFetchRequest, VerifiedPolicyAuthority, VerifiedPrincipalHistorySummary,
-    fetch_and_verify_principal_policy_history,
+    read_principal_history,
 };
 use crate::admin::policy_mutations_ops::{
     AddGroupMemberInput, GroupPolicyUpdateContext, build_add_group_member_policy,
@@ -375,7 +375,7 @@ pub(in crate::sync) fn read_on_the_page_as(
             signing_public_key: user.root.signing_public_key.clone(),
         })
         .collect();
-    fetch_and_verify_principal_policy_history(
+    read_principal_history(
         db,
         &mut client,
         &PrincipalHistoryFetchRequest {
@@ -390,6 +390,7 @@ pub(in crate::sync) fn read_on_the_page_as(
             now_epoch_ms: 1_775_100_000_000,
             stage_id: None,
         },
+        false,
     )
 }
 

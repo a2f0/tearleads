@@ -1,5 +1,4 @@
-//! Container `move`, replay-adopted `move`, `recite`, and best-effort
-//! `recite_held_descendants` HTTP workflows.
+//! Re-citation of the folders below a change, and of those above it that were repaired.
 
 use serde_json::Value;
 use tearleads_client::ports::{RngPort, StoragePort};

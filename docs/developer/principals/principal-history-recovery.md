@@ -13,7 +13,7 @@ reads the history of one principal. The caller names the
 [organization](../../glossary/principals.md#organization), the principal, the
 [head](../../glossary/sync.md#head) if it knows one, and the public keys of
 [trusted](../client-sdk/trusted-user-identity.md) signers.
-[`fetch_and_verify_principal_policy_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs)
+[`read_principal_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs)
 runs the same read in one call.
 
 - A read starts at the first

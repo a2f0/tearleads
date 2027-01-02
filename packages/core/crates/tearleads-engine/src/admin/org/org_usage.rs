@@ -2,14 +2,13 @@
 //! local snapshot reads, and pending blob deletions listing
 //! (`GET /organizations/{id}/blobs/pending-deletion`).
 
-use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::org_ops::{
     ORGANIZATION_DATA_USAGE_PROJECTION_VERSION, OrganizationDataUsageSnapshot,
-    load_org_data_usage_snapshot, purge_org_data_usage_snapshots, save_org_data_usage_snapshot,
+    purge_org_data_usage_snapshots, save_org_data_usage_snapshot,
 };
 use tearleads_client::repos::org_read_model::{
-    OrgPresentationProjection, has_org_presentation_denial, record_org_presentation_denials,
+    OrgPresentationProjection, record_org_presentation_denials,
 };
 
 pub use super::org_create::parse::parse_organization_data_usage;
@@ -182,46 +181,4 @@ where
     };
     save_org_data_usage_snapshot(storage, &snapshot)?;
     Ok(OrgDataUsageSyncOutcome::Synced(usage))
-}
-
-/// Loads the locally cached data-usage snapshot for `(organization_id, requester_user_id)`,
-/// returning `Ok(None)` when denied or absent.
-///
-/// # Errors
-/// Returns [`SyncError`] on storage or corrupt stored breakdown JSON.
-pub fn load_local_organization_data_usage<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-    requester_user_id: &str,
-) -> Result<Option<OrganizationDataUsage>, SyncError> {
-    if has_org_presentation_denial(
-        storage,
-        organization_id,
-        requester_user_id,
-        OrgPresentationProjection::Usage,
-    )? {
-        return Ok(None);
-    }
-    let Some(row) = load_org_data_usage_snapshot(storage, organization_id, requester_user_id)?
-    else {
-        return Ok(None);
-    };
-    let breakdown_val: Value = serde_json::from_str(&row.category_breakdown_json).map_err(|e| {
-        SyncError::Protocol(format!("corrupt local data-usage breakdown JSON: {e}"))
-    })?;
-    let wire = crate::json_obj! {
-        "organizationId": row.organization_id,
-        "blobs": crate::json_obj! {
-            "blobCount": row.blob_count,
-            "byteLength": row.blob_byte_length,
-        },
-        "documents": crate::json_obj! {
-            "breakdown": breakdown_val,
-            "byteLength": row.document_byte_length,
-            "documentCount": row.document_count,
-            "updateCount": row.document_update_count,
-        },
-        "totalByteLength": row.total_byte_length,
-    };
-    parse_organization_data_usage(&wire).map(Some)
 }

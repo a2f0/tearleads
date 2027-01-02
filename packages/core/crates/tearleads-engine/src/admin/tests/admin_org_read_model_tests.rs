@@ -2,6 +2,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::org_ops::load_org_data_usage_snapshot;
 use tearleads_client::repos::org_read_model::{
     OrgPresentationProjection, has_org_presentation_denial,
 };
@@ -14,8 +15,8 @@ use crate::admin::org_read_model::{
 use crate::admin::org_usage::{
     OrgDataUsageSyncOutcome, OrganizationDocumentUsageCategory, PendingBlobDeletionStatus,
     PendingBlobDeletionsQuery, list_organization_pending_blob_deletions,
-    load_local_organization_data_usage, measure_organization_device_data_usage,
-    parse_organization_data_usage, sync_organization_data_usage,
+    measure_organization_device_data_usage, parse_organization_data_usage,
+    sync_organization_data_usage,
 };
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
@@ -431,10 +432,8 @@ fn org_data_usage_sync_and_pending_blob_deletions() {
     let synced =
         sync_organization_data_usage(&mut db, &mut client, ORG_ID, USER_ID, NOW_ISO).unwrap();
     assert!(matches!(synced, OrgDataUsageSyncOutcome::Synced(u) if u.total_byte_length == 1500));
-    let local = load_local_organization_data_usage(&mut db, ORG_ID, USER_ID)
-        .unwrap()
-        .unwrap();
-    assert_eq!(local.documents.document_count, 6);
+    let local = load_org_data_usage_snapshot(&mut db, ORG_ID, USER_ID).unwrap();
+    assert_eq!(local.unwrap().document_count, 6);
 
     let pbd = list_organization_pending_blob_deletions(
         &mut client,
@@ -460,7 +459,7 @@ fn org_data_usage_sync_and_pending_blob_deletions() {
         format!("{organization}/blobs/pending-deletion?cursor=blob-0&limit=25")
     );
     assert!(
-        load_local_organization_data_usage(&mut db, ORG_ID, USER_ID)
+        load_org_data_usage_snapshot(&mut db, ORG_ID, USER_ID)
             .unwrap()
             .is_none()
     );

@@ -49,8 +49,8 @@ pub const MAX_CONTAINER_KEK_WRAPS_PER_EPOCH: usize = 16;
 /// retrying once without citations if a held citation fails decoding.
 ///
 /// `held` is read for `knownCitations` and mutated only to evict cited entries
-/// on decode-retry; callers populate `held` ONLY after cryptographic signature
-/// verification (`verify_container_manifest_bundle`) succeeds.
+/// on decode-retry; callers populate `held` ONLY after the signatures are
+/// verified.
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid input, HTTP error, or malformed response.
@@ -104,8 +104,8 @@ fn query_containers(
 /// retrying once without citations if a held citation fails decoding.
 ///
 /// `held` is read for `knownCitations` and mutated only to evict cited entries
-/// on decode-retry; callers populate `held` ONLY after cryptographic signature
-/// verification (`verify_document_link_set_bundle`) succeeds.
+/// on decode-retry; callers populate `held` ONLY after the signatures are
+/// verified.
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid input, HTTP error, or malformed response.
