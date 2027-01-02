@@ -36,9 +36,10 @@ use crate::sync::verified_read::{VerifiedReadProgress, VerifiedReadStep};
 use crate::sync::{SyncError, artifact_from_json};
 use crate::test_support::{FixedClock, TestRng, test_signed_root_identity_json};
 use crate::transparency::transparency_enforce_tests::{
-    EngineLogFixture, GLOBAL_LOG, enforce_single, make_manifest, open_db,
+    GLOBAL_LOG, bundle_proof, enforce_single, make_manifest, open_db, wire_log,
 };
 use crate::transparency::{TransparencyLogScope, capture_expected_transparency_pins};
+use tearleads_core::transparency::test_log::TestLog;
 
 pub(crate) const ORIGIN: &str = "https://api.tearleads.test";
 pub(crate) const NOW_ISO: &str = "2026-12-29T12:00:00.000Z";
@@ -52,48 +53,15 @@ pub(crate) fn setup_log(
     seed: u8,
 ) -> (
     NativeSqliteConnection,
-    EngineLogFixture,
+    TestLog,
     TransparencyTrustManifest,
     FixedClock,
 ) {
     let db = open_db();
-    let fx = EngineLogFixture::new(GLOBAL_LOG, [seed; 32], "witness.alpha", [seed + 0x10; 32]);
+    let fx = TestLog::new(GLOBAL_LOG, seed, &[("witness.alpha", seed + 0x10)]);
     let manifest = make_manifest(&fx, None);
     let clock = FixedClock(now_unix() * 1_000);
     (db, fx, manifest, clock)
-}
-
-pub(super) fn encode_proof_envelope(bundles: &[LogProofBundle]) -> Value {
-    let logs: Vec<Value> = bundles
-        .iter()
-        .map(|b| {
-            let cur: Value =
-                serde_json::from_str(&b.current_checkpoint.to_canonical_json().unwrap()).unwrap();
-            let wit: Value =
-                serde_json::from_str(&b.witnessed_checkpoint.to_canonical_json().unwrap()).unwrap();
-            let inclusions: Vec<Value> = b
-                .inclusions
-                .iter()
-                .map(|inc| {
-                    json!({
-                        "leafHash": inc.leaf_hash,
-                        "leafIndex": inc.leaf_index,
-                        "auditPath": inc.audit_path,
-                    })
-                })
-                .collect();
-            json!({
-                "logId": b.log_id,
-                "currentCheckpoint": cur,
-                "witnessedCheckpoint": wit,
-                "witnessConsistencyProof": b.witness_consistency_proof,
-                "clientConsistencyProof": b.client_consistency_proof,
-                "clientWitnessConsistencyProof": b.client_witness_consistency_proof,
-                "inclusions": inclusions,
-            })
-        })
-        .collect();
-    json!({ "logs": logs })
 }
 
 pub(crate) struct IdentityProofFixture {
@@ -128,7 +96,7 @@ impl IdentityProofFixture {
 
     pub(crate) fn with_bundle(&self, bundle: &LogProofBundle) -> Value {
         let mut resp = self.base_json.clone();
-        resp["transparencyProof"] = encode_proof_envelope(std::slice::from_ref(bundle));
+        resp["transparencyProof"] = bundle_proof(bundle.clone());
         resp
     }
 
@@ -190,7 +158,7 @@ fn setup_two_user_log(
     bob_seed: u8,
 ) -> (
     NativeSqliteConnection,
-    EngineLogFixture,
+    TestLog,
     TransparencyTrustManifest,
     FixedClock,
     IdentityProofFixture,
@@ -202,7 +170,7 @@ fn setup_two_user_log(
     let alice = IdentityProofFixture::new("alice", alice_seed);
     let bob = IdentityProofFixture::new("bob", bob_seed);
     let idx_a = fx.append(&alice.leaf);
-    let b1 = fx.bundle((1, 1), (0, 0), now_unix(), &[idx_a], 1);
+    let b1 = fx.bundle((1, 1), (0, 0), now_unix(), &[idx_a]);
     let idx_b = fx.append(&bob.leaf);
     (db, fx, manifest, clock, alice, bob, b1, idx_b)
 }
@@ -219,7 +187,7 @@ fn run_two_user_log_fetch(
 ) {
     let (mut db, fx, manifest, clock, alice, bob, b1, idx_b) =
         setup_two_user_log(seed, alice_seed, bob_seed);
-    let b2 = fx.bundle((2, 2), (1, 1), now_unix(), &[idx_b], 2);
+    let b2 = fx.bundle((2, 2), (1, 1), now_unix(), &[idx_b]);
 
     let mut http = ScriptedHttp::new(vec![
         json_resp(200, &alice.with_bundle(&b1)),
@@ -257,16 +225,16 @@ fn identity_fetch_refuses_missing_null_malformed_wrong_leaf_and_bad_witness_proo
     let alice = IdentityProofFixture::new("alice", 103);
     let bob = IdentityProofFixture::new("bob", 104);
     let idx_bob = fx.append(&bob.leaf);
-    let bob_only_bundle = fx.bundle((1, 1), (0, 0), now_unix(), &[idx_bob], 1);
+    let bob_only_bundle = fx.bundle((1, 1), (0, 0), now_unix(), &[idx_bob]);
 
     let flip_first = |s: &mut String| {
         let repl = if s.starts_with('A') { "B" } else { "A" };
         s.replace_range(0..1, repl);
     };
     let idx_alice = fx.append(&alice.leaf);
-    let mut bad_wit_bundle = fx.bundle((2, 2), (0, 0), now_unix(), &[idx_alice], 2);
+    let mut bad_wit_bundle = fx.bundle((2, 2), (0, 0), now_unix(), &[idx_alice]);
     flip_first(&mut bad_wit_bundle.witnessed_checkpoint.witness_cosignatures[0].signature);
-    let mut bad_log_sig = fx.bundle((2, 2), (0, 0), now_unix(), &[idx_alice], 2);
+    let mut bad_log_sig = fx.bundle((2, 2), (0, 0), now_unix(), &[idx_alice]);
     flip_first(&mut bad_log_sig.current_checkpoint.signature);
 
     let mut null_proof = alice.base_json.clone();
@@ -327,7 +295,7 @@ fn identity_fetch_refuses_missing_null_malformed_wrong_leaf_and_bad_witness_proo
 #[test]
 fn identity_fetch_detects_rollback_and_equivocation_and_persists_incident() {
     let (mut db, mut fx, manifest, clock) = setup_log(0x13);
-    let mut fork_fx = EngineLogFixture::new(GLOBAL_LOG, [0x13; 32], "witness.alpha", [0x23; 32]);
+    let mut fork_fx = wire_log(GLOBAL_LOG, 0x13, ("witness.alpha", 0x23));
 
     let alice = IdentityProofFixture::new("alice", 105);
     let bob = IdentityProofFixture::new("bob", 106);
@@ -338,9 +306,9 @@ fn identity_fetch_detects_rollback_and_equivocation_and_persists_incident() {
     let idx_c_fork = fork_fx.append(&carol.leaf);
     assert_eq!(idx_b, 1);
 
-    let valid_b2 = fx.bundle((2, 2), (0, 0), now_unix(), &[idx_a], 2);
-    let rollback_b1 = fx.bundle((1, 1), (0, 0), now_unix(), &[idx_a], 1);
-    let equiv_b2 = fork_fx.bundle((2, 2), (0, 0), now_unix(), &[idx_c_fork], 2);
+    let valid_b2 = fx.bundle((2, 2), (0, 0), now_unix(), &[idx_a]);
+    let rollback_b1 = fx.bundle((1, 1), (0, 0), now_unix(), &[idx_a]);
+    let equiv_b2 = fork_fx.bundle((2, 2), (0, 0), now_unix(), &[idx_c_fork]);
 
     let mut http = ScriptedHttp::new(vec![
         json_resp(200, &alice.with_bundle(&valid_b2)),
@@ -400,8 +368,8 @@ fn assert_step_get_known(
 #[test]
 fn identity_read_step_recaptures_and_retries_on_concurrent_pin_advance() {
     let (mut db, fx, manifest, _, alice, bob, b1, idx_b) = setup_two_user_log(0x15, 110, 111);
-    let b2_from_zero = fx.bundle((2, 2), (0, 0), now_unix(), &[idx_b], 2);
-    let b2_from_one = fx.bundle((2, 2), (1, 1), now_unix(), &[idx_b], 2);
+    let b2_from_zero = fx.bundle((2, 2), (0, 0), now_unix(), &[idx_b]);
+    let b2_from_one = fx.bundle((2, 2), (1, 1), now_unix(), &[idx_b]);
 
     let mut step = UserIdentityReadStep::new(
         "bob",

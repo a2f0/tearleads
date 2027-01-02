@@ -61,7 +61,9 @@ export async function sendRestoredEdits(
       async () => {
         await readPreparedText(device, ref);
         const unsent = await unsentChanges(device, documentId);
-        await agreeToMoves(world.model, device, unsent);
+        if (world.options.agreesToMoves) {
+          await agreeToMoves(world.model, device, unsent);
+        }
         return unsent.length === 0;
       },
       `${device.label} to send the edit it kept`,

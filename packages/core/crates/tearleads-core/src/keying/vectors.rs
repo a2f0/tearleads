@@ -169,6 +169,18 @@ pub(crate) fn replay(
         .count()
 }
 
+/// What answers one operation of a vector file.
+pub(crate) type Port = for<'t> fn(Arguments<'t>) -> KeyingResult<Draft<'t>>;
+
+/// Runs every vector of `file` through the port beside its operation's name.
+pub(crate) fn replay_ports(file: &str, ports: &[(&str, Port)]) -> usize {
+    replay(file, |operation, args| {
+        let named = ports.iter().find(|(name, _)| *name == operation);
+        let (_, port) = named.unwrap_or_else(|| panic!("unknown operation {operation}"));
+        port(args)
+    })
+}
+
 /// Runs every vector of `file` through `verify`, which takes the body of an event
 /// and the evidence for it. The vectors are all of `operation`, which answers true
 /// for an event it accepts.

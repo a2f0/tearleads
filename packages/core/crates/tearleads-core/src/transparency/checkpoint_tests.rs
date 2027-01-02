@@ -3,6 +3,7 @@
 
 use super::kat_tests::hex64;
 use super::lineage_tests::assert_refused;
+use super::test_log::{TestLog, cosignature, pinned_witness};
 use super::*;
 use crate::encode_lower_hex;
 use crate::keying::KeyingVerificationCode;
@@ -16,47 +17,20 @@ pub(super) fn ml_dsa_pair(seed_byte: u8) -> (Vec<u8>, Vec<u8>) {
     ml_dsa87_keygen(&[seed_byte; 32]).unwrap()
 }
 
-pub(super) struct ProdLogFixture {
-    pub(super) log: TrustedTransparencyLog,
-    pub(super) log_secret: Vec<u8>,
-    pub(super) c2sp_seed: [u8; 32],
-    pub(super) witness_seeds: [([u8; 32], String); 4],
-}
+pub(super) const PROD_WITNESSES: [(&str, u8); 4] = [
+    ("w1.tearleads.com/v1", 0x21),
+    ("w2.tearleads.com/v1", 0x22),
+    ("w3.tearleads.com/v1", 0x23),
+    ("w4.tearleads.com/v1", 0x24),
+];
 
-pub(super) fn prod_log_fixture() -> ProdLogFixture {
-    let (log_public, log_secret) = ml_dsa_pair(0x41);
-    let c2sp_seed = [0x11u8; 32];
-    let c2sp_pk = ed25519_public_key_from_seed(&c2sp_seed);
-    let witness_seeds = [
-        ([0x21u8; 32], "w1.tearleads.com/v1".to_owned()),
-        ([0x22u8; 32], "w2.tearleads.com/v1".to_owned()),
-        ([0x23u8; 32], "w3.tearleads.com/v1".to_owned()),
-        ([0x24u8; 32], "w4.tearleads.com/v1".to_owned()),
-    ];
-    let witnesses: Vec<PinnedWitnessKey> = witness_seeds
-        .iter()
-        .map(|(seed, id)| PinnedWitnessKey {
-            witness_id: id.clone(),
-            algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
-            public_key: ed25519_public_key_from_seed(seed).to_vec(),
-        })
-        .collect();
-    let log = TrustedTransparencyLog {
-        log_id: KAT_LOG_NAME.to_owned(),
-        log_ml_dsa87_public_key: log_public,
-        c2sp_ed25519_public_key: Some(c2sp_pk),
-        genesis_anchor: GenesisSnapshotAnchor::greenfield(),
-        witnesses,
-        required_witnesses: 3,
-        max_colluding_faults: 1,
-    };
-    log.validate().unwrap();
-    ProdLogFixture {
-        log,
-        log_secret,
-        c2sp_seed,
-        witness_seeds,
-    }
+/// A log like the one in production: three of its four witnesses have to cosign.
+pub(super) fn prod_log() -> TestLog {
+    let mut log = TestLog::new(KAT_LOG_NAME, 0x41, &PROD_WITNESSES).with_c2sp_key(0x11);
+    log.trusted.required_witnesses = 3;
+    log.trusted.max_colluding_faults = 1;
+    log.trusted.validate().unwrap();
+    log
 }
 
 #[test]
@@ -161,18 +135,9 @@ fn rfc8032_and_c2sp_vkey_note_and_cosignature_match_independent_kats() {
 #[test]
 fn checkpoint_requires_ml_dsa87_even_when_c2sp_ed25519_is_valid_and_detects_map_root_equivocation()
 {
-    let fixture = prod_log_fixture();
-    let (log, log_secret, c2sp_seed) = (fixture.log, fixture.log_secret, fixture.c2sp_seed);
-    let unsigned = UnsignedTransparencyCheckpoint {
-        log_id: KAT_LOG_NAME.to_owned(),
-        tree_size: 42,
-        log_root: hex64('a'),
-        map_root: Some(hex64('b')),
-        issued_at: "2026-12-28T20:00:00.000Z".to_owned(),
-        log_key_fingerprint: log.log_key_fingerprint(),
-    };
-    let signed =
-        sign_transparency_checkpoint(unsigned, &log_secret, &[], true, Some(&c2sp_seed)).unwrap();
+    let fixture = prod_log();
+    let signed = fixture.sign(42, hex64('a'), Some(hex64('b')), None);
+    let log = fixture.trusted;
 
     let json = signed.to_canonical_json().unwrap();
     let reparsed = parse_signed_transparency_checkpoint(&json).unwrap();
@@ -321,29 +286,6 @@ fn c2sp_note_vkey_and_cosignature_line_parsers_reject_malformed_inputs() {
     }
 }
 
-pub(super) fn sign_prod_checkpoint(
-    fixture: &ProdLogFixture,
-    tree_size: u64,
-    log_root: String,
-    with_c2sp: bool,
-) -> SignedTransparencyCheckpoint {
-    sign_transparency_checkpoint(
-        UnsignedTransparencyCheckpoint {
-            log_id: KAT_LOG_NAME.to_owned(),
-            tree_size,
-            log_root,
-            map_root: None,
-            issued_at: "2026-12-28T20:00:00.000Z".to_owned(),
-            log_key_fingerprint: fixture.log.log_key_fingerprint(),
-        },
-        &fixture.log_secret,
-        &[],
-        true,
-        with_c2sp.then_some(&fixture.c2sp_seed),
-    )
-    .unwrap()
-}
-
 fn test_note_body() -> String {
     C2spCheckpointNote {
         origin: KAT_LOG_NAME.to_owned(),
@@ -357,31 +299,13 @@ fn test_note_body() -> String {
 
 #[test]
 fn duplicate_witness_public_key_and_cosignature_cap_are_refused() {
-    let fixture = prod_log_fixture();
+    let fixture = prod_log();
     let note_body = test_note_body();
-    let shared_seed = [0x61u8; 32];
-    let shared_pk = ed25519_public_key_from_seed(&shared_seed).to_vec();
-    let dup_key_witnesses = vec![
-        PinnedWitnessKey {
-            witness_id: "w-alias-1.tearleads.com/v1".to_owned(),
-            algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
-            public_key: shared_pk.clone(),
-        },
-        PinnedWitnessKey {
-            witness_id: "w-alias-2.tearleads.com/v1".to_owned(),
-            algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
-            public_key: shared_pk,
-        },
-    ];
-    let sig_a = sign_witness_cosignature_ed25519(
-        "w-alias-1.tearleads.com/v1",
-        &shared_seed,
-        &note_body,
-        KAT_TS,
-    )
-    .unwrap();
+    let aliases = ["w-alias-1.tearleads.com/v1", "w-alias-2.tearleads.com/v1"];
+    let dup_key_witnesses = aliases.map(|name| pinned_witness(name, 0x61)).to_vec();
+    let sig_a = cosignature(&note_body, aliases[0], 0x61, KAT_TS);
     let mut sig_b = sig_a.clone();
-    sig_b.witness_id = "w-alias-2.tearleads.com/v1".to_owned();
+    sig_b.witness_id = aliases[1].to_owned();
 
     assert_refused(
         verify_witness_quorum(
@@ -393,7 +317,7 @@ fn duplicate_witness_public_key_and_cosignature_cap_are_refused() {
         ),
         KeyingVerificationCode::DuplicateEntry,
     );
-    let mut dup_key_log = fixture.log.clone();
+    let mut dup_key_log = fixture.trusted.clone();
     dup_key_log.witnesses = dup_key_witnesses;
     dup_key_log.required_witnesses = 2;
     dup_key_log.max_colluding_faults = 0;
@@ -406,10 +330,10 @@ fn duplicate_witness_public_key_and_cosignature_cap_are_refused() {
         .map(|_| sig_a.clone())
         .collect();
     assert_refused(
-        verify_witness_quorum(&note_body, &too_many, &fixture.log.witnesses, 3, KAT_TS),
+        verify_witness_quorum(&note_body, &too_many, &fixture.trusted.witnesses, 3, KAT_TS),
         KeyingVerificationCode::InvalidShape,
     );
-    let mut over_cap_cp = sign_prod_checkpoint(&fixture, 5, hex64('5'), false);
+    let mut over_cap_cp = fixture.sign(5, hex64('5'), None, None);
     over_cap_cp.witness_cosignatures = vec![sig_a.clone()];
     let one_json = over_cap_cp.to_canonical_json().unwrap();
     let cosig_entry = format!(
@@ -482,11 +406,11 @@ fn freshness_boundaries_and_persisted_unwitnessed_queue_from_entries_validate() 
 
 #[test]
 fn verify_witness_quorum_sorts_verified_witnesses_canonically() {
-    let fixture = prod_log_fixture();
+    let fixture = prod_log();
     let note_body = test_note_body();
     let cosig = |idx: usize, ts: u64| {
-        let (seed, id) = &fixture.witness_seeds[idx];
-        sign_witness_cosignature_ed25519(id, seed, &note_body, ts).unwrap()
+        let (name, seed) = PROD_WITNESSES[idx];
+        cosignature(&note_body, name, seed, ts)
     };
 
     let quorum = verify_witness_quorum(
@@ -496,8 +420,8 @@ fn verify_witness_quorum_sorts_verified_witnesses_canonically() {
             cosig(0, KAT_TS - 10),
             cosig(3, KAT_TS - 30),
         ],
-        &fixture.log.witnesses,
-        fixture.log.required_witnesses,
+        &fixture.trusted.witnesses,
+        fixture.trusted.required_witnesses,
         KAT_TS,
     )
     .unwrap();

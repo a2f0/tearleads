@@ -8,7 +8,7 @@ use tearleads_proto::v1::{
     verify_principal_policy_chain_response::Outcome,
 };
 
-use crate::handlers::testing::{artifact, assert_malformed, assert_refused, rpc_call};
+use crate::handlers::testing::{artifact, assert_malformed, assert_refused, expect_case, rpc_call};
 use crate::handlers::vector_fixtures::{text, with_arguments};
 use crate::keying::limits::{
     MAX_KEYING_ARTIFACT_JSON_LENGTH, ML_DSA87_PUBLIC_KEY_BYTES, ML_DSA87_SIGNATURE_BYTES,
@@ -82,9 +82,7 @@ fn a_snapshot_is_answered_with_its_signatures_and_where_each_member_stands() {
         assert_eq!(obligation.signature.len(), ML_DSA87_SIGNATURE_BYTES);
         assert_eq!(obligation.public_key, vec![9; ML_DSA87_PUBLIC_KEY_BYTES]);
     }
-    let Some(Outcome::Value(verified)) = response.outcome else {
-        panic!("expected a verified chain, got {:?}", response.outcome);
-    };
+    let verified = expect_case!(response.outcome, Outcome::Value);
     let orders: Vec<(&[u32], &[u32])> = verified
         .entries
         .iter()

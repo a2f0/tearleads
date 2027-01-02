@@ -121,6 +121,7 @@ fn local_seed_preserves_customised_folder_icon_and_primary_document_and_verifies
             peer_salt: None,
             new_row_salt: None,
         },
+        None,
         "2026-04-02T00:00:00.000Z",
     )
     .unwrap();
@@ -233,6 +234,7 @@ fn local_seed_folder_icon_survives_rename_and_projection_refresh() {
         &family_id,
         "Family Renamed",
         &writer,
+        None,
         "2026-04-02T00:00:00.000Z",
     )
     .unwrap();
@@ -243,6 +245,7 @@ fn local_seed_folder_icon_survives_rename_and_projection_refresh() {
         &mom_id,
         "Mom Care",
         &writer,
+        None,
         "2026-04-02T00:00:00.000Z",
     )
     .unwrap();
@@ -295,6 +298,7 @@ fn local_seed_v8_backfilled_icon_survives_rename() {
         &family_id,
         "Household",
         &writer,
+        None,
         "2026-04-02T00:00:00.000Z",
     )
     .unwrap();

@@ -43,6 +43,9 @@ thiserror.workspace = true
 unicode-normalization.workspace = true
 zeroize.workspace = true
 
+[dev-dependencies]
+tearleads-core = { path = "../tearleads-core", features = ["test-support"] }
+
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 # `std` lets `std::io::Stdin` be passed as a file descriptor.

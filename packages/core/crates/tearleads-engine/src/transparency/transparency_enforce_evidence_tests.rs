@@ -12,13 +12,14 @@ use tearleads_core::transparency::{
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::transparency_enforce_tests::{
-    EngineLogFixture, GLOBAL_LOG, enforce_single, make_ctx, make_manifest, open_db, user_leaf,
+    GLOBAL_LOG, enforce_single, make_ctx, make_manifest, open_db, wire_log,
 };
 use crate::transparency::{
     CapturedTransparencyPins, TransparencyEnforcementError, TransparencyIncidentReport,
     TransparencyLogScope, capture_expected_transparency_pins,
     enforce_transparency_proof_and_commit,
 };
+use tearleads_core::transparency::test_log::{TestLog, user_leaf};
 
 const NOW_SEC: u64 = 1_798_545_600;
 
@@ -28,14 +29,14 @@ fn setup_pinned_size_one(
     prefix: &str,
 ) -> (
     NativeSqliteConnection,
-    EngineLogFixture,
+    TestLog,
     TransparencyTrustManifest,
     CapturedTransparencyPins,
     TransparencyLeaf,
     usize,
 ) {
     let mut db = open_db();
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [key_seed; 32], "w-global", [wit_seed; 32]);
+    let mut fx = wire_log(GLOBAL_LOG, key_seed, ("w-global", wit_seed));
     let l0 = user_leaf(&format!("{prefix}-1"), key_seed);
     let l1 = user_leaf(&format!("{prefix}-2"), key_seed.wrapping_add(1));
     let i0 = fx.append(&l0);
@@ -49,7 +50,7 @@ fn setup_pinned_size_one(
             &mut db,
             &manifest,
             &cap0,
-            fx.bundle((1, 1), (0, 0), NOW_SEC - 30, &[i0], 1),
+            fx.bundle((1, 1), (0, 0), NOW_SEC - 30, &[i0]),
             &l0,
             TransparencyVerificationPolicy::default(),
             NOW_SEC,
@@ -63,12 +64,12 @@ fn setup_pinned_size_one(
 }
 
 fn signed_size_two_bundle(
-    fx: &EngineLogFixture,
+    fx: &TestLog,
     leaf_idx: usize,
     wit_ts: u64,
     map_root: &str,
 ) -> LogProofBundle {
-    let mut bundle = fx.bundle((2, 2), (1, 1), wit_ts, &[leaf_idx], 2);
+    let mut bundle = fx.bundle((2, 2), (1, 1), wit_ts, &[leaf_idx]);
     bundle.current_checkpoint = fx.checkpoint(2, Some(map_root.to_owned()), None);
     bundle.witnessed_checkpoint = fx.checkpoint(2, Some(map_root.to_owned()), Some(wit_ts));
     bundle
@@ -80,6 +81,7 @@ fn enforce_expect_violation(
     captured: &CapturedTransparencyPins,
     bundles: Vec<LogProofBundle>,
     leaf: &TransparencyLeaf,
+    expected_code: KeyingVerificationCode,
 ) -> Box<TransparencyIncidentReport> {
     let env = TransparencyProofEnvelope { logs: bundles };
     let ctx = make_ctx(
@@ -91,21 +93,12 @@ fn enforce_expect_violation(
         NOW_SEC,
     );
     match enforce_transparency_proof_and_commit(db, &ctx).unwrap_err() {
-        TransparencyEnforcementError::SecurityViolation { incident, .. } => incident,
+        TransparencyEnforcementError::SecurityViolation { incident, .. } => {
+            assert_eq!(incident.code, expected_code);
+            incident
+        }
         other => panic!("expected SecurityViolation, got {other:?}"),
     }
-}
-
-fn enforce_expect_equivocation(
-    db: &mut NativeSqliteConnection,
-    manifest: &TransparencyTrustManifest,
-    captured: &CapturedTransparencyPins,
-    bundles: Vec<LogProofBundle>,
-    leaf: &TransparencyLeaf,
-) -> Box<TransparencyIncidentReport> {
-    let incident = enforce_expect_violation(db, manifest, captured, bundles, leaf);
-    assert_eq!(incident.code, KeyingVerificationCode::Equivocation);
-    incident
 }
 
 #[test]
@@ -128,12 +121,13 @@ fn duplicate_bundle_unauthenticated_current_is_omitted_and_deduplicates_incident
         bundle_b.current_checkpoint.signature = fake_sig.to_owned();
         bundle_b.witnessed_checkpoint = signed_wit_b.clone();
 
-        let incident = enforce_expect_equivocation(
+        let incident = enforce_expect_violation(
             &mut db,
             &manifest,
             &cap1,
             vec![bundle_a.clone(), bundle_b],
             &l1,
+            KeyingVerificationCode::Equivocation,
         );
         for forbidden in [
             "candidateSeenTreeSize",
@@ -199,15 +193,22 @@ fn duplicate_bundle_equivocation_records_canonical_pair_and_dedups_swapped_order
 
     // Presenting `[A, B]` then `[B, A]` must emit identical canonically ordered
     // `forkCheckpointA*`/`forkCheckpointB*` evidence and deduplicate to 1 row.
-    let inc_ab = enforce_expect_equivocation(
+    let inc_ab = enforce_expect_violation(
         &mut db,
         &manifest,
         &cap1,
         vec![bundle_a.clone(), bundle_b.clone()],
         &l1,
+        KeyingVerificationCode::Equivocation,
     );
-    let inc_ba =
-        enforce_expect_equivocation(&mut db, &manifest, &cap1, vec![bundle_b, bundle_a], &l1);
+    let inc_ba = enforce_expect_violation(
+        &mut db,
+        &manifest,
+        &cap1,
+        vec![bundle_b, bundle_a],
+        &l1,
+        KeyingVerificationCode::Equivocation,
+    );
     assert_fork_pair_evidence(&inc_ab, &map_a, &map_b);
     assert_eq!(inc_ab.evidence_hashes, inc_ba.evidence_hashes);
     assert_eq!(
@@ -231,8 +232,8 @@ fn duplicate_bundle_equivocation_records_canonical_pair_and_dedups_swapped_order
 #[test]
 fn non_greenfield_genesis_violations_preserve_signed_candidate_evidence() {
     let mut db = open_db();
-    let mut fx_a = EngineLogFixture::new(GLOBAL_LOG, [71; 32], "w-global", [72; 32]);
-    let mut fx_b = EngineLogFixture::new(GLOBAL_LOG, [71; 32], "w-global", [72; 32]);
+    let mut fx_a = wire_log(GLOBAL_LOG, 71, ("w-global", 72));
+    let mut fx_b = wire_log(GLOBAL_LOG, 71, ("w-global", 72));
     let l0 = user_leaf("u-gen-0", 70);
     let l1 = user_leaf("u-gen-1", 71);
     let l2 = user_leaf("u-gen-2", 72);
@@ -262,10 +263,17 @@ fn non_greenfield_genesis_violations_preserve_signed_candidate_evidence() {
     // (each paired with an unauthenticated witnessedCheckpoint) preserve
     // candidateSeen* evidence, omit candidateWitnessed*, and produce 2 distinct rows.
     for fork_fx in [&fx_a, &fx_b] {
-        let mut bad_cur = fork_fx.bundle((2, 2), (0, 0), NOW_SEC - 20, &[1], 2);
+        let mut bad_cur = fork_fx.bundle((2, 2), (0, 0), NOW_SEC - 20, &[1]);
         let expected_root = bad_cur.current_checkpoint.unsigned.log_root.clone();
         bad_cur.witnessed_checkpoint.signature = "invalid-witnessed-sig".to_owned();
-        let incident = enforce_expect_equivocation(&mut db, &manifest, &cap, vec![bad_cur], &l1);
+        let incident = enforce_expect_violation(
+            &mut db,
+            &manifest,
+            &cap,
+            vec![bad_cur],
+            &l1,
+            KeyingVerificationCode::Equivocation,
+        );
         assert_eq!(
             incident.evidence_hashes.get("candidateSeenLogRoot"),
             Some(&expected_root)
@@ -289,7 +297,7 @@ fn non_greenfield_genesis_violations_preserve_signed_candidate_evidence() {
     // Case 2: Valid currentCheckpoint at size 3 paired with validly signed
     // witnessedCheckpoint rolled back below genesisTreeSize=2 records BOTH
     // candidateSeen* and candidateWitnessed* evidence.
-    let bad_wit = fx_a.bundle((3, 1), (0, 0), NOW_SEC - 10, &[2], 3);
+    let bad_wit = fx_a.bundle((3, 1), (0, 0), NOW_SEC - 10, &[2]);
     let env = TransparencyProofEnvelope {
         logs: vec![bad_wit],
     };
@@ -344,12 +352,18 @@ fn assert_uncaptured_shard_violation(
 ) {
     let (expected_code, expect_witnessed_sig) = expected;
     let bundles = vec![good_global, bad_shard];
-    let incident = enforce_expect_violation(db, manifest, cap_global, bundles, global_leaf);
+    let incident = enforce_expect_violation(
+        db,
+        manifest,
+        cap_global,
+        bundles,
+        global_leaf,
+        expected_code,
+    );
     assert_eq!(
         incident.log_id,
         super::transparency_enforce_tests::SHARD_LOG
     );
-    assert_eq!(incident.code, expected_code);
     let evidence = &incident.evidence_hashes;
     assert!(evidence.contains_key("candidateSeenSignatureSha256"));
     if expect_witnessed_sig {
@@ -360,12 +374,11 @@ fn assert_uncaptured_shard_violation(
 #[test]
 fn uncaptured_trusted_log_surfaces_signed_genesis_and_pair_violations() {
     let mut db = open_db();
-    let mut global_fx = EngineLogFixture::new(GLOBAL_LOG, [81; 32], "w-global", [82; 32]);
-    let mut shard_fx = EngineLogFixture::new(
+    let mut global_fx = wire_log(GLOBAL_LOG, 81, ("w-global", 82));
+    let mut shard_fx = wire_log(
         super::transparency_enforce_tests::SHARD_LOG,
-        [83; 32],
-        "w-shard",
-        [84; 32],
+        83,
+        ("w-shard", 84),
     );
     let g0 = user_leaf("u-uncap-0", 80);
     let s0 = user_leaf("u-uncap-s0", 85);
@@ -390,10 +403,10 @@ fn uncaptured_trusted_log_surfaces_signed_genesis_and_pair_violations() {
     let cap_global =
         capture_expected_transparency_pins(&mut db, &manifest, &[TransparencyLogScope::Global])
             .unwrap();
-    let good_global = global_fx.bundle((1, 1), (0, 0), NOW_SEC - 20, &[0], 1);
+    let good_global = global_fx.bundle((1, 1), (0, 0), NOW_SEC - 20, &[0]);
 
     // Case 1: Uncaptured shard carries a signed genesis rollback (`treeSize = 1 < 2`).
-    let bad_genesis_shard = shard_fx.bundle((1, 1), (0, 0), NOW_SEC - 10, &[0], 1);
+    let bad_genesis_shard = shard_fx.bundle((1, 1), (0, 0), NOW_SEC - 10, &[0]);
     assert_uncaptured_shard_violation(
         &mut db,
         &manifest,
@@ -409,7 +422,7 @@ fn uncaptured_trusted_log_surfaces_signed_genesis_and_pair_violations() {
     if let Some(shard) = manifest.org_shards.get_mut("org-alpha") {
         shard.genesis_anchor = GenesisSnapshotAnchor::greenfield();
     }
-    let mut intra_fork_shard = shard_fx.bundle((1, 1), (0, 0), NOW_SEC - 10, &[0], 1);
+    let mut intra_fork_shard = shard_fx.bundle((1, 1), (0, 0), NOW_SEC - 10, &[0]);
     intra_fork_shard.current_checkpoint = shard_fx.checkpoint(1, Some("1".repeat(64)), None);
     intra_fork_shard.witnessed_checkpoint =
         shard_fx.checkpoint(1, Some("2".repeat(64)), Some(NOW_SEC - 10));
@@ -428,7 +441,8 @@ fn uncaptured_trusted_log_surfaces_signed_genesis_and_pair_violations() {
     // `SecurityViolation(HashMismatch)` rather than `MissingDependency`.
     let s1 = user_leaf("u-uncap-s1", 86);
     shard_fx.append(&s1);
-    let mut bad_cons_shard = shard_fx.bundle((2, 1), (0, 0), NOW_SEC - 10, &[0], 1);
+    let mut bad_cons_shard = shard_fx.bundle((2, 1), (0, 0), NOW_SEC - 10, &[]);
+    bad_cons_shard.inclusions = vec![shard_fx.inclusion(0, 1)];
     bad_cons_shard.witness_consistency_proof = vec!["f".repeat(64)];
     assert_uncaptured_shard_violation(
         &mut db,

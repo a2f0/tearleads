@@ -4,16 +4,20 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::identity_pins::UserDeviceChainCheckpoint;
+use tearleads_core::canonical::device_signer_name;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::device::progress::{
     AddedDevice, ChainAdvance, HeldSigningKey, UserDeviceChain,
 };
+use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_core::transparency::{UnsignedRootIdentityPop, sign_root_identity_pop};
+use zeroize::Zeroizing;
 
 use crate::auth::device_enrollment::RootKeyMaterial;
 use crate::auth::device_management::{DeviceListChange, DeviceMutationActor};
 use crate::sync::device_chain::SyncedUserDeviceChain;
+use crate::sync::peer_claim::PeerClaimSigner;
 use crate::sync::{decode_sha256_hex, hex_lower};
 
 pub(crate) fn test_signed_root_identity_pop(
@@ -117,6 +121,25 @@ pub(crate) fn read_from_the_start(
             updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
         },
         chain,
+    }
+}
+
+/// The keys of `user_id`'s device, for the claims that its changes carry.
+pub(crate) fn peer_claim_signer(
+    seed: u8,
+    user_id: &str,
+    device_uuid: &str,
+    state_hash: &str,
+) -> PeerClaimSigner {
+    let mut seed_bytes = [seed; 32];
+    seed_bytes[31] = seed.wrapping_add(1);
+    let (public_key, secret_key) = ml_dsa87_keygen(&seed_bytes).unwrap();
+    PeerClaimSigner {
+        user_id: user_id.to_owned(),
+        device_id: device_signer_name(device_uuid, state_hash).unwrap(),
+        key_fingerprint: hex_lower(&sha256_bytes(&public_key)),
+        public_key,
+        secret_key: Zeroizing::new(secret_key),
     }
 }
 

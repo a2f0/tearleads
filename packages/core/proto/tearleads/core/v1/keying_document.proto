@@ -31,7 +31,6 @@ service DocumentKeyingService {
   rpc NormalizeDocumentAccessBody(NormalizeDocumentAccessBodyRequest) returns (NormalizeDocumentAccessBodyResponse);
   rpc DeriveDocumentLinkSetManifest(DeriveDocumentLinkSetManifestRequest) returns (DeriveDocumentLinkSetManifestResponse);
   rpc VerifyDocumentLinkSetManifest(VerifyDocumentLinkSetManifestRequest) returns (VerifyDocumentLinkSetManifestResponse);
-  rpc VerifyDocumentLinkSetSnapshot(VerifyDocumentLinkSetSnapshotRequest) returns (VerifyDocumentLinkSetSnapshotResponse);
   rpc VerifyAttachmentEvent(VerifyAttachmentEventRequest) returns (VerifyAttachmentEventResponse);
   rpc VerifyDocumentPurgeEvent(VerifyDocumentPurgeEventRequest) returns (VerifyDocumentPurgeEventResponse);
   rpc ReadWriteHeader(ReadWriteHeaderRequest) returns (ReadWriteHeaderResponse);

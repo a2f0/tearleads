@@ -1,4 +1,4 @@
-import type { Folder } from "@tearleads/bob-and-alice/harness/world";
+import type { Folder, User } from "@tearleads/bob-and-alice/harness/world";
 import { mayUse, ROOT, seeFolder, seeNote } from "./actors";
 import {
   type ChaosState,
@@ -49,6 +49,21 @@ function writableElsewhere(
       ? [folder]
       : [],
   );
+}
+
+/**
+ * Waits until `actor` sees `folder`, and every other one that lets them change the
+ * places of `document`: a device refuses what it does not know to be allowed.
+ */
+async function seeFolders(
+  state: ChaosState,
+  actor: User,
+  { document, folder }: { readonly document: string; readonly folder: string },
+): Promise<void> {
+  const others = writableElsewhere(state, actor.name, document, folder);
+  for (const seen of [named(state.folders, folder), ...others]) {
+    await seeFolder(state.world, actor, seen);
+  }
 }
 
 /** Folders, and the notes in them. */
@@ -105,7 +120,7 @@ export const noteHandlers: OperationHandlers<
       const actor = namedUser(state, operation.actor);
       const folder = named(state.folders, operation.folder);
       const note = named(state.documents, operation.document);
-      await seeFolder(state.world, actor, folder);
+      await seeFolders(state, actor, operation);
       await seeNote(state.world, actor, note);
       await state.world.linkDocument(actor, note, folder);
     },
@@ -143,16 +158,7 @@ export const noteHandlers: OperationHandlers<
       const actor = namedUser(state, operation.actor);
       const folder = named(state.folders, operation.folder);
       const note = named(state.documents, operation.document);
-      const others = writableElsewhere(
-        state,
-        actor.name,
-        operation.document,
-        operation.folder,
-      );
-      // A device keeps a note in a folder until it knows another that has it.
-      for (const seen of [folder, ...others]) {
-        await seeFolder(state.world, actor, seen);
-      }
+      await seeFolders(state, actor, operation);
       await seeNote(state.world, actor, note);
       await state.world.unlinkDocument(actor, note, folder);
     },

@@ -14,8 +14,8 @@ use tearleads_proto::v1::{
 
 use crate::encode_lower_hex;
 use crate::handlers::testing::{
-    artifact, assert_malformed, assert_refused, assert_verification_refusal, noted_artifact,
-    rpc_call,
+    artifact, assert_malformed, assert_refused, assert_verification_refusal, expect_case,
+    noted_artifact, rpc_call,
 };
 use crate::hash::sha256_bytes;
 
@@ -79,9 +79,7 @@ fn an_event_that_reaches_its_signature_is_answered_with_it_as_an_obligation() {
             KeyingVerificationCode::SignatureMismatch,
             "access event signature verification failed",
         );
-        let Some(Outcome::Value(value)) = response.outcome else {
-            panic!("expected a value");
-        };
+        let value = expect_case!(response.outcome, Outcome::Value);
         assert_eq!(value.event_hash.len(), 32);
         let normalized = value.event.unwrap();
         assert_eq!(normalized.event_type, "container.grant");
@@ -185,12 +183,12 @@ fn a_refusal_of_the_user_device_heads_is_answered_where_they_are_read() {
 fn a_manifest_is_read_and_held_to_the_hash_its_caller_expects() {
     use tearleads_proto::v1::read_access_manifest_response::Outcome;
     let manifest = manifest_json(HASH);
-    let Some(Outcome::Value(read)) = read_manifest(Some(source(&manifest)), None)
-        .unwrap()
-        .outcome
-    else {
-        panic!("expected a value");
-    };
+    let read = expect_case!(
+        read_manifest(Some(source(&manifest)), None)
+            .unwrap()
+            .outcome,
+        Outcome::Value
+    );
     let hash = encode_lower_hex(&read.manifest_hash);
     assert_eq!(read.manifest.unwrap().epoch, 1.0);
     let held = read_manifest(Some(source(&manifest)), Some(&hash)).unwrap();
@@ -207,9 +205,10 @@ fn a_manifest_is_read_and_held_to_the_hash_its_caller_expects() {
     // A detached hash is the manifest's, whatever its own would be.
     let mut detached = source(&manifest);
     detached.detached_manifest_hash = Some(vec![7; 32]);
-    let Some(Outcome::Value(read)) = read_manifest(Some(detached), None).unwrap().outcome else {
-        panic!("expected a value");
-    };
+    let read = expect_case!(
+        read_manifest(Some(detached), None).unwrap().outcome,
+        Outcome::Value
+    );
     assert_eq!(read.manifest_hash, vec![7; 32]);
 }
 
@@ -272,10 +271,10 @@ fn a_list_of_heads_is_normalized_in_order_and_held_to_the_head_before_it() {
         )
     };
     let heads = format!("[{},{}]", head_json("c"), head_json("b"));
-    let Some(Outcome::Value(list)) = normalize(&heads, Some(("group", "a"))).unwrap().outcome
-    else {
-        panic!("expected a value");
-    };
+    let list = expect_case!(
+        normalize(&heads, Some(("group", "a"))).unwrap().outcome,
+        Outcome::Value
+    );
     let ids: Vec<&str> = list
         .heads
         .iter()
@@ -289,9 +288,7 @@ fn a_list_of_heads_is_normalized_in_order_and_held_to_the_head_before_it() {
         KeyingVerificationCode::DuplicateEntry,
         "access manifest referencedPrincipalHeads contains a duplicate"
     );
-    let Some(Outcome::Refusal(refusal)) = normalize("{}", None).unwrap().outcome else {
-        panic!("expected a refusal");
-    };
+    let refusal = expect_case!(normalize("{}", None).unwrap().outcome, Outcome::Refusal);
     assert_eq!(refusal.kind, i32::from(KeyingErrorKind::Error));
     assert_malformed(
         &normalize(&heads, Some(("user", "a"))).unwrap_err(),

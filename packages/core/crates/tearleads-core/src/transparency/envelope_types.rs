@@ -10,7 +10,7 @@ use super::freshness::{TransparencyFreshnessStatus, UnwitnessedCheckpointQueue};
 use super::leaf::MAX_TRANSPARENCY_SAFE_INT;
 use super::manifest::{GenesisSnapshotAnchor, TrustedTransparencyLog};
 use super::witness::VerifiedWitnessQuorum;
-use super::{Digest, MAX_INCLUSION_PATH_LEN, Refusal, RefusalCode};
+use super::{Digest, MAX_INCLUSION_PATH_LEN};
 use crate::canonical::StringMap;
 use crate::keying::{KeyingRefusal, KeyingResult, KeyingVerificationCode, refuse};
 
@@ -210,7 +210,7 @@ pub struct ConflictingCheckpointRef {
     pub slot: CheckpointSlot,
 }
 
-/// Structured error returned by [`super::envelope::verify_transparency_proof_envelope_detailed`].
+/// Structured error returned by [`super::envelope::verify_transparency_proof_envelope`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransparencyProofError {
     /// Offending `logId`, when the failure is attributable to a specific log.
@@ -327,18 +327,6 @@ impl From<TransparencyProofError> for KeyingRefusal {
     fn from(value: TransparencyProofError) -> Self {
         value.refusal
     }
-}
-
-pub(super) fn map_tree_refusal(refusal: Refusal) -> KeyingRefusal {
-    let code = match refusal.code {
-        RefusalCode::Equivocation => KeyingVerificationCode::Equivocation,
-        RefusalCode::HashMismatch => KeyingVerificationCode::HashMismatch,
-        RefusalCode::InvalidShape => KeyingVerificationCode::InvalidShape,
-        RefusalCode::MissingDependency => KeyingVerificationCode::MissingDependency,
-        RefusalCode::ObjectMismatch => KeyingVerificationCode::ObjectMismatch,
-        RefusalCode::Rollback => KeyingVerificationCode::Rollback,
-    };
-    KeyingRefusal::verification(code, refusal.message)
 }
 
 pub(super) fn parse_digest_slice(

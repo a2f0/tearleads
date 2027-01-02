@@ -9,11 +9,11 @@ use tearleads_proto::v1::{
 use crate::canonical::parse_canonical_json;
 use crate::handlers::testing::{artifact, rpc_call};
 use crate::keying::principal::policy::{
-    CurrentMutation, ExternalAuthority, PolicyChainEntryInput, PolicyChainPrincipal,
-    PolicyChainWalk, PolicyCurrentArtifacts, PolicyCurrentInput, normalize_policy_chain_entry,
-    verify_policy_current,
+    ExpectedCurrent, ExternalAuthority, PolicyChainEntry, PolicyChainEntryInput,
+    PolicyChainPrincipal, PolicyChainWalk, PolicyCurrentArtifacts, PolicyCurrentInput,
+    normalize_policy_chain_entry, verify_policy_current,
 };
-use crate::keying::{KeyingRefusal, KeyingVerificationCode, read_artifact};
+use crate::keying::{JsRecord, KeyingRefusal, KeyingResult, KeyingVerificationCode, read_artifact};
 
 fn step(json: &str) -> Result<StepPrincipalPolicyResponse, tearleads_proto::v1::ErrorResponse> {
     let req = StepPrincipalPolicyRequest {
@@ -203,6 +203,28 @@ fn detached_entry_err(state: &str, proj_h: &str, grant_h: &str) -> KeyingRefusal
     ))
 }
 
+/// Verifies the current policy that `current` holds in parts, against a
+/// history that holds the same state.
+fn verify_current<'t>(
+    current: JsRecord<'t>,
+    inline_payload: Option<&[u8]>,
+) -> KeyingResult<PolicyChainEntry<'t>> {
+    let entry = PolicyChainEntryInput::of(current.get("entry")).unwrap();
+    verify_policy_current(&PolicyCurrentInput {
+        entry,
+        expected: ExpectedCurrent {
+            head: entry.state,
+            signature: entry.state.as_record().unwrap().get("signature"),
+        },
+        artifacts: PolicyCurrentArtifacts {
+            payload_ciphertext: inline_payload,
+            detached_payload_hash: Some(current.get("detachedPayloadHash")),
+            member_envelopes: current.get("memberEnvelopes"),
+        },
+    })
+    .unwrap()
+}
+
 fn verify_current_err(
     fx: &SignedFixture,
     env_h: &str,
@@ -218,20 +240,7 @@ fn verify_current_err(
     );
     let mut out = None;
     read_artifact(Some(&artifact(&json)), "cur", |v| {
-        let rec = v.as_record().unwrap();
-        let err = verify_policy_current(&PolicyCurrentInput {
-            entry: PolicyChainEntryInput::of(rec.get("entry")).unwrap(),
-            expected: None,
-            mutation: None,
-            artifacts: PolicyCurrentArtifacts {
-                payload_ciphertext: inline_payload,
-                detached_payload_hash: Some(rec.get("detachedPayloadHash")),
-                member_envelopes: rec.get("memberEnvelopes"),
-            },
-        })
-        .unwrap()
-        .unwrap_err();
-        out = Some(err);
+        out = verify_current(v.as_record().unwrap(), inline_payload).err();
         Ok(())
     })
     .unwrap()
@@ -292,28 +301,11 @@ fn multi_chunk_streaming_verifies_current_and_rejects_replay_and_out_of_order() 
     );
     let pay_h = stream_payload(&["cipher-part1-", "part2"]);
     let full = format!(
-        r#"{{"entry":{{"state":{},"detachedProjection":"{proj_h}","detachedGrants":"{grant_h}"}},"memberEnvelopes":{{"principalType":"group","principalId":"g-1","stateHash":"{}","epoch":1,"detachedEnvelopes":"{env_h}"}},"detachedPayloadHash":"{pay_h}","mutation":{{"signerUserId":"alice","externalAuthority":null,"latestAuthority":null}}}}"#,
+        r#"{{"entry":{{"state":{},"detachedProjection":"{proj_h}","detachedGrants":"{grant_h}"}},"memberEnvelopes":{{"principalType":"group","principalId":"g-1","stateHash":"{}","epoch":1,"detachedEnvelopes":"{env_h}"}},"detachedPayloadHash":"{pay_h}"}}"#,
         fx.state, fx.state_hash
     );
     read_artifact(Some(&artifact(&full)), "full", |v| {
-        let rec = v.as_record().unwrap();
-        let mut_rec = rec.get("mutation").as_record().unwrap();
-        let verified = verify_policy_current(&PolicyCurrentInput {
-            entry: PolicyChainEntryInput::of(rec.get("entry")).unwrap(),
-            expected: None,
-            mutation: Some(CurrentMutation {
-                signer_user_id: mut_rec.get("signerUserId"),
-                external_authority: mut_rec.get("externalAuthority"),
-                latest_authority: None,
-            }),
-            artifacts: PolicyCurrentArtifacts {
-                payload_ciphertext: None,
-                detached_payload_hash: Some(rec.get("detachedPayloadHash")),
-                member_envelopes: rec.get("memberEnvelopes"),
-            },
-        })
-        .unwrap()
-        .unwrap();
+        let verified = verify_current(v.as_record().unwrap(), None).unwrap();
         assert_eq!(verified.member_count(), 2);
         assert_eq!(verified.is_admin("alice"), Ok(true));
         assert_eq!(verified.is_admin("bob"), Ok(false));

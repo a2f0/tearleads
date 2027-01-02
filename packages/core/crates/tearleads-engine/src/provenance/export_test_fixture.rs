@@ -18,22 +18,23 @@ use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::enums::ManagedPrincipalKind;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
+use tearleads_core::transparency::test_log::TestLog;
 use tearleads_core::transparency::{
-    TransparencyLeaf, TransparencyManifestObjectKind, TransparencyTrustManifest,
+    TransparencyDeploymentTier, TransparencyLeaf, TransparencyManifestObjectKind,
+    TransparencyTrustManifest, serialize_transparency_trust_manifest,
 };
 use zeroize::Zeroizing;
 
 use super::export_bundle::{CollectedProjectionArtifacts, ExportWork, PendingUserIdentity};
 use super::test_fixture::{
     ALICE_ID, API_ORIGIN, DEV_A_ID, DEV_B_ID, DOC_ID, DeviceLinkInput, ORG_ID, U1_ID, U2_ID,
-    build_root_pop_part_for_user, hash_canonical_domain, make_device_link,
+    build_root_pop_part_for_user, hash_canonical_domain, local_log, make_device_link,
 };
 use super::test_fixture_updates::{
     EncryptedUpdateWireInput, PeerClaimInsertInput, PolicyStateFixtureInput,
     SignedPolicyStateFixture, access_manifest_head_leaf, build_encrypted_update_wire,
     build_signed_policy_state, content_key_bundle_leaf, sign_and_insert_peer_claim,
 };
-use super::transparency_test_fixture::build_export_transparency_state;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::crypto_dek_seal::{
     seal_document_dek_keyring, seal_document_dek_predecessor_bridge,
@@ -93,9 +94,7 @@ pub(super) struct ExportTestWorld {
     pub(super) author: ContainerMutationAuthor,
     pub(super) manifest: TransparencyTrustManifest,
     pub(super) manifest_json: String,
-    pub(super) cp_wire: Value,
-    pub(super) leaf_hashes: Vec<[u8; 32]>,
-    pub(super) hash_to_idx: BTreeMap<String, usize>,
+    pub(super) log: TestLog,
     pub(super) proj_batch: Value,
     pub(super) org_policy_v1: Value,
     pub(super) grp_policy_v1: Value,
@@ -682,8 +681,9 @@ pub(super) fn build_export_test_world(rng: &mut TestRng) -> ExportTestWorld {
         u2_leaf,
     ]);
 
-    let (manifest, manifest_json, cp_wire, leaf_hashes, hash_to_idx) =
-        build_export_transparency_state(&leaves, WIT_TS);
+    let log = local_log(&leaves);
+    let manifest = log.manifest(TransparencyDeploymentTier::Local, &[]);
+    let manifest_json = serialize_transparency_trust_manifest(&manifest).expect("manifest json");
 
     ExportTestWorld {
         alice,
@@ -691,9 +691,7 @@ pub(super) fn build_export_test_world(rng: &mut TestRng) -> ExportTestWorld {
         author,
         manifest,
         manifest_json,
-        cp_wire,
-        leaf_hashes,
-        hash_to_idx,
+        log,
         proj_batch,
         org_policy_v1: policies.org_v1.state_value,
         grp_policy_v1: policies.grp_v1.state_value,

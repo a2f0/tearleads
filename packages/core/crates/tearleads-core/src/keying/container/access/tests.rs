@@ -189,58 +189,44 @@ fn referenced_principal_heads_answer_as_the_typescript_did() {
     assert!(ran > 150, "{ran} vectors ran");
 }
 
-fn checkpoint_vector<'t>(operation: &str, args: Arguments<'t>) -> KeyingResult<Draft<'t>> {
-    match operation {
-        "normalizeIdentityStateHead" => {
-            IdentityStateHead::normalize(args.value("value")).map(|head| head.draft())
-        }
-        "verifyIdentityStateCheckpoint" => {
+/// A way to check a manifest against the local checkpoint and the manifests
+/// between the two.
+type CheckpointCheck = for<'e> fn(
+    &AccessManifestLink<'e>,
+    JsValue<'_>,
+    &'e [AccessManifestLink<'e>],
+) -> KeyingResult<()>;
+
+/// Holds `check` to the recorded answers.
+pub(super) fn checkpoints_answer_with(check: CheckpointCheck) {
+    let ran = replay(
+        include_str!("../../vectors/container/access_checkpoints.jsonl"),
+        |operation, args| {
+            assert_eq!(operation, "verifyAccessManifestLocalCheckpoint");
             let input = args.record("input");
-            let head = verify_identity_state_checkpoint(
-                input.get("head"),
+            check(
+                &current_link(input.get("current")),
                 input.get("localCheckpoint"),
-                input.get("checkpointPredecessors"),
+                &predecessor_links(input.get("checkpointPredecessors")),
             )?;
-            Ok(Draft::object([
-                ("identityId", head.identity_id.into()),
-                ("version", head.version.into()),
-                ("stateHash", head.state_hash.into()),
-                ("head", head.draft()),
-                (
-                    "checkpoint",
-                    Draft::object([
-                        ("identityId", head.identity_id.into()),
-                        ("version", head.version.into()),
-                        ("stateHash", head.state_hash.into()),
-                    ]),
-                ),
-            ]))
-        }
-        "verifyAccessManifestLocalCheckpoint" => {
-            let input = args.record("input");
-            let predecessors = predecessor_links(input.get("checkpointPredecessors"));
-            let path = AccessManifestCheckpointPath {
-                local_checkpoint: input.get("localCheckpoint"),
-                predecessors: &predecessors,
-                resume: None,
-                more: false,
-            };
-            let resume =
-                check_access_manifest_local_checkpoint(&current_link(input.get("current")), &path)?;
-            assert_eq!(resume, None);
             Ok(true.into())
-        }
-        other => panic!("unknown operation {other}"),
-    }
+        },
+    );
+    assert!(ran > 130, "{ran} vectors ran");
 }
 
 #[test]
 fn checkpoints_answer_as_the_typescript_did() {
-    let ran = replay(
-        include_str!("../../vectors/container/access_checkpoints.jsonl"),
-        checkpoint_vector,
-    );
-    assert!(ran > 300, "{ran} vectors ran");
+    checkpoints_answer_with(|current, local_checkpoint, predecessors| {
+        let path = AccessManifestCheckpointPath {
+            local_checkpoint,
+            predecessors,
+            resume: None,
+            more: false,
+        };
+        check_access_manifest_local_checkpoint(current, &path)
+            .map(|resume| assert_eq!(resume, None))
+    });
 }
 
 fn manifest_vector<'t>(operation: &str, args: Arguments<'t>) -> KeyingResult<Draft<'t>> {

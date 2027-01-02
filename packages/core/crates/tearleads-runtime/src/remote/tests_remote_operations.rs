@@ -66,7 +66,7 @@ fn policy_table() -> PolicyTable {
 
 /// `workflow-policies.json` shares the table with other languages, except for the enrollment,
 /// which only the engine itself starts. Rewrite it with
-/// `UPDATE_WORKFLOW_POLICIES=1 cargo test -p tearleads-runtime policy_file`.
+/// `UPDATE_WORKFLOW_POLICIES=1 cargo test -p tearleads-runtime --features dev-services policy_file`.
 #[cfg(feature = "billing")]
 #[test]
 fn the_policy_file_matches_the_operation_table() {
@@ -89,7 +89,7 @@ fn the_policy_file_matches_the_operation_table() {
     assert_eq!(
         std::fs::read_to_string(&path).unwrap_or_default(),
         expected,
-        "run UPDATE_WORKFLOW_POLICIES=1 cargo test -p tearleads-runtime policy_file"
+        "run UPDATE_WORKFLOW_POLICIES=1 cargo test -p tearleads-runtime --features dev-services policy_file"
     );
 }
 

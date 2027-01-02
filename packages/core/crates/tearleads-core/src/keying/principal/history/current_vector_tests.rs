@@ -4,15 +4,13 @@
 //! port: what a verifier there holds is carried here as it carries it.
 
 use super::super::super::policy::{
-    CurrentMutation, ExpectedCurrent, PolicyChainEntryInput, PolicyChainPrincipal,
-    PolicyCurrentArtifacts, PolicyCurrentInput, verify_policy_current,
+    ExpectedCurrent, PolicyChainEntryInput, PolicyChainPrincipal, PolicyCurrentArtifacts,
+    PolicyCurrentInput, verify_policy_current,
 };
 use super::super::*;
-use super::vector_tests::{Verifier, append_pages, discharge, hex, public_keys, state_of};
-use crate::keying::vectors::{Arguments, replay};
-use crate::keying::{
-    Draft, JsRecord, JsValue, KeyingResult, KeyingVerificationCode, Obligations, refuse,
-};
+use super::vector_tests::{Verifier, append_pages, hex};
+use crate::keying::vectors::{Arguments, replay, replay_ports};
+use crate::keying::{Draft, JsRecord, JsValue, KeyingResult, KeyingVerificationCode, refuse};
 
 fn ordered<'t>(items: JsValue<'t>, order: &[usize]) -> Draft<'t> {
     let items: Vec<JsValue<'t>> = items.as_array().unwrap().iter().collect();
@@ -108,8 +106,7 @@ impl<'t> History<'t> {
     fn current(&self, current: JsRecord<'t>) -> KeyingResult<(Vec<usize>, Vec<usize>)> {
         let input = PolicyCurrentInput {
             entry: current_entry(current),
-            expected: Some(self.expected()),
-            mutation: None,
+            expected: self.expected(),
             artifacts: artifacts(current),
         };
         let entry = verify_policy_current(&input).unwrap()?;
@@ -121,84 +118,6 @@ fn verify_current(args: Arguments<'_>) -> KeyingResult<Draft<'_>> {
     let history = history_of(args);
     let current = args.record("current");
     let order = history.current(current)?;
-    let entry = current_entry(current);
-    Ok(recorded_current(
-        entry,
-        &order,
-        vec![recorded_entry(entry, &order)],
-    ))
-}
-
-/// `verifyPrincipalPolicyCurrentSuccessor`: the successor as a page of one
-/// entry behind the current state, then its artifacts behind its signature.
-fn verify_successor(args: Arguments<'_>, signatures_verify: bool) -> KeyingResult<Draft<'_>> {
-    let history = history_of(args);
-    let previous_order = history.current(args.record("current"))?;
-    let successor = args.record("successor");
-    let entry = current_entry(successor);
-    let keys = public_keys(args.value("signerPublicKeys"));
-    let state = state_of(history.verifier.previous.unwrap());
-    let page = [args.value("successorEntry")];
-    let input = HistoryPageInput {
-        principal: PolicyChainPrincipal {
-            principal_type: state.get("principalType").well_formed_str(),
-            principal_id: state.get("principalId").well_formed_str(),
-        },
-        previous: history.verifier.previous,
-        latest_authority: history.verifier.latest_authority,
-        entries: Some(&page),
-        signers: args.value("signerPublicKeys"),
-        signer_public_keys: &keys,
-        detached_signer_keys: None,
-        external_authority: args.value("externalAuthority"),
-        references: args.value("noReferences"),
-        checkpoint: None,
-        index: None,
-        more: false,
-    };
-    let mut obligations = Obligations::new();
-    let order = match verify_history_page(&input, &mut obligations) {
-        Ok(accepted) => accepted.walk.orders.into_iter().next().unwrap(),
-        Err(HistoryPageFailure::Refused(refused)) => return Err(refused.refusal),
-        Err(HistoryPageFailure::Malformed(what)) => panic!("{what:?}"),
-    };
-    let mut asked = Vec::new();
-    discharge(obligations.as_slice(), signatures_verify, &mut asked)?;
-    let input = PolicyCurrentInput {
-        entry,
-        expected: None,
-        mutation: None,
-        artifacts: artifacts(successor),
-    };
-    verify_policy_current(&input).unwrap()?;
-    let retained = vec![
-        recorded_entry(history.last, &previous_order),
-        recorded_entry(entry, &order),
-    ];
-    let Draft::Object(mut fields) = recorded_current(entry, &order, retained) else {
-        panic!("a recorded policy is an object");
-    };
-    fields.push(("asked".into(), Draft::Array(asked)));
-    Ok(Draft::Object(fields))
-}
-
-fn verify_mutation(args: Arguments<'_>) -> KeyingResult<Draft<'_>> {
-    let history = history_of(args);
-    let current = args.record("current");
-    let order = history.current(current)?;
-    let artifacts_given = args.record("artifacts");
-    let input = PolicyCurrentInput {
-        entry: current_entry(artifacts_given),
-        expected: Some(history.expected()),
-        mutation: Some(CurrentMutation {
-            signer_user_id: args.value("signerUserId"),
-            external_authority: args.value("externalAuthority"),
-            latest_authority: history.verifier.latest_authority,
-        }),
-        artifacts: artifacts(artifacts_given),
-    };
-    verify_policy_current(&input).unwrap()?;
-    // A mutation answers the policy it was given.
     let entry = current_entry(current);
     Ok(recorded_current(
         entry,
@@ -262,20 +181,14 @@ fn verify_bundle(args: Arguments<'_>) -> KeyingResult<Draft<'_>> {
 
 #[test]
 fn current_policies_answer_as_the_typescript_did() {
-    let ran = replay(
+    let ran = replay_ports(
         include_str!("../../vectors/principal/policy_current.jsonl"),
-        |operation, args| match operation {
-            "verifyPrincipalPolicyCurrent" => verify_current(args),
-            "verifyPrincipalPolicyCurrentSuccessor" => verify_successor(args, true),
-            "verifyPrincipalPolicyCurrentSuccessor.signatureRefused" => {
-                verify_successor(args, false)
-            }
-            "verifyPrincipalPolicyCurrentMutation" => verify_mutation(args),
-            "verifyPrincipalPolicyBundleAgainstHistory" => verify_bundle(args),
-            other => panic!("no operation {other}"),
-        },
+        &[
+            ("verifyPrincipalPolicyCurrent", verify_current),
+            ("verifyPrincipalPolicyBundleAgainstHistory", verify_bundle),
+        ],
     );
-    assert!(ran > 50, "{ran} vectors ran");
+    assert!(ran > 20, "{ran} vectors ran");
 }
 
 /// `resolvePrincipalHistoryIndexProof` as its adapter walks a store: the

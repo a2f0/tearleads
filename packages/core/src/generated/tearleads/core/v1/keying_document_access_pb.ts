@@ -6,7 +6,7 @@ import type { GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 import type { ArtifactJson, KeyingRefusal, SignatureObligation } from "./keying_pb";
 import { file_tearleads_core_v1_keying } from "./keying_pb";
-import type { AccessManifestCheckpointPath, AccessManifestRead, AccessManifestSource, CitedText } from "./keying_container_pb";
+import type { AccessManifestCheckpointPath, CitedText } from "./keying_container_pb";
 import { file_tearleads_core_v1_keying_container } from "./keying_container_pb";
 import type { AccessEventVerified } from "./keying_container_events_pb";
 import { file_tearleads_core_v1_keying_container_events } from "./keying_container_events_pb";
@@ -16,7 +16,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/core/v1/keying_document_access.proto.
  */
 export const file_tearleads_core_v1_keying_document_access: GenFile = /*@__PURE__*/
-  fileDesc("Ci50ZWFybGVhZHMvY29yZS92MS9rZXlpbmdfZG9jdW1lbnRfYWNjZXNzLnByb3RvEhF0ZWFybGVhZHMuY29yZS52MSLKAQoiTm9ybWFsaXplRG9jdW1lbnRBY2Nlc3NCb2R5UmVxdWVzdBIzCghsaW5rX3NldBgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbkgAEjUKCmF0dGFjaG1lbnQYAiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABIwCgVwdXJnZRgDIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbkgAQgYKBGJvZHkidQojTm9ybWFsaXplRG9jdW1lbnRBY2Nlc3NCb2R5UmVzcG9uc2USDgoEanNvbhgBIAEoCUgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSKEAQoWRG9jdW1lbnRMaW5rU2V0RGVyaXZlZBINCgVzdGF0ZRgBIAEoCRIXCg9zdHJ1Y3R1cmFsX2hhc2gYAiABKAkSEgoKZ3JhbnRfcm9vdBgDIAEoCRIXCg9rZXlfdGFyZ2V0X2hhc2gYBCABKAkSFQoNbWFuaWZlc3RfaGFzaBgFIAEoCSKZAQokRGVyaXZlRG9jdW1lbnRMaW5rU2V0TWFuaWZlc3RSZXF1ZXN0EjAKBXN0YXRlGAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uSAASNQoKc3RydWN0dXJhbBgCIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbkgAQggKBnNvdXJjZSKjAQolRGVyaXZlRG9jdW1lbnRMaW5rU2V0TWFuaWZlc3RSZXNwb25zZRI6CgV2YWx1ZRgBIAEoCzIpLnRlYXJsZWFkcy5jb3JlLnYxLkRvY3VtZW50TGlua1NldERlcml2ZWRIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUivAMKJFZlcmlmeURvY3VtZW50TGlua1NldE1hbmlmZXN0UmVxdWVzdBItCgRib2R5GAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEjEKCGV2aWRlbmNlGAIgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEjwKFmV4cGVjdGVkX21hbmlmZXN0X2hhc2gYAyABKAsyHC50ZWFybGVhZHMuY29yZS52MS5DaXRlZFRleHQSMQoIbWFuaWZlc3QYBCABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SFgoOcmVjZWl2ZWRfYXBhcnQYBSABKAgSQwoKY2hlY2twb2ludBgGIAEoCzIvLnRlYXJsZWFkcy5jb3JlLnYxLkFjY2Vzc01hbmlmZXN0Q2hlY2twb2ludFBhdGgSLgoFcGF0aHMYByABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SNAoLcGF0aF9oYXNoZXMYCCABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24i5wEKJVZlcmlmeURvY3VtZW50TGlua1NldE1hbmlmZXN0UmVzcG9uc2USOgoFdmFsdWUYASABKAsyKS50ZWFybGVhZHMuY29yZS52MS5Eb2N1bWVudExpbmtTZXREZXJpdmVkSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIABJCCg1kZXJpdmVkX2FwYXJ0GAMgASgLMikudGVhcmxlYWRzLmNvcmUudjEuRG9jdW1lbnRMaW5rU2V0RGVyaXZlZEgAQgkKB291dGNvbWUikgIKJFZlcmlmeURvY3VtZW50TGlua1NldFNuYXBzaG90UmVxdWVzdBIuCgVzdGF0ZRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhI8ChZleHBlY3RlZF9tYW5pZmVzdF9oYXNoGAIgASgLMhwudGVhcmxlYWRzLmNvcmUudjEuQ2l0ZWRUZXh0EjcKBnNvdXJjZRgDIAEoCzInLnRlYXJsZWFkcy5jb3JlLnYxLkFjY2Vzc01hbmlmZXN0U291cmNlEkMKCmNoZWNrcG9pbnQYBCABKAsyLy50ZWFybGVhZHMuY29yZS52MS5BY2Nlc3NNYW5pZmVzdENoZWNrcG9pbnRQYXRoIsQBCiVWZXJpZnlEb2N1bWVudExpbmtTZXRTbmFwc2hvdFJlc3BvbnNlEjYKBXZhbHVlGAEgASgLMiUudGVhcmxlYWRzLmNvcmUudjEuQWNjZXNzTWFuaWZlc3RSZWFkSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIABIUCgpzdGF0ZV9oZWxkGAMgASgISAASDQoFc3RhdGUYBCABKAlCCQoHb3V0Y29tZSKxAgocVmVyaWZ5QXR0YWNobWVudEV2ZW50UmVxdWVzdBIuCgVldmVudBgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhItCgRib2R5GAIgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEhkKEXNpZ25lcl9wdWJsaWNfa2V5GAMgASgMEjEKCGV2aWRlbmNlGAQgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEi4KBXBhdGhzGAUgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEjQKC3BhdGhfaGFzaGVzGAYgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uIl4KF0F0dGFjaG1lbnRFdmVudFZlcmlmaWVkEjUKBWV2ZW50GAEgASgLMiYudGVhcmxlYWRzLmNvcmUudjEuQWNjZXNzRXZlbnRWZXJpZmllZBIMCgRib2R5GAIgASgJItkBCh1WZXJpZnlBdHRhY2htZW50RXZlbnRSZXNwb25zZRI7CgtvYmxpZ2F0aW9ucxgBIAMoCzImLnRlYXJsZWFkcy5jb3JlLnYxLlNpZ25hdHVyZU9ibGlnYXRpb24SOwoFdmFsdWUYAiABKAsyKi50ZWFybGVhZHMuY29yZS52MS5BdHRhY2htZW50RXZlbnRWZXJpZmllZEgAEjMKB3JlZnVzYWwYAyABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSKDAQofVmVyaWZ5RG9jdW1lbnRQdXJnZUV2ZW50UmVxdWVzdBItCgRib2R5GAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEjEKCGV2aWRlbmNlGAIgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uInIKIFZlcmlmeURvY3VtZW50UHVyZ2VFdmVudFJlc3BvbnNlEg4KBGhlbGQYASABKAhIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWViBnByb3RvMw", [file_tearleads_core_v1_keying, file_tearleads_core_v1_keying_container, file_tearleads_core_v1_keying_container_events]);
+  fileDesc("Ci50ZWFybGVhZHMvY29yZS92MS9rZXlpbmdfZG9jdW1lbnRfYWNjZXNzLnByb3RvEhF0ZWFybGVhZHMuY29yZS52MSLKAQoiTm9ybWFsaXplRG9jdW1lbnRBY2Nlc3NCb2R5UmVxdWVzdBIzCghsaW5rX3NldBgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbkgAEjUKCmF0dGFjaG1lbnQYAiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABIwCgVwdXJnZRgDIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbkgAQgYKBGJvZHkidQojTm9ybWFsaXplRG9jdW1lbnRBY2Nlc3NCb2R5UmVzcG9uc2USDgoEanNvbhgBIAEoCUgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSKEAQoWRG9jdW1lbnRMaW5rU2V0RGVyaXZlZBINCgVzdGF0ZRgBIAEoCRIXCg9zdHJ1Y3R1cmFsX2hhc2gYAiABKAkSEgoKZ3JhbnRfcm9vdBgDIAEoCRIXCg9rZXlfdGFyZ2V0X2hhc2gYBCABKAkSFQoNbWFuaWZlc3RfaGFzaBgFIAEoCSKZAQokRGVyaXZlRG9jdW1lbnRMaW5rU2V0TWFuaWZlc3RSZXF1ZXN0EjAKBXN0YXRlGAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uSAASNQoKc3RydWN0dXJhbBgCIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbkgAQggKBnNvdXJjZSKjAQolRGVyaXZlRG9jdW1lbnRMaW5rU2V0TWFuaWZlc3RSZXNwb25zZRI6CgV2YWx1ZRgBIAEoCzIpLnRlYXJsZWFkcy5jb3JlLnYxLkRvY3VtZW50TGlua1NldERlcml2ZWRIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUivAMKJFZlcmlmeURvY3VtZW50TGlua1NldE1hbmlmZXN0UmVxdWVzdBItCgRib2R5GAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEjEKCGV2aWRlbmNlGAIgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEjwKFmV4cGVjdGVkX21hbmlmZXN0X2hhc2gYAyABKAsyHC50ZWFybGVhZHMuY29yZS52MS5DaXRlZFRleHQSMQoIbWFuaWZlc3QYBCABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SFgoOcmVjZWl2ZWRfYXBhcnQYBSABKAgSQwoKY2hlY2twb2ludBgGIAEoCzIvLnRlYXJsZWFkcy5jb3JlLnYxLkFjY2Vzc01hbmlmZXN0Q2hlY2twb2ludFBhdGgSLgoFcGF0aHMYByABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SNAoLcGF0aF9oYXNoZXMYCCABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24i5wEKJVZlcmlmeURvY3VtZW50TGlua1NldE1hbmlmZXN0UmVzcG9uc2USOgoFdmFsdWUYASABKAsyKS50ZWFybGVhZHMuY29yZS52MS5Eb2N1bWVudExpbmtTZXREZXJpdmVkSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIABJCCg1kZXJpdmVkX2FwYXJ0GAMgASgLMikudGVhcmxlYWRzLmNvcmUudjEuRG9jdW1lbnRMaW5rU2V0RGVyaXZlZEgAQgkKB291dGNvbWUisQIKHFZlcmlmeUF0dGFjaG1lbnRFdmVudFJlcXVlc3QSLgoFZXZlbnQYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SLQoEYm9keRgCIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhIZChFzaWduZXJfcHVibGljX2tleRgDIAEoDBIxCghldmlkZW5jZRgEIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhIuCgVwYXRocxgFIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhI0CgtwYXRoX2hhc2hlcxgGIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJeChdBdHRhY2htZW50RXZlbnRWZXJpZmllZBI1CgVldmVudBgBIAEoCzImLnRlYXJsZWFkcy5jb3JlLnYxLkFjY2Vzc0V2ZW50VmVyaWZpZWQSDAoEYm9keRgCIAEoCSLZAQodVmVyaWZ5QXR0YWNobWVudEV2ZW50UmVzcG9uc2USOwoLb2JsaWdhdGlvbnMYASADKAsyJi50ZWFybGVhZHMuY29yZS52MS5TaWduYXR1cmVPYmxpZ2F0aW9uEjsKBXZhbHVlGAIgASgLMioudGVhcmxlYWRzLmNvcmUudjEuQXR0YWNobWVudEV2ZW50VmVyaWZpZWRIABIzCgdyZWZ1c2FsGAMgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUigwEKH1ZlcmlmeURvY3VtZW50UHVyZ2VFdmVudFJlcXVlc3QSLQoEYm9keRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhIxCghldmlkZW5jZRgCIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJyCiBWZXJpZnlEb2N1bWVudFB1cmdlRXZlbnRSZXNwb25zZRIOCgRoZWxkGAEgASgISAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lYgZwcm90bzM", [file_tearleads_core_v1_keying, file_tearleads_core_v1_keying_container, file_tearleads_core_v1_keying_container_events]);
 
 /**
  * An event's body, by the events it is of: `document.link` and
@@ -298,90 +298,6 @@ export const VerifyDocumentLinkSetManifestResponseSchema: GenMessage<VerifyDocum
   messageDesc(file_tearleads_core_v1_keying_document_access, 6);
 
 /**
- * `state` is a link-set state and `source` the manifest held as its
- * snapshot, which must have `expected_manifest_hash`, as the manifest the
- * state derives must. `checkpoint` is as for
- * `VerifyDocumentLinkSetManifestRequest`.
- *
- * Without `source` only the state is judged: the answer is `state_held` and
- * never a value.
- *
- * @generated from message tearleads.core.v1.VerifyDocumentLinkSetSnapshotRequest
- */
-export type VerifyDocumentLinkSetSnapshotRequest = Message<"tearleads.core.v1.VerifyDocumentLinkSetSnapshotRequest"> & {
-  /**
-   * @generated from field: tearleads.core.v1.ArtifactJson state = 1;
-   */
-  state?: ArtifactJson | undefined;
-
-  /**
-   * @generated from field: tearleads.core.v1.CitedText expected_manifest_hash = 2;
-   */
-  expectedManifestHash?: CitedText | undefined;
-
-  /**
-   * @generated from field: tearleads.core.v1.AccessManifestSource source = 3;
-   */
-  source?: AccessManifestSource | undefined;
-
-  /**
-   * @generated from field: tearleads.core.v1.AccessManifestCheckpointPath checkpoint = 4;
-   */
-  checkpoint?: AccessManifestCheckpointPath | undefined;
-};
-
-/**
- * Describes the message tearleads.core.v1.VerifyDocumentLinkSetSnapshotRequest.
- * Use `create(VerifyDocumentLinkSetSnapshotRequestSchema)` to create a new message.
- */
-export const VerifyDocumentLinkSetSnapshotRequestSchema: GenMessage<VerifyDocumentLinkSetSnapshotRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_document_access, 7);
-
-/**
- * `state` is the canonical JSON of the normalized state, set beside `value`.
- *
- * @generated from message tearleads.core.v1.VerifyDocumentLinkSetSnapshotResponse
- */
-export type VerifyDocumentLinkSetSnapshotResponse = Message<"tearleads.core.v1.VerifyDocumentLinkSetSnapshotResponse"> & {
-  /**
-   * @generated from oneof tearleads.core.v1.VerifyDocumentLinkSetSnapshotResponse.outcome
-   */
-  outcome: {
-    /**
-     * @generated from field: tearleads.core.v1.AccessManifestRead value = 1;
-     */
-    value: AccessManifestRead;
-    case: "value";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
-     */
-    value: KeyingRefusal;
-    case: "refusal";
-  } | {
-    /**
-     * Always true: the state derives a manifest of the expected hash.
-     *
-     * @generated from field: bool state_held = 3;
-     */
-    value: boolean;
-    case: "stateHeld";
-  } | { case: undefined; value?: undefined };
-
-  /**
-   * @generated from field: string state = 4;
-   */
-  state: string;
-};
-
-/**
- * Describes the message tearleads.core.v1.VerifyDocumentLinkSetSnapshotResponse.
- * Use `create(VerifyDocumentLinkSetSnapshotResponseSchema)` to create a new message.
- */
-export const VerifyDocumentLinkSetSnapshotResponseSchema: GenMessage<VerifyDocumentLinkSetSnapshotResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_document_access, 8);
-
-/**
  * `event` is a signed attachment event, `body` its body, and
  * `signer_public_key` the key the event names. `evidence` holds which event
  * the verifier is for, the verified link set of the document, whether the
@@ -428,7 +344,7 @@ export type VerifyAttachmentEventRequest = Message<"tearleads.core.v1.VerifyAtta
  * Use `create(VerifyAttachmentEventRequestSchema)` to create a new message.
  */
 export const VerifyAttachmentEventRequestSchema: GenMessage<VerifyAttachmentEventRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_document_access, 9);
+  messageDesc(file_tearleads_core_v1_keying_document_access, 7);
 
 /**
  * `body` is the canonical JSON of the normalized body.
@@ -452,7 +368,7 @@ export type AttachmentEventVerified = Message<"tearleads.core.v1.AttachmentEvent
  * Use `create(AttachmentEventVerifiedSchema)` to create a new message.
  */
 export const AttachmentEventVerifiedSchema: GenMessage<AttachmentEventVerified> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_document_access, 10);
+  messageDesc(file_tearleads_core_v1_keying_document_access, 8);
 
 /**
  * The one obligation is the event's signature. A refusal beside it is one
@@ -489,7 +405,7 @@ export type VerifyAttachmentEventResponse = Message<"tearleads.core.v1.VerifyAtt
  * Use `create(VerifyAttachmentEventResponseSchema)` to create a new message.
  */
 export const VerifyAttachmentEventResponseSchema: GenMessage<VerifyAttachmentEventResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_document_access, 11);
+  messageDesc(file_tearleads_core_v1_keying_document_access, 9);
 
 /**
  * `body` is the body of a verified `document.purge` event. `evidence` holds
@@ -516,7 +432,7 @@ export type VerifyDocumentPurgeEventRequest = Message<"tearleads.core.v1.VerifyD
  * Use `create(VerifyDocumentPurgeEventRequestSchema)` to create a new message.
  */
 export const VerifyDocumentPurgeEventRequestSchema: GenMessage<VerifyDocumentPurgeEventRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_document_access, 12);
+  messageDesc(file_tearleads_core_v1_keying_document_access, 10);
 
 /**
  * @generated from message tearleads.core.v1.VerifyDocumentPurgeEventResponse
@@ -547,5 +463,5 @@ export type VerifyDocumentPurgeEventResponse = Message<"tearleads.core.v1.Verify
  * Use `create(VerifyDocumentPurgeEventResponseSchema)` to create a new message.
  */
 export const VerifyDocumentPurgeEventResponseSchema: GenMessage<VerifyDocumentPurgeEventResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_document_access, 13);
+  messageDesc(file_tearleads_core_v1_keying_document_access, 11);
 

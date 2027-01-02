@@ -68,6 +68,11 @@ export async function createFoldersBatch(
   return created;
 }
 
+/** How a user names `group` to the SDK: as their device shows it. */
+export function asShown(group: Group) {
+  return { expectedGroupName: group.name, groupId: group.id };
+}
+
 /** Links `document` into every folder in `folders` and settles once. */
 export async function linkDocumentToFoldersBatch(
   world: ModelOwner,
@@ -148,9 +153,9 @@ export async function settleOrganizationMutation(
  * `objectId` is its local id too.
  *
  * A change that waits only because the server is still preparing is on its way,
- * so it gets until the device counts it as refused or goes offline, or else
- * `timeoutMs`. The same holds for one that asks its user about a move, if the users
- * of `world` agree to those.
+ * also once the device shows that as its failure. So it gets `timeoutMs`, unless
+ * the device goes offline. The same holds for one that asks its user about a move,
+ * if the users of `world` agree to those.
  */
 export async function requireWriteReachedApi(
   world: ModelOwner,
@@ -163,20 +168,24 @@ export async function requireWriteReachedApi(
   for (;;) {
     const queued = await unsentChanges(device, objectId);
     if (queued.length === 0) return;
+    const isOnline =
+      device.sdk.network.online && device.sdk.session.syncEnabled;
     const isAgreed =
+      isOnline &&
       world.options.agreesToMoves === true &&
       (await agreeToMoves(world.model, device, queued));
     const changes = queued.flatMap(({ operations }) => operations);
-    const tries = changes.flatMap(({ lastTryError }) => lastTryError ?? []);
+    const errors = changes.flatMap(({ lastError, lastTryError }) =>
+      [lastError, lastTryError].flatMap((error) => error ?? []),
+    );
     const isPreparing =
-      device.sdk.network.online &&
-      device.sdk.session.syncEnabled &&
+      isOnline &&
       changes.every(
         ({ lastError, refusalCode, status }) =>
-          lastError === null && !refusalCode && status !== "blocked",
+          lastError !== null || (!refusalCode && status !== "blocked"),
       ) &&
-      tries.length > 0 &&
-      tries.every((error) => error.includes(PREPARING_ERROR));
+      errors.length > 0 &&
+      errors.every((error) => error.includes(PREPARING_ERROR));
     if (!(isAgreed || isPreparing) || performance.now() > deadline) {
       throw device.failure(`${write} did not reach the API`);
     }

@@ -11,6 +11,7 @@ import { RefusedEdits } from "./refusedEdits";
 import { readServedKeyEpoch } from "./servedFolder";
 import { trace } from "./trace";
 import {
+  asShown,
   createAdmitOnce,
   heldSummary,
   primary,
@@ -380,10 +381,10 @@ export class World {
     trace(`addToGroup`);
     const device = primary(actor);
     await this.admitOnce(device, member);
+    const targetUserId = member.userId;
     await device.sdk.organizations.addUserToGroup({
-      expectedGroupName: group.name,
-      groupId: group.id,
-      targetUserId: member.userId,
+      ...asShown(group),
+      targetUserId,
     });
     await settleOrganizationMutation(device);
     this.model.addGroupMember(group.id, member.userId);
@@ -396,11 +397,9 @@ export class World {
     device: Device = primary(actor),
   ) {
     trace(`removeFromGroup`);
-    await device.sdk.organizations.removeUserFromGroup({
-      expectedGroupName: group.name,
-      groupId: group.id,
-      removedUserId: member.userId,
-    });
+    const removedUserId = member.userId;
+    const removal = { ...asShown(group), removedUserId };
+    await device.sdk.organizations.removeUserFromGroup(removal);
     await settleOrganizationMutation(device);
     this.model.removeGroupMember(group.id, member.userId);
   }

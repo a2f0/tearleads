@@ -386,7 +386,7 @@ fn forensic_evasion_rollback_and_genesis_rollback_still_persist_incidents() {
         {
             let mut s = state.lock().unwrap();
             s.push_visible(pop_leaf("user-monitor", '4'));
-            s.genesis_tree_size = 1;
+            s.start_from_earlier_log(1);
         }
         let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
         state.lock().unwrap().faults.override_checkpoint_size = Some(0);

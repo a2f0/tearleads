@@ -10,7 +10,8 @@ use tearleads_proto::v1::{
 };
 
 use crate::handlers::testing::{
-    artifact, assert_malformed, assert_refused, assert_verification_refusal, rpc_call,
+    artifact, assert_malformed, assert_refused, assert_verification_refusal, expect_case,
+    object_with, rpc_call,
 };
 use crate::handlers::vector_fixtures::{at, recorded, text, vector, with_arguments};
 use crate::keying::limits::{
@@ -39,7 +40,7 @@ fn page_request(name: &str, fields: &[(&str, &str)]) -> VerifyPrincipalPolicyHis
             text(signer, "userId"),
             text(signer, "signingKeyFingerprint"),
         );
-        let mut held: Vec<(&str, String)> = vec![
+        let held = vec![
             ("principalType", r#""group""#.to_owned()),
             ("principalId", r#""group-1""#.to_owned()),
             ("previous", "null".to_owned()),
@@ -49,16 +50,8 @@ fn page_request(name: &str, fields: &[(&str, &str)]) -> VerifyPrincipalPolicyHis
             ("references", "[]".to_owned()),
             ("checkpoint", text(input, "localCheckpoint")),
         ];
-        for (key, value) in fields {
-            held.retain(|(name, _)| name != key);
-            held.push((key, (*value).to_owned()));
-        }
-        let fields: Vec<String> = held
-            .iter()
-            .map(|(key, value)| format!(r#""{key}":{value}"#))
-            .collect();
         VerifyPrincipalPolicyHistoryPageRequest {
-            page: Some(artifact(&format!("{{{}}}", fields.join(",")))),
+            page: Some(object_with(held, fields)),
             signer_public_keys: vec![vec![9; ML_DSA87_PUBLIC_KEY_BYTES]],
             more: false,
         }
@@ -89,9 +82,7 @@ fn an_accepted_page_is_answered_with_its_signatures_its_walk_and_its_index() {
         assert_eq!(obligation.signature.len(), ML_DSA87_SIGNATURE_BYTES);
         assert_eq!(obligation.public_key, vec![9; ML_DSA87_PUBLIC_KEY_BYTES]);
     }
-    let Some(Outcome::Value(accepted)) = response.outcome else {
-        panic!("expected an accepted page, got {:?}", response.outcome);
-    };
+    let accepted = expect_case!(response.outcome, Outcome::Value);
     let run = accepted.run.unwrap();
     assert_eq!(run.entries.len(), 3);
     assert_eq!(run.latest_authority_entry, None);
@@ -114,9 +105,7 @@ fn a_run_another_follows_is_pending_and_has_no_root() {
     };
     let response = verify(&request).unwrap();
     assert_eq!(response.obligations.len(), 3);
-    let Some(Outcome::Pending(accepted)) = response.outcome else {
-        panic!("expected a pending run, got {:?}", response.outcome);
-    };
+    let accepted = expect_case!(response.outcome, Outcome::Pending);
     let index = accepted.index.unwrap();
     assert_eq!(index.root, None);
     assert_eq!(index.nodes.len(), 96);
@@ -125,9 +114,7 @@ fn a_run_another_follows_is_pending_and_has_no_root() {
 #[test]
 fn a_caller_that_keeps_no_index_is_answered_without_one() {
     let response = verify(&three_states(&[])).unwrap();
-    let Some(Outcome::Value(accepted)) = response.outcome else {
-        panic!("expected an accepted page, got {:?}", response.outcome);
-    };
+    let accepted = expect_case!(response.outcome, Outcome::Value);
     assert!(accepted.index.is_none());
     assert_eq!(accepted.run.unwrap().entries.len(), 3);
 }
@@ -156,9 +143,7 @@ fn a_state_with_no_signature_holds_the_run_back_with_no_obligation() {
     );
     let response = verify(&request).unwrap();
     assert_eq!(response.obligations.len(), 0);
-    let Some(Outcome::Unsigned(held)) = response.outcome else {
-        panic!("expected an unsigned run, got {:?}", response.outcome);
-    };
+    let held = expect_case!(response.outcome, Outcome::Unsigned);
     assert_verification_refusal(
         &held.refusal.unwrap(),
         KeyingVerificationCode::SignatureMismatch,
@@ -175,9 +160,7 @@ fn a_checkpoint_conflict_holds_the_run_back_behind_its_signatures() {
     );
     let response = verify(&request).unwrap();
     assert_eq!(response.obligations.len(), 3);
-    let Some(Outcome::AfterSignatures(held)) = response.outcome else {
-        panic!("expected a run held back, got {:?}", response.outcome);
-    };
+    let held = expect_case!(response.outcome, Outcome::AfterSignatures);
     assert_verification_refusal(
         &held.refusal.unwrap(),
         KeyingVerificationCode::Equivocation,

@@ -1,17 +1,17 @@
 use tearleads_client::ports::{PortError, RngPort};
 use tearleads_client::repos::containers::upsert_container;
 use tearleads_client::repos::documents::get_document_projection;
-use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::search::search_documents_hybrid;
 use tearleads_core::canonical::StringMap;
 
-use crate::crdt::document_shape::{DocumentAttachment, DocumentRowAttribution};
+use super::session_fixture::{EditingDevice, TestResult, file, note_in, set_field};
+use crate::crdt::document_shape::DocumentRowAttribution;
 use crate::editing::{
-    DOCUMENTS_APP_KIND, DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionManager,
+    DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionManager,
     OpenDocumentSessionOptions, TextSpliceEncoding,
 };
 use crate::projectors::ALL_REGISTERED_DOCUMENT_KINDS;
-use crate::test_support::{TempTestDir, TestRng, local_folder, open_chacha_db};
+use crate::test_support::{TempTestDir, local_folder, open_chacha_db};
 
 struct SeqRng(u64);
 
@@ -29,8 +29,7 @@ impl RngPort for SeqRng {
 }
 
 #[test]
-fn interactive_sessions_cover_all_26_registered_document_kinds()
--> Result<(), Box<dyn std::error::Error>> {
+fn interactive_sessions_cover_all_26_registered_document_kinds() -> TestResult {
     let dir = TempTestDir::new("editing-all-26");
     let mut conn = open_chacha_db(&dir, "all26.db", 0x11);
     let mut rng = SeqRng(1);
@@ -49,7 +48,6 @@ fn interactive_sessions_cover_all_26_registered_document_kinds()
         opts.document_kind = kind.to_owned();
         opts.container_id = Some("c-root".to_owned());
         opts.organization_id = Some("org-1".to_owned());
-        opts.create_if_missing = true;
 
         let opened = mgr.open_session(&mut conn, &mut rng, &opts)?;
         assert_eq!(opened.document_kind, kind);
@@ -107,26 +105,15 @@ fn interactive_sessions_cover_all_26_registered_document_kinds()
 }
 
 #[test]
-fn incremental_text_splices_stage_coalescing_and_validation_issues()
--> Result<(), Box<dyn std::error::Error>> {
-    let dir = TempTestDir::new("editing-splice-coalesce");
-    let mut conn = open_chacha_db(&dir, "splice.db", 0x12);
-    let mut rng = TestRng(7);
-    upsert_container(&mut conn, &local_folder("c-1"))?;
-
-    let mut mgr = DocumentSessionManager::new();
-    let mut opts = OpenDocumentSessionOptions::new("doc-card", 42, "2026-04-01T00:00:00Z");
+fn incremental_text_splices_stage_coalescing_and_validation_issues() -> TestResult {
+    let mut dev = EditingDevice::new("editing-splice-coalesce", 7, &["c-1"])?;
+    let mut opts = note_in("c-1", "doc-card", 42, "Hello 👋 world");
     opts.document_kind = "credit_card".to_owned();
-    opts.container_id = Some("c-1".to_owned());
-    opts.create_if_missing = true;
-    opts.initial_text = Some("Hello 👋 world".to_owned());
-    let created = mgr.open_session(&mut conn, &mut rng, &opts)?;
+    let created = dev.open(&opts)?;
     assert_eq!(created.text, "Hello 👋 world");
 
     // Stage multiple keystroke edits in memory without hitting SQLite.
-    let s1 = mgr.apply_edit(
-        &mut conn,
-        &mut rng,
+    let s1 = dev.stage(
         "doc-card",
         &DocumentSessionEdit::SpliceText {
             pos: 8, // UTF-16: "Hello " (6) + "👋" (2) = 8
@@ -134,7 +121,6 @@ fn incremental_text_splices_stage_coalescing_and_validation_issues()
             insert: " Rust!".to_owned(),
             encoding: TextSpliceEncoding::Utf16,
         },
-        DocumentSessionCommitMode::StageOnly,
         "2026-04-01T00:00:01Z",
     )?;
     assert_eq!(s1.text, "Hello 👋 Rust!");
@@ -142,9 +128,7 @@ fn incremental_text_splices_stage_coalescing_and_validation_issues()
     assert!(s1.queued_update_id.is_none());
 
     // Unicode code-point splice + invalid credit card expiration triggers validation issue.
-    let s2 = mgr.apply_edit(
-        &mut conn,
-        &mut rng,
+    let s2 = dev.stage(
         "doc-card",
         &DocumentSessionEdit::Batch(vec![
             DocumentSessionEdit::SpliceText {
@@ -153,12 +137,8 @@ fn incremental_text_splices_stage_coalescing_and_validation_issues()
                 insert: " fast".to_owned(),
                 encoding: TextSpliceEncoding::Unicode,
             },
-            DocumentSessionEdit::SetField {
-                key: "expirationDate".to_owned(),
-                value: Some("not-a-date".to_owned()),
-            },
+            set_field("expirationDate", "not-a-date"),
         ]),
-        DocumentSessionCommitMode::StageOnly,
         "2026-04-01T00:00:02Z",
     )?;
     assert_eq!(s2.text, "Hello 👋 fast Rust!");
@@ -169,43 +149,37 @@ fn incremental_text_splices_stage_coalescing_and_validation_issues()
     );
 
     // Before flush, only the birth update is in SQLite.
-    let queued_before = list_queued_history_updates(&mut conn, DOCUMENTS_APP_KIND, "doc-card")?;
+    let queued_before = dev.queued("doc-card")?;
     assert_eq!(queued_before.len(), 1);
 
     // Flush writes ONE coalesced queued delta containing both staged edits.
-    let flushed = mgr.flush_session_at(
-        &mut conn,
-        &mut rng,
+    let flushed = dev.mgr.flush_session_at(
+        &mut dev.conn,
+        &mut dev.rng,
         "doc-card",
         "2026-04-01T00:00:03Z",
         None,
     )?;
     assert!(!flushed.unsaved_local_edits);
     assert!(flushed.queued_update_id.is_some());
-    let queued_after = list_queued_history_updates(&mut conn, DOCUMENTS_APP_KIND, "doc-card")?;
+    let queued_after = dev.queued("doc-card")?;
     assert_eq!(queued_after.len(), 2);
 
     // Fixing expirationDate clears validation issues.
-    let fixed = mgr.apply_edit(
-        &mut conn,
-        &mut rng,
+    let fixed = dev.save(
         "doc-card",
-        &DocumentSessionEdit::SetField {
-            key: "expirationDate".to_owned(),
-            value: Some("2029-12".to_owned()),
-        },
-        DocumentSessionCommitMode::Immediate,
+        &set_field("expirationDate", "2029-12"),
         "2026-04-01T00:00:04Z",
     )?;
     assert_eq!(fixed.field_validation_issues, Vec::new());
 
     // Close and reopen from SQLite to confirm persistence matches live state.
-    assert!(mgr.close_session("doc-card"));
-    let reopened = mgr.open_session(
-        &mut conn,
-        &mut rng,
-        &OpenDocumentSessionOptions::new("doc-card", 42, "2026-04-01T00:00:05Z"),
-    )?;
+    assert!(dev.mgr.close_session("doc-card"));
+    let reopened = dev.open(&OpenDocumentSessionOptions::new(
+        "doc-card",
+        42,
+        "2026-04-01T00:00:05Z",
+    ))?;
     assert_eq!(reopened.text, "Hello 👋 fast Rust!");
     assert_eq!(
         reopened
@@ -218,27 +192,18 @@ fn incremental_text_splices_stage_coalescing_and_validation_issues()
 }
 
 #[test]
-fn rows_upsert_delete_reorder_and_attachments_add_replace_remove()
--> Result<(), Box<dyn std::error::Error>> {
-    let dir = TempTestDir::new("editing-rows-atts");
-    let mut conn = open_chacha_db(&dir, "rows.db", 0x13);
-    let mut rng = TestRng(11);
-    upsert_container(&mut conn, &local_folder("c-1"))?;
-
-    let mut mgr = DocumentSessionManager::new();
+fn rows_upsert_delete_reorder_and_attachments_add_replace_remove() -> TestResult {
+    let mut dev = EditingDevice::new("editing-rows-atts", 11, &["c-1"])?;
     let mut opts = OpenDocumentSessionOptions::new("doc-todo", 77, "2026-04-01T00:00:00Z");
     opts.document_kind = "todo_list".to_owned();
     opts.container_id = Some("c-1".to_owned());
-    opts.create_if_missing = true;
-    let _ = mgr.open_session(&mut conn, &mut rng, &opts)?;
+    let _ = dev.open(&opts)?;
 
     let attr = DocumentRowAttribution {
         user_id: "user-alice".to_owned(),
         at: "2026-04-01T00:01:00Z".to_owned(),
     };
-    let snap = mgr.apply_edit(
-        &mut conn,
-        &mut rng,
+    let snap = dev.save(
         "doc-todo",
         &DocumentSessionEdit::Batch(vec![
             DocumentSessionEdit::UpsertRow {
@@ -263,7 +228,6 @@ fn rows_upsert_delete_reorder_and_attachments_add_replace_remove()
                 attribution: attr.clone(),
             },
         ]),
-        DocumentSessionCommitMode::Immediate,
         "2026-04-01T00:01:00Z",
     )?;
     let ids: Vec<&str> = snap.rows.iter().map(|r| r.id.as_str()).collect();
@@ -271,16 +235,14 @@ fn rows_upsert_delete_reorder_and_attachments_add_replace_remove()
 
     // Replace all fields on r2 (drops "notes") and delete r1 in a single CRDT commit.
     let stops_before = crate::editing::DocumentHistoryViewer::open_from_storage(
-        &mut conn,
+        &mut dev.conn,
         crate::editing::DOCUMENTS_APP_KIND,
         "doc-todo",
     )?
     .ok_or("missing history viewer")?
     .stops()
     .len();
-    let snap = mgr.apply_edit(
-        &mut conn,
-        &mut rng,
+    let snap = dev.save(
         "doc-todo",
         &DocumentSessionEdit::Batch(vec![
             DocumentSessionEdit::UpsertRow {
@@ -293,7 +255,6 @@ fn rows_upsert_delete_reorder_and_attachments_add_replace_remove()
                 row_id: "r1".to_owned(),
             },
         ]),
-        DocumentSessionCommitMode::Immediate,
         "2026-04-01T00:02:00Z",
     )?;
     let ids: Vec<&str> = snap.rows.iter().map(|r| r.id.as_str()).collect();
@@ -307,7 +268,7 @@ fn rows_upsert_delete_reorder_and_attachments_add_replace_remove()
             .contains_key("notes")
     );
     let stops_after = crate::editing::DocumentHistoryViewer::open_from_storage(
-        &mut conn,
+        &mut dev.conn,
         crate::editing::DOCUMENTS_APP_KIND,
         "doc-todo",
     )?
@@ -316,55 +277,27 @@ fn rows_upsert_delete_reorder_and_attachments_add_replace_remove()
     .len();
     // Batch commits into at most one new history stop (never N stops for N sub-edits).
     assert!(stops_after <= stops_before + 1);
-    verify_attachment_mutations(&mut conn, &mut rng, &mut mgr)
+    verify_attachment_mutations(&mut dev)
 }
 
-fn verify_attachment_mutations(
-    conn: &mut tearleads_sqlite::NativeSqliteConnection,
-    rng: &mut TestRng,
-    mgr: &mut DocumentSessionManager,
-) -> Result<(), Box<dyn std::error::Error>> {
+fn verify_attachment_mutations(dev: &mut EditingDevice) -> TestResult {
     // Attachments: add two, replace first (preserving order!), remove second.
-    let att_a = DocumentAttachment {
-        slot_id: "slot-a".to_owned(),
-        name: "a.pdf".to_owned(),
-        mime_type: Some("application/pdf".to_owned()),
-        byte_length: 100,
-        content_sha256: "aa".repeat(32),
-    };
-    let att_b = DocumentAttachment {
-        slot_id: "slot-b".to_owned(),
-        name: "b.png".to_owned(),
-        mime_type: Some("image/png".to_owned()),
-        byte_length: 200,
-        content_sha256: "bb".repeat(32),
-    };
-    let _ = mgr.apply_edit(
-        conn,
-        rng,
+    let att_a = file("slot-a", "a.pdf", "application/pdf", 100, "aa");
+    let att_b = file("slot-b", "b.png", "image/png", 200, "bb");
+    let _ = dev.save(
         "doc-todo",
         &DocumentSessionEdit::AddAttachments {
             attachments: vec![att_a, att_b],
             settle_deferred_initial_update: false,
         },
-        DocumentSessionCommitMode::Immediate,
         "2026-04-01T00:03:00Z",
     )?;
-    let snap = mgr.apply_edit(
-        conn,
-        rng,
+    let snap = dev.save(
         "doc-todo",
         &DocumentSessionEdit::ReplaceAttachment {
-            attachment: DocumentAttachment {
-                slot_id: "slot-a".to_owned(),
-                name: "a-v2.pdf".to_owned(),
-                mime_type: Some("application/pdf".to_owned()),
-                byte_length: 150,
-                content_sha256: "cc".repeat(32),
-            },
+            attachment: file("slot-a", "a-v2.pdf", "application/pdf", 150, "cc"),
             settle_deferred_initial_update: false,
         },
-        DocumentSessionCommitMode::Immediate,
         "2026-04-01T00:04:00Z",
     )?;
     let slot_ids: Vec<&str> = snap
@@ -378,14 +311,11 @@ fn verify_attachment_mutations(
         Some("a-v2.pdf")
     );
 
-    let snap = mgr.apply_edit(
-        conn,
-        rng,
+    let snap = dev.save(
         "doc-todo",
         &DocumentSessionEdit::RemoveAttachments {
             slot_ids: vec!["slot-b".to_owned()],
         },
-        DocumentSessionCommitMode::Immediate,
         "2026-04-01T00:05:00Z",
     )?;
     assert_eq!(snap.attachments.len(), 1);

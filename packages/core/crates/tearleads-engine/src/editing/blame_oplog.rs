@@ -2,6 +2,8 @@
 //! per-field / per-row revision history derived from
 //! `LoroDoc::export_json_updates_without_peer_compression`.
 
+use std::cmp::Ordering;
+
 use loro::{
     ContainerID, ContainerType, JsonListOp, JsonMapOp, JsonOpContent, JsonSchema, LoroDoc,
     LoroValue, PeerID, VersionVector,
@@ -134,6 +136,14 @@ pub(super) fn collect_map_winners(schema: &JsonSchema) -> StringMap<MapKeyWinner
     winners
 }
 
+/// Compares two operations by Lamport time, peer and counter.
+fn in_op_order(left: (u32, &str, i32), right: (u32, &str, i32)) -> Ordering {
+    left.0
+        .cmp(&right.0)
+        .then_with(|| compare_canonical_strings(left.1, right.1))
+        .then_with(|| left.2.cmp(&right.2))
+}
+
 /// Returns chronological revisions of structured field `field_key` in `fields`,
 /// ordered by `(lamport, op_peer_id, op_counter)` with counter-exact attribution.
 ///
@@ -180,10 +190,10 @@ pub fn inspect_field_history(
     }
 
     tearleads_core::canonical::sort_stable_by(&mut entries, |l, r| {
-        l.lamport
-            .cmp(&r.lamport)
-            .then_with(|| compare_canonical_strings(&l.op_peer_id, &r.op_peer_id))
-            .then_with(|| l.op_counter.cmp(&r.op_counter))
+        in_op_order(
+            (l.lamport, &l.op_peer_id, l.op_counter),
+            (r.lamport, &r.op_peer_id, r.op_counter),
+        )
     });
     Ok(entries)
 }
@@ -428,10 +438,10 @@ pub fn inspect_row_history(
         collect_row_history_for_change(change, &idx, &resolver, row_id, &mut entries);
     }
     tearleads_core::canonical::sort_stable_by(&mut entries, |l, r| {
-        l.lamport
-            .cmp(&r.lamport)
-            .then_with(|| compare_canonical_strings(&l.op_peer_id, &r.op_peer_id))
-            .then_with(|| l.op_counter.cmp(&r.op_counter))
+        in_op_order(
+            (l.lamport, &l.op_peer_id, l.op_counter),
+            (r.lamport, &r.op_peer_id, r.op_counter),
+        )
     });
     Ok(entries)
 }

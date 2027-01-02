@@ -47,31 +47,6 @@ macro_rules! digest_call {
     };
 }
 
-/// What a container access manifest says of its container.
-const CONTAINER_STRUCTURE: DigestMethod = DigestMethod {
-    call: digest_call!(
-        "tearleads.core.v1.ContainerKeyingService/ContainerAccessStructuralHash",
-        ContainerAccessStructuralHashRequest { structural },
-        ContainerAccessStructuralHashResponse,
-        container_access_structural_hash_response
-    ),
-    field: "structural",
-    accepted: r#"{"parentContainerId":"container-parent","parentManifestHash":"abababababababababababababababababababababababababababababababab","systemSlot":"sys_v1_A-_z0A-_z0A-_z0A-_z0A-_z0A-_z0A-_z0A-_z0abc","metadataDocumentId":"document-metadata"}"#,
-    digest: "14cd9098e943def7c4817d7ff9d896668fb4c46146f68cc8d3f5f5dc3394150c",
-    refused: [
-        r#""sys_v1_A"#,
-        r#""sys_v2_A"#,
-        "container system slot is invalid",
-    ],
-    noted: Noted {
-        stand_in: [r#""document-metadata""#, "null"],
-        key: "metadataDocumentId",
-        kind: JsValueKind::Undefined,
-        utf16: Vec::new,
-        refusal: "container access metadata state.metadataDocumentId must be a string",
-    },
-};
-
 /// The domain of a content record's nonce.
 const NONCE_DOMAIN: DigestMethod = DigestMethod {
     call: digest_call!(
@@ -148,12 +123,7 @@ const PAIRING_COMMITMENT: DigestMethod = DigestMethod {
     },
 };
 
-const METHODS: [DigestMethod; 4] = [
-    CONTAINER_STRUCTURE,
-    NONCE_DOMAIN,
-    HISTORY_LEAF,
-    PAIRING_COMMITMENT,
-];
+const METHODS: [DigestMethod; 3] = [NONCE_DOMAIN, HISTORY_LEAF, PAIRING_COMMITMENT];
 
 impl DigestMethod {
     /// Asserts `changed`, which is not the accepted artifact, is refused.

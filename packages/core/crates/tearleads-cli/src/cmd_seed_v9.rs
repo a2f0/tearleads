@@ -378,6 +378,7 @@ where
             folder_id,
             Some(primary_doc_id),
             &writer,
+            None,
             now_iso,
         )
         .map_err(|err| {

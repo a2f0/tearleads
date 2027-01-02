@@ -1,102 +1,81 @@
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
-use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
+use tearleads_client::repos::containers::upsert_container;
 use tearleads_client::repos::documents::{
-    DocumentProjectionRecord, DocumentRecord, get_document_projection,
-    replace_document_container_links, upsert_document, upsert_document_projection,
+    DocumentRecord, get_document_projection, replace_document_container_links, upsert_document,
+    upsert_document_projection,
 };
-use tearleads_client::repos::history::{
-    DocumentHistoryCheckpoint, list_queued_history_updates, save_history_checkpoint_cas,
-};
+use tearleads_client::repos::history::{list_queued_history_updates, save_history_checkpoint_cas};
 use tearleads_client::repos::tombstone_holds::{
     ContainerDocumentTombstoneHold, save_tombstone_hold,
 };
 
-use crate::crdt::document_shape::DocumentAttachment;
+use super::session_fixture::{CREATED_AT, EditingDevice, TestResult, checkpoint, file, note_in};
 use crate::crdt::{
-    create_document_with_peer_id, decode_base64, empty_version_vector, encode_base64,
-    encode_version_vector, export_all_updates, get_import_blob_metadata,
+    create_document_with_peer_id, decode_base64, empty_version_vector, encode_version_vector,
+    export_all_updates, get_import_blob_metadata,
 };
-use crate::editing::local_projection_queries::compute_container_metadata_ready;
+use crate::editing::local_projection_queries::{
+    ProjectionContainerNode, compute_container_metadata_ready,
+};
 use crate::editing::{
-    CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND, DocumentSessionCommitMode,
-    DocumentSessionEdit, DocumentSessionManager, EditingError, OpenDocumentSessionOptions,
-    PendingDownloadObjectKind, PendingDownloadQueueItem, PendingDownloadReason,
-    discard_recovery_folder, list_pending_downloads, list_recovery_folders,
+    CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND, DocumentSessionEdit, EditingError,
+    OpenDocumentSessionOptions, PendingDownloadObjectKind, PendingDownloadQueueItem,
+    PendingDownloadReason, discard_recovery_folder, list_pending_downloads, list_recovery_folders,
     set_container_primary_document,
 };
 use crate::sync::RecordWriter;
 use crate::test_support::{
-    TempTestDir, TestRng, local_folder, note_projection, open_chacha_db, seed_document_stub,
-    synced_document,
+    TempTestDir, local_folder, note_projection, open_chacha_db, seed_document_stub, synced_document,
 };
-
-const WRITER: RecordWriter = RecordWriter {
-    peer_id: 601,
-    peer_salt: None,
-    new_row_salt: None,
-};
-
-fn insert_container(
-    conn: &mut tearleads_sqlite::NativeSqliteConnection,
-    id: &str,
-    name: &str,
-    access: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
-    upsert_container(
-        conn,
-        &ContainerRecord {
-            display_name: Some(name.to_owned()),
-            effective_access_level: access.to_owned(),
-            ..local_folder(id)
-        },
-    )?;
-    Ok(())
-}
 
 fn seed_unhydrated_shell(
     conn: &mut tearleads_sqlite::NativeSqliteConnection,
     local_id: &str,
     document_id: &str,
     container_id: &str,
-    title: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> TestResult {
     seed_document_stub(conn, DOCUMENTS_APP_KIND, local_id, document_id);
     upsert_document_projection(
         conn,
-        &DocumentProjectionRecord {
-            local_id: local_id.to_owned(),
-            document_id: Some(document_id.to_owned()),
-            container_id: Some(container_id.to_owned()),
-            organization_id: Some("org-1".to_owned()),
-            document_kind: "note".to_owned(),
-            icon: None,
-            title: title.to_owned(),
-            updated_at: "2026-04-01T00:00:00Z".to_owned(),
-        },
+        &note_projection(local_id, document_id, container_id, CREATED_AT),
         "",
         None,
     )?;
     Ok(())
 }
 
-#[test]
-fn a_folder_takes_only_a_document_that_was_read_as_its_primary_one()
--> Result<(), Box<dyn std::error::Error>> {
-    let dir = TempTestDir::new("editing-local-proj");
-    let mut conn = open_chacha_db(&dir, "proj.db", 0x32);
-    let mut rng = TestRng(9);
-    insert_container(&mut conn, "c-work", "Work", "admin")?;
-    insert_container(&mut conn, "c-ro", "ReadOnly", "read")?;
+fn set_primary(
+    dev: &mut EditingDevice,
+    folder: &str,
+    document_id: Option<&str>,
+    at: &str,
+) -> Result<ProjectionContainerNode, EditingError> {
+    let writer = RecordWriter {
+        peer_id: 601,
+        peer_salt: None,
+        new_row_salt: None,
+    };
+    set_container_primary_document(
+        &mut dev.conn,
+        &mut dev.rng,
+        folder,
+        document_id,
+        &writer,
+        None,
+        at,
+    )
+}
 
-    let mut mgr = DocumentSessionManager::new();
-    let mut opts = OpenDocumentSessionOptions::new("doc-hyd", 600, "2026-04-01T00:00:00Z");
+#[test]
+fn a_folder_takes_only_a_document_that_was_read_as_its_primary_one() -> TestResult {
+    let mut dev = EditingDevice::new("editing-local-proj", 9, &[])?;
+    dev.add_folder("c-work", "Work", "admin")?;
+    dev.add_folder("c-ro", "ReadOnly", "read")?;
+    let mut opts = note_in("c-work", "doc-hyd", 600, "Hydrated");
     opts.document_id = Some("srv-hyd".to_owned());
-    opts.container_id = Some("c-work".to_owned());
     opts.organization_id = Some("org-1".to_owned());
-    opts.create_if_missing = true;
-    opts.initial_text = Some("Hydrated".to_owned());
-    let _ = mgr.open_session(&mut conn, &mut rng, &opts)?;
-    seed_unhydrated_shell(&mut conn, "doc-shell", "srv-shell", "c-work", "Shell")?;
+    let _ = dev.open(&opts)?;
+    seed_unhydrated_shell(&mut dev.conn, "doc-shell", "srv-shell", "c-work")?;
 
     assert!(compute_container_metadata_ready(None, None));
     assert!(!compute_container_metadata_ready(Some("m1"), Some("")));
@@ -106,28 +85,14 @@ fn a_folder_takes_only_a_document_that_was_read_as_its_primary_one()
     ));
     assert!(compute_container_metadata_ready(Some("m1"), Some("AQ==")));
 
-    let updated = set_container_primary_document(
-        &mut conn,
-        &mut rng,
-        "c-work",
-        Some("srv-hyd"),
-        &WRITER,
-        "2026-04-01T00:05:00Z",
-    )?;
+    let updated = set_primary(&mut dev, "c-work", Some("srv-hyd"), "2026-04-01T00:05:00Z")?;
     assert_eq!(updated.primary_document_id.as_deref(), Some("srv-hyd"));
 
     // Updating primaryDocumentId a second time emits an incremental delta (not full history).
-    let cleared = set_container_primary_document(
-        &mut conn,
-        &mut rng,
-        "c-work",
-        None,
-        &WRITER,
-        "2026-04-01T00:05:01Z",
-    )?;
+    let cleared = set_primary(&mut dev, "c-work", None, "2026-04-01T00:05:01Z")?;
     assert!(cleared.primary_document_id.is_none());
     let outbox_rows =
-        list_queued_history_updates(&mut conn, CONTAINER_METADATA_APP_KIND, "c-work")?;
+        list_queued_history_updates(&mut dev.conn, CONTAINER_METADATA_APP_KIND, "c-work")?;
     assert_eq!(outbox_rows.len(), 2);
     let second = outbox_rows.last().ok_or("missing second outbox row")?;
     let second_bytes = decode_base64(&second.update_data)?;
@@ -137,34 +102,23 @@ fn a_folder_takes_only_a_document_that_was_read_as_its_primary_one()
         empty_version_vector()
     );
     assert!(matches!(
-        set_container_primary_document(
-            &mut conn,
-            &mut rng,
+        set_primary(
+            &mut dev,
             "c-work",
             Some("srv-shell"),
-            &WRITER,
-            "2026-04-01T00:05:01Z",
+            "2026-04-01T00:05:01Z"
         ),
         Err(EditingError::PrimaryDocumentUnavailable { .. })
     ));
     assert!(matches!(
-        set_container_primary_document(
-            &mut conn,
-            &mut rng,
-            "c-ro",
-            Some("srv-hyd"),
-            &WRITER,
-            "2026-04-01T00:05:02Z",
-        ),
+        set_primary(&mut dev, "c-ro", Some("srv-hyd"), "2026-04-01T00:05:02Z"),
         Err(EditingError::ReadOnlyAccess(_))
     ));
     Ok(())
 }
 
 /// A note in `c-dormant`. A listing has hidden it in the next folder that it is linked to.
-fn add_note_of_lost_folder(
-    conn: &mut tearleads_sqlite::NativeSqliteConnection,
-) -> Result<(), Box<dyn std::error::Error>> {
+fn add_note_of_lost_folder(conn: &mut tearleads_sqlite::NativeSqliteConnection) -> TestResult {
     let at = "2026-04-01T00:00:00Z";
     let links = ["c-dormant", "c-hidden", "c-live"];
     replace_document_container_links(conn, "srv-note", &links, at)?;
@@ -184,9 +138,7 @@ fn add_note_of_lost_folder(
     Ok(())
 }
 
-fn seed_discard_intent_fixtures(
-    conn: &mut tearleads_sqlite::NativeSqliteConnection,
-) -> Result<(), Box<dyn std::error::Error>> {
+fn seed_discard_intent_fixtures(conn: &mut tearleads_sqlite::NativeSqliteConnection) -> TestResult {
     let _ = conn.exec(&SqlQuery {
         sql: r#"INSERT INTO "local_intents"
                 (id, lane, intent_type, subject_id, local_id, target_container_id, sync_status, failure_code, created_at, updated_at)
@@ -217,7 +169,7 @@ type IntentTarget = (String, Option<String>);
 
 fn remaining_intent_targets(
     conn: &mut tearleads_sqlite::NativeSqliteConnection,
-) -> Result<Vec<IntentTarget>, Box<dyn std::error::Error>> {
+) -> TestResult<Vec<IntentTarget>> {
     Ok(conn
         .exec(&SqlQuery {
             sql: r#"SELECT id, target_container_id FROM "local_intents" ORDER BY id"#.to_owned(),
@@ -240,11 +192,10 @@ fn remaining_intent_targets(
 }
 
 #[test]
-fn recovery_folders_and_pending_downloads_work_end_to_end() -> Result<(), Box<dyn std::error::Error>>
-{
+fn recovery_folders_and_pending_downloads_work_end_to_end() -> TestResult {
     let dir = TempTestDir::new("editing-recovery-dl");
     let mut conn = open_chacha_db(&dir, "rec.db", 0x33);
-    insert_container(&mut conn, "c-live", "Live", "admin")?;
+    upsert_container(&mut conn, &local_folder("c-live"))?;
 
     let _ = conn.exec(&SqlQuery {
         sql: r#"INSERT INTO "dormant_container_metadata"
@@ -270,14 +221,13 @@ fn recovery_folders_and_pending_downloads_work_end_to_end() -> Result<(), Box<dy
     )?;
     let _ = save_history_checkpoint_cas(
         &mut conn,
-        &DocumentHistoryCheckpoint {
-            app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
-            local_id: "c-dormant".to_owned(),
-            snapshot: encode_base64(&meta_bytes),
-            end_version_vector: meta_vv,
-            revision: "rev-d1".to_owned(),
-            updated_at: "2026-04-01T00:00:00Z".to_owned(),
-        },
+        &checkpoint(
+            CONTAINER_METADATA_APP_KIND,
+            "c-dormant",
+            &meta_bytes,
+            &meta_vv,
+            "rev-d1",
+        ),
         None,
     )?;
     add_note_of_lost_folder(&mut conn)?;
@@ -327,45 +277,30 @@ fn recovery_folders_and_pending_downloads_work_end_to_end() -> Result<(), Box<dy
 }
 
 #[test]
-fn pending_downloads_lists_unhydrated_shells_and_unheld_attachments()
--> Result<(), Box<dyn std::error::Error>> {
-    let dir = TempTestDir::new("editing-pending-dl");
-    let mut conn = open_chacha_db(&dir, "dl.db", 0x34);
-    let mut rng = TestRng(15);
-    insert_container(&mut conn, "c-live", "Live", "admin")?;
-    seed_unhydrated_shell(
-        &mut conn,
-        "doc-unhyd",
-        "srv-unhyd",
-        "c-live",
-        "Pending Shell",
-    )?;
-
-    let mut mgr = DocumentSessionManager::new();
+fn pending_downloads_lists_unhydrated_shells_and_unheld_attachments() -> TestResult {
+    let mut dev = EditingDevice::new("editing-pending-dl", 15, &[])?;
+    dev.add_folder("c-live", "Live", "admin")?;
+    seed_unhydrated_shell(&mut dev.conn, "doc-unhyd", "srv-unhyd", "c-live")?;
     let mut opts = OpenDocumentSessionOptions::new("doc-att", 700, "2026-04-01T00:01:00Z");
     opts.document_id = Some("srv-att".to_owned());
     opts.container_id = Some("c-live".to_owned());
-    opts.create_if_missing = true;
-    let _ = mgr.open_session(&mut conn, &mut rng, &opts)?;
-    let _ = mgr.apply_edit(
-        &mut conn,
-        &mut rng,
+    let _ = dev.open(&opts)?;
+    let _ = dev.save(
         "doc-att",
         &DocumentSessionEdit::AddAttachments {
-            attachments: vec![DocumentAttachment {
-                slot_id: "s-missing".to_owned(),
-                name: "report.pdf".to_owned(),
-                mime_type: Some("application/pdf".to_owned()),
-                byte_length: 1024,
-                content_sha256: "ee".repeat(32),
-            }],
+            attachments: vec![file(
+                "s-missing",
+                "report.pdf",
+                "application/pdf",
+                1024,
+                "ee",
+            )],
             settle_deferred_initial_update: false,
         },
-        DocumentSessionCommitMode::Immediate,
         "2026-04-01T00:01:10Z",
     )?;
 
-    let queue = list_pending_downloads(&mut conn)?;
+    let queue = list_pending_downloads(&mut dev.conn)?;
     assert!(queue.iter().any(|item| matches!(
         item,
         PendingDownloadQueueItem::Content {

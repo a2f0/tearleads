@@ -30,7 +30,6 @@ const REQUIRE = "requireContainerPathUserAccess";
 const RESOLVE = "resolveContainerPathUserAccessLevel";
 const HISTORICAL = "resolveHistoricalContainerPathUserAccessLevel";
 const STATES = "resolveContainerStatePathUserAccessLevel";
-const EDGE = "verifyContainerParentEdge";
 
 type Path = readonly ReturnType<typeof verified>[];
 
@@ -190,10 +189,9 @@ test("container paths answer as their recorded vectors say", async () => {
   await expectKeyingVectorFile(
     "container/container_path_access.jsonl",
     [
-      "assertContainerPathIntegrity, requireContainerPathUserAccess, the three",
-      "resolve*ContainerPathUserAccessLevel functions, and",
-      "verifyContainerParentEdge. `crossing` is what of the arguments the core",
-      "reads.",
+      "assertContainerPathIntegrity, requireContainerPathUserAccess, and the three",
+      "resolve*ContainerPathUserAccessLevel functions. `crossing` is what of the",
+      "arguments the core reads.",
       "Recorded from packages/crypto/src/keying/containerAccess at 31c9ea97e,",
       "under Bun 1.4.3.",
     ],
@@ -208,6 +206,6 @@ test("container paths answer as their recorded vectors say", async () => {
       [HISTORICAL]: (args: { input: Resolve }) =>
         resolveHistoricalContainerPathUserAccessLevel(args.input),
     },
-    { ignoreCrossing: true, coreOnly: [REQUIRE, STATES, EDGE] },
+    { ignoreCrossing: true, coreOnly: [REQUIRE, STATES] },
   );
 });

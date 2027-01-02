@@ -331,7 +331,7 @@ fn unpinned_signers_only_propagates_through_admins_phase() {
 }
 
 struct OrgWarmTransparencyFixture {
-    log: crate::transparency::tests_proto_transparency::ProtoLogFixture,
+    log: tearleads_core::transparency::test_log::TestLog,
     bob: IdentityFixture,
     v2_state_hash: String,
     policy_body: Value,
@@ -346,7 +346,7 @@ fn build_org_warm_transparency_fixture(now_iso: &str) -> OrgWarmTransparencyFixt
     use tearleads_core::transparency::{PrincipalPolicyHeadLeaf, TransparencyLeaf};
 
     use crate::transparency::tests_proto_transparency::{
-        API_ORIGIN, ProtoLogFixture, build_verified_user_identity,
+        API_ORIGIN, build_verified_user_identity, staging_log,
     };
 
     let alice = IdentityFixture::generate(11, "22222222-2222-4222-8222-222222222222");
@@ -374,7 +374,7 @@ fn build_org_warm_transparency_fixture(now_iso: &str) -> OrgWarmTransparencyFixt
         ]
     }]);
 
-    let mut log = ProtoLogFixture::new([0x41; 32], [0x42; 32]);
+    let mut log = staging_log(0x41, 0x42);
     let idx_v1 = log.append(&TransparencyLeaf::PrincipalPolicyHead(
         PrincipalPolicyHeadLeaf {
             organization_id: ORG_ID.to_owned(),
@@ -424,11 +424,11 @@ fn start_org_warm_harness(
 
     use crate::host_bridge::EngineHostCallbacks;
     use crate::tests_proto_dispatch::ProtoHarness;
-    use crate::transparency::tests_proto_transparency::API_ORIGIN;
+    use crate::transparency::tests_proto_transparency::{API_ORIGIN, trusting};
 
     let mut h = ProtoHarness::open_migrated().unwrap();
     let now_ms = h.host.now_ms();
-    let manifest_json = serialize_transparency_trust_manifest(&fx.log.manifest()).unwrap();
+    let manifest_json = serialize_transparency_trust_manifest(&trusting(&fx.log)).unwrap();
     let _: SyncInitResponse = h
         .call(
             "tearleads.engine.v1.EngineSyncService/SyncInit",
@@ -506,7 +506,7 @@ fn org_policy_warm_same_tree_size_stale_witness_replay_transitions_sync_status_t
 
     use crate::host_bridge::format_epoch_ms_iso;
     use crate::transparency::tests_proto_transparency::{
-        LOG_ID, bundle_envelope_json, deliver_json,
+        LOG_ID, bundle_envelope_json, deliver_json, leaf_proof,
     };
 
     let bootstrap_iso = format_epoch_ms_iso(1_760_000_000_000);
@@ -517,10 +517,9 @@ fn org_policy_warm_same_tree_size_stale_witness_replay_transitions_sync_status_t
 
     // Step 1: fresh bundle at treeSize=3 commits fresh pin (status = Verified) and
     // triggers step 2 (`GET /auth/user-identity/{alice}` with `transparency_gate` header).
-    fx.policy_body["transparencyProof"] = bundle_envelope_json(&fx.log.bundle_indices(
-        3,
-        0,
-        &now_iso,
+    fx.policy_body["transparencyProof"] = bundle_envelope_json(&fx.log.at(&now_iso).bundle(
+        (3, 3),
+        (0, 0),
         now_unix - 30,
         &[fx.idx_v1, fx.idx_v2],
     ));
@@ -549,10 +548,7 @@ fn org_policy_warm_same_tree_size_stale_witness_replay_transitions_sync_status_t
     // OrgPolicyWarm returns None via PolicyWarmOutcome::Retry, so only `note_new_taped_expirations`
     // transitions SyncStatus Verified -> Expired.
     fx.alice_body["transparencyProof"] =
-        bundle_envelope_json(
-            &fx.log
-                .bundle(3, 3, &now_iso, now_unix - 90_000, fx.idx_alice),
-        );
+        leaf_proof(&fx.log, (3, 3, fx.idx_alice), &now_iso, now_unix - 90_000);
     let status = deliver_json(&mut h, req_identity, &fx.alice_body)
         .unwrap()
         .status
