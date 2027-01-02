@@ -128,72 +128,42 @@ test("a collapsed compact drawer reads as syncing while a lost copy is fetched",
 test("compact drawer auto-expands on attach and resets when cleared or switching notes", () => {
   const first = {} as DocumentStore;
   const second = {} as DocumentStore;
-  const view = render(
-    <DocumentContext.Provider value={first}>
-      {buildCompactNote({ attachments: [], attachmentsAddedRevision: 0 })}
-    </DocumentContext.Provider>,
+  const noteIn = (
+    store: DocumentStore,
+    attachments: DocumentAttachment[],
+    attachmentsAddedRevision = 1,
+  ) => (
+    <DocumentContext.Provider value={store}>
+      {buildCompactNote({ attachments, attachmentsAddedRevision })}
+    </DocumentContext.Provider>
   );
+  const view = render(noteIn(first, [], 0));
+  const expectExpanded = (expanded: "false" | "true") =>
+    expect(
+      view
+        .getByRole("button", { name: /Attachments · 1/u })
+        .getAttribute("aria-expanded"),
+    ).toBe(expanded);
 
   // Revision bumps before the new attachment snapshot lands; list opens as
   // soon as the attachment arrives instead of collapsing back to empty.
-  view.rerender(
-    <DocumentContext.Provider value={first}>
-      {buildCompactNote({ attachments: [], attachmentsAddedRevision: 1 })}
-    </DocumentContext.Provider>,
-  );
-  view.rerender(
-    <DocumentContext.Provider value={first}>
-      {buildCompactNote({
-        attachments: [imageAttachment],
-        attachmentsAddedRevision: 1,
-      })}
-    </DocumentContext.Provider>,
-  );
-  expect(
-    view
-      .getByRole("button", { name: /Attachments · 1/u })
-      .getAttribute("aria-expanded"),
-  ).toBe("true");
+  view.rerender(noteIn(first, []));
+  view.rerender(noteIn(first, [imageAttachment]));
+  expectExpanded("true");
   expect(view.getByRole("list", { name: "Attachments" })).toBeTruthy();
 
   // Switching to another note with attachments collapses the drawer again.
-  view.rerender(
-    <DocumentContext.Provider value={second}>
-      {buildCompactNote({
-        attachments: [pdfAttachment],
-        attachmentsAddedRevision: 1,
-      })}
-    </DocumentContext.Provider>,
-  );
-  expect(
-    view
-      .getByRole("button", { name: /Attachments · 1/u })
-      .getAttribute("aria-expanded"),
-  ).toBe("false");
+  view.rerender(noteIn(second, [pdfAttachment]));
+  expectExpanded("false");
   expect(view.queryByRole("list", { name: "Attachments" })).toBeNull();
 
   // Expand then clear all attachments -> collapses back so a later arrival
   // does not pop open unasked.
   fireEvent.click(view.getByRole("button", { name: /Attachments · 1/u }));
   expect(view.getByRole("list", { name: "Attachments" })).toBeTruthy();
-  view.rerender(
-    <DocumentContext.Provider value={second}>
-      {buildCompactNote({ attachments: [], attachmentsAddedRevision: 1 })}
-    </DocumentContext.Provider>,
-  );
-  view.rerender(
-    <DocumentContext.Provider value={second}>
-      {buildCompactNote({
-        attachments: [pdfAttachment],
-        attachmentsAddedRevision: 1,
-      })}
-    </DocumentContext.Provider>,
-  );
-  expect(
-    view
-      .getByRole("button", { name: /Attachments · 1/u })
-      .getAttribute("aria-expanded"),
-  ).toBe("false");
+  view.rerender(noteIn(second, []));
+  view.rerender(noteIn(second, [pdfAttachment]));
+  expectExpanded("false");
 });
 
 test("an in-flight attach started on note A does not expand note B after switching", async () => {

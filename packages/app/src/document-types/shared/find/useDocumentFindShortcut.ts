@@ -239,42 +239,16 @@ function dispatchFindShortcutEvent(
   handleOpenFindEscape(event, container, callbacks.onClose);
 }
 
-export function useDocumentFindShortcut(params: {
+export function useDocumentFindShortcut({
+  containerRef,
+  enabled = true,
+  ...callbacks
+}: FindShortcutCallbacks & {
   readonly containerRef: RefObject<HTMLElement | null>;
   readonly enabled?: boolean | undefined;
-  readonly getSelectedText?: (() => string | null) | undefined;
-  readonly isOpen: boolean;
-  readonly onClose: (reason?: DocumentFindCloseReason) => void;
-  readonly onNext: () => void;
-  readonly onOpen: (initialQuery?: string) => void;
-  readonly onPrevious: () => void;
 }): void {
-  const {
-    containerRef,
-    enabled = true,
-    getSelectedText,
-    isOpen,
-    onClose,
-    onNext,
-    onOpen,
-    onPrevious,
-  } = params;
-  const callbacksRef = useRef<FindShortcutCallbacks>({
-    getSelectedText,
-    isOpen,
-    onClose,
-    onNext,
-    onOpen,
-    onPrevious,
-  });
-  callbacksRef.current = {
-    getSelectedText,
-    isOpen,
-    onClose,
-    onNext,
-    onOpen,
-    onPrevious,
-  };
+  const callbacksRef = useRef<FindShortcutCallbacks>(callbacks);
+  callbacksRef.current = callbacks;
 
   useEffect(() => {
     if (!enabled) {
