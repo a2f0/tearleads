@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { ApiClient } from "@tearleads/api-client";
 import { db } from "@tearleads/api-shared/postgres";
 import {
   principalHistoryIndexNodes,
@@ -7,6 +6,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import { clearPrincipalPolicySignatureCaches } from "@tearleads/crypto/principal-policy-test-fixtures";
 import { createTestUser } from "@tearleads/test-utils";
+import { getOrganizationPolicyHistoryOperation } from "@tearleads/validators/operation";
 import { PrincipalPolicyBundleResponseSchema } from "@tearleads/validators/response";
 import { createGroupRequest } from "../../../test/helpers/organizations/organizationGroup";
 import {
@@ -19,6 +19,7 @@ import {
   buildOrganizationGroupDeletionRequest,
   getDefaultOrganizationId,
 } from "../../../test/helpers/principals/principalPolicy";
+import { requestAfterPrincipalPreparation } from "../../../test/helpers/principals/principalPreparationRequest";
 import { clearStoredPolicySnapshotCache } from "../../../test/helpers/principals/principalSnapshotVerificationCache";
 import { fetchProjectionPolicyHistoryPages } from "../../../test/helpers/principals/projectionPolicyHistoryPages";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
@@ -30,8 +31,23 @@ test.each([1, 8])(
     await registerAndAuthenticateUsers(actor);
     const organizationId = await getDefaultOrganizationId(actor.userId);
     const probe = startPrincipalHistoryHttpProbe();
-    const client = new ApiClient(probe.url.origin);
-    client.setAuthToken(actor.token);
+    /** Sends a request over HTTP, and repeats it while the API prepares. */
+    const send = async (method: string, path: string, body?: object) => {
+      const response = await requestAfterPrincipalPreparation(
+        `/organizations/${organizationId}/${path}`,
+        {
+          ...(body ? { body: JSON.stringify(body) } : {}),
+          headers: {
+            Authorization: `Bearer ${actor.token}`,
+            "Content-Type": "application/json",
+          },
+          method,
+        },
+        (url, init) => fetch(new URL(url, probe.url.origin), init),
+      );
+      expect(response.status, await response.clone().text()).toBe(200);
+      return response.json();
+    };
     try {
       const groupIds = Array.from({ length: groupCount }, () =>
         crypto.randomUUID(),
@@ -39,8 +55,9 @@ test.each([1, 8])(
       const groupId = groupIds[0];
       if (!groupId) throw new Error("Missing test group");
       for (const createdGroupId of groupIds) {
-        const created = await client.createOrganizationGroupResult(
-          organizationId,
+        await send(
+          "POST",
+          "groups",
           await createGroupRequest({
             actor,
             groupId: createdGroupId,
@@ -48,7 +65,6 @@ test.each([1, 8])(
             includeActorAsAdmin: false,
           }),
         );
-        expect(created).toMatchObject({ ok: true });
       }
       const policy = PrincipalPolicyBundleResponseSchema.parse(
         await (await getPolicy(actor, "organization", organizationId)).json(),
@@ -60,28 +76,28 @@ test.each([1, 8])(
         db,
       );
       if (!target) throw new Error("Missing directory head");
-      const deleted = await client.deleteOrganizationGroupResult(
-        organizationId,
-        groupId,
+      await send(
+        "DELETE",
+        `groups/${groupId}`,
         await buildOrganizationGroupDeletionRequest({
           actor,
           groupId,
           organizationId,
         }),
       );
-      expect(deleted.ok).toBe(true);
       await db.delete(principalHistoryProgress);
       await db.delete(principalHistoryIndexNodes);
       clearPrincipalPolicySignatureCaches();
       clearStoredPolicySnapshotCache();
-      const result = await client.getOrganizationPolicyHistoryResult(
-        organizationId,
-        target.stateHash,
-      );
-      if (!result.ok) throw new Error(result.message);
-      expect(result.data.evidence.organizationPayloads).toHaveLength(33);
+      const historyPath = `policy-history?stateHash=${target.stateHash}`;
+      const readHistory = async (path: string) =>
+        getOrganizationPolicyHistoryOperation.responses[200].parse(
+          await send("GET", path),
+        );
+      const { evidence } = await readHistory(historyPath);
+      expect(evidence.organizationPayloads).toHaveLength(33);
       for (const id of groupIds) {
-        const source = result.data.evidence.groups.find(
+        const source = evidence.groups.find(
           ({ head }) => head.principalId === id,
         );
         expect(source).toBeDefined();
@@ -97,18 +113,11 @@ test.each([1, 8])(
           ),
         ).toBe(true);
       }
-      const older = await client.getOrganizationPolicyHistoryResult(
-        organizationId,
-        target.stateHash,
-        { beforeVersion: 34 },
-      );
+      const older = await readHistory(`${historyPath}&beforeVersion=34`);
       expect(older).toMatchObject({
-        ok: true,
-        data: {
-          stateHash: target.stateHash,
-          beforeVersion: 34,
-          nextBeforeVersion: 2,
-        },
+        stateHash: target.stateHash,
+        beforeVersion: 34,
+        nextBeforeVersion: 2,
       });
       expect(probe.metrics.deadlineFailures).toBe(0);
       expect(probe.metrics.maximumRequestMs).toBeLessThan(15_000);

@@ -9,6 +9,10 @@ import {
   readText,
 } from "@tearleads/bob-and-alice/harness/documentReads";
 import { expectNoSecurityIncidents } from "@tearleads/bob-and-alice/harness/expectations";
+import {
+  servedAttachments,
+  statusOf,
+} from "@tearleads/bob-and-alice/harness/servedState";
 import { until } from "@tearleads/bob-and-alice/harness/until";
 import { World } from "@tearleads/bob-and-alice/harness/world";
 import { selectValue } from "../harness/databaseSnapshot";
@@ -132,13 +136,11 @@ test("history restore recovers ransomware-detached attachments during the retent
     "contract.txt",
     "signed contract bytes",
   );
-  const aliceApi = aliceDevice.sdk.documents.workflowRuntime().apiClient;
-  const bobApi = bobDevice.sdk.documents.workflowRuntime().apiClient;
-  const beforeAttachments = await aliceApi.listDocumentAttachments(
+  const beforeAttachments = await servedAttachments(
+    aliceDevice,
     document.documentId,
-    { refresh: true },
   );
-  const originalBlobId = beforeAttachments?.attachments.find(
+  const originalBlobId = beforeAttachments?.find(
     (entry) => entry.slotId === slotId,
   )?.blobId;
   expect(originalBlobId).toBeTruthy();
@@ -162,11 +164,9 @@ test("history restore recovers ransomware-detached attachments during the retent
 
   // The live-only blob download endpoint still rejects detached blobs (404),
   // while the dereferenced `blobs` row survives in its GC grace period.
-  expect(
-    await aliceApi.getBlobBytes(originalBlobId ?? "", {
-      reportErrors: false,
-    }),
-  ).toBeNull();
+  expect(await statusOf(aliceDevice, `/blobs/${originalBlobId}/download`)).toBe(
+    404,
+  );
   expect(
     Number(
       await selectValue(
@@ -180,18 +180,11 @@ test("history restore recovers ransomware-detached attachments during the retent
   expect(await readText(aliceDevice, ref)).toBe(RANSOM_NOTE);
   await world.revoke(alice, folder, bob);
   expect(
-    await bobApi.listRecoverableDocumentAttachments(document.documentId, {
-      reportErrors: false,
-    }),
-  ).toBeNull();
-  expect(
-    bobDevice.transport.history.some(
-      (exchange) =>
-        exchange.path ===
-          `/documents/${document.documentId}/attachments/recoverable` &&
-        exchange.status === 403,
+    await statusOf(
+      bobDevice,
+      `/documents/${document.documentId}/attachments/recoverable`,
     ),
-  ).toBe(true);
+  ).toBe(403);
 
   // Restore from a fresh device that ONLY synced after the attack and never
   // held `contract.txt` locally, proving recovery works purely from the API's
@@ -232,10 +225,11 @@ test("history restore recovers ransomware-detached attachments during the retent
       ).includes(slotId),
     "recovered attachment to re-bind on the server",
   );
-  const afterAttachments = await aliceFresh.sdk.documents
-    .workflowRuntime()
-    .apiClient.listDocumentAttachments(document.documentId, { refresh: true });
-  const recoveredBlobId = afterAttachments?.attachments.find(
+  const afterAttachments = await servedAttachments(
+    aliceFresh,
+    document.documentId,
+  );
+  const recoveredBlobId = afterAttachments?.find(
     (entry) => entry.slotId === slotId,
   )?.blobId;
   expect(recoveredBlobId).toBeTruthy();

@@ -10,6 +10,7 @@ import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
+import { servedDekLog } from "../harness/servedState";
 import type { ObservedRequest } from "../harness/transport";
 import { primary } from "../harness/world";
 import {
@@ -147,9 +148,7 @@ test("cold device opens O(1) sealed DEK keyring across rotations", async () => {
   }
 
   // Verify GET /documents/{id}/dek-log serves all 3 signed epochs with bridges.
-  const dekLog = await aliceDevice.sdk.documents
-    .workflowRuntime()
-    .apiClient.getDocumentDekLog(document.documentId);
+  const dekLog = await servedDekLog(aliceDevice, document.documentId);
   if (!dekLog) throw new Error("Expected DEK log response");
   expect(dekLog.epochs.map((epoch) => epoch.contentKeyEpoch)).toEqual([
     1, 2, 3,
