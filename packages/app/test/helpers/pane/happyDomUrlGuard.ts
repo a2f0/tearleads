@@ -1,5 +1,6 @@
 import { afterEach, beforeEach } from "bun:test";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../msw/server";
+import { openPageAt } from "../pageAddress";
 
 type HappyDomWindow = typeof window & {
   happyDOM: { setURL: (url: string) => void };
@@ -7,11 +8,6 @@ type HappyDomWindow = typeof window & {
 
 export function setHappyDomUrl(url: string): void {
   (window as HappyDomWindow).happyDOM.setURL(url);
-}
-
-function restoreHappyDomUrl(url: string): void {
-  setHappyDomUrl(url);
-  window.history.replaceState(null, "", url);
 }
 
 export function installHappyDomUrlReset(
@@ -24,7 +20,7 @@ export function installHappyDomUrlReset(
   });
   afterEach(async () => {
     await beforeUrlRestore();
-    restoreHappyDomUrl(previousUrl);
+    openPageAt(previousUrl);
     await afterUrlRestore?.();
   }, MOCK_SERVER_RESET_TIMEOUT_MS);
 }

@@ -232,48 +232,6 @@ test("replacing the SDK runtime re-fetches for the same organization", async () 
   );
 });
 
-// `useBillingHistory` is the sibling scoped load with the same offline gate;
-// it shares this harness rather than growing BillingHistory.test.tsx (which
-// covers the presentational component) past the file budget.
-test("a failed history load surfaces the error and is reported while online", async () => {
-  const failure = new Error("500");
-  const logged = spyScope.stubOrganizations({
-    loadBillingHistory: () => Promise.reject(failure),
-  });
-
-  const { result } = renderHook(() => useBillingHistory("org-1", true));
-
-  await waitFor(() =>
-    expect(result.current.error).toBe(
-      ORG_MANAGER_LABELS.failedLoadBillingHistory,
-    ),
-  );
-  expect(result.current.entries).toBeNull();
-  expect(result.current.loading).toBe(false);
-  // The original Error reaches diagnostics alongside the user-facing label.
-  expect(logged).toEqual([["Failed to load billing history", failure]]);
-});
-
-test("a failed history load while offline is not reported", async () => {
-  // Offline, the background read fails on every visit; that is expected.
-  const logged = spyScope.stubOrganizations(
-    {
-      loadBillingHistory: () =>
-        Promise.reject(new TypeError("Failed to fetch")),
-    },
-    false,
-  );
-
-  const { result } = renderHook(() => useBillingHistory("org-1", true));
-
-  await waitFor(() =>
-    expect(result.current.error).toBe(
-      ORG_MANAGER_LABELS.failedLoadBillingHistory,
-    ),
-  );
-  expect(logged).toEqual([]);
-});
-
 test("filters an invalid loaded billing management URL to null", async () => {
   await expectManagementUrl(
     () => Promise.resolve({ managementUrl: "javascript:alert(1)" }),

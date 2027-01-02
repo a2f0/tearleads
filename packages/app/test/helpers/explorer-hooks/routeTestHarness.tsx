@@ -1,4 +1,4 @@
-import { expect, spyOn } from "bun:test";
+import { expect } from "bun:test";
 import { getVisibleExplorerNodes } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
 import {
@@ -16,12 +16,10 @@ import { type ReactNode, useMemo } from "react";
 import { useExplorerRoute } from "../../../src/mini-apps/explorer/hooks/useExplorerRoute";
 import { useExplorerSelection } from "../../../src/mini-apps/explorer/hooks/useExplorerSelection";
 import { useSelectDocumentProjection } from "../../../src/mini-apps/explorer/hooks/useSelectedDocumentStructuralState";
-import type {
-  MiniAppDefinition,
-  MiniAppId,
-} from "../../../src/mini-apps/types";
 import type { ExplorerRouteDocumentSummaryResult } from "../../../src/stores/explorer/useExplorerDocumentSummaryState";
 import { AppNavigationTestProvider } from "../appNavigationTestProvider";
+import { createMiniApps } from "../miniAppBusFixtures";
+import { openPageAt } from "../pageAddress";
 import { createExplorerContainerNode } from "./documentActionTestFixtures";
 
 type RouteDocumentSummaryLoader = (
@@ -31,37 +29,7 @@ type RouteDocumentSummaryLoader = (
 
 type RouteErrorLogger = (message: string | Error, cause?: unknown) => void;
 
-function EmptyMiniApp() {
-  return null;
-}
-
-function emptyMiniApp(title: string): MiniAppDefinition {
-  return { createComponent: () => EmptyMiniApp, title };
-}
-
-const EXPLORER_ROUTE_TEST_MINI_APPS = {
-  "backup-restore": emptyMiniApp("Backup / Restore"),
-  calendar: emptyMiniApp("Calendar"),
-  contacts: emptyMiniApp("Contacts"),
-  "display-properties": emptyMiniApp("Display"),
-  explorer: emptyMiniApp("Explorer"),
-  favorites: emptyMiniApp("Favorites"),
-  "identity-manager": emptyMiniApp("Identity Manager"),
-  notes: emptyMiniApp("Notes"),
-  "org-manager": emptyMiniApp("Org Manager"),
-  root: emptyMiniApp("Root"),
-  search: emptyMiniApp("Search"),
-  "shared-with-me": emptyMiniApp("Shared"),
-  "system-monitor": emptyMiniApp("System Monitor"),
-} satisfies Readonly<Record<MiniAppId, MiniAppDefinition>>;
-
-export function setExplorerTestLocation(path: string): void {
-  const happyDomWindow = window as typeof window & {
-    happyDOM: { setURL: (url: string) => void };
-  };
-  happyDomWindow.happyDOM.setURL(`http://localhost${path}`);
-  window.history.replaceState(null, "", path);
-}
+const EXPLORER_ROUTE_TEST_MINI_APPS = createMiniApps();
 
 export function ExplorerRouteTestProviders({
   children,
@@ -80,36 +48,6 @@ export function ExplorerRouteTestProviders({
       </AppNavigationTestProvider>
     </WindowStateProvider>
   );
-}
-
-export function spyWindowHistory() {
-  const pushedUrls: Array<string | URL | null | undefined> = [];
-  const replacedUrls: Array<string | URL | null | undefined> = [];
-  const originalPush = window.history.pushState.bind(window.history);
-  const originalReplace = window.history.replaceState.bind(window.history);
-  const pushSpy = spyOn(window.history, "pushState").mockImplementation(
-    (data, unused, url) => {
-      pushedUrls.push(url);
-      originalPush(data, unused, url);
-    },
-  );
-  const replaceSpy = spyOn(window.history, "replaceState").mockImplementation(
-    (data, unused, url) => {
-      if (url !== undefined) {
-        replacedUrls.push(url);
-      }
-      originalReplace(data, unused, url);
-    },
-  );
-
-  return {
-    pushedUrls,
-    replacedUrls,
-    restore: () => {
-      pushSpy.mockRestore();
-      replaceSpy.mockRestore();
-    },
-  };
 }
 
 const DEFAULT_ROUTE_NODES: ReadonlyArray<ContainerNode> = [
@@ -256,7 +194,7 @@ export function renderExplorerRouteSelectionHarness(
   mode: "routed" | "windowed",
   path = "/app/explorer",
 ): RenderResult {
-  setExplorerTestLocation(path);
+  openPageAt(path);
   return render(
     <ExplorerRouteTestProviders mode={mode}>
       <ExplorerRouteSelectionHarness />
@@ -331,7 +269,7 @@ export function renderRoutedExplorerSelection(params: {
     nodes,
     path,
   } = params;
-  setExplorerTestLocation(path);
+  openPageAt(path);
   return renderHook(
     () => {
       const selection = useExplorerSelection(nodes, documents);
@@ -360,7 +298,7 @@ export function renderVisibleNodesExplorerRoute(params: {
     logError = () => undefined,
     path,
   } = params;
-  setExplorerTestLocation(path);
+  openPageAt(path);
   return renderHook(
     ({ knownNodes }: { knownNodes: ReadonlyArray<ContainerNode> }) => {
       const nodes = useMemo(

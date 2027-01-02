@@ -6,17 +6,17 @@ import {
 } from "@tearleads/client-sdk";
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   waitFor,
   within,
 } from "@testing-library/react";
 import type { ContextType } from "react";
+import { recordClipboardWrites } from "../../../../test/helpers/clipboard";
 import { createMockEngineClient } from "../../../../test/helpers/engine/mockEngineClient";
-import { mockClipboardWrites } from "../../../../test/helpers/identity/identityLinkResolverTestKit";
 import { withOrgManagerRoute } from "../../../../test/helpers/org-manager/orgManagerRoute";
 import { installProfileEditorRuntime } from "../../../../test/helpers/org-manager/profileEditorHarness";
+import { undoAfterEach } from "../../../../test/helpers/undoAfterEach";
 import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import { OrgManagerContext } from "../../../stores/org-manager/OrgManagerProvider";
 import { ORG_MANAGER_LABELS } from "../labels";
@@ -50,10 +50,8 @@ beforeEach(() => {
     sdk.dispose();
   };
 });
-afterEach(() => {
-  cleanup();
-  closeSdkHost();
-});
+const restores = undoAfterEach();
+afterEach(() => closeSdkHost());
 
 const metadataContainerStub = {
   id: "metadata-container-1",
@@ -228,24 +226,20 @@ test("changing organizations starts a new profile document lookup", async () => 
 // the copy button is the one way to reach the full ID. It is the shared icon
 // button, which carries the standard control size.
 test("the header copies the full organization ID behind the shortened value", async () => {
-  const clipboard = mockClipboardWrites();
-  try {
-    const organizationId = "5b0c1e2a-7d4f-4c8e-9a31-6f2d8e4b7c90";
-    const view = renderOrganizationView({ organizationId });
-    await act(async () => undefined);
+  const copied = recordClipboardWrites(restores);
+  const organizationId = "5b0c1e2a-7d4f-4c8e-9a31-6f2d8e4b7c90";
+  const view = renderOrganizationView({ organizationId });
+  await act(async () => undefined);
 
-    expect(view.getByText("5b0c1e2a-7...4b7c90").title).toBe(organizationId);
-    const copy = view.getByRole("button", {
-      name: ORG_MANAGER_LABELS.copyOrganizationIdAction,
-    });
-    expect(copy.classList.contains("icon-button")).toBe(true);
-    fireEvent.click(copy);
+  expect(view.getByText("5b0c1e2a-7...4b7c90").title).toBe(organizationId);
+  const copy = view.getByRole("button", {
+    name: ORG_MANAGER_LABELS.copyOrganizationIdAction,
+  });
+  expect(copy.classList.contains("icon-button")).toBe(true);
+  fireEvent.click(copy);
 
-    expect(clipboard.writes).toEqual([organizationId]);
-    await waitFor(() => {
-      expect(copy.getAttribute("title")).toBe("Copied to clipboard");
-    });
-  } finally {
-    clipboard.restore();
-  }
+  expect(copied).toEqual([organizationId]);
+  await waitFor(() => {
+    expect(copy.getAttribute("title")).toBe("Copied to clipboard");
+  });
 });

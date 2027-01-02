@@ -1,13 +1,11 @@
 import type { OrganizationBillingManagementUrl } from "@tearleads/client-sdk";
 import { loadEngineBillingManagementUrl } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { isValidBillingManagementUrl } from "../model/billingUrlValidation";
-import { useScopedOrganizationLoad } from "./useScopedOrganizationLoad";
+import { useBackgroundBillingRead } from "./useBackgroundBillingRead";
 
 type ManagementUrlSnapshot = Pick<
   OrganizationBillingManagementUrl,
@@ -34,34 +32,23 @@ export function useBillingManagementUrl(
   enabled: boolean,
   reloadToken?: unknown,
 ): ManagementUrlSnapshot {
-  const tearleads = useTearleads();
-  const engineClient = useIdentityEngineClient();
-  const { logError } = useLog();
-  const snapshot = useScopedOrganizationLoad<ManagementUrlSnapshot>({
+  const snapshot = useBackgroundBillingRead<ManagementUrlSnapshot>({
     enabled,
-    load: async () => {
-      try {
-        const result = engineClient
-          ? await loadEngineBillingManagementUrl(engineClient, organizationId)
-          : await tearleads.organizations.loadBillingManagementUrl(
-              organizationId,
-            );
-        const url = result?.managementUrl ?? null;
-        return {
-          managementUrl: url && isValidBillingManagementUrl(url) ? url : null,
-        };
-      } catch (loadError) {
-        // A background read: offline, the fetch failure is expected, not a
-        // defect worth a diagnostics event.
-        if (tearleads.network.online) {
-          logError("Failed to load billing management URL", loadError);
-        }
-        return NO_MANAGEMENT_URL;
-      }
+    failed: NO_MANAGEMENT_URL,
+    failureMessage: "Failed to load billing management URL",
+    read: async (tearleads, engineClient) => {
+      const result = engineClient
+        ? await loadEngineBillingManagementUrl(engineClient, organizationId)
+        : await tearleads.organizations.loadBillingManagementUrl(
+            organizationId,
+          );
+      const url = result?.managementUrl ?? null;
+      return {
+        managementUrl: url && isValidBillingManagementUrl(url) ? url : null,
+      };
     },
     organizationId,
     reloadToken,
-    source: engineClient ?? tearleads,
     whenDisabled: NO_MANAGEMENT_URL,
   });
 

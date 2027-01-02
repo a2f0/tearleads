@@ -55,12 +55,17 @@ const confirming: DirectCheckoutMachineState = {
   session,
 };
 const openingStripe: DirectCheckoutMachineState = {
+  ...confirming,
   kind: "opening-stripe",
-  attempt: 1,
-  plan,
-  emailComplete: true,
-  session,
 };
+
+/** An attempt's failure, as an event of the attempt it is called with. */
+const failure =
+  (
+    type: Extract<DirectCheckoutEvent, { error: string }>["type"],
+    error: string,
+  ) =>
+  (attempt: number): DirectCheckoutEvent => ({ type, attempt, error });
 
 const begin: DirectCheckoutEvent = { type: "begin", attempt: 2, plan };
 const email = (attempt: number, complete = true): DirectCheckoutEvent => ({
@@ -73,26 +78,14 @@ const mounted = (attempt: number): DirectCheckoutEvent => ({
   attempt,
   session: other,
 });
-const startFailed = (attempt: number): DirectCheckoutEvent => ({
-  type: "start-failed",
-  attempt,
-  error: "unavailable",
-});
+const startFailed = failure("start-failed", "unavailable");
 const formReady = (attempt: number): DirectCheckoutEvent => ({
   type: "form-ready",
   attempt,
 });
-const loadFailed = (attempt: number): DirectCheckoutEvent => ({
-  type: "load-failed",
-  attempt,
-  error: "unavailable",
-});
+const loadFailed = failure("load-failed", "unavailable");
 const confirm: DirectCheckoutEvent = { type: "confirm" };
-const confirmFailed = (attempt: number): DirectCheckoutEvent => ({
-  type: "confirm-failed",
-  attempt,
-  error: "declined",
-});
+const confirmFailed = failure("confirm-failed", "declined");
 const confirmed = (attempt: number): DirectCheckoutEvent => ({
   type: "confirmed",
   attempt,
@@ -101,21 +94,13 @@ const planChanged = (
   attempt: number,
   next: DirectCheckoutPlan,
 ): DirectCheckoutEvent => ({ type: "plan-changed", attempt, plan: next });
-const planUnavailable = (attempt: number): DirectCheckoutEvent => ({
-  type: "plan-unavailable",
-  attempt,
-  error: "plan unavailable",
-});
+const planUnavailable = failure("plan-unavailable", "plan unavailable");
 const openStripe: DirectCheckoutEvent = { type: "open-stripe" };
 const stripeOpened = (attempt: number): DirectCheckoutEvent => ({
   type: "stripe-opened",
   attempt,
 });
-const stripeRefused = (attempt: number): DirectCheckoutEvent => ({
-  type: "stripe-refused",
-  attempt,
-  error: "refused",
-});
+const stripeRefused = failure("stripe-refused", "refused");
 const teardown: DirectCheckoutEvent = { type: "teardown" };
 
 test.each<[string, DirectCheckoutMachineState, DirectCheckoutEvent, unknown]>([

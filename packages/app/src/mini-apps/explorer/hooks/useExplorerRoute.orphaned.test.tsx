@@ -11,8 +11,8 @@ import {
   ExplorerRouteTestProviders,
   renderRoutedExplorerSelection,
   renderVisibleNodesExplorerRoute,
-  setExplorerTestLocation,
 } from "../../../../test/helpers/explorer-hooks/routeTestHarness";
+import { openPageAt } from "../../../../test/helpers/pageAddress";
 import {
   createExplorerOrphanedDocumentsNode,
   EXPLORER_ORPHANED_DOCUMENTS_ID,
@@ -112,7 +112,7 @@ test("an undiscovered deep link remains an optimistic pending selection", async 
 });
 
 test("a deferred deep link remains pending until the database is ready", async () => {
-  setExplorerTestLocation(
+  openPageAt(
     "/app/explorer/containers/root-container/documents/ready-document",
   );
   const readyDocument = createExplorerDocumentSummary({
@@ -172,7 +172,7 @@ test("a worker teardown rejection is handled during route restoration", async ()
 test("a failed route restoration reports the original error", async () => {
   const failure = new Error("route summary lookup failed");
   const logged: Array<[string | Error, unknown]> = [];
-  setExplorerTestLocation(
+  openPageAt(
     "/app/explorer/containers/root-container/documents/foreign-orphan",
   );
   const view = renderHook(
@@ -265,7 +265,7 @@ test("a folder selection resumes after its metadata arrives", () => {
 test("route validation and selection wait for the container store to be ready", async () => {
   const path =
     "/app/explorer/containers/root-container/documents/future-document";
-  setExplorerTestLocation(path);
+  openPageAt(path);
   const view = renderHook(
     ({
       knownNodes,
