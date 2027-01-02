@@ -2,6 +2,7 @@ use loro::cursor::Side;
 use loro::{CommitOptions, LoroDoc};
 use tearleads_core::canonical::StringMap;
 
+use super::session_fixture::TestResult;
 use crate::crdt::document_shape::{
     DocumentRowAttribution, delete_document_row, initialize_document_kind, set_document_text,
     upsert_document_row, write_structured_fields,
@@ -33,7 +34,7 @@ fn upsert_cell(
     val: &str,
     user: &str,
     at: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> TestResult {
     upsert_document_row(
         doc,
         row_id,
@@ -50,7 +51,7 @@ fn upsert_cell(
 fn naive_char_blame(
     doc: &LoroDoc,
     segments: &[DocumentAttributionInterval],
-) -> Result<DocumentTextBlameSummary, Box<dyn std::error::Error>> {
+) -> TestResult<DocumentTextBlameSummary> {
     let text = doc.get_text("text");
     let resolver = OpIdResolver::new(segments);
     let mut blame = TextBlameAccumulator::new();
@@ -64,8 +65,7 @@ fn naive_char_blame(
 }
 
 #[test]
-fn span_text_blame_matches_naive_char_scan_across_emoji_interleaving_and_splits()
--> Result<(), Box<dyn std::error::Error>> {
+fn span_text_blame_matches_naive_char_scan_across_emoji_interleaving_and_splits() -> TestResult {
     // Adversarial case: peer 10 inserts "a", writes a map key (counter bump),
     // peer 20 inserts "👋X", peer 10 inserts "c" right after "👋X", plus
     // mid-word deletions and a single peer run split across two attribution spans.
@@ -110,8 +110,7 @@ fn span_text_blame_matches_naive_char_scan_across_emoji_interleaving_and_splits(
 }
 
 #[test]
-fn span_text_blame_handles_over_100k_multi_writer_prose_without_cap()
--> Result<(), Box<dyn std::error::Error>> {
+fn span_text_blame_handles_over_100k_multi_writer_prose_without_cap() -> TestResult {
     let chunk_a = "Alice writes a long paragraph with emoji 🚀 and accents é.\n".repeat(1_000);
     let chunk_b = "Bob appends another long section with CJK 日本語 text.\n".repeat(1_000);
     let expected_chars = chunk_a.chars().count() + chunk_b.chars().count();
@@ -143,8 +142,7 @@ fn span_text_blame_handles_over_100k_multi_writer_prose_without_cap()
     Ok(())
 }
 
-fn build_row_recreate_fixture()
--> Result<(LoroDoc, Vec<DocumentAttributionInterval>), Box<dyn std::error::Error>> {
+fn build_row_recreate_fixture() -> TestResult<(LoroDoc, Vec<DocumentAttributionInterval>)> {
     let doc_a = create_document_with_peer_id(11)?;
     initialize_document_kind(&doc_a, "contact")?;
     write_structured_fields(
@@ -207,8 +205,7 @@ fn build_row_recreate_fixture()
 }
 
 #[test]
-fn oplog_field_history_and_row_recreate_container_id_isolation()
--> Result<(), Box<dyn std::error::Error>> {
+fn oplog_field_history_and_row_recreate_container_id_isolation() -> TestResult {
     let (doc_c, segments) = build_row_recreate_fixture()?;
 
     // Live blame for recreated row-1 MUST credit Carol (not stale Alice/Bob container).
@@ -292,8 +289,36 @@ fn oplog_field_history_and_row_recreate_container_id_isolation()
 }
 
 #[test]
+fn concurrent_writes_of_a_field_come_in_order_of_time_and_then_of_peer() -> TestResult {
+    let doc = create_document_with_peer_id(9)?;
+    let other = create_document_with_peer_id(10)?;
+    for (doc, values) in [
+        (&doc, ["nine", "nine again"]),
+        (&other, ["ten", "ten again"]),
+    ] {
+        for value in values {
+            let title = ("title".to_owned(), Some(value.to_owned()));
+            write_structured_fields(doc, &StringMap::from([title]))?;
+        }
+    }
+    import_updates(&doc, &[export_all_updates(&other)?])?;
+
+    let written: Vec<(u32, String)> = inspect_field_history(&doc, &[], "title")?
+        .into_iter()
+        .map(|entry| (entry.lamport, entry.value.unwrap_or_default()))
+        .collect();
+    // Peers are compared as text, so 10 comes before 9.
+    let expected = [(0, "ten"), (0, "nine"), (1, "ten again"), (1, "nine again")];
+    assert_eq!(
+        written,
+        expected.map(|(time, value)| (time, value.to_owned()))
+    );
+    Ok(())
+}
+
+#[test]
 fn inspect_deleted_regions_recovers_forward_and_backspace_deletes_with_both_identities()
--> Result<(), Box<dyn std::error::Error>> {
+-> TestResult {
     let doc_a = create_document_with_peer_id(41)?;
     initialize_document_kind(&doc_a, "note")?;
     doc_a.get_text("text").insert(0, "Hello 👋 secret world!")?;
@@ -366,8 +391,7 @@ fn inspect_deleted_regions_recovers_forward_and_backspace_deletes_with_both_iden
 }
 
 #[test]
-fn row_history_preserves_same_peer_merged_create_edit_delete_recreate()
--> Result<(), Box<dyn std::error::Error>> {
+fn row_history_preserves_same_peer_merged_create_edit_delete_recreate() -> TestResult {
     // Create -> edit email (identical @updatedAt so Loro elides it) -> edit
     // email again -> edit disjoint cell -> delete -> recreate within one change.
     let doc = create_document_with_peer_id(55)?;
@@ -424,8 +448,7 @@ fn row_history_preserves_same_peer_merged_create_edit_delete_recreate()
 }
 
 #[test]
-fn inspect_deleted_rows_preserves_both_deleters_on_concurrent_deletes()
--> Result<(), Box<dyn std::error::Error>> {
+fn inspect_deleted_rows_preserves_both_deleters_on_concurrent_deletes() -> TestResult {
     let doc_a = create_document_with_peer_id(61)?;
     initialize_document_kind(&doc_a, "contact")?;
     upsert_cell(
@@ -440,7 +463,7 @@ fn inspect_deleted_rows_preserves_both_deleters_on_concurrent_deletes()
     let a_end = doc_a.oplog_vv().get(&61).copied().unwrap_or(0);
     let u_a = export_all_updates(&doc_a)?;
 
-    let fork_delete = |peer: u64, ts: i64| -> Result<(i32, Vec<u8>), Box<dyn std::error::Error>> {
+    let fork_delete = |peer: u64, ts: i64| -> TestResult<(i32, Vec<u8>)> {
         let fork = create_document_with_peer_id(peer)?;
         import_updates(&fork, &[u_a.as_slice()])?;
         assert!(delete_document_row(&fork, "row-shared")?);

@@ -11,8 +11,8 @@ use tearleads_engine::editing::{
     CreateChildContainerResult, EditingError, EnsureSystemContainerInput,
     EnsureSystemContainerResult, MoveContainerResult, ProjectionContainerNode,
     cancel_container_move, create_child_container, discard_blocked_container_create,
-    ensure_system_container_with_signer, move_container, rename_container_with_signer,
-    set_container_icon_with_signer, set_container_primary_document_with_signer,
+    ensure_system_container, move_container, rename_container, set_container_icon,
+    set_container_primary_document,
 };
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::peer_claim::PeerClaimSigner;
@@ -133,9 +133,8 @@ pub(crate) fn ensure_system_container_core<H: EngineHostCallbacks>(
             .filter(|s| !s.is_empty())
     });
     let claim_signer = resolve_active_peer_claim_signer(&mut storage, state, resolved_user);
-    let res =
-        ensure_system_container_with_signer(&mut storage, &mut rng, input, claim_signer.as_ref())
-            .map_err(|e| map_editing_error(&e))?;
+    let res = ensure_system_container(&mut storage, &mut rng, input, claim_signer.as_ref())
+        .map_err(|e| map_editing_error(&e))?;
     if res.intent_enqueued || res.documents_moved {
         auto_enqueue_local_intents(state);
     }
@@ -173,7 +172,7 @@ pub(crate) fn edit_container_metadata_core<H: EngineHostCallbacks>(
         container_id,
     )?;
     let result = match edit {
-        ContainerMetadataEdit::Rename(name) => rename_container_with_signer(
+        ContainerMetadataEdit::Rename(name) => rename_container(
             &mut storage,
             &mut rng,
             container_id,
@@ -182,7 +181,7 @@ pub(crate) fn edit_container_metadata_core<H: EngineHostCallbacks>(
             claim_signer.as_ref(),
             &now_iso,
         ),
-        ContainerMetadataEdit::SetIcon(icon) => set_container_icon_with_signer(
+        ContainerMetadataEdit::SetIcon(icon) => set_container_icon(
             &mut storage,
             &mut rng,
             container_id,
@@ -191,17 +190,15 @@ pub(crate) fn edit_container_metadata_core<H: EngineHostCallbacks>(
             claim_signer.as_ref(),
             &now_iso,
         ),
-        ContainerMetadataEdit::SetPrimaryDocument(doc_id) => {
-            set_container_primary_document_with_signer(
-                &mut storage,
-                &mut rng,
-                container_id,
-                doc_id,
-                &writer,
-                claim_signer.as_ref(),
-                &now_iso,
-            )
-        }
+        ContainerMetadataEdit::SetPrimaryDocument(doc_id) => set_container_primary_document(
+            &mut storage,
+            &mut rng,
+            container_id,
+            doc_id,
+            &writer,
+            claim_signer.as_ref(),
+            &now_iso,
+        ),
     };
     let node = match result {
         Ok(node) => node,

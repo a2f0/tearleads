@@ -9,13 +9,9 @@ use tearleads_client::repos::history::{
 };
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::editing::{
-    DOCUMENTS_APP_KIND, DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionManager,
-    OpenDocumentSessionOptions, TextSpliceEncoding,
-};
-use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+use super::session_fixture::{EditingDevice, TestResult, note_in};
+use crate::editing::{DocumentSessionCommitMode, DocumentSessionEdit, TextSpliceEncoding};
+use crate::test_support::{TempTestDir, open_chacha_db};
 
 const SCOPES: [(&str, &str); 4] = [
     ("documents", "doc-a"),
@@ -234,34 +230,21 @@ fn splice(pos: usize) -> DocumentSessionEdit {
 /// this the commit read every queued `update_data`, twice.
 #[test]
 fn committed_keystroke_reads_no_queued_payloads() -> TestResult {
-    let dir = TempTestDir::new("queue-exists-keystroke");
-    let mut conn = open_chacha_db(&dir, "keystroke.db", 0x34);
-    let mut rng = TestRng(11);
-    let mut mgr = DocumentSessionManager::new();
-    let mut opts = OpenDocumentSessionOptions::new("doc-note", 42, "2026-04-01T00:00:00Z");
-    opts.create_if_missing = true;
-    opts.initial_text = Some("hello".to_owned());
-    let _ = mgr.open_session(&mut conn, &mut rng, &opts)?;
+    let mut dev = EditingDevice::new("queue-exists-keystroke", 11, &[])?;
+    let _ = dev.open(&note_in("c-1", "doc-note", 42, "hello"))?;
     for pos in 0..3 {
-        let _ = mgr.apply_edit(
-            &mut conn,
-            &mut rng,
-            "doc-note",
-            &splice(pos),
-            DocumentSessionCommitMode::Immediate,
-            "2026-04-01T00:00:01Z",
-        )?;
+        let _ = dev.save("doc-note", &splice(pos), "2026-04-01T00:00:01Z")?;
     }
-    let queued_before = list_queued_history_updates(&mut conn, DOCUMENTS_APP_KIND, "doc-note")?;
+    let queued_before = dev.queued("doc-note")?;
     assert_eq!(queued_before.len(), 4);
 
     let mut recording = Recording {
-        inner: &mut conn,
+        inner: &mut dev.conn,
         seen: Vec::new(),
     };
-    let snapshot = mgr.apply_edit(
+    let snapshot = dev.mgr.apply_edit(
         &mut recording,
-        &mut rng,
+        &mut dev.rng,
         "doc-note",
         &splice(3),
         DocumentSessionCommitMode::Immediate,
@@ -293,9 +276,6 @@ fn committed_keystroke_reads_no_queued_payloads() -> TestResult {
         1,
         "{history:?}"
     );
-    assert_eq!(
-        list_queued_history_updates(&mut conn, DOCUMENTS_APP_KIND, "doc-note")?.len(),
-        5
-    );
+    assert_eq!(dev.queued("doc-note")?.len(), 5);
     Ok(())
 }
