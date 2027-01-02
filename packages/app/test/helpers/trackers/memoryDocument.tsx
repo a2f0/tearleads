@@ -55,18 +55,20 @@ export function renderMemoryDocument(
   };
   const record =
     (name: string) =>
-    async (...written: unknown[]) => {
+    async (...written: unknown[]): Promise<void> => {
       writes.push([name, ...written]);
-      return name === "addRow" ? "added" : undefined;
     };
   const store = {
-    addRow: record("addRow"),
+    addRow: async (...written) => {
+      await record("addRow")(...written);
+      return "added";
+    },
     getSnapshot: () => snapshot,
     removeRow: record("removeRow"),
     setStructuredFields: record("setStructuredFields"),
     subscribe: () => () => undefined,
     updateRowFields: record("updateRowFields"),
-  } as unknown as DocumentStore;
+  } satisfies Partial<DocumentStore> as unknown as DocumentStore;
   const view = render(
     <DocumentContext.Provider value={store}>
       <DocumentRowHost>{document}</DocumentRowHost>

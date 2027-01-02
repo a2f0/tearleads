@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cleanup, fireEvent } from "@testing-library/react";
+import { act, cleanup, fireEvent } from "@testing-library/react";
 import {
   renderMemoryDocument,
   storedRow,
@@ -95,7 +95,7 @@ for (const { Tracker, added, cell, name, rowLabel, ...shown } of trackers) {
   };
 
   describe(shown.documentKind, () => {
-    test("edits are written to the document", () => {
+    test("edits are written to the document", async () => {
       const { view, writes } = renderMemoryDocument(
         <Tracker initialEditing />,
         document,
@@ -113,7 +113,7 @@ for (const { Tracker, added, cell, name, rowLabel, ...shown } of trackers) {
       for (const [label, value] of Object.entries(added.fields)) {
         fireEvent.change(getInput(view, label), { target: { value } });
       }
-      clickButton(view, `Save ${added.noun}`);
+      await act(async () => clickButton(view, `Save ${added.noun}`));
 
       expect(writes).toEqual([
         [
