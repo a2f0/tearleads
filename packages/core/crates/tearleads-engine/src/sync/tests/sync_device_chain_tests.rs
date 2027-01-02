@@ -13,6 +13,7 @@ use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::keying::limits::USER_DEVICE_STATE_SUITE;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode, read_artifact};
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_dsa87_sign, ml_kem1024_keygen};
+use zeroize::Zeroizing;
 
 use super::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::blobs::PureRustBulkCrypto;
@@ -32,19 +33,14 @@ pub(crate) fn pin_fixture_root_identity<S: StoragePort + ?Sized>(
 ) {
     upsert_trusted_user_identity_pin(
         storage,
-        &TrustedUserIdentityPin {
-            identity_trust_domain: "https://api.tearleads.test".to_owned(),
-            user_id: fx.user_id.to_owned(),
-            format_version: 1,
-            signing_suite: "ML-DSA-87".to_owned(),
-            signing_public_key: encode_canonical_base64(&fx.root_sign_pk),
-            signing_key_fingerprint: hex_lower(&sha256_bytes(&fx.root_sign_pk)),
-            encapsulation_suite: "ML-KEM-1024".to_owned(),
-            encapsulation_public_key: encode_canonical_base64(&fx.root_rec_pk),
-            encapsulation_key_fingerprint: hex_lower(&sha256_bytes(&fx.root_rec_pk)),
-            first_seen_at: "2026-06-01T00:00:00.000Z".to_owned(),
-            provenance: IdentityPinProvenance::SelfPin,
-        },
+        &TrustedUserIdentityPin::of_root_keys(
+            "https://api.tearleads.test",
+            fx.user_id,
+            &fx.root_sign_pk,
+            &fx.root_rec_pk,
+            IdentityPinProvenance::SelfPin,
+            "2026-06-01T00:00:00.000Z",
+        ),
     )
     .unwrap();
 }
@@ -226,8 +222,14 @@ fn build_sealed_keyring_json(
 ) -> (Value, String) {
     let crypto = PureRustBulkCrypto;
     let mut rng = TestRng(8);
-    let sealed_kr =
-        seal_user_keyring(&crypto, &mut rng, user_id, head_secret, &[prev_secret]).unwrap();
+    let sealed_kr = seal_user_keyring(
+        &crypto,
+        &mut rng,
+        user_id,
+        head_secret,
+        &[Zeroizing::new(prev_secret)],
+    )
+    .unwrap();
     let sealed_kr_json = json!({
         "version": sealed_kr.version,
         "sealingSuite": sealed_kr.sealing_suite,

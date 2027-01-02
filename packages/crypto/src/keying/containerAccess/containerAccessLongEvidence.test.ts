@@ -5,13 +5,11 @@ import { expectVerificationError } from "../core/verificationError.testFixtures"
 import { verifyContainerAccessManifest } from "./containerAccess";
 import { rekey } from "./containerAccessManifestVectorChangeBodies.testFixtures";
 import {
-  CHILD,
   childState,
   EVENT_HASH,
   eventOf,
   expecting,
   key2,
-  ROOT,
   type Scene,
 } from "./containerAccessManifestVectorScenes.testFixtures";
 import {
@@ -19,11 +17,10 @@ import {
   rootState,
   verified,
 } from "./containerAccessVectors.testFixtures";
-import { verifyContainerParentEdge } from "./containerParentEdge";
 
 /*
  * Evidence that alone is longer than one call carries: a path with large
- * ancestors, and a parent's long history. Each crosses in parts.
+ * ancestors. It crosses in parts.
  */
 
 afterEach(() => {
@@ -95,35 +92,4 @@ test("a path that alone is too long crosses in parts, and its answers still auth
     await verify({ ...scene, previousContainerPath: [bigMiddle, child] }),
     "missing_dependency",
   );
-});
-
-test("a parent history too long to cross whole is held in parts", () => {
-  const length = 12_000;
-  const hashAt = (index: number) => index.toString(16).padStart(64, "0");
-  const history = (cited: number | null, stray: number | null = null) =>
-    Array.from({ length }, (_, index) =>
-      verified(
-        {
-          ...rootState,
-          containerId:
-            index === stray ? "container-other" : rootState.containerId,
-        },
-        "00",
-      ),
-    ).map((parent, index) => ({
-      ...parent,
-      manifestHash: index === cited ? ROOT.manifestHash : hashAt(index),
-    }));
-  const edge = (parentHistory: unknown) =>
-    verifyContainerParentEdge({ child: CHILD, parentHistory } as never);
-  const parts = spyOn(containerKeyingClient, "verifyContainerParentEdge");
-  for (const cited of [0, length / 2, length - 1]) {
-    expect(edge(history(cited)).ok).toBe(true);
-  }
-  expect(parts.mock.calls.length).toBeGreaterThan(3);
-  expectVerificationError(edge(history(null)), "missing_dependency");
-  // A manifest of another container is refused wherever it is, and before
-  // a history that also lacks the cited manifest is.
-  expectVerificationError(edge(history(0, length - 1)), "object_mismatch");
-  expectVerificationError(edge(history(null, 0)), "object_mismatch");
 });

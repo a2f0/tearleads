@@ -1,11 +1,5 @@
-import {
-  deriveUserRecipientKeyEpochId,
-  userDeviceChainMatchesReference,
-} from "../userDeviceState/userDeviceHead";
-import type {
-  ReferencedUserDeviceHead,
-  UserDeviceChainProgress,
-} from "../userDeviceState/userDeviceStateTypes";
+import { deriveUserRecipientKeyEpochId } from "../userDeviceState/userDeviceHead";
+import type { ReferencedUserDeviceHead } from "../userDeviceState/userDeviceStateTypes";
 import type { ContainerUserRecipientKey } from "./containerKekTypes";
 
 export function containerUserRecipientKeyFromHead(
@@ -18,18 +12,4 @@ export function containerUserRecipientKeyFromHead(
     recipientKeyEpochId: deriveUserRecipientKeyEpochId(head),
     recipientKeyFingerprint: head.keyFingerprint,
   };
-}
-
-/**
- * Verifies a cited user device head against a verified user device chain via
- * `resolveUserEncryptionKey` and returns the matching container recipient key.
- */
-export function resolveContainerUserRecipientKey(
-  progress: UserDeviceChainProgress,
-  reference: ReferencedUserDeviceHead,
-): ContainerUserRecipientKey | null {
-  if (!userDeviceChainMatchesReference({ progress, reference })) {
-    return null;
-  }
-  return containerUserRecipientKeyFromHead(reference);
 }

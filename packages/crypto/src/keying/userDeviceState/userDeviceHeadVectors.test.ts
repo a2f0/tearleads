@@ -1,30 +1,16 @@
 import { test } from "bun:test";
 import { MAX_USER_KEY_EPOCH } from "@tearleads/validators/util";
-import {
-  fieldProbeCases,
-  PROBES,
-} from "../core/keyingVectorProbes.testFixtures";
+import { fieldProbeCases } from "../core/keyingVectorProbes.testFixtures";
 import type { KeyingVectorCase } from "../core/keyingVectors.testFixtures";
-import {
-  assertUserDeviceChainExtendsCheckpoint,
-  resolveUserDeviceSigner,
-  resolveUserEncryptionKey,
-  userDeviceStateCheckpoint,
-} from "./userDeviceChain";
+import { resolveUserDeviceSigner } from "./userDeviceChain";
 import {
   deriveUserRecipientKeyEpochId,
   normalizeReferencedUserDeviceHead,
   normalizeReferencedUserDeviceHeads,
   parseUserRecipientKeyEpochId,
-  referencedUserDeviceHeadFromProgress,
-  userDeviceChainMatchesReference,
 } from "./userDeviceHead";
 import { expectUserDeviceSceneVectors } from "./userDeviceStateScenario.testFixtures";
-import type {
-  ReferencedUserDeviceHead,
-  UserDeviceChainProgress,
-  UserDeviceStateCheckpoint,
-} from "./userDeviceStateTypes";
+import type { ReferencedUserDeviceHead } from "./userDeviceStateTypes";
 import {
   sceneOperation,
   sceneOperationOn,
@@ -36,14 +22,15 @@ const REF_OPS = {
   heads: "normalizeReferencedUserDeviceHeads",
   epochId: "deriveUserRecipientKeyEpochId",
   parseEpochId: "parseUserRecipientKeyEpochId",
-  fromProgress: "referencedUserDeviceHeadFromProgress",
 } as const;
-const CHAIN_OPS = {
-  matches: "userDeviceChainMatchesReference",
-  signer: "resolveUserDeviceSigner",
-  checkpoint: "assertUserDeviceChainExtendsCheckpoint",
-  userKey: "resolveUserEncryptionKey",
-} as const;
+const SIGNER = "resolveUserDeviceSigner";
+/** The operations of the file that only the core still has. */
+const CORE_ONLY = [
+  "assertUserDeviceChainExtendsCheckpoint",
+  "referencedUserDeviceHeadFromProgress",
+  "resolveUserEncryptionKey",
+  "userDeviceChainMatchesReference",
+] as const;
 
 const OTHER_HASH = "c".repeat(64);
 const OTHER_ID = "123e4567-e89b-42d3-a456-426614174000";
@@ -64,11 +51,23 @@ function named(
   }));
 }
 
+/** The head that cites the last state of the scene's chain at `index`. */
+function headOf(
+  scene: UserDeviceVectorScene,
+  index: number,
+): ReferencedUserDeviceHead {
+  const { head, stateHashes } = required(scene.progress[index], "progress");
+  return {
+    userId: head.userId,
+    userDeviceStateHash: required(stateHashes.at(-1), "state hash"),
+    userKeyEpoch: head.keyEpoch,
+    keyFingerprint: head.userEncryptionKeyFingerprint,
+  };
+}
+
 function referenceCases(scene: UserDeviceVectorScene): KeyingVectorCase[] {
-  const progress = (index: number) =>
-    required(scene.progress[index], "progress");
-  const head = referencedUserDeviceHeadFromProgress(progress(4));
-  const earlier = referencedUserDeviceHeadFromProgress(progress(1));
+  const head = headOf(scene, 4);
+  const earlier = headOf(scene, 1);
   const other = { ...head, userId: OTHER_ID };
   return [
     ...named(REF_OPS.head, {
@@ -110,20 +109,11 @@ function referenceCases(scene: UserDeviceVectorScene): KeyingVectorCase[] {
         reference: { ...head, userId: "a:b" },
       },
     }),
-    ...named(REF_OPS.fromProgress, {
-      "a chain": { progress: progress(4) },
-      "a chain at genesis": { progress: progress(0) },
-      "a chain with no state hash": {
-        progress: { ...progress(0), stateHashes: [] },
-      },
-    }),
   ];
 }
 
 function epochIdCases(scene: UserDeviceVectorScene): KeyingVectorCase[] {
-  const head = referencedUserDeviceHeadFromProgress(
-    required(scene.progress[4], "progress"),
-  );
+  const head = headOf(scene, 4);
   const id = deriveUserRecipientKeyEpochId(head);
   const [, userId, , hash] = id.split(":");
   const spelled = (epoch: string) => `user:${userId}:${epoch}:${hash}`;
@@ -156,57 +146,8 @@ function epochIdCases(scene: UserDeviceVectorScene): KeyingVectorCase[] {
   }));
 }
 
-function chainCases(scene: UserDeviceVectorScene): KeyingVectorCase[] {
-  const progress = (index: number) =>
-    required(scene.progress[index], "progress");
-  const chain = progress(4);
-  const heads = scene.progress.map(referencedUserDeviceHeadFromProgress);
-  const head = (index: number) => required(heads[index], "head");
-  const matches: Record<string, Record<string, unknown>> = {
-    "another user's head": {
-      progress: chain,
-      reference: { ...head(4), userId: OTHER_ID },
-    },
-    "a state the chain does not hold": {
-      progress: chain,
-      reference: { ...head(4), userDeviceStateHash: OTHER_HASH },
-    },
-    "a state before its key epoch opened": {
-      progress: chain,
-      reference: {
-        ...head(0),
-        userKeyEpoch: 2,
-        keyFingerprint: head(2).keyFingerprint,
-      },
-    },
-    "a state after its key epoch closed": {
-      progress: chain,
-      reference: {
-        ...head(4),
-        userKeyEpoch: 2,
-        keyFingerprint: head(2).keyFingerprint,
-      },
-    },
-    "another key for the key epoch": {
-      progress: chain,
-      reference: { ...head(4), keyFingerprint: head(0).keyFingerprint },
-    },
-    "a key epoch the chain has not opened": {
-      progress: chain,
-      reference: { ...head(4), userKeyEpoch: 9 },
-    },
-    "key epoch zero": {
-      progress: chain,
-      reference: { ...head(4), userKeyEpoch: 0 },
-    },
-    "a head the chain has not reached": {
-      progress: progress(1),
-      reference: head(4),
-    },
-  };
-  for (const index of heads.keys()) {
-    matches[`head ${index + 1}`] = { progress: chain, reference: head(index) };
-  }
+function signerCases(scene: UserDeviceVectorScene): KeyingVectorCase[] {
+  const chain = required(scene.progress[4], "progress");
   const signers: Record<string, Record<string, unknown>> = {};
   for (const [position, stateHash] of chain.stateHashes.entries()) {
     for (const [index, device] of chain.devices.entries()) {
@@ -240,78 +181,7 @@ function chainCases(scene: UserDeviceVectorScene): KeyingVectorCase[] {
       deviceId: OTHER_ID,
     },
   });
-  return [
-    ...named(CHAIN_OPS.matches, matches),
-    ...named(CHAIN_OPS.signer, signers),
-    ...named(CHAIN_OPS.userKey, {
-      "the head's key epoch": { progress: chain },
-      "key epoch 1": { progress: chain, keyEpoch: 1 },
-      "key epoch zero": { progress: chain, keyEpoch: 0 },
-      "a key epoch the chain has not opened": { progress: chain, keyEpoch: 9 },
-      "a fractional key epoch": { progress: chain, keyEpoch: 1.5 },
-    }),
-  ];
-}
-
-function checkpointCases(scene: UserDeviceVectorScene): KeyingVectorCase[] {
-  const progress = (index: number) =>
-    required(scene.progress[index], "progress");
-  const chain = progress(4);
-  const checkpoint = userDeviceStateCheckpoint(chain);
-  const fork = scene.branches.fork.bundle.link.state;
-  const cases: Record<string, Record<string, unknown>> = {
-    "no checkpoint": { progress: chain, checkpoint: null },
-    "the head's checkpoint": { progress: chain, checkpoint },
-    "an earlier checkpoint": {
-      progress: chain,
-      checkpoint: userDeviceStateCheckpoint(progress(1)),
-    },
-    "a checkpoint ahead of the chain": {
-      progress: progress(1),
-      checkpoint,
-    },
-    "a checkpoint of another state": {
-      progress: chain,
-      checkpoint: { ...checkpoint, stateHash: OTHER_HASH },
-    },
-    "a checkpoint of another user": {
-      progress: chain,
-      checkpoint: { ...checkpoint, userId: OTHER_ID },
-    },
-    "a checkpoint of another user ahead of the chain": {
-      progress: progress(1),
-      checkpoint: { ...checkpoint, userId: OTHER_ID },
-    },
-    "a checkpoint past the last version with no hash": {
-      progress: chain,
-      checkpoint: { ...checkpoint, version: 99999, stateHash: "not a hash" },
-    },
-    "a checkpoint past the last version": {
-      progress: chain,
-      checkpoint: { ...checkpoint, version: 8193 },
-    },
-    "a checkpoint at the last version": {
-      progress: chain,
-      checkpoint: { ...checkpoint, version: 8192 },
-    },
-    "a checkpoint with an extra key": {
-      progress: chain,
-      checkpoint: { ...checkpoint, signedAt: fork.signedAt },
-    },
-  };
-  return [
-    ...named(CHAIN_OPS.checkpoint, cases),
-    ...fieldProbeCases(CHAIN_OPS.checkpoint, "checkpoint", {
-      ...checkpoint,
-    }).map((probe) => ({ ...probe, args: { progress: chain, ...probe.args } })),
-    ...PROBES.filter(
-      ([name]) => name === "undefined" || name === "an object",
-    ).map(([name, probe]) => ({
-      name: `${CHAIN_OPS.checkpoint} of ${name}`,
-      op: CHAIN_OPS.checkpoint,
-      args: { progress: chain, checkpoint: probe },
-    })),
-  ];
+  return named(SIGNER, signers);
 }
 
 test("referenced heads and a chain's lookups answer as the recorded vectors say", async () => {
@@ -324,7 +194,7 @@ test("referenced heads and a chain's lookups answer as the recorded vectors say"
       "chain of device/scene.jsonl. Recorded from",
       "packages/crypto/src/keying/userDeviceState/ at 18c966a84, under Bun 1.4.3.",
     ],
-    [referenceCases, epochIdCases, chainCases, checkpointCases],
+    [referenceCases, epochIdCases, signerCases],
     {
       [REF_OPS.head]: sceneOperationOn(
         "value",
@@ -340,17 +210,7 @@ test("referenced heads and a chain's lookups answer as the recorded vectors say"
       ),
       [REF_OPS.parseEpochId]: (args: { value: string }) =>
         parseUserRecipientKeyEpochId(args.value),
-      [CHAIN_OPS.matches]: sceneOperation(
-        (args: {
-          progress: UserDeviceChainProgress;
-          reference: ReferencedUserDeviceHead;
-        }) => userDeviceChainMatchesReference(args),
-      ),
-      [REF_OPS.fromProgress]: sceneOperationOn(
-        "progress",
-        referencedUserDeviceHeadFromProgress,
-      ),
-      [CHAIN_OPS.signer]: sceneOperation(
+      [SIGNER]: sceneOperation(
         (args: Parameters<typeof resolveUserDeviceSigner>[0]) => {
           const resolved = resolveUserDeviceSigner(args);
           if (!resolved.ok) throw resolved.error;
@@ -358,29 +218,7 @@ test("referenced heads and a chain's lookups answer as the recorded vectors say"
           return { deviceId: device.deviceId, version };
         },
       ),
-      [CHAIN_OPS.checkpoint]: sceneOperation(
-        (args: {
-          progress: UserDeviceChainProgress;
-          checkpoint: UserDeviceStateCheckpoint | null;
-        }) => {
-          assertUserDeviceChainExtendsCheckpoint(
-            args.progress,
-            args.checkpoint,
-          );
-          return null;
-        },
-      ),
-      [CHAIN_OPS.userKey]: sceneOperation(
-        (args: { progress: UserDeviceChainProgress; keyEpoch?: number }) => {
-          const key = resolveUserEncryptionKey(args.progress, args.keyEpoch);
-          return key
-            ? {
-                keyEpoch: key.keyEpoch,
-                userEncryptionKeyFingerprint: key.userEncryptionKeyFingerprint,
-              }
-            : null;
-        },
-      ),
     },
+    { coreOnly: CORE_ONLY },
   );
 });

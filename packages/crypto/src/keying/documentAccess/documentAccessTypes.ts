@@ -80,15 +80,3 @@ export function makeVerifiedDocumentLinkSetManifest(
     [verifiedDocumentLinkSetStateEvidenceBrand]: verifiedBrandValue,
   };
 }
-
-export function makeVerifiedDocumentLinkSetSnapshot(
-  value: Omit<
-    VerifiedDocumentLinkSetSnapshot,
-    typeof verifiedDocumentLinkSetStateEvidenceBrand
-  >,
-): VerifiedDocumentLinkSetSnapshot {
-  return {
-    ...value,
-    [verifiedDocumentLinkSetStateEvidenceBrand]: verifiedBrandValue,
-  };
-}

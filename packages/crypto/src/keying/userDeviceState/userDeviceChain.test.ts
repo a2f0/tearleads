@@ -1,17 +1,13 @@
 import { expect, test } from "bun:test";
+import { bytesToBase64 } from "@tearleads/encoding";
 import {
   MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION,
   MAX_DEVICE_SIGNED_USER_LIFETIME_DEVICES,
-  MAX_USER_DEVICE_STATE_VERSION,
 } from "@tearleads/validators/util";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import { KeyingVerificationError } from "../index";
 import {
-  advanceUserDeviceChain,
-  assertUserDeviceChainExtendsCheckpoint,
   resolveUserDeviceSigner,
-  resolveUserEncryptionKey,
-  userDeviceStateCheckpoint,
   verifyUserDeviceChain,
 } from "./userDeviceChain";
 import { openUserDeviceLabel } from "./userDeviceLabel";
@@ -31,17 +27,6 @@ import {
   deriveUserEncryptionKeyPair,
 } from "./userKeyEpoch";
 import { openUserKeyring } from "./userKeyring";
-
-function expectCode(run: () => unknown, code: string) {
-  try {
-    run();
-  } catch (error) {
-    expect(error).toBeInstanceOf(KeyingVerificationError);
-    expect(error).toHaveProperty("code", code);
-    return;
-  }
-  throw new Error(`Expected a ${code} refusal`);
-}
 
 async function expectRejection(promise: Promise<unknown>, code: string) {
   const error = await promise.then(
@@ -67,11 +52,12 @@ test("genesis enrolls the first device under the root identity", async () => {
     signerDeviceId: null,
   });
   expect(activeUserDevices(chain.verified)).toHaveLength(1);
-  expect(
-    resolveUserEncryptionKey(chain.verified)?.userEncryptionPublicKey,
-  ).toEqual(
-    deriveUserEncryptionKeyPair(chain.secrets[0] ?? new Uint8Array()).publicKey,
+  const { publicKey } = deriveUserEncryptionKeyPair(
+    chain.secrets[0] ?? new Uint8Array(),
   );
+  expect(chain.verified.keyEpochs).toMatchObject([
+    { keyEpoch: 1, userEncryptionPublicKey: bytesToBase64(publicKey) },
+  ]);
 
   const replayed = await verifyUserDeviceChain({
     identity: chain.identity,
@@ -161,19 +147,6 @@ test("revoking a device rotates the key epoch away from it", async () => {
   expect(predecessors[0]?.userEncryptionKeyFingerprint).toBe(
     revoked.progress.keyEpochs[0]?.userEncryptionKeyFingerprint ?? "",
   );
-
-  // Each key epoch resolves to its own key; an epoch the chain lacks to none.
-  expect(resolveUserEncryptionKey(revoked.progress, 1)).toMatchObject({
-    keyEpoch: 1,
-    userEncryptionKeyFingerprint:
-      revoked.progress.keyEpochs[0]?.userEncryptionKeyFingerprint ?? "",
-  });
-  expect(resolveUserEncryptionKey(revoked.progress)).toMatchObject({
-    keyEpoch: 2,
-    userEncryptionKeyFingerprint: head.userEncryptionKeyFingerprint,
-  });
-  expect(resolveUserEncryptionKey(revoked.progress, 3)).toBeNull();
-  expect(resolveUserEncryptionKey(revoked.progress, 0)).toBeNull();
 
   // What the phone signed while active stays verifiable; nothing after does.
   const signer = {
@@ -341,18 +314,13 @@ test("a chain is verified only against the root identity it belongs to", async (
   const other = createUserRoot(chain.identity.userId).identity;
 
   expectVerificationError(
-    await advanceUserDeviceChain({
-      identity: other,
-      progress: null,
-      link: genesis,
-    }),
+    await verifyUserDeviceChain({ identity: other, links: [genesis] }),
     "object_mismatch",
   );
   expectVerificationError(
-    await advanceUserDeviceChain({
+    await verifyUserDeviceChain({
       identity: { ...chain.identity, userId: crypto.randomUUID() },
-      progress: null,
-      link: genesis,
+      links: [genesis],
     }),
     "object_mismatch",
   );
@@ -376,66 +344,4 @@ test("a chain is verified only against the root identity it belongs to", async (
       links: [],
     }),
   ).toEqual({ ok: true, value: chain.verified });
-});
-
-test("a local checkpoint refuses a rolled-back or forked chain", async () => {
-  const [laptop, phone, tablet] = createUserDevices(3);
-  if (!laptop || !phone || !tablet) throw new Error("missing device");
-  const chain = await UserDeviceChainFixture.start(laptop);
-  const genesis = chain.verified;
-  await chain.apply({ add: [phone], signer: laptop });
-  const checkpoint = userDeviceStateCheckpoint(chain.verified);
-
-  assertUserDeviceChainExtendsCheckpoint(chain.verified, null);
-  assertUserDeviceChainExtendsCheckpoint(chain.verified, checkpoint);
-  assertUserDeviceChainExtendsCheckpoint(
-    chain.verified,
-    userDeviceStateCheckpoint(genesis),
-  );
-  // A malformed checkpoint is refused as such, whatever version it claims.
-  expectCode(
-    () =>
-      assertUserDeviceChainExtendsCheckpoint(chain.verified, {
-        ...checkpoint,
-        version: 99,
-        stateHash: "not a hash",
-      }),
-    "hash_mismatch",
-  );
-  expectCode(
-    () =>
-      assertUserDeviceChainExtendsCheckpoint(chain.verified, {
-        ...checkpoint,
-        userId: "someone",
-      }),
-    "invalid_shape",
-  );
-  expectCode(
-    () =>
-      assertUserDeviceChainExtendsCheckpoint(chain.verified, {
-        ...checkpoint,
-        version: MAX_USER_DEVICE_STATE_VERSION + 1,
-      }),
-    "invalid_shape",
-  );
-  expectCode(
-    () => assertUserDeviceChainExtendsCheckpoint(genesis, checkpoint),
-    "rollback",
-  );
-
-  // A second, equally well-signed version 2 is a fork of the remembered one.
-  chain.progress = genesis;
-  const fork = await chain.author({ add: [tablet], signer: laptop });
-  expectCode(
-    () => assertUserDeviceChainExtendsCheckpoint(fork.progress, checkpoint),
-    "equivocation",
-  );
-  expectCode(
-    () =>
-      assertUserDeviceChainExtendsCheckpoint(fork.progress, {
-        ...checkpoint,
-        userId: crypto.randomUUID(),
-      }),
-    "object_mismatch",
-  );
 });

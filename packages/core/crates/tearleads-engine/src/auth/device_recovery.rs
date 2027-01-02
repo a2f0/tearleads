@@ -8,15 +8,16 @@ use std::cell::Cell;
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::device_enrollments::{DeviceEnrollmentStatus, UserDeviceEnrollment};
-use tearleads_client::repos::identity_pins::UserDeviceChainCheckpoint;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::{SeedPhraseError, derive_identity_key_pairs, read_seed_phrase};
 use zeroize::Zeroizing;
 
-use super::copy_zeroized_secrets;
-use super::device_enrollment::{EnrollmentRowSpec, RootKeyMaterial, build_enrollment_row};
+use super::device_enrollment::RootKeyMaterial;
+use super::device_enrollment_helpers::enrollment_row;
 use super::device_keys::UserDeviceDescriptor;
-use super::device_recovery_enroll::{RecoveryEnrollInput, enroll_recovered_device};
+use super::device_recovery_enroll::{
+    EnrolledRecoveryState, RecoveryEnrollInput, enroll_recovered_device,
+};
 use super::joined_device::JoinedDevice;
 use crate::sync::SyncError;
 use crate::sync::auth::{
@@ -171,7 +172,7 @@ where
 
     let previous_session = client.session().cloned();
     client.clear_session();
-    let (user_id, enrolled, device_auth) = match authenticate_and_enroll_recovery(
+    let (enrolled, device_auth) = match authenticate_and_enroll_recovery(
         storage, client, crypto, rng, &root_keys, options, now_iso,
     ) {
         Ok(res) => res,
@@ -181,32 +182,18 @@ where
         }
     };
 
-    let api_origin = client.api_origin().to_owned();
-    let raw_secrets = copy_zeroized_secrets(&enrolled.key_epoch_secrets);
-    let enrollment_row = build_enrollment_row(&EnrollmentRowSpec {
-        api_origin: &api_origin,
-        user_id: &user_id,
-        status: DeviceEnrollmentStatus::Enrolled,
-        keys: &enrolled.device_keys,
-        secrets: &raw_secrets,
-        chain_version: i64::from(enrolled.chain_version),
-        chain_state_hash: &enrolled.chain_state_hash,
+    let row = enrollment_row(
+        &enrolled.head,
+        DeviceEnrollmentStatus::Enrolled,
+        &enrolled.device_keys,
+        &enrolled.key_epoch_secrets,
         now_iso,
-    })?;
-    let checkpoint = UserDeviceChainCheckpoint {
-        identity_trust_domain: api_origin.clone(),
-        user_id: user_id.clone(),
-        root_signing_key_fingerprint: root_signing_fp.clone(),
-        root_recovery_key_fingerprint: root_recovery_fp.clone(),
-        version: i64::from(enrolled.chain_version),
-        state_hash: enrolled.chain_state_hash.clone(),
-        updated_at: now_iso.to_owned(),
-    };
+    )?;
     let joined = JoinedDevice {
         root_signing_public_key: &root_keys.signing_public_key,
         root_recovery_public_key: &root_keys.recovery_public_key,
-        checkpoint: &checkpoint,
-        row: &enrollment_row,
+        checkpoint: &enrolled.head,
+        row: &row,
     };
     let persisted = match joined.persist(storage, "recover_seed_phrase", |_| Ok(())) {
         Ok(saved) => saved,
@@ -222,7 +209,7 @@ where
             authenticated: device_auth,
             enrollment: persisted,
             chain_version: enrolled.chain_version,
-            chain_state_hash: enrolled.chain_state_hash,
+            chain_state_hash: enrolled.head.state_hash,
             key_epoch: enrolled.key_epoch,
             removed_device_count: enrolled.removed_device_count,
             root_signing_key_fingerprint: root_signing_fp,
@@ -240,14 +227,7 @@ fn authenticate_and_enroll_recovery<S, H, K, C>(
     root_keys: &RootKeyMaterial,
     options: &SeedPhraseRecoveryOptions<'_>,
     now_iso: &str,
-) -> Result<
-    (
-        String,
-        super::device_recovery_enroll::EnrolledRecoveryState,
-        AuthenticatedSession,
-    ),
-    SyncError,
->
+) -> Result<(EnrolledRecoveryState, AuthenticatedSession), SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -323,7 +303,7 @@ where
     } else if options.remember_device && device_auth.two_factor_device_token.is_none() {
         device_auth.two_factor_device_token = root_auth.two_factor_device_token;
     }
-    Ok((user_id, enrolled, device_auth))
+    Ok((enrolled, device_auth))
 }
 
 fn restore_previous_session<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(

@@ -1,6 +1,7 @@
 //! How a device that joined an account, by pairing or by recovery, is stored.
 
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
     save_user_device_enrollment,
@@ -8,10 +9,10 @@ use tearleads_client::repos::device_enrollments::{
 use tearleads_client::repos::identity_pins::{
     UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
 };
-use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use super::device_enrollment::self_pin_root_identity;
 use crate::sync::SyncError;
+use crate::sync::remote_reset::run_sync_savepoint;
 
 /// A device that has just joined an account, as this install stores it.
 pub(super) struct JoinedDevice<'a> {
@@ -30,27 +31,19 @@ impl JoinedDevice<'_> {
         name: &str,
         before_row: impl FnOnce(&mut S) -> Result<(), RepoError>,
     ) -> Result<UserDeviceEnrollment, SyncError> {
-        let mut pin_refusal: Option<SyncError> = None;
-        let saved = run_in_savepoint(storage, name, |tx| {
-            if let Err(err) = self_pin_root_identity(
+        run_sync_savepoint(storage, name, |tx| {
+            self_pin_root_identity(
                 tx,
                 &self.row.identity_trust_domain,
                 &self.row.user_id,
                 self.root_signing_public_key,
                 self.root_recovery_public_key,
                 &self.row.updated_at,
-            ) {
-                pin_refusal = Some(err);
-                return Err(RepoError::Conflict(format!("{name} pin failed")));
-            }
+            )?;
             let _ = advance_user_device_chain_checkpoint(tx, self.checkpoint)?;
             before_row(tx)?;
-            save_user_device_enrollment(tx, self.row, true)
-        });
-        match pin_refusal {
-            Some(err) => Err(err),
-            None => Ok(saved?),
-        }
+            Ok(save_user_device_enrollment(tx, self.row, true)?)
+        })
     }
 
     /// Marks another device that this install stored for the account as removed.

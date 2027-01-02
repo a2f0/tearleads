@@ -18,7 +18,6 @@ import {
   computeAccessManifestHash,
   verifyAccessManifest,
 } from "./accessManifest";
-import { verifyAccessManifestSnapshot } from "./accessManifestSnapshot";
 import type { AccessManifest } from "./accessManifestTypes";
 import {
   normalizeReferencedPrincipalHeads,
@@ -158,13 +157,6 @@ describe("a manifest too long to cross whole", () => {
     expect(result.value.manifest).toEqual(normalized(cited));
     expect(result.value.manifestHash).toBe(expectedManifestHash);
     expect(result.value.event).toBe(event);
-
-    const snapshot = await verifyAccessManifestSnapshot({
-      manifest: cited,
-      expectedManifestHash,
-    });
-    if (!snapshot.ok) throw snapshot.error;
-    expect(snapshot.value.manifest).toEqual(normalized(cited));
   });
 
   test("is refused for what a manifest that crosses whole is refused for", async () => {
@@ -195,13 +187,6 @@ describe("a manifest too long to cross whole", () => {
       }),
       "object_mismatch",
     );
-    expectVerificationError(
-      await verifyAccessManifestSnapshot({
-        manifest: cited,
-        expectedManifestHash: hash("00"),
-      }),
-      "hash_mismatch",
-    );
     // A fault in a field, in a head, and across the parts the heads cross in.
     const wrongVersion = await verify({
       manifest: { ...cited, version: 2 as 1 },
@@ -224,7 +209,8 @@ describe("a manifest too long to cross whole", () => {
   });
 
   test("is refused as too long when its heads cannot cross apart", async () => {
-    const result = await verifyAccessManifestSnapshot({
+    const result = await verifyAccessManifest({
+      event: await createVerifiedEvent(),
       manifest: {
         ...manifest,
         objectId: "o".repeat(MAX_KEYING_ARTIFACT_JSON_LENGTH),
@@ -248,7 +234,8 @@ describe("a manifest at the edge of what crosses whole", () => {
       "m".repeat(MAX_KEYING_ARTIFACT_JSON_LENGTH - 2),
       { objectId: "o".repeat(filler), referencedPrincipalHeads: 1 },
     ]) {
-      const result = await verifyAccessManifestSnapshot({
+      const result = await verifyAccessManifest({
+        event: await createVerifiedEvent(),
         manifest: manifest as unknown as AccessManifest,
         expectedManifestHash: hash("00"),
       });
@@ -262,7 +249,8 @@ describe("a manifest at the edge of what crosses whole", () => {
       enumerable: false,
     });
     expectVerificationError(
-      await verifyAccessManifestSnapshot({
+      await verifyAccessManifest({
+        event: await createVerifiedEvent(),
         manifest: hidden,
         expectedManifestHash: hash("00"),
       }),

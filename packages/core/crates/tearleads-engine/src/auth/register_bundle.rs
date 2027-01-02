@@ -6,9 +6,7 @@ use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::base64::encode_canonical_base64;
 
-use super::register_containers::{
-    BuiltContainerPlan, build_child_system_container_plan, build_root_container_plan,
-};
+use super::register_containers::{BuiltContainerPlan, FoundingContainer, build_container_plan};
 use super::register_documents::{
     BuiltSeededDocument, SeededDocumentInput, build_container_metadata_loro_update,
     build_provisioned_document, build_structured_profile_loro_update,
@@ -175,15 +173,14 @@ fn build_reserved_root_section<C: BulkCryptoPort + ?Sized>(
 ) -> Result<ReservedRootSection, SyncError> {
     let (admin_policy, member_policy) = policies;
     let slot = derive_organization_system_slot(spec.slot_namespace, ctx.organization_id)?;
-    let container = build_root_container_plan(
-        rng,
-        ctx,
-        spec.container_id,
-        spec.container_id,
-        Some(&slot),
-        admin_policy,
-        Some(member_policy),
-    )?;
+    let new = FoundingContainer {
+        container_id: spec.container_id,
+        metadata_document_id: spec.container_id,
+        system_slot: Some(&slot),
+        parent: None,
+        readers: Some(member_policy),
+    };
+    let container = build_container_plan(rng, ctx, &new, admin_policy)?;
     let (meta_upd, meta_vv) =
         build_container_metadata_loro_update(rng, spec.display_name, None, spec.commit_ts_secs)?;
     let meta_doc = build_single_container_doc(
@@ -231,8 +228,14 @@ fn build_custom_system_containers<'a, C: BulkCryptoPort + ?Sized>(
     for spec in system_containers {
         let slot = derive_organization_system_slot(&spec.slot_namespace, ctx.organization_id)?;
         let cid = derive_system_container_id(&root_container.container_id, &slot);
-        let plan =
-            build_child_system_container_plan(rng, ctx, &cid, &slot, root_container, admin_policy)?;
+        let new = FoundingContainer {
+            container_id: &cid,
+            metadata_document_id: &cid,
+            system_slot: Some(&slot),
+            parent: Some(root_container),
+            readers: None,
+        };
+        let plan = build_container_plan(rng, ctx, &new, admin_policy)?;
         let (upd, vv) = build_container_metadata_loro_update(
             rng,
             &spec.name,
@@ -296,15 +299,14 @@ pub(super) fn build_founding_organization_bundle<'s, C: BulkCryptoPort + ?Sized>
         &roster_container_id,
     )?;
 
-    let root_container = build_root_container_plan(
-        rng,
-        ctx,
-        spec.root_container_id,
-        spec.root_container_id,
-        None,
-        &admin_policy,
-        None,
-    )?;
+    let new = FoundingContainer {
+        container_id: spec.root_container_id,
+        metadata_document_id: spec.root_container_id,
+        system_slot: None,
+        parent: None,
+        readers: None,
+    };
+    let root_container = build_container_plan(rng, ctx, &new, &admin_policy)?;
     let (root_upd, root_vv) =
         build_container_metadata_loro_update(rng, "/", None, spec.commit_ts_secs())?;
     let root_meta_doc = build_single_container_doc(

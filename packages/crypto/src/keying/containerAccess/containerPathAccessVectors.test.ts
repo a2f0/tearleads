@@ -1,13 +1,9 @@
 import { test } from "bun:test";
-import { namedCases } from "../core/keyingVectorProbes.testFixtures";
 import {
   expectKeyingVectorFile,
   type KeyingVectorCase,
 } from "../core/keyingVectors.testFixtures";
-import {
-  containerParentEdgeEvidence,
-  containerPathEvidence,
-} from "./containerAccessEvidence";
+import { containerPathEvidence } from "./containerAccessEvidence";
 import {
   ALICE_POLICY,
   CHILD,
@@ -15,7 +11,6 @@ import {
   GROUP_ROOT,
   ROOT,
 } from "./containerAccessManifestVectorScenes.testFixtures";
-import type { VerifyContainerParentEdgeInput } from "./containerAccessTypes";
 import {
   grant,
   groupHead,
@@ -25,11 +20,8 @@ import {
   verified,
 } from "./containerAccessVectors.testFixtures";
 import { assertContainerPathIntegrity } from "./containerParentAuthority";
-import { verifyContainerParentEdge } from "./containerParentEdge";
 import {
-  requireContainerPathUserAccess,
   resolveContainerPathUserAccessLevel,
-  resolveContainerStatePathUserAccessLevel,
   resolveHistoricalContainerPathUserAccessLevel,
 } from "./containerPathAccess";
 
@@ -172,100 +164,12 @@ function resolveCases(): KeyingVectorCase[] {
               crossing: containerPathEvidence(path as never),
             },
           },
-          {
-            name: `${STATES} of ${name}`,
-            op: STATES,
-            args: {
-              input: {
-                states: path.map(({ state }) => state),
-                principalPolicies,
-                userId,
-              },
-              crossing: containerPathEvidence(
-                path.map(({ state }) => ({ state })) as never,
-              ),
-            },
-          },
         );
       }
     }
   }
   return cases;
 }
-
-function requireCases(): KeyingVectorCase[] {
-  const cases: KeyingVectorCase[] = [];
-  for (const [pathName, path] of PATHS) {
-    for (const minimumAccessLevel of ["read", "write", "admin"]) {
-      for (const [userId, membershipAt] of [
-        ["alice", undefined],
-        ["bob", "current"],
-        ["alice", "referenced"],
-      ] as const) {
-        const input = {
-          label: "a move",
-          minimumAccessLevel,
-          membershipAt,
-          path,
-          principalPolicies: [LEFT],
-          userId,
-        };
-        cases.push({
-          name: `${REQUIRE} of ${minimumAccessLevel} on ${pathName} for ${userId} ${membershipAt ?? "by default"}`,
-          op: REQUIRE,
-          args: {
-            input,
-            crossing: containerPathEvidence(path as never),
-          },
-        });
-      }
-    }
-  }
-  return cases;
-}
-
-const EDGES: readonly (readonly [string, unknown])[] = [
-  ["a child and its parent", { child: CHILD, parentHistory: [ROOT] }],
-  [
-    "a child and its parent's history",
-    {
-      child: CHILD,
-      parentHistory: [
-        verified(rootState, "a0"),
-        ROOT,
-        verified(rootState, "a9"),
-      ],
-    },
-  ],
-  ["a root", { child: ROOT, parentHistory: [ROOT] }],
-  [
-    "a child with an empty parent id",
-    { child: childWith({ parentContainerId: "" }), parentHistory: [ROOT] },
-  ],
-  [
-    "a child without a parent manifest",
-    { child: childWith({ parentManifestHash: null }), parentHistory: [ROOT] },
-  ],
-  ["a child without history", { child: CHILD, parentHistory: [] }],
-  ["a root without history", { child: ROOT, parentHistory: [] }],
-  [
-    "a history of another container",
-    { child: CHILD, parentHistory: [ROOT, CHILD] },
-  ],
-  [
-    "a history without the cited manifest",
-    { child: CHILD, parentHistory: [verified(rootState, "a9")] },
-  ],
-  [
-    "a history of another container without the cited manifest",
-    {
-      child: CHILD,
-      parentHistory: [
-        verified({ ...rootState, containerId: "container-other" }, "a9"),
-      ],
-    },
-  ],
-];
 
 const cases: KeyingVectorCase[] = [
   ...PATHS.filter(([, path]) => path).map(([name, path]) => ({
@@ -278,13 +182,6 @@ const cases: KeyingVectorCase[] = [
     },
   })),
   ...resolveCases(),
-  ...requireCases(),
-  ...namedCases(EDGE, EDGES, (input) => ({
-    input,
-    crossing: containerParentEdgeEvidence(
-      input as VerifyContainerParentEdgeInput,
-    ),
-  })),
 ];
 
 type Resolve = Parameters<typeof resolveContainerPathUserAccessLevel>[0];
@@ -306,36 +203,11 @@ test("container paths answer as their recorded vectors say", async () => {
         assertContainerPathIntegrity(args.path, args.label);
         return null;
       },
-      [REQUIRE]: (args: {
-        input: Parameters<typeof requireContainerPathUserAccess>[0];
-      }) => {
-        requireContainerPathUserAccess(args.input);
-        return null;
-      },
       [RESOLVE]: (args: { input: Resolve }) =>
         resolveContainerPathUserAccessLevel(args.input),
       [HISTORICAL]: (args: { input: Resolve }) =>
         resolveHistoricalContainerPathUserAccessLevel(args.input),
-      [STATES]: (args: {
-        input: Parameters<typeof resolveContainerStatePathUserAccessLevel>[0];
-      }) => resolveContainerStatePathUserAccessLevel(args.input),
-      [EDGE]: (args: { input: VerifyContainerParentEdgeInput }) => {
-        const result = verifyContainerParentEdge(args.input);
-        if (!result.ok) throw result.error;
-        const {
-          childContainerId,
-          childManifestHash,
-          parentContainerId,
-          parentManifestHash,
-        } = result.value;
-        return {
-          childContainerId,
-          childManifestHash,
-          parentContainerId,
-          parentManifestHash,
-        };
-      },
     },
-    { ignoreCrossing: true },
+    { ignoreCrossing: true, coreOnly: [REQUIRE, STATES, EDGE] },
   );
 });

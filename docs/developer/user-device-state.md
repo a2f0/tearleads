@@ -147,9 +147,9 @@ afterwards reaches the removed device.
 
 ## Transition rules
 
-[`getUserDeviceStateTransitionMismatch`](../../packages/crypto/src/keying/userDeviceState/userDeviceStateTransition.ts),
-which the [Rust core](../../packages/core/crates/tearleads-core/src/keying/device/transition.rs)
-answers, is the one pure function that decides whether a state may follow a chain:
+[`transition_mismatch`](../../packages/core/crates/tearleads-core/src/keying/device/transition.rs)
+in the Rust core is the one pure function that decides whether a state may follow
+a chain:
 
 - Genesis is version 1 and only the root identity signs it.
 - A successor extends the head by one version and names its hash, for the same
@@ -183,11 +183,11 @@ administrator's install looks, so removed devices lose subsequent KEK epochs.
 
 ## Verifying a chain
 
-[`advanceUserDeviceChain`](../../packages/crypto/src/keying/userDeviceState/userDeviceChain.ts)
-verifies one link against the pinned root identity and the chain verified so
-far, in this order: shape, root identity, transition rules, key material, then
-the signature under the root key or the predecessor's device key.
-`verifyUserDeviceChain` folds links from genesis or from saved progress, and
+[`verifyUserDeviceChain`](../../packages/crypto/src/keying/userDeviceState/userDeviceChain.ts)
+folds links from genesis or from saved progress. It verifies each link against
+the pinned root identity and the chain verified so far, in this order: shape,
+root identity, transition rules, key material, then the signature under the root
+key or the predecessor's device key.
 [`verifyUserDeviceStateBundle`](../../packages/crypto/src/keying/userDeviceState/userDeviceStateBundle.ts)
 also checks the envelopes and keyring a state signs. The [Rust core](../../packages/core/crates/tearleads-core/src/keying/device/chain.rs)
 reads the links and names their signatures, which the fold [verifies together](../../packages/crypto/src/signing/verifiedHistorySignature.ts),
@@ -199,10 +199,10 @@ the head, each version's state hash, every device the chain has held with the
 versions it was active for, and every key epoch's public key. It holds strings
 and numbers only, so it can be persisted; whoever restores one vouches for it.
 
-[`assertUserDeviceChainExtendsCheckpoint`](../../packages/crypto/src/keying/userDeviceState/userDeviceChain.ts)
-compares a verified chain with the `(userId, version, stateHash)` a device last
-accepted. An older head is `rollback`; a different state at the remembered
-version is `equivocation`.
+[`verify_chain_extends_checkpoint`](../../packages/core/crates/tearleads-engine/src/sync/trust/device_chain.rs)
+compares a verified chain with the version and state hash that a device last
+accepted for the user. An older head is a rollback; a different state at the
+remembered version is an equivocation.
 
 [`resolveUserDeviceSigner`](../../packages/crypto/src/keying/userDeviceState/userDeviceChain.ts)
 answers the question a signature that cites a state hash raises: was this device

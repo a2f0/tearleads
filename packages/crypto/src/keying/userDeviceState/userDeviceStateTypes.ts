@@ -151,12 +151,6 @@ export interface UserDeviceChainProgress {
   readonly keyEpochs: readonly UserDeviceChainKeyEpoch[];
 }
 
-export interface UserDeviceStateCheckpoint {
-  readonly userId: string;
-  readonly version: number;
-  readonly stateHash: string;
-}
-
 /**
  * Exact signed head of a user's device chain cited by a direct-user container
  * grant or wrap, mirroring `ReferencedPrincipalHead` for managed principals.

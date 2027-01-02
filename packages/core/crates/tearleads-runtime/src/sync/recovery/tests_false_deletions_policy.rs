@@ -5,7 +5,6 @@ use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, UserDeviceChainCheckpoint,
     advance_user_device_chain_checkpoint, upsert_trusted_user_identity_pin,
 };
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::admin::policy_mutations::{
     InitialGroupPolicyInput, InitialOrgPolicyInput, PrincipalSigner, build_initial_group_policy,
     build_initial_organization_policy, build_projection_member,
@@ -26,19 +25,14 @@ pub(super) fn pin_identity(
     provenance: IdentityPinProvenance,
 ) {
     let (author, target) = (&actor.author, &actor.target);
-    let pin = TrustedUserIdentityPin {
-        identity_trust_domain: API.to_owned(),
-        user_id: author.signer_user_id.clone(),
-        format_version: 1,
-        signing_suite: "ML-DSA-87".to_owned(),
-        signing_public_key: encode_canonical_base64(&author.signer_public_key),
-        signing_key_fingerprint: actor.signer_fp.clone(),
-        encapsulation_suite: "ML-KEM-1024".to_owned(),
-        encapsulation_public_key: encode_canonical_base64(&target.public_key),
-        encapsulation_key_fingerprint: target.key_fingerprint.clone(),
-        first_seen_at: NOW.to_owned(),
+    let pin = TrustedUserIdentityPin::of_root_keys(
+        API,
+        &author.signer_user_id,
+        &author.signer_public_key,
+        &target.public_key,
         provenance,
-    };
+        NOW,
+    );
     let _ = upsert_trusted_user_identity_pin(&mut HostStoragePort::new(host), &pin).unwrap();
 }
 

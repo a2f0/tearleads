@@ -15,9 +15,7 @@ import {
 } from "./containerAccessVectors.testFixtures";
 import { assertContainerPathIntegrity } from "./containerParentAuthority";
 import {
-  requireContainerPathUserAccess,
   resolveContainerPathUserAccessLevel,
-  resolveContainerStatePathUserAccessLevel,
   resolveHistoricalContainerPathUserAccessLevel,
 } from "./containerPathAccess";
 
@@ -41,18 +39,6 @@ function expectAllResolversRefuse(
       resolveHistoricalContainerPathUserAccessLevel({ path, userId: "alice" }),
     code,
     `historical container authorization ${suffix}`,
-  );
-  expectThrowsVerification(
-    () =>
-      requireContainerPathUserAccess({
-        label: "container move",
-        minimumAccessLevel: "read",
-        path,
-        principalPolicies: [],
-        userId: "alice",
-      }),
-    code,
-    `container move ${suffix}`,
   );
 }
 
@@ -113,7 +99,7 @@ async function buildFourNodePath() {
   return { root, child, grandchild, leaf };
 }
 
-test("empty path returns null for resolvers and throws missing_dependency for require", () => {
+test("an empty path is sound and grants nothing", () => {
   expect(() => assertContainerPathIntegrity([], "custom")).not.toThrow();
   expect(
     resolveContainerPathUserAccessLevel({ path: [], userId: "alice" }),
@@ -124,21 +110,6 @@ test("empty path returns null for resolvers and throws missing_dependency for re
       userId: "alice",
     }),
   ).toBeNull();
-
-  for (const path of [[], undefined] as const) {
-    expectThrowsVerification(
-      () =>
-        requireContainerPathUserAccess({
-          label: "container move",
-          minimumAccessLevel: "read",
-          path,
-          principalPolicies: [],
-          userId: "alice",
-        }),
-      "missing_dependency",
-      "container move path is required",
-    );
-  }
 });
 
 test("non-root start fails closed before organization and contiguity checks", async () => {
@@ -247,18 +218,9 @@ test("duplicate root, duplicate child, ancestor cycle, skipped intermediate, and
       "path is not contiguous",
     );
   }
-
-  // Contrast: the state-only fold skips topology checks over already-trusted states.
-  expect(
-    resolveContainerStatePathUserAccessLevel({
-      states: [child.state, root.state],
-      principalPolicies: [],
-      userId: "alice",
-    }),
-  ).toBe("write");
 });
 
-test("authorization levels distinguish current and referenced membership and enforce minimumAccessLevel", async () => {
+test("authorization levels distinguish current and referenced membership", async () => {
   const v1 = groupHead("group-1", {
     version: 1,
     stateHash: hash("a0"),
@@ -324,56 +286,6 @@ test("authorization levels distinguish current and referenced membership and enf
       userId: "carol",
     }),
   ).toBeNull();
-
-  expect(() =>
-    requireContainerPathUserAccess({
-      label: "document link",
-      minimumAccessLevel: "write",
-      membershipAt: "referenced",
-      path,
-      principalPolicies: [policy],
-      userId: "bob",
-    }),
-  ).not.toThrow();
-
-  expectThrowsVerification(
-    () =>
-      requireContainerPathUserAccess({
-        label: "document link",
-        minimumAccessLevel: "write",
-        path,
-        principalPolicies: [policy],
-        userId: "bob",
-      }),
-    "unauthorized",
-    "document link signer lacks write access",
-  );
-  expectThrowsVerification(
-    () =>
-      requireContainerPathUserAccess({
-        label: "document link",
-        minimumAccessLevel: "admin",
-        membershipAt: "referenced",
-        path,
-        principalPolicies: [policy],
-        userId: "bob",
-      }),
-    "unauthorized",
-    "document link signer lacks admin access",
-  );
-  expectThrowsVerification(
-    () =>
-      requireContainerPathUserAccess({
-        label: "document link",
-        minimumAccessLevel: "read",
-        membershipAt: "referenced",
-        path,
-        principalPolicies: [policy],
-        userId: "carol",
-      }),
-    "unauthorized",
-    "document link signer lacks read access",
-  );
 });
 
 test("F1 historical ancestor advancement remains accepted when descendants cite an older parentManifestHash", async () => {
@@ -407,13 +319,4 @@ test("F1 historical ancestor advancement remains accepted when descendants cite 
       userId: "alice",
     }),
   ).toBe("admin");
-  expect(() =>
-    requireContainerPathUserAccess({
-      label: "container write",
-      minimumAccessLevel: "write",
-      path: advancedPath,
-      principalPolicies: [],
-      userId: "dave",
-    }),
-  ).not.toThrow();
 });

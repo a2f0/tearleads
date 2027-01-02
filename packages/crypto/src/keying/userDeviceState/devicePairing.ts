@@ -37,11 +37,7 @@ function crossingOrNull(value: unknown): ArtifactJson | null {
   }
 }
 
-export const DEVICE_PAIRING_TOKEN_PREFIX = "tearleads-pair:v1:";
 export const DEVICE_PAIRING_NONCE_BYTES = 16;
-export const DEVICE_PAIRING_ID_HEX_LENGTH = 32;
-export const DEVICE_PAIRING_NONCE_HEX_LENGTH = DEVICE_PAIRING_NONCE_BYTES * 2;
-export const DEVICE_PAIRING_COMMITMENT_HEX_LENGTH = 64;
 
 export interface DevicePairingToken {
   readonly version: 1;

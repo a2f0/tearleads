@@ -9,10 +9,7 @@ import type {
   PrincipalPolicyAuthorization,
   ReferencedPrincipalHead,
 } from "../principalPolicy/principalPolicyTypes";
-import type {
-  VerifiedContainerAccessManifest,
-  VerifyContainerParentEdgeInput,
-} from "./containerAccessTypes";
+import type { VerifiedContainerAccessManifest } from "./containerAccessTypes";
 
 /*
  * What `@tearleads/core` reads of the verified values a container access
@@ -113,41 +110,6 @@ export function containerPathEvidence(
     },
     principals: state.referencedPrincipalHeads,
   }));
-}
-
-/** What the core reads of a container to hold the edge to its parent. */
-export function containerParentEdgeChild({
-  child,
-}: VerifyContainerParentEdgeInput): Readonly<Record<string, unknown>> {
-  return {
-    containerId: child.state.containerId,
-    manifestHash: child.manifestHash,
-    parentContainerId: child.state.parentContainerId,
-    parentManifestHash: child.state.parentManifestHash,
-  };
-}
-
-/** A parent's verified manifests, each as its container and its hash. */
-export function containerParentHistoryEvidence({
-  parentHistory,
-}: VerifyContainerParentEdgeInput): (readonly unknown[])[] {
-  return parentHistory.map((parent) => [
-    parent.state.containerId,
-    parent.manifestHash,
-  ]);
-}
-
-/**
- * A container and the history of its parent's manifests, as the core reads
- * them to hold the edge between the two.
- */
-export function containerParentEdgeEvidence(
-  input: VerifyContainerParentEdgeInput,
-): unknown {
-  return {
-    child: containerParentEdgeChild(input),
-    parentHistory: containerParentHistoryEvidence(input),
-  };
 }
 
 function isPrincipalReference(

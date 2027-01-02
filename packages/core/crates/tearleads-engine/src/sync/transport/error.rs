@@ -25,7 +25,9 @@ pub use error_types::{
 
 #[path = "http_error.rs"]
 mod http_error;
-pub(crate) use http_error::{classify_http_error, parse_json_response_body, parse_retry_after_ms};
+pub(crate) use http_error::{
+    HttpErrorParts, classify_http_error, parse_json_response_body, parse_retry_after_ms,
+};
 pub use http_error::{find_header, is_captive_portal_http_response};
 
 #[path = "own_device_fault.rs"]
@@ -212,6 +214,12 @@ pub enum SyncError {
 
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<SyncError>() <= 24);
+
+impl tearleads_client::repos::SavepointError for SyncError {
+    fn is_storage_full(&self) -> bool {
+        Self::is_storage_full(self)
+    }
+}
 
 impl From<KeyingRefusal> for SyncError {
     fn from(refusal: KeyingRefusal) -> Self {
