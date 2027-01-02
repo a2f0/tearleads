@@ -1,20 +1,15 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import * as enginePairingAndDevices from "@tearleads/client-sdk/engine-workflows";
 import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
 import { ScreensaverProvider, useScreensaver } from "@tearleads/windowing";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { type ReactNode, useEffect, useState } from "react";
-import { createFakeIndexedDb } from "../../../test/helpers/fakeIndexedDb";
-import {
-  cleanupIdentityManagerTestEnvironment,
-  TestWebSocket,
-} from "../../../test/helpers/identity/identityManagerTestRuntime";
-import "../../../test/helpers/msw/server";
-import * as enginePairingAndDevices from "@tearleads/client-sdk/engine-workflows";
+import { installIndexedDb } from "../../../test/helpers/fakeIndexedDb";
 import {
   openPairDeviceDialog,
   renderPairDeviceInRuntime,
 } from "../../../test/helpers/identity/pairDeviceTestKit";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
+import { isolateIdentityRuntime } from "../../../test/helpers/identity/renderInIdentityRuntime";
 import {
   AUTO_PROVISIONING_IDLE,
   AutoProvisioningStatusContext,
@@ -25,12 +20,7 @@ import { useIdentity } from "../../providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../../providers/local-keyring/LocalKeyringLockProvider";
 import { PairDeviceTrayApp } from "./PairDeviceTrayApp";
 
-const originalWebSocket = globalThis.WebSocket;
-beforeEach(() => Reflect.set(globalThis, "WebSocket", TestWebSocket));
-afterEach(async () => {
-  await cleanupIdentityManagerTestEnvironment();
-  Reflect.set(globalThis, "WebSocket", originalWebSocket);
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+const restores = isolateIdentityRuntime();
 
 function BlankScreensaver() {
   return <div>Screensaver</div>;
@@ -108,92 +98,76 @@ test("switching identities or signing out closes an open pairing dialog", async 
 });
 
 test("locking the local keyring hides the tray app and closes open dialogs in either direction", async () => {
-  const originalIndexedDB = globalThis.indexedDB;
-  const hadIndexedDB = "indexedDB" in globalThis;
   const lockRef: { current: ReturnType<typeof useLocalKeyringLock> | null } = {
     current: null,
   };
 
-  try {
-    Reflect.set(globalThis, "indexedDB", createFakeIndexedDb());
-    const { view } = await renderPairDeviceInRuntime(PairDeviceTrayApp, 0x36, {
-      browserManagedKeyring: true,
-      extra: (
-        <LockProbe
-          onReady={(lock) => {
-            lockRef.current = lock;
-          }}
-        />
-      ),
-    });
-    const startPairing = spyOn(
-      enginePairingAndDevices,
-      "startEngineDevicePairing",
-    ).mockResolvedValue({
-      pairing: {
-        expiresAt: "2026-12-04T12:00:00.000Z",
-        pairingId: "pairing-lock-1",
-        sasCode: "LOCK-TEST",
-        token: "tearleads-pair:v1:lock",
-      },
-      status: "started",
-    });
-    const cancelPairing = spyOn(
-      enginePairingAndDevices,
-      "cancelEngineDevicePairing",
-    ).mockResolvedValue(undefined);
-    try {
-      await waitFor(() => expect(lockRef.current?.canManagePinCode).toBe(true));
-      const keyring = lockRef.current?.createLocalKeyring?.();
-      if (!keyring) {
-        throw new Error("Expected browser local keyring.");
-      }
-      const session = await keyring.getOrCreateSession({
-        namespace: "tearleads.blob-store",
-      });
-      session.dispose();
-      await act(async () => {
-        await expect(lockRef.current?.setPinCode("824913")).resolves.toBe(true);
-      });
-
-      openPairDeviceDialog(view);
-      const dialog = view.getByRole("dialog", { name: "Pair Device" });
-      fireEvent.click(
-        within(dialog).getByRole("tab", { name: "Pair this device" }),
-      );
-      await waitFor(() => {
-        expect(within(dialog).getByText("LOCK-TEST")).toBeTruthy();
-      });
-
-      act(() => {
-        expect(lockRef.current?.lock()).toBe(true);
-      });
-      await waitFor(() => expect(lockRef.current?.isLocked).toBe(true));
-      expect(view.queryByRole("dialog")).toBeNull();
-      expect(view.queryByRole("button", { name: "Pair Device" })).toBeNull();
-      expect(cancelPairing).toHaveBeenCalledWith(
-        expect.anything(),
-        "pairing-lock-1",
-      );
-
-      await act(async () => {
-        await expect(lockRef.current?.unlock("824913")).resolves.toBe(true);
-      });
-      expect(
-        await view.findByRole("button", { name: "Pair Device" }),
-      ).toBeTruthy();
-      expect(view.queryByRole("dialog")).toBeNull();
-    } finally {
-      startPairing.mockRestore();
-      cancelPairing.mockRestore();
-    }
-  } finally {
-    if (hadIndexedDB) {
-      Reflect.set(globalThis, "indexedDB", originalIndexedDB);
-    } else {
-      Reflect.deleteProperty(globalThis, "indexedDB");
-    }
+  installIndexedDb(restores);
+  const { view } = await renderPairDeviceInRuntime(PairDeviceTrayApp, 0x36, {
+    browserManagedKeyring: true,
+    extra: (
+      <LockProbe
+        onReady={(lock) => {
+          lockRef.current = lock;
+        }}
+      />
+    ),
+  });
+  const startPairing = spyOn(
+    enginePairingAndDevices,
+    "startEngineDevicePairing",
+  ).mockResolvedValue({
+    pairing: {
+      expiresAt: "2026-12-04T12:00:00.000Z",
+      pairingId: "pairing-lock-1",
+      sasCode: "LOCK-TEST",
+      token: "tearleads-pair:v1:lock",
+    },
+    status: "started",
+  });
+  const cancelPairing = spyOn(
+    enginePairingAndDevices,
+    "cancelEngineDevicePairing",
+  ).mockResolvedValue(undefined);
+  restores.push(startPairing, cancelPairing);
+  await waitFor(() => expect(lockRef.current?.canManagePinCode).toBe(true));
+  const keyring = lockRef.current?.createLocalKeyring?.();
+  if (!keyring) {
+    throw new Error("Expected browser local keyring.");
   }
+  const session = await keyring.getOrCreateSession({
+    namespace: "tearleads.blob-store",
+  });
+  session.dispose();
+  await act(async () => {
+    await expect(lockRef.current?.setPinCode("824913")).resolves.toBe(true);
+  });
+
+  openPairDeviceDialog(view);
+  const dialog = view.getByRole("dialog", { name: "Pair Device" });
+  fireEvent.click(
+    within(dialog).getByRole("tab", { name: "Pair this device" }),
+  );
+  await waitFor(() => {
+    expect(within(dialog).getByText("LOCK-TEST")).toBeTruthy();
+  });
+
+  act(() => {
+    expect(lockRef.current?.lock()).toBe(true);
+  });
+  await waitFor(() => expect(lockRef.current?.isLocked).toBe(true));
+  expect(view.queryByRole("dialog")).toBeNull();
+  expect(view.queryByRole("button", { name: "Pair Device" })).toBeNull();
+  expect(cancelPairing).toHaveBeenCalledWith(
+    expect.anything(),
+    "pairing-lock-1",
+  );
+
+  await act(async () => {
+    await expect(lockRef.current?.unlock("824913")).resolves.toBe(true);
+  });
+  expect(await view.findByRole("button", { name: "Pair Device" })).toBeTruthy();
+  expect(view.queryByRole("dialog")).toBeNull();
 });
 
 test("starting the screensaver hides the tray app and closes an open dialog", async () => {

@@ -35,3 +35,26 @@ export function recordClipboardWrites(restores: RestoreList): string[] {
   });
   return written;
 }
+
+/**
+ * Collects what is written to the clipboard, but lets no write finish before
+ * `settle`, so a test can change what the page shows in between.
+ */
+export function holdClipboardWrites(restores: RestoreList) {
+  const pending: Array<() => void> = [];
+  const written: string[] = [];
+  installClipboard(restores, {
+    writeText: (value) => {
+      written.push(value);
+      return new Promise((resolve) => {
+        pending.push(resolve);
+      });
+    },
+  });
+  return {
+    settle: () => {
+      for (const resolve of pending.splice(0)) resolve();
+    },
+    written,
+  };
+}

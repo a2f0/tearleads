@@ -1,89 +1,42 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
-import type { Tearleads } from "@tearleads/client-sdk";
-import { act, renderHook, waitFor } from "@testing-library/react";
-import type { PropsWithChildren } from "react";
-import {
-  cleanupIdentityManagerTestEnvironment,
-  createIdentityManagerHostConfig,
-  IdentityManagerTestRuntime,
-  TestWebSocket,
-} from "../../test/helpers/identity/identityManagerTestRuntime";
-import "../../test/helpers/msw/server";
+import { expect, spyOn, test } from "bun:test";
 import * as engineAuthActions from "@tearleads/client-sdk/engine-workflows";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../test/helpers/msw/server";
+import { act, waitFor } from "@testing-library/react";
+import {
+  isolateIdentityRuntime,
+  renderHookInIdentityRuntime,
+} from "../../test/helpers/identity/renderInIdentityRuntime";
 import { useIdentityManagerIdentityMutations } from "../mini-apps/identity-manager/actions/useIdentityManagerIdentityMutations";
 import { useIdentity } from "../providers/identity/IdentityProvider";
 import { DEVICE_UNKNOWN_MESSAGE } from "./autoAuthentication";
 import { useRegisterCurrentIdentity } from "./useRegisterCurrentIdentity";
 
-afterEach(cleanupIdentityManagerTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+const restores = isolateIdentityRuntime();
 
-async function withRegisterMutations(
-  run: (ctx: {
-    readonly sdk: Tearleads;
-    readonly view: ReturnType<
-      typeof renderHook<
-        {
-          readonly identity: ReturnType<typeof useIdentity>;
-          readonly mutations: ReturnType<
-            typeof useIdentityManagerIdentityMutations
-          >;
-          readonly registration: ReturnType<typeof useRegisterCurrentIdentity>;
-        },
-        unknown
-      >
-    >;
-  }) => Promise<void>,
-) {
-  const originalWebSocket = globalThis.WebSocket;
-  Reflect.set(globalThis, "WebSocket", TestWebSocket);
-  const sdkRef: { current: Tearleads | null } = { current: null };
-  const wrapper = ({ children }: PropsWithChildren) => (
-    <IdentityManagerTestRuntime
-      hostConfig={createIdentityManagerHostConfig()}
-      onTearleadsReady={(sdk) => {
-        sdkRef.current = sdk;
-      }}
-    >
-      {children}
-    </IdentityManagerTestRuntime>
-  );
-  try {
-    const view = renderHook(
-      () => {
-        const identity = useIdentity();
-        const registration = useRegisterCurrentIdentity();
-        const mutations = useIdentityManagerIdentityMutations({
-          clearSessionError: () => {},
-          clearSessions: () => {},
-          destroyKey: identity.destroyKey,
-          hasAccountSession: false,
-          logError: () => {},
-          signingFingerprint: identity.signingFingerprint,
-          registerCurrentIdentity: registration.registerCurrentIdentity,
-        });
-        return { identity, registration, mutations };
-      },
-      { wrapper },
+/** The hooks of Register, for an identity that has no account yet. */
+async function renderRegistration() {
+  const { tearleads: sdk, view } = await renderHookInIdentityRuntime(() => {
+    const identity = useIdentity();
+    const registration = useRegisterCurrentIdentity();
+    const mutations = useIdentityManagerIdentityMutations({
+      clearSessionError: () => {},
+      clearSessions: () => {},
+      destroyKey: identity.destroyKey,
+      hasAccountSession: false,
+      logError: () => {},
+      signingFingerprint: identity.signingFingerprint,
+      registerCurrentIdentity: registration.registerCurrentIdentity,
+    });
+    return { identity, registration, mutations };
+  });
+  await act(async () => {
+    await view.result.current.identity.generateKey();
+  });
+  await waitFor(() => {
+    expect(view.result.current.registration.canRegisterCurrentIdentity).toBe(
+      true,
     );
-    try {
-      await act(async () => {
-        await view.result.current.identity.generateKey();
-      });
-      await waitFor(() => {
-        expect(
-          view.result.current.registration.canRegisterCurrentIdentity,
-        ).toBe(true);
-      });
-      const sdk = sdkRef.current;
-      if (!sdk) throw new Error("SDK was not initialized");
-      await run({ sdk, view });
-    } finally {
-      view.unmount();
-    }
-  } finally {
-    Reflect.set(globalThis, "WebSocket", originalWebSocket);
-  }
+  });
+  return { sdk, view };
 }
 
 interface RecoveryCase {
@@ -180,12 +133,10 @@ test.each<RecoveryCase>([
     offline,
   }) => {
     const declined = outcome !== "failed";
-    await withRegisterMutations(async ({ sdk, view }) => {
-      const snapshot = sdk.identity.snapshot;
-      const login = spyOn(
-        engineAuthActions,
-        "loginViaEngine",
-      ).mockImplementation(async () => {
+    const { sdk, view } = await renderRegistration();
+    const snapshot = sdk.identity.snapshot;
+    const login = spyOn(engineAuthActions, "loginViaEngine").mockImplementation(
+      async () => {
         if (offline) sdk.network.setOnline(false);
         if (lacksDeviceKeys) {
           sdk.session.setContext({ signInRefusal: "device_unknown" });
@@ -194,118 +145,101 @@ test.each<RecoveryCase>([
           await view.result.current.identity.generateKey();
         }
         return loginSucceeds;
-      });
-      const register = spyOn(
-        engineAuthActions,
-        "registerViaEngine",
-      ).mockImplementation(async () => {
-        if (replaceIdentity) {
-          await view.result.current.identity.generateKey();
-        }
-        if (outcome === "bound") {
-          return {
-            status: "identity-already-bound",
-            userId: crypto.randomUUID(),
-          };
-        }
-        if (outcome === "duplicate") {
-          return { status: "duplicate-signing-key" };
-        }
-        return null;
-      });
-      try {
-        await act(async () => {
-          const result =
-            view.result.current.registration.registerCurrentIdentity();
-          if (
-            declined &&
-            !lacksDeviceKeys &&
-            !replaceIdentity &&
-            !replaceDuringLogin &&
-            !loginSucceeds
-          ) {
-            await expect(result).rejects.toThrow(
-              offline ? "no network connection" : "clear local app data",
-            );
-          } else {
-            expect(await result).toBe(
-              declined &&
-                loginSucceeds &&
-                !replaceIdentity &&
-                !replaceDuringLogin,
-            );
-          }
-        });
-        expect(register).toHaveBeenCalledTimes(1);
-        expect(login).toHaveBeenCalledTimes(
-          !declined || replaceIdentity ? 0 : 1,
-        );
-        expect(sdk.identity.snapshot === snapshot).toBe(
-          !replaceIdentity && !replaceDuringLogin,
-        );
-        if (!replaceIdentity && !replaceDuringLogin && !loginSucceeds) {
-          await act(async () => {
-            await view.result.current.mutations.handleRegisterIdentity();
-          });
-          expect(view.result.current.mutations.identityError).toContain(
-            !declined
-              ? "Could not register key."
-              : lacksDeviceKeys
-                ? DEVICE_UNKNOWN_MESSAGE
-                : offline
-                  ? "no network connection"
-                  : "clear local app data",
-          );
-          expect(view.result.current.mutations.addDeviceLabel).toBe(
-            lacksDeviceKeys ? "Add This Device" : null,
-          );
-          if (offline)
-            expect(view.result.current.mutations.identityError).not.toContain(
-              "clear local app data",
-            );
-        }
-      } finally {
-        register.mockRestore();
-        login.mockRestore();
-      }
-    });
-  },
-  15_000,
-);
-
-test("a failed Register clears a stale device_unknown refusal from an earlier Login click", async () => {
-  await withRegisterMutations(async ({ sdk, view }) => {
-    const login = spyOn(engineAuthActions, "loginViaEngine").mockImplementation(
-      async () => {
-        sdk.session.setContext({ signInRefusal: "device_unknown" });
-        return false;
       },
     );
     const register = spyOn(
       engineAuthActions,
       "registerViaEngine",
-    ).mockResolvedValue(null);
-    try {
-      await act(async () => {
-        expect(await view.result.current.mutations.authenticate()).toBe(false);
-      });
-      expect(view.result.current.mutations.addDeviceLabel).toBe(
-        "Add This Device",
-      );
-      expect(view.result.current.mutations.identityError).toBe(
-        DEVICE_UNKNOWN_MESSAGE,
-      );
-
+    ).mockImplementation(async () => {
+      if (replaceIdentity) {
+        await view.result.current.identity.generateKey();
+      }
+      if (outcome === "bound") {
+        return {
+          status: "identity-already-bound",
+          userId: crypto.randomUUID(),
+        };
+      }
+      if (outcome === "duplicate") {
+        return { status: "duplicate-signing-key" };
+      }
+      return null;
+    });
+    restores.push(login, register);
+    await act(async () => {
+      const result = view.result.current.registration.registerCurrentIdentity();
+      if (
+        declined &&
+        !lacksDeviceKeys &&
+        !replaceIdentity &&
+        !replaceDuringLogin &&
+        !loginSucceeds
+      ) {
+        await expect(result).rejects.toThrow(
+          offline ? "no network connection" : "clear local app data",
+        );
+      } else {
+        expect(await result).toBe(
+          declined && loginSucceeds && !replaceIdentity && !replaceDuringLogin,
+        );
+      }
+    });
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(login).toHaveBeenCalledTimes(!declined || replaceIdentity ? 0 : 1);
+    expect(sdk.identity.snapshot === snapshot).toBe(
+      !replaceIdentity && !replaceDuringLogin,
+    );
+    if (!replaceIdentity && !replaceDuringLogin && !loginSucceeds) {
       await act(async () => {
         await view.result.current.mutations.handleRegisterIdentity();
       });
-      expect(view.result.current.mutations.addDeviceLabel).toBeNull();
-      expect(view.result.current.mutations.identityError).toBe(
-        "Could not register key.",
+      expect(view.result.current.mutations.identityError).toContain(
+        !declined
+          ? "Could not register key."
+          : lacksDeviceKeys
+            ? DEVICE_UNKNOWN_MESSAGE
+            : offline
+              ? "no network connection"
+              : "clear local app data",
       );
-    } finally {
-      register.mockRestore();
-      login.mockRestore();
+      expect(view.result.current.mutations.addDeviceLabel).toBe(
+        lacksDeviceKeys ? "Add This Device" : null,
+      );
+      if (offline)
+        expect(view.result.current.mutations.identityError).not.toContain(
+          "clear local app data",
+        );
     }
+  },
+  15_000,
+);
+
+test("a failed Register clears a stale device_unknown refusal from an earlier Login click", async () => {
+  const { sdk, view } = await renderRegistration();
+  const login = spyOn(engineAuthActions, "loginViaEngine").mockImplementation(
+    async () => {
+      sdk.session.setContext({ signInRefusal: "device_unknown" });
+      return false;
+    },
+  );
+  const register = spyOn(
+    engineAuthActions,
+    "registerViaEngine",
+  ).mockResolvedValue(null);
+  restores.push(login, register);
+  await act(async () => {
+    expect(await view.result.current.mutations.authenticate()).toBe(false);
   });
+  expect(view.result.current.mutations.addDeviceLabel).toBe("Add This Device");
+  expect(view.result.current.mutations.identityError).toBe(
+    DEVICE_UNKNOWN_MESSAGE,
+  );
+
+  await act(async () => {
+    await view.result.current.mutations.handleRegisterIdentity();
+  });
+  expect(view.result.current.mutations.addDeviceLabel).toBeNull();
+  expect(view.result.current.mutations.identityError).toBe(
+    "Could not register key.",
+  );
 }, 15_000);

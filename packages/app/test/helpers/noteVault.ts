@@ -5,6 +5,7 @@ import {
   type Tearleads,
 } from "@tearleads/client-sdk";
 import { createEngineDocumentLinks } from "@tearleads/client-sdk/engine-workflows";
+import { engineWith, engineWithDispatch } from "./engine/engineWith";
 import { makeBaseSyncStatus } from "./engineIntegrationHarness";
 import {
   clearInMemoryTestEngineVaults,
@@ -12,36 +13,6 @@ import {
 } from "./inMemoryEngineClientFactory";
 
 const FOLDER_ID = "folder-note-vault";
-
-type Dispatch = EngineClient["dispatch"];
-
-/** The engine `client` with some of its methods replaced. */
-function engineWith(
-  client: EngineClient,
-  replaced: Partial<EngineClient>,
-): EngineClient {
-  return new Proxy(client, {
-    get(target, key) {
-      const value = Reflect.get(replaced, key) ?? Reflect.get(target, key);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-}
-
-/** The engine `client` behind a `dispatch` that a test can watch or extend. */
-export function engineWithDispatch(
-  client: EngineClient,
-  wrap: (
-    command: Parameters<Dispatch>[0],
-    send: Dispatch,
-  ) => ReturnType<Dispatch>,
-): EngineClient {
-  const send: Dispatch = (command) => client.dispatch(command);
-  return engineWith(client, {
-    dispatch: ((command: Parameters<Dispatch>[0]) =>
-      wrap(command, send)) as Dispatch,
-  });
-}
 
 /** The engine `client` with a sync that reports what the test says. */
 export function engineWithSync(
