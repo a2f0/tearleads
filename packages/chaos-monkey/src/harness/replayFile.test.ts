@@ -8,7 +8,7 @@ const parse = (...operations: readonly unknown[]) =>
 
 test("reads back what a run saves", () => {
   const operations: readonly ChaosOperation[] = [
-    { folder: "Shared", kind: "shareWithUser", user: "carol" },
+    { actor: "alice", folder: "Shared", kind: "shareWithUser", user: "carol" },
     { kind: "verify" },
   ];
   expect(parse(...operations).operations).toEqual([...operations]);

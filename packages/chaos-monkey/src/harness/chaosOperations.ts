@@ -1,3 +1,5 @@
+import type { AccessLevel } from "@tearleads/bob-and-alice/harness/accessModel";
+
 /**
  * What each operation of a chaos run names, apart from its kind. Names, not ids:
  * every run makes new ids, and a replay has to mean the same in all of them.
@@ -5,22 +7,25 @@
 const OPERATION_FIELDS = {
   addToGroup: ["group", "user"],
   corruptNewestUpdate: ["document"],
-  createDocument: ["document", "folder", "line"],
-  createFolder: ["folder", "parent"],
+  createDocument: ["actor", "document", "folder", "line"],
+  createFolder: ["actor", "folder", "parent"],
   createGroup: ["group"],
   dropRealtimeHub: ["device"],
   editDocument: ["device", "document", "line"],
-  linkDocument: ["document", "folder"],
+  goOffline: ["device"],
+  goOnline: ["device"],
+  linkDocument: ["actor", "document", "folder"],
+  moveFolder: ["actor", "folder", "parent"],
   newDevice: ["user"],
   removeFromGroup: ["group", "user"],
   restartDevice: ["device"],
   restoreLostEdit: ["document", "lostLine", "resentLine"],
   revokeGroup: ["folder", "group"],
-  revokeUser: ["folder", "user"],
+  revokeUser: ["actor", "folder", "user"],
   rotateCursorKey: [],
   shareWithGroup: ["folder", "group", "level"],
-  shareWithUser: ["folder", "user"],
-  unlinkDocument: ["document", "folder"],
+  shareWithUser: ["actor", "folder", "user"],
+  unlinkDocument: ["actor", "document", "folder"],
   verify: [],
   wipeKeyValueStore: [],
 } as const;
@@ -29,7 +34,7 @@ export type OperationKind = keyof typeof OPERATION_FIELDS;
 
 export type OperationOf<Kind extends OperationKind> = {
   readonly [Field in (typeof OPERATION_FIELDS)[Kind][number]]: Field extends "level"
-    ? "read" | "write"
+    ? AccessLevel
     : string;
 } & { readonly kind: Kind };
 
@@ -59,7 +64,7 @@ function isOperation(value: unknown): value is ChaosOperation {
     Object.keys(value).length === expected.length + 1 &&
     expected.every((name) => typeof field(name) === "string") &&
     (kind !== "shareWithGroup" ||
-      ["read", "write"].includes(String(field("level"))))
+      ["admin", "read", "write"].includes(String(field("level"))))
   );
 }
 

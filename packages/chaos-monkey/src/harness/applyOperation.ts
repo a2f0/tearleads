@@ -1,6 +1,7 @@
 import { accessHandlers } from "./accessHandlers";
 import type { ChaosOperation } from "./chaosOperations";
 import type { ChaosState } from "./chaosState";
+import { deviceHandlers } from "./deviceHandlers";
 import { faultHandlers } from "./faultHandlers";
 import { noteHandlers } from "./noteHandlers";
 import {
@@ -12,6 +13,7 @@ import { sendRestoredEdits } from "./restoredEdits";
 
 const HANDLERS: OperationHandlers = {
   ...accessHandlers,
+  ...deviceHandlers,
   ...faultHandlers,
   ...noteHandlers,
 };

@@ -5,6 +5,7 @@ import { withChaosWorld } from "./chaosWorld";
 
 test("a failing run records by name what it did and what it asked for", async () => {
   const share: ChaosOperation = {
+    actor: "alice",
     folder: "Aux",
     kind: "shareWithUser",
     user: "carol",
@@ -28,7 +29,7 @@ test("a failing run records by name what it did and what it asked for", async ()
   expect(text).toMatch(/^alice has no group (id-\d+), only \1$/);
   expect(operations).toEqual([share, group]);
   expect(failure.message).toEndWith(
-    "1. shareWithUser(Aux, carol)\n2. createGroup(Group-1)",
+    "1. shareWithUser(alice, Aux, carol)\n2. createGroup(Group-1)",
   );
   expect(requests[0]).toMatch(/^alice \d+ ms POST \/auth\/register 200$/);
   expect(requests.some((line) => line.startsWith("carol "))).toBe(true);
@@ -60,11 +61,27 @@ test("a replay skips what names nobody and nothing it has", async () => {
   const applied = await withChaosWorld((world, cleanups) =>
     replay(world, cleanups, [
       { kind: "newDevice", user: "dave" },
-      { folder: "Shared", kind: "shareWithUser", user: "dave" },
+      { actor: "alice", folder: "Shared", kind: "shareWithUser", user: "dave" },
+      // Bob may write to this folder, but not say who else may.
+      { actor: "bob", folder: "Shared", kind: "shareWithUser", user: "carol" },
+      { actor: "bob", folder: "Shared", kind: "moveFolder", parent: "Aux" },
+      { actor: "bob", document: "note-1", folder: "Aux", kind: "linkDocument" },
+      {
+        actor: "alice",
+        folder: "Shared",
+        kind: "moveFolder",
+        parent: "Shared",
+      },
+      { actor: "alice", folder: "Shared", kind: "moveFolder", parent: "Root" },
       { group: "Group-1", kind: "addToGroup", user: "bob" },
       { device: "bob-device-2", kind: "restartDevice" },
-      { document: "note-1", folder: "Shared", kind: "unlinkDocument" },
-      { folder: "Aux", kind: "revokeUser", user: "bob" },
+      {
+        actor: "bob",
+        document: "note-1",
+        folder: "Shared",
+        kind: "unlinkDocument",
+      },
+      { actor: "alice", folder: "Aux", kind: "revokeUser", user: "bob" },
       // Carol never had this note, and nobody edits it in her place.
       {
         device: "carol",
