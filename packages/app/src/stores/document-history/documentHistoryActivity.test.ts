@@ -15,6 +15,16 @@ function segment(overrides: Partial<Segment>): Segment {
   };
 }
 
+/** Everything that `userId` uploaded from one device, `peerId`. */
+function writer(userId: string, peerId: string, endCounter: number): Segment {
+  return segment({
+    endCounter,
+    peerId,
+    writerKeyFingerprint: `fp-${userId}`,
+    writerUserId: userId,
+  });
+}
+
 function stop(peerId: string, startCounter: number, endCounter: number) {
   return { endCounter, peerId, startCounter };
 }
@@ -53,7 +63,7 @@ test("single attributed author renders one writer lane", () => {
   const activity = buildDocumentHistoryActivity(
     [stop("1", 0, 4), stop("2", 0, 6)],
     [
-      segment({ endCounter: 4, peerId: "1", writerUserId: "ada" }),
+      writer("ada", "1", 4),
       // Second device for the same user collapses into Ada's single lane.
       segment({
         endCounter: 6,
@@ -83,15 +93,7 @@ test("multi-author history stacks lanes in first-contribution order with separat
       stop("2", 3, 8), // Bob
       stop("1", 5, 15), // Ada
     ],
-    [
-      segment({ endCounter: 15, peerId: "1", writerUserId: "ada" }),
-      segment({
-        endCounter: 8,
-        peerId: "2",
-        writerKeyFingerprint: "fp-bob",
-        writerUserId: "bob",
-      }),
-    ],
+    [writer("ada", "1", 15), writer("bob", "2", 8)],
   );
 
   expect(activity.binCount).toBe(4);
@@ -117,7 +119,7 @@ test("mixed attributed and unattributed stops add an unattributed lane at the bo
   const activity = buildDocumentHistoryActivity(
     [stop("1", 0, 5), stop("1", 5, 10), stop("2", 0, 3)],
     [
-      segment({ endCounter: 5, peerId: "1", writerUserId: "ada" }),
+      writer("ada", "1", 5),
       // A stop split across two signing identities is not credited to either.
       segment({
         endCounter: 8,
@@ -152,25 +154,10 @@ test("overflow uploaders beyond maxNamedLanes roll into an others lane while kee
     stop("4", 0, 1), // user-4 (1 op — rolled into others)
   ];
   const segments = [
-    segment({ endCounter: 2, peerId: "1", writerUserId: "user-1" }),
-    segment({
-      endCounter: 20,
-      peerId: "2",
-      writerKeyFingerprint: "fp-2",
-      writerUserId: "user-2",
-    }),
-    segment({
-      endCounter: 30,
-      peerId: "3",
-      writerKeyFingerprint: "fp-3",
-      writerUserId: "user-3",
-    }),
-    segment({
-      endCounter: 1,
-      peerId: "4",
-      writerKeyFingerprint: "fp-4",
-      writerUserId: "user-4",
-    }),
+    writer("user-1", "1", 2),
+    writer("user-2", "2", 20),
+    writer("user-3", "3", 30),
+    writer("user-4", "4", 1),
   ];
 
   const activity = buildDocumentHistoryActivity(stops, segments, {
@@ -195,15 +182,7 @@ test("long histories bucket stops into maxBins columns and sum ops per lane per 
   const stops = Array.from({ length: 100 }, (_, index) =>
     stop(index % 2 === 0 ? "1" : "2", index, index + 2),
   );
-  const segments = [
-    segment({ endCounter: 200, peerId: "1", writerUserId: "ada" }),
-    segment({
-      endCounter: 200,
-      peerId: "2",
-      writerKeyFingerprint: "fp-bob",
-      writerUserId: "bob",
-    }),
-  ];
+  const segments = [writer("ada", "1", 200), writer("bob", "2", 200)];
 
   const activity = buildDocumentHistoryActivity(stops, segments, {
     maxBins: 10,
@@ -226,15 +205,7 @@ test("every stop's playhead progress lands inside the bin carrying that stop whe
   const stops = Array.from({ length: 100 }, (_, index) =>
     index === 90 ? stop("solo", 0, 5) : stop("main", index, index + 1),
   );
-  const segments = [
-    segment({ endCounter: 200, peerId: "main", writerUserId: "ada" }),
-    segment({
-      endCounter: 5,
-      peerId: "solo",
-      writerKeyFingerprint: "fp-bob",
-      writerUserId: "bob",
-    }),
-  ];
+  const segments = [writer("ada", "main", 200), writer("bob", "solo", 5)];
 
   const activity = buildDocumentHistoryActivity(stops, segments, {
     maxBins: 72,

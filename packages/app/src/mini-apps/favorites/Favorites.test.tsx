@@ -1,82 +1,43 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
+import type { DocumentSummary } from "@tearleads/client-sdk";
+import { useMiniAppRouteSegments } from "@tearleads/windowing";
 import {
-  type ContainerDocumentQueries,
-  type ContainerNode,
-  createDomainScope,
-  type DocumentSummary,
-  syncedContainerDocumentObjectSyncState,
-} from "@tearleads/client-sdk";
-import {
-  useMiniAppRouteSegments,
-  useWindowRefreshMenuItemValue,
-  WindowStateProvider,
-} from "@tearleads/windowing";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+  fireEvent,
+  type RenderResult,
+  render,
+  waitFor,
+} from "@testing-library/react";
 import { useState } from "react";
-import { AppNavigationTestProvider } from "../../../test/helpers/appNavigationTestProvider";
-import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
-import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
-import { useAppNavigationState } from "../../navigation/AppNavigationProvider";
-import * as DatabaseProvider from "../../providers/db/DatabaseProvider";
-import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
-import * as SystemBootstrapProvider from "../../providers/system-bootstrap/SystemBootstrapProvider";
-import * as UserSystemContainersProvider from "../../providers/system-bootstrap/UserSystemContainersProvider";
-import * as ContactsStoreHook from "../../stores/contacts/useContactsStoreForContainer";
-import * as SelfContactIdentityHook from "../../stores/contacts/useCurrentSelfContactIdentity";
-import { EXPLORER_ORPHANED_DOCUMENTS_ID } from "../../stores/explorer/orphanedDocuments";
 import {
-  FavoritesStorageProvider,
-  useFavorites,
-} from "../../stores/favorites/FavoritesProvider";
+  BUDGET_SUMMARY,
+  FavoritesWindow,
+  favoriteFolder,
+  mockFavoritesRuntime,
+  WORK_FOLDER_ID,
+} from "../../../test/helpers/favorites/favoritesRuntime";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
+import { useAppNavigationState } from "../../navigation/AppNavigationProvider";
+import { EXPLORER_ORPHANED_DOCUMENTS_ID } from "../../stores/explorer/orphanedDocuments";
+import { useFavorites } from "../../stores/favorites/FavoritesProvider";
+import type { FavoriteTarget } from "../../stores/favorites/favoritesModel";
 import { MINI_APP_TITLES } from "../catalog";
-import { MiniAppBusProvider, useMiniAppMessage } from "../shared/bus/bus";
-import { Favorites } from "./Favorites";
+import { useMiniAppMessage } from "../shared/bus/bus";
 import { FAVORITES_LABELS } from "./labels";
 
-const activeSpies: Array<{ mockRestore: () => void }> = [];
+const restores = undoAfterEach();
 
 afterEach(() => {
-  cleanup();
-  while (activeSpies.length > 0) {
-    activeSpies.pop()?.mockRestore();
-  }
   globalThis.localStorage.clear();
   window.history.replaceState(null, "", "/");
 });
 
-const ROOT_NODE: ContainerNode = {
-  createdAt: "2026-01-01T00:00:00.000Z",
-  effectiveAccessLevel: "admin",
-  icon: null,
-  id: "root-folder",
-  kind: "container",
-  metadataDocumentId: null,
-  name: "Home",
-  organizationId: "org-1",
-  parentId: null,
-  syncState: syncedContainerDocumentObjectSyncState,
-  systemSlot: null,
+const ROOT_NODE = favoriteFolder("root-folder", "Home", {
   updatedAt: "2026-01-01T00:00:00.000Z",
-};
-
-const WORK_NODE: ContainerNode = {
-  ...ROOT_NODE,
+});
+const WORK_NODE = favoriteFolder(WORK_FOLDER_ID, "Work", {
   icon: "briefcase",
-  id: "work-folder",
-  name: "Work",
-  parentId: "root-folder",
-  updatedAt: "2026-02-01T00:00:00.000Z",
-};
-
-const BUDGET_SUMMARY: DocumentSummary = {
-  containerId: "work-folder",
-  createdAt: "2026-01-05T00:00:00.000Z",
-  documentId: "remote-budget",
-  documentKind: "note",
-  id: "doc-budget",
-  title: "Q4 Budget",
-  updatedAt: "2026-02-10T00:00:00.000Z",
-};
+  parentId: ROOT_NODE.id,
+});
 
 const ORPHAN_SUMMARY: DocumentSummary = {
   containerId: null,
@@ -88,124 +49,13 @@ const ORPHAN_SUMMARY: DocumentSummary = {
 };
 
 const HIDDEN_PROFILE_SUMMARY: DocumentSummary = {
-  containerId: "work-folder",
+  containerId: WORK_FOLDER_ID,
   documentId: "remote-profile",
   documentKind: "organization_profile",
   id: "doc-profile",
   title: "Org Profile",
   updatedAt: "2026-02-12T00:00:00.000Z",
 };
-
-function setupFavoritesRuntimeMocks(options: {
-  readonly documents?: ReadonlyMap<string, DocumentSummary>;
-  readonly loadDocumentError?: Error | undefined;
-  readonly nodes?: ReadonlyArray<ContainerNode>;
-  readonly orphaned?: ReadonlyMap<string, DocumentSummary>;
-  readonly refreshContainers?: (() => Promise<void>) | undefined;
-}) {
-  const domainScope = createDomainScope();
-  const documents = options.documents ?? new Map();
-  const orphaned = options.orphaned ?? new Map();
-  const nodes = options.nodes ?? [ROOT_NODE, WORK_NODE];
-  const containerSnapshot = { nodes, ready: true };
-  const containerStore = {
-    getSnapshot: () => containerSnapshot,
-    refresh: options.refreshContainers ?? (async () => undefined),
-    subscribe: () => () => undefined,
-  };
-  const contactsSnapshot = { entries: [], ready: true };
-  const documentQueries: Partial<ContainerDocumentQueries> = {
-    listLinkedContainerIdsByDocumentIds: async () => new Map(),
-    loadContainerDocumentSummary: async ({ containerId, documentId }) => {
-      for (const summary of documents.values()) {
-        if (
-          summary.documentId === documentId &&
-          summary.containerId === containerId
-        ) {
-          return summary;
-        }
-      }
-      return null;
-    },
-    loadDocumentSummary: async (localId) => {
-      if (options.loadDocumentError) {
-        throw options.loadDocumentError;
-      }
-      return documents.get(localId) ?? null;
-    },
-    loadDocumentSyncState: async () => syncedContainerDocumentObjectSyncState,
-    loadOrphanedDocumentSummary: async ({ localId }) =>
-      orphaned.get(localId) ?? null,
-  };
-  const tearleads = {
-    containerContents: {
-      documentQueries: () => documentQueries,
-    },
-    deviceFirst: {
-      open: () => ({ containerStore }),
-    },
-  };
-  const runtimeSnapshot = {
-    auth: {
-      authToken: "token",
-      isAuthenticated: true,
-      organizationId: "org-1",
-      userId: "user-1",
-    },
-    crypto: {
-      signingFingerprint: "fp-alice",
-    },
-    infra: {
-      blobStore: null,
-      dbId: "db-1",
-      dbStatus: "ready",
-    },
-    state: {
-      containerId: "root-folder",
-      documentContainerId: "root-folder",
-      domainScope,
-      online: true,
-    },
-    util: {
-      logError: () => undefined,
-    },
-  };
-
-  activeSpies.push(
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue(
-      tearleads as unknown as ReturnType<typeof TearleadsProvider.useTearleads>,
-    ),
-    spyOn(TearleadsProvider, "useTearleadsRuntime").mockReturnValue(
-      runtimeSnapshot as unknown as ReturnType<
-        typeof TearleadsProvider.useTearleadsRuntime
-      >,
-    ),
-    spyOn(SystemBootstrapProvider, "useSystemBootstrap").mockReturnValue({
-      isBootstrapping: false,
-    } as ReturnType<typeof SystemBootstrapProvider.useSystemBootstrap>),
-    spyOn(DatabaseProvider, "useDatabase").mockReturnValue({
-      clearWorker: () => undefined,
-      status: "ready",
-      engineWait: null,
-    } as unknown as ReturnType<typeof DatabaseProvider.useDatabase>),
-    spyOn(
-      UserSystemContainersProvider,
-      "useUserSystemContainers",
-    ).mockReturnValue([]),
-    spyOn(ContactsStoreHook, "useContactsStoreForContainer").mockReturnValue({
-      getSnapshot: () => contactsSnapshot,
-      subscribe: () => () => undefined,
-    } as unknown as ReturnType<
-      typeof ContactsStoreHook.useContactsStoreForContainer
-    >),
-    spyOn(
-      SelfContactIdentityHook,
-      "useCurrentSelfContactIdentity",
-    ).mockReturnValue({
-      status: "pending",
-    }),
-  );
-}
 
 function ExplorerRouteProbe() {
   const explorerRoute = useMiniAppRouteSegments("explorer");
@@ -232,80 +82,40 @@ function ActiveAppProbe() {
   return <output data-testid="active-app">{route.appId ?? ""}</output>;
 }
 
-function RefreshProbe() {
-  const refreshItem = useWindowRefreshMenuItemValue();
-  return (
-    <button
-      disabled={refreshItem?.disabled ?? true}
-      onClick={() => refreshItem?.onClick()}
-      type="button"
-    >
-      Refresh Probe ({refreshItem?.refreshing ? "busy" : "idle"})
-    </button>
-  );
-}
+const PINS: Readonly<Record<string, FavoriteTarget>> = {
+  "Pin Budget Doc": { kind: "document", localId: BUDGET_SUMMARY.id },
+  "Pin Hidden Doc": { kind: "document", localId: HIDDEN_PROFILE_SUMMARY.id },
+  "Pin Orphan Doc": { kind: "document", localId: ORPHAN_SUMMARY.id },
+  "Pin Work Folder": { containerId: WORK_NODE.id, kind: "container" },
+};
 
 function AddFavoritesButtons() {
   const { addFavorite } = useFavorites();
-  return (
-    <div>
-      <button
-        onClick={() =>
-          addFavorite({ containerId: "work-folder", kind: "container" })
-        }
-        type="button"
-      >
-        Pin Work Folder
-      </button>
-      <button
-        onClick={() => addFavorite({ kind: "document", localId: "doc-budget" })}
-        type="button"
-      >
-        Pin Budget Doc
-      </button>
-      <button
-        onClick={() => addFavorite({ kind: "document", localId: "doc-orphan" })}
-        type="button"
-      >
-        Pin Orphan Doc
-      </button>
-      <button
-        onClick={() =>
-          addFavorite({ kind: "document", localId: "doc-profile" })
-        }
-        type="button"
-      >
-        Pin Hidden Doc
-      </button>
-    </div>
-  );
+  return Object.entries(PINS).map(([label, target]) => (
+    <button key={label} onClick={() => addFavorite(target)} type="button">
+      {label}
+    </button>
+  ));
 }
 
-function renderFavoritesHarness() {
-  const miniApps = createMiniApps(() => null);
-  return render(
-    <WindowStateProvider>
-      <AppNavigationTestProvider launcher={{ apps: miniApps }} mode="routed">
-        <MiniAppBusProvider>
-          <FavoritesStorageProvider scopeId="favorites-test">
-            <WithWindowToolbar>
-              <AddFavoritesButtons />
-              <ActiveAppProbe />
-              <ExplorerRouteProbe />
-              <RefreshProbe />
-              <Favorites />
-            </WithWindowToolbar>
-          </FavoritesStorageProvider>
-        </MiniAppBusProvider>
-      </AppNavigationTestProvider>
-    </WindowStateProvider>,
+const renderFavorites = () =>
+  render(
+    <FavoritesWindow>
+      <AddFavoritesButtons />
+      <ActiveAppProbe />
+      <ExplorerRouteProbe />
+    </FavoritesWindow>,
   );
-}
+
+const shownView = (view: RenderResult, frame: string) =>
+  view.container.querySelector(frame)?.getAttribute("data-item-view");
+const clickButton = (view: RenderResult, name: string) =>
+  fireEvent.click(view.getByRole("button", { name }));
 
 test("the empty list names Explorer by its catalog title and links to it", async () => {
-  setupFavoritesRuntimeMocks({ documents: new Map(), nodes: [ROOT_NODE] });
+  mockFavoritesRuntime(restores, { nodes: [ROOT_NODE] });
 
-  const view = renderFavoritesHarness();
+  const view = renderFavorites();
   const link = view.getByRole("button", { name: MINI_APP_TITLES.explorer });
   expect(link.closest("td")?.textContent).toBe(
     `No favorites yet. Add a folder or document from ${MINI_APP_TITLES.explorer}.`,
@@ -320,21 +130,17 @@ test("the empty list names Explorer by its catalog title and links to it", async
 });
 
 test("defaults to compact rows, cycles the three-way view switcher, resolves pinned items, opens in Explorer, and removes favorites", async () => {
-  setupFavoritesRuntimeMocks({
-    documents: new Map([[BUDGET_SUMMARY.id, BUDGET_SUMMARY]]),
+  mockFavoritesRuntime(restores, {
+    documents: [BUDGET_SUMMARY],
     nodes: [ROOT_NODE, WORK_NODE],
   });
 
-  const view = renderFavoritesHarness();
+  const view = renderFavorites();
 
   expect(
     view.getByRole("button", { name: FAVORITES_LABELS.emptyListLink }),
   ).toBeTruthy();
-  expect(
-    view.container
-      .querySelector(".favorites-item-table-wrap")
-      ?.getAttribute("data-item-view"),
-  ).toBe("rows");
+  expect(shownView(view, ".favorites-item-table-wrap")).toBe("rows");
 
   // Cycle the 3-way view switcher: rows -> large-rows -> grid -> rows.
   fireEvent.click(
@@ -342,37 +148,25 @@ test("defaults to compact rows, cycles the three-way view switcher, resolves pin
       name: `Toolbar ${FAVORITES_LABELS.itemViewSwitchToLargeRows}`,
     }),
   );
-  expect(
-    view.container
-      .querySelector(".favorites-item-table-wrap")
-      ?.getAttribute("data-item-view"),
-  ).toBe("large-rows");
+  expect(shownView(view, ".favorites-item-table-wrap")).toBe("large-rows");
 
   fireEvent.click(
     await view.findByRole("button", {
       name: `Toolbar ${FAVORITES_LABELS.itemViewSwitchToGrid}`,
     }),
   );
-  expect(
-    view.container
-      .querySelector(".favorites-item-grid-frame")
-      ?.getAttribute("data-item-view"),
-  ).toBe("grid");
+  expect(shownView(view, ".favorites-item-grid-frame")).toBe("grid");
 
   fireEvent.click(
     await view.findByRole("button", {
       name: `Toolbar ${FAVORITES_LABELS.itemViewSwitchToRows}`,
     }),
   );
-  expect(
-    view.container
-      .querySelector(".favorites-item-table-wrap")
-      ?.getAttribute("data-item-view"),
-  ).toBe("rows");
+  expect(shownView(view, ".favorites-item-table-wrap")).toBe("rows");
 
   // Pin a container and a document; both appear immediately in Favorites.
-  fireEvent.click(view.getByRole("button", { name: "Pin Work Folder" }));
-  fireEvent.click(view.getByRole("button", { name: "Pin Budget Doc" }));
+  clickButton(view, "Pin Work Folder");
+  clickButton(view, "Pin Budget Doc");
 
   await waitFor(() => {
     expect(view.getByRole("button", { name: "Work" })).toBeTruthy();
@@ -381,18 +175,18 @@ test("defaults to compact rows, cycles the three-way view switcher, resolves pin
   expect(view.getByText("2 items")).toBeTruthy();
 
   // Clicking the folder opens it in Explorer and asks Explorer to focus its contents.
-  fireEvent.click(view.getByRole("button", { name: "Work" }));
+  clickButton(view, "Work");
   await waitFor(() => {
     expect(view.getByTestId("explorer-route").textContent).toBe(
       "items/work-folder",
     );
     expect(view.getByTestId("explorer-focus-messages").textContent).toBe(
-      "work-folder",
+      WORK_FOLDER_ID,
     );
   });
 
   // Clicking the document opens it in Explorer inside its container.
-  fireEvent.click(view.getByRole("button", { name: "Q4 Budget" }));
+  clickButton(view, "Q4 Budget");
   await waitFor(() => {
     expect(view.getByTestId("explorer-route").textContent).toBe(
       "containers/work-folder/documents/doc-budget",
@@ -400,12 +194,8 @@ test("defaults to compact rows, cycles the three-way view switcher, resolves pin
   });
 
   // Open containing folder via the document row menu.
-  fireEvent.click(view.getByRole("button", { name: "Actions for Q4 Budget" }));
-  fireEvent.click(
-    view.getByRole("button", {
-      name: FAVORITES_LABELS.openContainingFolderAction,
-    }),
-  );
+  clickButton(view, "Actions for Q4 Budget");
+  clickButton(view, FAVORITES_LABELS.openContainingFolderAction);
   await waitFor(() => {
     expect(view.getByTestId("explorer-route").textContent).toBe(
       "items/work-folder",
@@ -416,12 +206,8 @@ test("defaults to compact rows, cycles the three-way view switcher, resolves pin
   });
 
   // Removing the document via the row actions menu removes it from Favorites.
-  fireEvent.click(view.getByRole("button", { name: "Actions for Q4 Budget" }));
-  fireEvent.click(
-    view.getByRole("button", {
-      name: FAVORITES_LABELS.removeFromFavoritesAction,
-    }),
-  );
+  clickButton(view, "Actions for Q4 Budget");
+  clickButton(view, FAVORITES_LABELS.removeFromFavoritesAction);
 
   await waitFor(() => {
     expect(view.queryByRole("button", { name: "Q4 Budget" })).toBeNull();
@@ -430,24 +216,18 @@ test("defaults to compact rows, cycles the three-way view switcher, resolves pin
 });
 
 test("filters hidden documents, routes verified orphans through recovery, surfaces load failures, and tracks container refresh", async () => {
-  const containerRefresh: { resolve: (() => void) | null } = { resolve: null };
-  setupFavoritesRuntimeMocks({
-    documents: new Map([
-      [ORPHAN_SUMMARY.id, ORPHAN_SUMMARY],
-      [HIDDEN_PROFILE_SUMMARY.id, HIDDEN_PROFILE_SUMMARY],
-    ]),
+  const containerRefresh = Promise.withResolvers<void>();
+  mockFavoritesRuntime(restores, {
+    documents: [ORPHAN_SUMMARY, HIDDEN_PROFILE_SUMMARY],
     nodes: [ROOT_NODE, WORK_NODE],
-    orphaned: new Map([[ORPHAN_SUMMARY.id, ORPHAN_SUMMARY]]),
-    refreshContainers: () =>
-      new Promise<void>((resolve) => {
-        containerRefresh.resolve = resolve;
-      }),
+    orphaned: [ORPHAN_SUMMARY],
+    refreshContainers: () => containerRefresh.promise,
   });
 
-  const view = renderFavoritesHarness();
-  fireEvent.click(view.getByRole("button", { name: "Pin Work Folder" }));
-  fireEvent.click(view.getByRole("button", { name: "Pin Orphan Doc" }));
-  fireEvent.click(view.getByRole("button", { name: "Pin Hidden Doc" }));
+  const view = renderFavorites();
+  clickButton(view, "Pin Work Folder");
+  clickButton(view, "Pin Orphan Doc");
+  clickButton(view, "Pin Hidden Doc");
 
   await waitFor(() => {
     expect(view.getByRole("button", { name: "Recovered Note" })).toBeTruthy();
@@ -455,7 +235,7 @@ test("filters hidden documents, routes verified orphans through recovery, surfac
   expect(view.queryByRole("button", { name: "Org Profile" })).toBeNull();
 
   // Clicking a verified orphan routes through Explorer's Recovery collection.
-  fireEvent.click(view.getByRole("button", { name: "Recovered Note" }));
+  clickButton(view, "Recovered Note");
   await waitFor(() => {
     expect(view.getByTestId("explorer-route").textContent).toBe(
       `containers/${EXPLORER_ORPHANED_DOCUMENTS_ID}/documents/doc-orphan`,
@@ -463,16 +243,13 @@ test("filters hidden documents, routes verified orphans through recovery, surfac
   });
 
   // Refresh tracks in-flight container refresh even after documents settle.
-  const refreshButton = view.getByRole("button", {
-    name: "Refresh Probe (idle)",
-  });
-  fireEvent.click(refreshButton);
+  clickButton(view, "Refresh Probe (idle)");
   await waitFor(() => {
     expect(
       view.getByRole("button", { name: "Refresh Probe (busy)" }),
     ).toBeTruthy();
   });
-  containerRefresh.resolve?.();
+  containerRefresh.resolve();
   await waitFor(() => {
     expect(
       view.getByRole("button", { name: "Refresh Probe (idle)" }),
@@ -481,12 +258,12 @@ test("filters hidden documents, routes verified orphans through recovery, surfac
   view.unmount();
 
   // Document load failure surfaces the error message.
-  setupFavoritesRuntimeMocks({
+  mockFavoritesRuntime(restores, {
     loadDocumentError: new Error("Failed reading favorites"),
     nodes: [ROOT_NODE, WORK_NODE],
   });
-  const failingView = renderFavoritesHarness();
-  fireEvent.click(failingView.getByRole("button", { name: "Pin Budget Doc" }));
+  const failingView = renderFavorites();
+  clickButton(failingView, "Pin Budget Doc");
   await waitFor(() => {
     expect(failingView.getByText("Failed reading favorites")).toBeTruthy();
   });

@@ -1,18 +1,10 @@
-import type { ContainerItemRow } from "@tearleads/client-sdk";
 import type { ReactNode } from "react";
 import { FAVORITES_LABELS } from "../labels";
+import type { FavoritesListProps } from "./favoritesListProps";
 
-interface FavoritesListStatusParams {
-  readonly error: string | null;
-  readonly isLoading: boolean;
-  readonly onOpenExplorer: () => void;
-  readonly rows: ReadonlyArray<ContainerItemRow>;
-  readonly totalCount: number;
-}
-
-function FavoritesEmptyListMessage(props: {
-  readonly onOpenExplorer: () => void;
-}) {
+function FavoritesEmptyListMessage(
+  props: Pick<FavoritesListProps, "onOpenExplorer">,
+) {
   return (
     <>
       {FAVORITES_LABELS.emptyListBeforeLink}
@@ -31,7 +23,10 @@ function FavoritesEmptyListMessage(props: {
 // What the table and the grid show in place of rows: loading, the load error,
 // or the empty list with a link to Explorer.
 export function getFavoritesListStatus(
-  params: FavoritesListStatusParams,
+  params: Pick<
+    FavoritesListProps,
+    "error" | "isLoading" | "onOpenExplorer" | "rows" | "totalCount"
+  >,
 ): ReactNode {
   if (params.rows.length > 0) {
     return null;

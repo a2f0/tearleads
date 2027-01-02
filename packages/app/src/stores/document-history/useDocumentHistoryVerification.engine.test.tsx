@@ -1,9 +1,8 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   createEngineClient,
   createEngineRuntimeShell,
   type DocumentHistory,
-  type EngineClient,
   type EngineTransport,
 } from "@tearleads/client-sdk";
 import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
@@ -11,27 +10,17 @@ import {
   type AsyncLoadableDocumentHistory,
   openEngineDocumentHistoryFromSnapshot,
 } from "@tearleads/client-sdk/engine-workflows";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import {
   buildRustLoroSnapshotForTest,
   createInMemoryEngineClientFactory,
 } from "../../../test/helpers/inMemoryEngineClientFactory";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import * as IdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import * as SdkProvider from "../../providers/sdk/TearleadsProvider";
 import { useDocumentHistoryVerification } from "./useDocumentHistoryVerification";
 
-const restorers: Array<() => void> = [];
-const openClients: EngineClient[] = [];
-
-afterEach(async () => {
-  cleanup();
-  for (const restore of restorers.splice(0)) {
-    restore();
-  }
-  for (const client of openClients.splice(0)) {
-    await client.close();
-  }
-});
+const restorers = undoAfterEach();
 
 async function createRealInMemoryEngineClient(dbName: string) {
   const factory = createInMemoryEngineClientFactory();
@@ -41,7 +30,7 @@ async function createRealInMemoryEngineClient(dbName: string) {
     persistence: "memory",
     scopeKey: dbName,
   });
-  openClients.push(client);
+  restorers.push(() => client.close());
   await client.dispatch({ method: "migrateSchema" });
   return client;
 }
@@ -121,7 +110,7 @@ test("useDocumentHistoryVerification handles verified, mismatch with detached Ru
     },
   };
   const engineClient = createEngineClient(transport);
-  openClients.push(engineClient);
+  restorers.push(() => engineClient.close());
 
   const shell = createEngineRuntimeShell();
   shell.network.setOnline(true);
@@ -149,12 +138,7 @@ test("useDocumentHistoryVerification handles verified, mismatch with detached Ru
     engineWorkflows,
     "runEngineRemoteContainerMutation",
   ).mockImplementation(async () => nextPayload);
-  restorers.push(
-    () => workflowSpy.mockRestore(),
-    () => authSpy.mockRestore(),
-    () => engineSpy.mockRestore(),
-    () => tearleadsSpy.mockRestore(),
-  );
+  restorers.push(workflowSpy, authSpy, engineSpy, tearleadsSpy);
 
   const capture: DocumentHistory = {
     changeAt: () => {

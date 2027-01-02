@@ -1,11 +1,11 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type {
   DocumentSnapshot,
   DocumentStore,
   DocumentVerifiedAttributionSpan,
   EngineSliceView,
 } from "@tearleads/client-sdk";
-import { cleanup, renderHook } from "@testing-library/react";
+import { renderHook } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { versionOf } from "../../../test/helpers/attributionReads";
 import { inEveryOrder } from "../../../test/helpers/everyOrder";
@@ -14,6 +14,7 @@ import {
   UNKNOWN_WRITER,
   UNPROVEN_WRITER,
 } from "../../../test/helpers/rowWriters";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import {
   DocumentContext,
   DocumentEngineSliceContext,
@@ -29,12 +30,7 @@ import {
 } from "./useDocumentRowWriters";
 import * as SessionSlice from "./useDocumentSessionEngineSlice";
 
-const restorers: Array<() => void> = [];
-afterEach(() => {
-  cleanup();
-  for (const restore of restorers.splice(0)) restore();
-});
-
+const restorers = undoAfterEach();
 const ALICE_WRITERS: DocumentPeerWriters = {
   "7": {
     writerKeyFingerprint: "fp-alice",
@@ -216,7 +212,7 @@ test("useRowWritersForDocument subscribes to the Rust slice for Contacts without
       ? readySessionSlice(ALICE_WRITERS)
       : null;
   });
-  restorers.push(() => spy.mockRestore());
+  restorers.push(spy);
 
   const serverCopy = serverCopyOf({
     documentId: "srv-doc-1",
@@ -256,7 +252,7 @@ test("useDocumentAttributionSpans settles to empty on slice error or missing eng
     SessionSlice,
     "useDocumentSessionEngineSlice",
   ).mockReturnValue(null);
-  restorers.push(() => fallbackSpy.mockRestore());
+  restorers.push(fallbackSpy);
 
   const errored = renderHook(() => useDocumentAttributionSpans(true), {
     wrapper: syncedDocumentWrapper(ERROR_SLICE),

@@ -1,5 +1,5 @@
-import { afterEach, expect, test } from "bun:test";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { expect, test } from "bun:test";
+import { act, render, waitFor } from "@testing-library/react";
 import {
   closeMemoryEngineHost,
   createSliceHostConfig,
@@ -8,6 +8,7 @@ import {
   openMemoryEngineHost,
   stubDeviceFirstContainerContents,
 } from "../../../test/helpers/engine/engineSliceTestHarness";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import {
   type EngineHostContextValue,
   useOptionalEngineHost,
@@ -18,14 +19,7 @@ import {
   useOrgManagerEngineSliceState,
 } from "./OrgManagerProvider";
 
-const restorers: Array<() => void> = [];
-
-afterEach(() => {
-  cleanup();
-  for (const restore of restorers.splice(0)) {
-    restore();
-  }
-});
+const restorers = undoAfterEach();
 
 test("OrgManagerProvider consumes live Rust org-manager slice with push invalidations and falls back when closed", async () => {
   let revision = 1;

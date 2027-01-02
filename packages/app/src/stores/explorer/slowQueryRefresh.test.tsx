@@ -47,11 +47,7 @@ function renderSearchQueryHarness(
     infra: { dbStatus: "ready" },
     util: { logError: () => undefined },
   } as unknown as TearleadsProvider.RuntimeSnapshot);
-  restorers.push(
-    () => clientSpy.mockRestore(),
-    () => tearleadsSpy.mockRestore(),
-    () => runtimeSpy.mockRestore(),
-  );
+  restorers.push(clientSpy, tearleadsSpy, runtimeSpy);
 
   const searchScope = { kind: "global" as const };
   const sort = { direction: "desc" as const, key: "relevance" as const };

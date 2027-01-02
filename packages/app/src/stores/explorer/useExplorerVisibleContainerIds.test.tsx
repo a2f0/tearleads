@@ -75,7 +75,7 @@ test("useExplorerVisibleContainerIds prefers ready engine-slice nodes over legac
     } as never,
     view: {} as never,
   });
-  restorers.push(() => deviceFirstSpy.mockRestore());
+  restorers.push(deviceFirstSpy);
 
   const captured: { visibleIds: ReadonlySet<string> | null } = {
     visibleIds: null,
