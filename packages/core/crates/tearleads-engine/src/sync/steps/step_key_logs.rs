@@ -26,7 +26,8 @@ use crate::sync::{SyncError, validate_path_segment};
 
 #[path = "step_key_logs_parse.rs"]
 mod parse;
-use parse::{RawKekLogEpochs, VerifiedContainerPathRef};
+use parse::RawKekLogEpochs;
+pub(in crate::sync) use parse::VerifiedContainerPathRef;
 
 /// Kind of key log fetched by [`KeyLogFetchStep`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -382,7 +383,7 @@ impl HydrateContainerKeksStep {
             });
         match recovered {
             Ok(recovered) => {
-                for (ep, kek) in recovered.by_epoch {
+                for (ep, kek) in recovered {
                     let ep_id = compute_container_kek_material_id(&rec.container_id, ep, &kek)?;
                     let _ = deps.exec.known_container_keks_mut().insert(ep_id, kek);
                 }

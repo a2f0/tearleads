@@ -8,7 +8,7 @@ use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::sync::SyncError;
-use crate::sync::documents::document_stale_heal_support::req_field;
+use crate::sync::transport::fields_parse::req_str;
 
 /// Zero-cost borrowed view over one verified container manifest bundle or
 /// canonical `{ manifestHash, state, principals }` container path entry.
@@ -262,7 +262,7 @@ impl<'a> CitedDocumentBundleRef<'a> {
     /// # Errors
     /// Returns [`SyncError::Protocol`] when `manifestHash` is missing or empty.
     pub(crate) fn require_manifest_hash(self, label: &str) -> Result<&'a str, SyncError> {
-        req_field(self.0, "manifestHash", label)
+        req_str(self.0, "manifestHash", label)
     }
 
     /// Inserts non-empty string hashes from `event.event.dependencyManifestHashes`
@@ -419,7 +419,7 @@ pub(crate) fn read_dependency_hash_strs(obj: &Value) -> Vec<&str> {
 pub(in crate::sync) fn container_path_entry_from_bundle(
     bundle: &Value,
 ) -> Result<Value, SyncError> {
-    let mh = req_field(bundle, "manifestHash", "container manifest bundle")?;
+    let mh = req_str(bundle, "manifestHash", "container manifest bundle")?;
     let state = bundle
         .get("state")
         .ok_or_else(|| SyncError::protocol("container manifest bundle missing state"))?;
@@ -444,7 +444,7 @@ pub(in crate::sync) fn intern_container_path_entry(
     containers: &mut Vec<Value>,
     index_by_hash: &mut BTreeMap<String, usize>,
 ) -> Result<usize, SyncError> {
-    let mh = req_field(bundle, "manifestHash", "container manifest bundle")?;
+    let mh = req_str(bundle, "manifestHash", "container manifest bundle")?;
     if let Some(&idx) = index_by_hash.get(mh) {
         return Ok(idx);
     }

@@ -43,34 +43,37 @@ const readFields = [
   { label: "Size", value: "1.2 kB" },
   { label: "Last Modified", value: "" },
 ];
-const pngAttachment: DocumentAttachment = {
+const fileAttachment = (
+  slotId: string,
+  name: string,
+  mimeType: string,
+  byteLength: number,
+): DocumentAttachment => ({
+  byteLength,
   contentSha256: "1".repeat(64),
-  byteLength: 1024,
-  mimeType: "image/png",
-  name: "logo.png",
-  slotId: "png-slot",
-};
-const audioAttachment: DocumentAttachment = {
-  contentSha256: "1".repeat(64),
-  byteLength: 8192,
-  mimeType: "audio/mpeg",
-  name: "voice.mp3",
-  slotId: "audio-slot",
-};
-const videoAttachment: DocumentAttachment = {
-  contentSha256: "1".repeat(64),
-  byteLength: 16_384,
-  mimeType: "video/mp4",
-  name: "clip.mp4",
-  slotId: "video-slot",
-};
-const pdfAttachment: DocumentAttachment = {
-  contentSha256: "1".repeat(64),
-  byteLength: 32_768,
-  mimeType: "application/pdf",
-  name: "paper.pdf",
-  slotId: "pdf-slot",
-};
+  mimeType,
+  name,
+  slotId,
+});
+const pngAttachment = fileAttachment("png-slot", "logo.png", "image/png", 1024);
+const audioAttachment = fileAttachment(
+  "audio-slot",
+  "voice.mp3",
+  "audio/mpeg",
+  8192,
+);
+const videoAttachment = fileAttachment(
+  "video-slot",
+  "clip.mp4",
+  "video/mp4",
+  16_384,
+);
+const pdfAttachment = fileAttachment(
+  "pdf-slot",
+  "paper.pdf",
+  "application/pdf",
+  32_768,
+);
 
 function renderFields(
   overrides: Partial<Parameters<typeof FileDocumentFields>[0]> = {},
@@ -366,43 +369,34 @@ test("the image viewer omits Download when downloading is disabled", () => {
   ).toBeNull();
 });
 
-test("renders shared playback controls for audio and video previews", () => {
-  const audioView = renderFields({
+test.each([
+  ["audio", audioAttachment],
+  ["video", videoAttachment],
+] as const)("renders shared playback controls for %s", (kind, attachment) => {
+  const url = `blob:${kind}-preview`;
+  const view = renderFields({
     filePreview: {
-      attachment: audioAttachment,
-      content: { kind: "audio", status: "ready", url: "blob:audio-preview" },
-      kind: "audio",
+      attachment,
+      content: { kind, status: "ready", url },
+      kind,
     },
   });
 
-  const audio = audioView.getByLabelText("voice.mp3") as HTMLAudioElement;
-  expect(audio.tagName).toBe("AUDIO");
-  expect(audio.controls).toBe(true);
-  expect(audio.getAttribute("src")).toBe("blob:audio-preview");
-  // A player has no picture to grow, so it stays inline instead of taking the
-  // pane's spare height the way an image or video preview does.
+  const player = view.getByLabelText(attachment.name) as HTMLMediaElement;
+  expect(player.tagName).toBe(kind.toUpperCase());
+  expect(player.controls).toBe(true);
+  expect(player.getAttribute("src")).toBe(url);
+  // An audio player has no picture to grow, so it stays inline instead of
+  // taking the pane's spare height the way an image or video preview does.
+  const fillsPane = kind === "video";
   expect(
-    audioView
+    view
       .getByLabelText("File preview")
       .classList.contains("file-document-preview--inline"),
-  ).toBe(true);
+  ).toBe(!fillsPane);
   expect(
-    audioView.container.querySelector(".file-document-fields--fill"),
-  ).toBeNull();
-
-  cleanup();
-  const videoView = renderFields({
-    filePreview: {
-      attachment: videoAttachment,
-      content: { kind: "video", status: "ready", url: "blob:video-preview" },
-      kind: "video",
-    },
-  });
-
-  const video = videoView.getByLabelText("clip.mp4") as HTMLVideoElement;
-  expect(video.tagName).toBe("VIDEO");
-  expect(video.controls).toBe(true);
-  expect(video.getAttribute("src")).toBe("blob:video-preview");
+    view.container.querySelector(".file-document-fields--fill") !== null,
+  ).toBe(fillsPane);
 });
 
 test("shows PDF loading state without an open button", () => {

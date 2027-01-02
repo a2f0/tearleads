@@ -14,7 +14,12 @@ import {
   MiniAppInfoSection,
   MiniAppStatus,
 } from "../../components/mini-app/MiniAppLayout";
+import { containerViewValue } from "./shared/containerViewResourceMachine";
 import { useContainerViewResource } from "./shared/useContainerViewResource";
+import {
+  useContainerSessionKey,
+  useLoadPrimaryDocument,
+} from "./shared/usePrimaryDocument";
 import { usePrimaryDocumentSave } from "./usePrimaryDocumentSave";
 
 interface ContainerPrimaryDocumentFieldProps {
@@ -107,32 +112,17 @@ function ContainerPrimaryDocumentFieldSession({
     });
   }, [node.id, documentQueries, offset, revision]);
   const resource = useContainerViewResource(load, pageIdentity);
-  const data =
-    resource.status === "ready" || resource.status === "refreshing"
-      ? resource.value
-      : null;
+  const data = containerViewValue(resource);
   const primaryIdentity = useMemo(
     () => ({}),
     [node.id, node.primaryDocumentId, documentQueries],
   );
-  const loadPrimary = useCallback(() => {
-    void revision;
-    return node.primaryDocumentId
-      ? documentQueries.loadContainerDocumentSummary({
-          containerId: node.id,
-          documentId: node.primaryDocumentId,
-        })
-      : Promise.resolve(null);
-  }, [node.id, node.primaryDocumentId, documentQueries, revision]);
+  const loadPrimary = useLoadPrimaryDocument(node, documentQueries, revision);
   const primaryResource = useContainerViewResource(
     loadPrimary,
     primaryIdentity,
   );
-  const primary =
-    primaryResource.status === "ready" ||
-    primaryResource.status === "refreshing"
-      ? primaryResource.value
-      : undefined;
+  const primary = containerViewValue(primaryResource);
   const saving = usePrimaryDocumentSave({
     containerId: node.id,
     canManage: true,
@@ -198,18 +188,7 @@ function ContainerPrimaryDocumentFieldSession({
 export function ContainerPrimaryDocumentField(
   props: ContainerPrimaryDocumentFieldProps,
 ) {
-  const [session, setSession] = useState({
-    scope: props.scope,
-    containerId: props.node.id,
-    key: 0,
-  });
-  if (session.scope !== props.scope || session.containerId !== props.node.id) {
-    setSession({
-      scope: props.scope,
-      containerId: props.node.id,
-      key: session.key + 1,
-    });
-  }
+  const sessionKey = useContainerSessionKey(props.scope, props.node.id);
   if (
     props.readOnly ||
     props.node.metadataReady === false ||
@@ -217,5 +196,5 @@ export function ContainerPrimaryDocumentField(
       props.node.effectiveAccessLevel !== "write")
   )
     return null;
-  return <ContainerPrimaryDocumentFieldSession key={session.key} {...props} />;
+  return <ContainerPrimaryDocumentFieldSession key={sessionKey} {...props} />;
 }

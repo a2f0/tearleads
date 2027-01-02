@@ -6,16 +6,17 @@ use tearleads_core::canonical::StringSet;
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_access_parse::DocumentTargetRef;
-use crate::sync::documents::document_heads_parse::{parse_path_bundle_ref, req_positive_u32};
+use crate::sync::documents::document_heads_parse::parse_path_bundle_ref;
 use crate::sync::documents::document_link_set::DocumentLinkSetOp;
 use crate::sync::documents::document_stale_heal_parse::{
-    VerifiedDocWrapTarget, req_field, resolve_verified_wrap_targets,
+    VerifiedDocWrapTarget, resolve_verified_wrap_targets,
 };
 use crate::sync::folders::folder_key_currency::FolderPublicKey;
 use crate::sync::runner::executor_principal_signers::{
     ReferencedGroupTarget, collect_bundle_group_refs,
 };
 use crate::sync::steps::doc::step_doc_pull_dek::key_pin::read_bundle_epoch_u32;
+use crate::sync::transport::fields_parse::{req_epoch, req_str};
 use crate::sync::transport::manifest_epoch::ManifestEpoch;
 
 /// Parsed current document manifest and content-key bundle coordinates for a
@@ -71,7 +72,7 @@ pub(in crate::sync) fn parse_doc_link_state(
     let doc_state = doc_manifest
         .get("state")
         .ok_or_else(|| SyncError::protocol("documentManifest missing state"))?;
-    let prev_manifest_hash = req_field(doc_manifest, "manifestHash", "documentManifest")?;
+    let prev_manifest_hash = req_str(doc_manifest, "manifestHash", "documentManifest")?;
     let prev_manifest_epoch = ManifestEpoch::of_state(doc_state)?;
     let org_id = doc_state
         .get("organizationId")
@@ -90,13 +91,8 @@ pub(in crate::sync) fn parse_doc_link_state(
     let bundle = doc_proj
         .get("contentKeyBundle")
         .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
-    let current_ck_epoch = req_positive_u32(
-        bundle,
-        "contentKeyEpoch",
-        "contentKeyBundle missing epoch",
-        "contentKeyEpoch exceeds u32",
-    )?;
-    let current_commitment = req_field(bundle, "contentKeyCommitment", "contentKeyBundle")?;
+    let current_ck_epoch = req_epoch(bundle, "contentKeyEpoch", "contentKeyBundle")?;
+    let current_commitment = req_str(bundle, "contentKeyCommitment", "contentKeyBundle")?;
     Ok(ParsedDocLinkState {
         prev_manifest_hash,
         prev_manifest_epoch,
@@ -126,16 +122,11 @@ pub(in crate::sync) fn target_wrap_from_container_projection(
     let state = leaf_bundle
         .get("state")
         .ok_or_else(|| SyncError::protocol("container leaf bundle missing state"))?;
-    let id = req_field(state, "containerId", "container leaf state")?.to_owned();
-    let manifest_hash = req_field(leaf_bundle, "manifestHash", "container leaf bundle")?.to_owned();
+    let id = req_str(state, "containerId", "container leaf state")?.to_owned();
+    let manifest_hash = req_str(leaf_bundle, "manifestHash", "container leaf bundle")?.to_owned();
     let public_key = FolderPublicKey::of_path(path, keks)?;
-    let key_epoch_id = req_field(leaf_kek, "containerKeyEpochId", "container leaf kek")?.to_owned();
-    let key_epoch = req_positive_u32(
-        leaf_kek,
-        "containerKeyEpoch",
-        "container leaf kek missing positive containerKeyEpoch",
-        "containerKeyEpoch exceeds u32",
-    )?;
+    let key_epoch_id = req_str(leaf_kek, "containerKeyEpochId", "container leaf kek")?.to_owned();
+    let key_epoch = req_epoch(leaf_kek, "containerKeyEpoch", "container leaf kek")?;
     Ok(VerifiedDocWrapTarget {
         id,
         manifest_hash,

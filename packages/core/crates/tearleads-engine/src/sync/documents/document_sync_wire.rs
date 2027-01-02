@@ -12,7 +12,7 @@ pub use crate::sync::documents::document_sync_types::{
     MAX_DOCUMENT_PEER_FRONTIERS, MAX_DOCUMENT_PULL_BATCH_ITEMS, MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
     MAX_DOCUMENT_SYNC_REQUEST_BYTES, MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES, WriterKeyIdentity,
 };
-use crate::sync::proj::projections_bundle_parse::req_non_empty_str as req_str;
+use crate::sync::transport::fields_parse::{req_epoch, req_str};
 pub use crate::sync::transport::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
 
 #[cfg(test)]
@@ -307,13 +307,7 @@ fn parse_sync_update(
             "sync update documentId does not match response document",
         ));
     }
-    let ep_u64 = val
-        .get("accessEpoch")
-        .and_then(Value::as_u64)
-        .filter(|&e| e >= 1)
-        .ok_or_else(|| SyncError::protocol("sync update missing positive accessEpoch"))?;
-    let access_epoch = u32::try_from(ep_u64)
-        .map_err(|_| SyncError::protocol("sync update accessEpoch exceeds u32"))?;
+    let access_epoch = req_epoch(val, "accessEpoch", "sync update")?;
     let write_header = val
         .get("writeHeader")
         .filter(|v| v.is_object())

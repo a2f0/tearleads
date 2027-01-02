@@ -9,8 +9,9 @@ use crate::sync::SyncError;
 use crate::sync::crypto_kek_wrap::{
     compute_container_kek_recipient_target_hash, compute_container_key_epoch_hash,
 };
-use crate::sync::mutations::ack_verify::{expected_targets_json, req_str};
+use crate::sync::mutations::ack_verify::expected_targets_json;
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
+use crate::sync::transport::fields_parse::req_str;
 
 wire_value_newtype!(pub(in crate::sync) struct SignedArtifactWire; as_raw: pub(in crate::sync));
 

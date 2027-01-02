@@ -13,6 +13,14 @@ import {
   truncateText,
 } from "../pane/dualPaneRequestSummary";
 import { waitForCondition } from "../waitForCondition";
+import { clickContextAction } from "./dualPaneContextMenu";
+import {
+  clickControl,
+  clickWhenEnabled,
+  fillWhenEnabled,
+  getButton,
+  waitUntilEnabled,
+} from "./dualPaneControls";
 import {
   getExplorerSidebarItem,
   interact,
@@ -24,15 +32,9 @@ import {
 
 const ORG_MANAGER_ADD_USER_TIMEOUT_MS = 20_000;
 
-async function openExplorerContextMenuInfo() {
-  const getInfoMenu = document.querySelector<HTMLElement>(".menu");
-  invariant(getInfoMenu, "explorer context menu not found");
-  const getInfoButton = within(getInfoMenu).getByRole("button", {
-    name: "Get Info",
-  });
-  await interact(() => {
-    fireEvent.click(getInfoButton);
-  });
+async function openContainerSharing(pane: HTMLElement, name: string) {
+  await clickContextAction(getExplorerSidebarItem(pane, name), "Get Info");
+  await openContainerInfoSharingTab(pane);
 }
 
 export async function openOrgManager(
@@ -45,12 +47,7 @@ export async function openOrgManager(
       clientY: 160,
     });
   });
-  const openOrgManagerButton = screen.getByRole("button", {
-    name: "Org Manager",
-  });
-  await interact(() => {
-    fireEvent.click(openOrgManagerButton);
-  });
+  await clickControl(screen.getByRole("button", { name: "Org Manager" }));
 
   await waitFor(
     () => {
@@ -64,14 +61,7 @@ export async function openOrgManager(
 
 export async function shareContainerWithPeer(pane: HTMLElement, name: string) {
   const requestStartIndex = listProxiedApiRequests().length;
-  await interact(() => {
-    fireEvent.contextMenu(getExplorerSidebarItem(pane, name), {
-      clientX: 200,
-      clientY: 200,
-    });
-  });
-  await openExplorerContextMenuInfo();
-  await openContainerInfoSharingTab(pane);
+  await openContainerSharing(pane, name);
   const shareWithPeerButton = await screen.findByRole(
     "button",
     {
@@ -79,9 +69,7 @@ export async function shareContainerWithPeer(pane: HTMLElement, name: string) {
     },
     { timeout: 15_000 },
   );
-  await interact(() => {
-    fireEvent.click(shareWithPeerButton);
-  });
+  await clickControl(shareWithPeerButton);
 
   await waitForCondition(
     () =>
@@ -105,9 +93,7 @@ export async function openContainerInfoSharingTab(pane: HTMLElement) {
     name: "Sharing",
   });
   invariant(sharingTab instanceof HTMLElement, "Expected sharing tab.");
-  await interact(() => {
-    fireEvent.click(sharingTab);
-  });
+  await clickControl(sharingTab);
   await waitFor(() => {
     expect(sharingTab.getAttribute("aria-selected")).toBe("true");
   });
@@ -119,14 +105,7 @@ export async function shareContainerWithGroup(
   groupName: string,
   accessLevel: "read" | "write" | "admin",
 ): Promise<string> {
-  await interact(() => {
-    fireEvent.contextMenu(getExplorerSidebarItem(pane, name), {
-      clientX: 200,
-      clientY: 200,
-    });
-  });
-  await openExplorerContextMenuInfo();
-  await openContainerInfoSharingTab(pane);
+  await openContainerSharing(pane, name);
 
   const initialGroupSelect = await within(pane).findByRole("combobox", {
     name: "Group",
@@ -135,9 +114,7 @@ export async function shareContainerWithGroup(
     initialGroupSelect instanceof HTMLButtonElement,
     "Expected group select.",
   );
-  await waitFor(() => {
-    expect(initialGroupSelect.disabled).toBe(false);
-  });
+  await waitUntilEnabled(initialGroupSelect);
   expect(
     await settleAppTestRuntimeInAct({
       apiQuietMs: POST_SHARE_NETWORK_IDLE_QUIET_MS,
@@ -146,54 +123,32 @@ export async function shareContainerWithGroup(
     `Sharing ${name} with ${groupName} did not settle.\nrequests=\n${summarizeProxiedApiRequests()}`,
   ).toBe(true);
 
-  const groupSelect = within(pane).getByRole("combobox", { name: "Group" });
-  invariant(groupSelect instanceof HTMLButtonElement, "Expected group select.");
-  const permissionSelect = within(pane).getByRole("combobox", {
-    name: "Permission",
-  });
-  invariant(
-    permissionSelect instanceof HTMLButtonElement,
-    "Expected permission select.",
-  );
-  await interact(() => {
-    fireEvent.click(groupSelect);
-  });
+  const groupSelect = getButton(pane, "Group", "combobox");
+  const permissionSelect = getButton(pane, "Permission", "combobox");
+  await clickControl(groupSelect);
   const selectedGroupOption = screen.getByRole("option", {
     name: groupName,
   });
-  invariant(selectedGroupOption, `Expected group option "${groupName}".`);
   const selectedGroupId = selectedGroupOption.getAttribute("data-value");
   invariant(selectedGroupId, `Expected group id for "${groupName}".`);
 
-  await interact(() => {
-    fireEvent.click(selectedGroupOption);
-  });
+  await clickControl(selectedGroupOption);
   await waitFor(() => {
     expect(groupSelect.textContent).toContain(groupName);
     expect(permissionSelect.disabled).toBe(false);
   });
-  await interact(() => {
-    fireEvent.click(permissionSelect);
-  });
-  const accessLevelOption = screen.getByRole("option", {
-    name: new RegExp(`^${accessLevel}$`, "i"),
-  });
-  await interact(() => {
-    fireEvent.click(accessLevelOption);
-  });
+  await clickControl(permissionSelect);
+  await clickControl(
+    screen.getByRole("option", { name: new RegExp(`^${accessLevel}$`, "i") }),
+  );
   await waitFor(() => {
     expect(permissionSelect.textContent).toContain(accessLevel);
   });
 
-  const shareButton = within(pane).getByRole("button", { name: "Share" });
-  invariant(shareButton instanceof HTMLButtonElement, "Expected share button.");
-  await waitFor(() => {
-    expect(shareButton.disabled).toBe(false);
-  });
+  const shareButton = getButton(pane, "Share");
+  await waitUntilEnabled(shareButton);
   const requestStartIndex = listProxiedApiRequests().length;
-  await interact(() => {
-    fireEvent.click(shareButton);
-  });
+  await clickControl(shareButton);
   await waitForCondition(
     () =>
       listProxiedApiRequests()
@@ -215,9 +170,7 @@ export async function shareContainerWithGroup(
 
   // Return to the container view by re-selecting it in the sidebar (the
   // "Back to Container" toolbar button was removed).
-  await interact(() => {
-    fireEvent.click(getExplorerSidebarItem(pane, name));
-  });
+  await clickControl(getExplorerSidebarItem(pane, name));
   await waitForCondition(
     () => Boolean(queryExplorerItemTable(pane)),
     () =>
@@ -227,151 +180,35 @@ export async function shareContainerWithGroup(
   return selectedGroupId;
 }
 
-export async function addPeerToAdminsGroup(
-  pane: HTMLElement,
-  peerUserId: string,
-  onBeforeAdd?: () => void,
-) {
-  // Roster-first flows already have Org Manager open on the imported user.
-  // Reopening it would stack a second window and make its navigation ambiguous.
+/**
+ * Opens Org Manager unless the pane shows it. Roster-first flows have it open
+ * on the imported user, and a second window would make its controls ambiguous.
+ */
+async function ensureOrgManagerOpen(pane: HTMLElement) {
   if (within(pane).queryAllByRole("button", { name: "Groups" }).length === 0) {
     await openOrgManager(pane);
   }
-
-  const groupsButton = within(pane).getAllByRole("button", {
-    name: "Groups",
-  })[0];
-  invariant(groupsButton, "Expected org manager Groups button.");
-  await interact(() => {
-    fireEvent.click(groupsButton);
-  });
-
-  const adminsButton = await within(pane).findByText("Admins");
-  await interact(() => {
-    fireEvent.click(adminsButton);
-  });
-
-  const userIdInput = await within(pane).findByLabelText(
-    "Roster user or identity link",
-  );
-  invariant(
-    userIdInput instanceof HTMLInputElement,
-    "Expected org manager user id input.",
-  );
-  const addButton = within(pane).getByRole("button", { name: "Add" });
-  invariant(addButton instanceof HTMLButtonElement, "Expected add button.");
-
-  await waitFor(() => {
-    expect(userIdInput.disabled).toBe(false);
-  });
-  const identityLink = await createPeerIdentityLink(peerUserId);
-  await interact(() => {
-    fireEvent.change(userIdInput, {
-      target: { value: identityLink },
-    });
-  });
-  await waitFor(() => {
-    expect(addButton.disabled).toBe(false);
-  });
-  onBeforeAdd?.();
-  await interact(() => {
-    fireEvent.click(addButton);
-  });
-
-  await waitFor(
-    () => {
-      expect(userIdInput.value).toBe("");
-    },
-    { timeout: ORG_MANAGER_ADD_USER_TIMEOUT_MS },
-  );
-  await waitForCondition(
-    () =>
-      Array.from(pane.querySelectorAll(".org-manager-member-row [title]")).some(
-        (element) => element.getAttribute("title") === peerUserId,
-      ),
-    () =>
-      `Peer ${peerUserId} did not appear in Admins.\nrequests=\n${summarizeProxiedApiRequests()}\npane=${truncateText(pane.textContent ?? "")}`,
-  );
-  expect(
-    await settleAppTestRuntimeInAct({
-      apiQuietMs: POST_SHARE_NETWORK_IDLE_QUIET_MS,
-      timeoutMs: POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
-    }),
-    `Adding ${peerUserId} to Admins did not settle.\nrequests=\n${summarizeProxiedApiRequests()}`,
-  ).toBe(true);
 }
 
-export async function createGroupAndAddPeer(
+/** Adds the peer to the group that Org Manager shows. */
+async function addPeerToShownGroup(
   pane: HTMLElement,
   groupName: string,
   peerUserId: string,
+  onBeforeAdd?: () => void,
 ) {
-  await openOrgManager(pane);
-
-  const dialog = await openWindowMenuDialog({
-    dialogName: "New Group",
-    itemName: "New Group",
-    scope: pane,
-    timeoutMs: ORG_MANAGER_ADD_USER_TIMEOUT_MS,
-  });
-  const groupNameInput = within(dialog).getByLabelText("Group name");
-  invariant(
-    groupNameInput instanceof HTMLInputElement,
-    "Expected group name input.",
-  );
-  const createButton = within(dialog).getByRole("button", { name: "Create" });
-  invariant(
-    createButton instanceof HTMLButtonElement,
-    "Expected create group button.",
-  );
-
-  await waitFor(() => {
-    expect(groupNameInput.disabled).toBe(false);
-  });
-  await interact(() => {
-    fireEvent.change(groupNameInput, {
-      target: { value: groupName },
-    });
-  });
-  await waitFor(() => {
-    expect(createButton.disabled).toBe(false);
-  });
-  await interact(() => {
-    fireEvent.click(createButton);
-  });
-
-  await within(pane).findByText(groupName, undefined, {
-    timeout: ORG_MANAGER_ADD_USER_TIMEOUT_MS,
-  });
   const userIdInput = await within(pane).findByLabelText(
     "Roster user or identity link",
-    undefined,
-    {
-      timeout: ORG_MANAGER_ADD_USER_TIMEOUT_MS,
-    },
   );
   invariant(
     userIdInput instanceof HTMLInputElement,
     "Expected org manager user id input.",
   );
-  const addButton = within(pane).getByRole("button", { name: "Add" });
-  invariant(addButton instanceof HTMLButtonElement, "Expected add button.");
-
-  await waitFor(() => {
-    expect(userIdInput.disabled).toBe(false);
-  });
-  const identityLink = await createPeerIdentityLink(peerUserId);
-  await interact(() => {
-    fireEvent.change(userIdInput, {
-      target: { value: identityLink },
-    });
-  });
-  await waitFor(() => {
-    expect(addButton.disabled).toBe(false);
-  });
-  await interact(() => {
-    fireEvent.click(addButton);
-  });
+  const addButton = getButton(pane, "Add");
+  await fillWhenEnabled(userIdInput, await createPeerIdentityLink(peerUserId));
+  await waitUntilEnabled(addButton);
+  onBeforeAdd?.();
+  await clickControl(addButton);
 
   await waitFor(
     () => {
@@ -389,44 +226,52 @@ export async function createGroupAndAddPeer(
   );
 }
 
+export async function addPeerToAdminsGroup(
+  pane: HTMLElement,
+  peerUserId: string,
+  onBeforeAdd?: () => void,
+) {
+  await ensureOrgManagerOpen(pane);
+  const groupsButton = within(pane).getAllByRole("button", {
+    name: "Groups",
+  })[0];
+  invariant(groupsButton, "Expected org manager Groups button.");
+  await clickControl(groupsButton);
+  await clickControl(await within(pane).findByText("Admins"));
+
+  await addPeerToShownGroup(pane, "Admins", peerUserId, onBeforeAdd);
+  expect(
+    await settleAppTestRuntimeInAct({
+      apiQuietMs: POST_SHARE_NETWORK_IDLE_QUIET_MS,
+      timeoutMs: POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
+    }),
+    `Adding ${peerUserId} to Admins did not settle.\nrequests=\n${summarizeProxiedApiRequests()}`,
+  ).toBe(true);
+}
+
+export async function createGroupAndAddPeer(
+  pane: HTMLElement,
+  groupName: string,
+  peerUserId: string,
+) {
+  await createOrganizationGroup(pane, groupName);
+  await addPeerToShownGroup(pane, groupName, peerUserId);
+}
+
+/** Creates a group, which Org Manager then shows. */
 export async function createOrganizationGroup(
   pane: HTMLElement,
   groupName: string,
 ) {
-  if (within(pane).queryAllByRole("button", { name: "Groups" }).length === 0) {
-    await openOrgManager(pane);
-  }
-
+  await ensureOrgManagerOpen(pane);
   const dialog = await openWindowMenuDialog({
     dialogName: "New Group",
     itemName: "New Group",
     scope: pane,
+    timeoutMs: ORG_MANAGER_ADD_USER_TIMEOUT_MS,
   });
-  const groupNameInput = within(dialog).getByLabelText("Group name");
-  invariant(
-    groupNameInput instanceof HTMLInputElement,
-    "Expected group name input.",
-  );
-  const createButton = within(dialog).getByRole("button", { name: "Create" });
-  invariant(
-    createButton instanceof HTMLButtonElement,
-    "Expected create group button.",
-  );
-
-  await waitFor(() => {
-    expect(groupNameInput.disabled).toBe(false);
-  });
-  await interact(() => {
-    fireEvent.change(groupNameInput, {
-      target: { value: groupName },
-    });
-  });
-  await waitFor(() => {
-    expect(createButton.disabled).toBe(false);
-  });
-  await interact(() => {
-    fireEvent.click(createButton);
-  });
+  await fillWhenEnabled(within(dialog).getByLabelText("Group name"), groupName);
+  await clickWhenEnabled(getButton(dialog, "Create"));
 
   await within(pane).findByText(groupName, undefined, {
     timeout: ORG_MANAGER_ADD_USER_TIMEOUT_MS,

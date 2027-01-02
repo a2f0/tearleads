@@ -80,7 +80,10 @@ test("leaves the editor's height to its pane as the text grows", () => {
   expect(editor.classList.contains("mini-app-editor")).toBe(true);
 });
 
-test("removing an attachment forwards its slot id after confirmation", () => {
+test.each([
+  ["confirming", "Remove", ["slot-1"]],
+  ["cancelling", "Cancel", []],
+])("%s a removal closes its dialog", (_answer, button, expectedSlots) => {
   const removedSlots: string[] = [];
   const view = renderNoteEditorFields({
     attachments: [attachment],
@@ -96,26 +99,9 @@ test("removing an attachment forwards its slot id after confirmation", () => {
   // The trash button only opens the confirm dialog; nothing is removed yet.
   expect(removedSlots).toEqual([]);
 
-  fireEvent.click(view.getByRole("button", { name: "Remove" }));
+  fireEvent.click(view.getByRole("button", { name: button }));
 
-  expect(removedSlots).toEqual(["slot-1"]);
-});
-
-test("cancelling the remove confirmation keeps the attachment", () => {
-  const removedSlots: string[] = [];
-  const view = renderNoteEditorFields({
-    attachments: [attachment],
-    handleRemoveAttachment: (slotId) => {
-      removedSlots.push(slotId);
-    },
-  });
-
-  fireEvent.click(
-    view.getByRole("button", { name: "Remove attachment diagram.png" }),
-  );
-  fireEvent.click(view.getByRole("button", { name: "Cancel" }));
-
-  expect(removedSlots).toEqual([]);
+  expect(removedSlots).toEqual(expectedSlots);
   // The dialog closes, so its confirm button is gone from the tree.
   expect(view.queryByRole("button", { name: "Remove" })).toBeNull();
 });
@@ -397,37 +383,23 @@ test("focuses when a ready note becomes writable", () => {
   expect(editor.selectionStart).toBe("now writable".length);
 });
 
-test("preserves the caret when text changes externally before it", () => {
+// A remote merge rewrites the text while the caret sits after "hello". The caret
+// moves with the text before it instead of snapping to the end.
+test.each([
+  ["moves past text inserted before it", "XXhello world", 7],
+  ["stays before text appended after it", "hello world!!", 5],
+])("the caret %s", (_behavior, merged, expectedCaret) => {
   const view = renderNoteEditorFields({ text: "hello world" });
   const editor = view.getByLabelText("Notes editor") as HTMLTextAreaElement;
 
   editor.focus();
   editor.setSelectionRange(5, 5);
   fireEvent.select(editor);
+  view.rerender(buildNoteEditorFields({ text: merged }));
 
-  // A remote merge inserts "XX" at the start while the caret sits after
-  // "hello". The caret must shift right by the two inserted characters instead
-  // of snapping to the end of the rewritten value.
-  view.rerender(buildNoteEditorFields({ text: "XXhello world" }));
-
-  expect(editor.value).toBe("XXhello world");
-  expect(editor.selectionStart).toBe(7);
-  expect(editor.selectionEnd).toBe(7);
-});
-
-test("leaves the caret in place when external text is appended after it", () => {
-  const view = renderNoteEditorFields({ text: "hello world" });
-  const editor = view.getByLabelText("Notes editor") as HTMLTextAreaElement;
-
-  editor.focus();
-  editor.setSelectionRange(5, 5);
-  fireEvent.select(editor);
-
-  // An insert entirely after the caret must not move it.
-  view.rerender(buildNoteEditorFields({ text: "hello world!!" }));
-
-  expect(editor.value).toBe("hello world!!");
-  expect(editor.selectionStart).toBe(5);
+  expect(editor.value).toBe(merged);
+  expect(editor.selectionStart).toBe(expectedCaret);
+  expect(editor.selectionEnd).toBe(expectedCaret);
 });
 
 test("does not remap the caret for the user's own edits", () => {

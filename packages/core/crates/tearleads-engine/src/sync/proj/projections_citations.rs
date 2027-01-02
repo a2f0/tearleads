@@ -227,60 +227,17 @@ pub enum DecodedDocumentProjectionItem {
     },
 }
 
-/// Decoded container writer-projection batch + held citation accounting.
+/// A decoded answer, and the held citations that it used.
 #[derive(Debug, Clone)]
-pub struct DecodedContainerProjectionBatch {
-    /// Decoded per-container items in response order.
-    pub results: Vec<DecodedContainerProjectionItem>,
+pub struct DecodedProjectionBatch<T> {
+    /// The decoded items in the order of the answer.
+    pub results: Vec<T>,
     /// Held citations consumed from the caller during decoding.
     pub used_citations: UsedHeldCitations,
 }
 
-/// Decoded document writer-projection batch + held citation accounting.
-#[derive(Debug, Clone)]
-pub struct DecodedDocumentProjectionBatch {
-    /// Decoded per-document items in response order.
-    pub results: Vec<DecodedDocumentProjectionItem>,
-    /// Held citations consumed from the caller during decoding.
-    pub used_citations: UsedHeldCitations,
-}
+/// Decoded container writer-projection batch.
+pub type DecodedContainerProjectionBatch = DecodedProjectionBatch<DecodedContainerProjectionItem>;
 
-pub(in crate::sync) fn expected_id_set(
-    ids: &[String],
-    label: &str,
-) -> Result<tearleads_core::canonical::StringSet, SyncError> {
-    if ids.is_empty() || ids.len() > MAX_WRITER_PROJECTION_BATCH_ITEMS {
-        return Err(SyncError::Protocol(format!(
-            "{label} expected IDs must be 1..={MAX_WRITER_PROJECTION_BATCH_ITEMS}"
-        )));
-    }
-    Ok(tearleads_core::canonical::StringSet::from_iter(
-        ids.iter().cloned(),
-    ))
-}
-
-pub(in crate::sync) fn parse_expected_item_id(
-    obj: &Map<String, Value>,
-    field: &str,
-    label: &str,
-    expected: &tearleads_core::canonical::StringSet,
-    seen: &mut tearleads_core::canonical::StringSet,
-) -> Result<String, SyncError> {
-    let id = obj
-        .get(field)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol(format!("{label} result missing {field}")))?
-        .to_owned();
-    if !expected.contains(&id) {
-        return Err(SyncError::Protocol(format!(
-            "unexpected {field} in {label} batch: {id}"
-        )));
-    }
-    if !seen.insert(id.clone()) {
-        return Err(SyncError::Protocol(format!(
-            "duplicate {field} in {label} batch: {id}"
-        )));
-    }
-    Ok(id)
-}
+/// Decoded document writer-projection batch.
+pub type DecodedDocumentProjectionBatch = DecodedProjectionBatch<DecodedDocumentProjectionItem>;

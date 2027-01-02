@@ -6,8 +6,8 @@ use tearleads_core::canonical::StringSet;
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_stale_heal_seal::extract_doc_org_id;
-use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
+use crate::sync::transport::fields_parse::req_str;
 use crate::sync::transport::manifest_epoch::ManifestEpoch;
 
 /// Unverified `GET /auth/user-identity/{userId}` HTTP response JSON body.
@@ -55,8 +55,8 @@ pub(crate) fn pull_frontier_expectations(
     let bundle = doc_projection
         .get("contentKeyBundle")
         .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
-    let bundle_ls = req_field(bundle, "linkSetManifestHash", "contentKeyBundle")?;
-    let bundle_th = req_field(bundle, "targetHash", "contentKeyBundle")?;
+    let bundle_ls = req_str(bundle, "linkSetManifestHash", "contentKeyBundle")?;
+    let bundle_th = req_str(bundle, "targetHash", "contentKeyBundle")?;
     let head_mh = doc_projection
         .get("documentManifest")
         .and_then(|m| m.get("manifestHash"))
@@ -211,7 +211,7 @@ pub(crate) fn parse_purge_plan_inputs(
     let doc_manifest = doc_projection
         .get("documentManifest")
         .ok_or_else(|| SyncError::protocol("doc projection missing documentManifest"))?;
-    let doc_mh = req_field(doc_manifest, "manifestHash", "documentManifest")?.to_owned();
+    let doc_mh = req_str(doc_manifest, "manifestHash", "documentManifest")?.to_owned();
     let linked = doc_manifest
         .get("state")
         .and_then(|s| s.get("linkedContainerIds"))
@@ -247,8 +247,8 @@ pub(crate) fn parse_purge_plan_inputs(
     let mut auth_hashes = Vec::with_capacity(auth_path_arr.len());
     let mut path_refs = Vec::with_capacity(auth_path_arr.len());
     for node in auth_path_arr {
-        let mh = req_field(node, "manifestHash", "purge auth path bundle")?;
-        let node_cid = req_field(
+        let mh = req_str(node, "manifestHash", "purge auth path bundle")?;
+        let node_cid = req_str(
             node.get("state")
                 .ok_or_else(|| SyncError::protocol("node missing state"))?,
             "containerId",

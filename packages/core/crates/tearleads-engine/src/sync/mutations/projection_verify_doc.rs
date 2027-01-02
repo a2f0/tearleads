@@ -11,7 +11,6 @@ use super::super::cited_paths::{
 use super::super::ids::{ManifestHash, OrganizationId};
 use super::super::proj::projections_bundle_parse::parse_document_content_key_bundle_wire;
 use super::super::projections_verify::verify_content_key_bundle_signature;
-use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_replay::{VerificationMemo, path_entry_json};
 use super::projection_verify::parse::doc_parse::{
@@ -34,6 +33,7 @@ use super::projection_verify_doc_key::{
     verify_content_key_bundle_authority,
 };
 use crate::sync::steps::doc::step_doc_parse::ContentKeyBundleWire;
+use crate::sync::transport::fields_parse::req_str;
 
 struct VerifiedAuthorizingPaths<'a> {
     seen_containers: StringSet,

@@ -20,9 +20,7 @@ pub(crate) use super::projections_logs::{
     ContainerKekRecoveryInput, DocumentDekRecoveryInput, recover_container_kek_epochs,
     recover_document_dek_epochs,
 };
-pub use super::projections_logs::{
-    RecoveredContainerKeks, RecoveredDocumentDeks, unwrap_document_dek_from_targets,
-};
+pub use super::projections_logs::{RecoveredDocumentDeks, unwrap_document_dek_from_targets};
 pub(crate) use super::projections_verify::verify_signed_document_content_key_bundle;
 pub use super::projections_verify::{
     ContainerBundleVerificationContext, DocumentBundleVerificationContext,
@@ -31,8 +29,8 @@ pub use super::projections_verify::{
     verify_document_link_set_bundle,
 };
 use super::projections_wire::{
-    DecodedContainerProjectionBatch, DecodedDocumentProjectionBatch, HeldProjectionCitations,
-    MAX_WRITER_PROJECTION_BATCH_ITEMS, UsedHeldCitations,
+    DecodedContainerProjectionBatch, DecodedDocumentProjectionBatch, DecodedProjectionBatch,
+    HeldProjectionCitations, MAX_WRITER_PROJECTION_BATCH_ITEMS, UsedHeldCitations,
     decode_container_writer_projections_batch, decode_document_writer_projections_batch,
 };
 use super::{SyncError, validate_path_segment};
@@ -97,52 +95,13 @@ fn query_containers(
     extra: Option<&str>,
     held: &mut HeldProjectionCitations,
 ) -> Result<DecodedContainerProjectionBatch, SyncError> {
-    let unique = deduplicate_non_empty(container_ids, "containerIds")?;
-    let mut all = Vec::with_capacity(unique.len());
-    let mut used = UsedHeldCitations::default();
-    for chunk in unique.chunks(MAX_WRITER_PROJECTION_BATCH_ITEMS) {
-        let mut body = Map::new();
-        body.insert(
-            "containerIds".to_owned(),
-            Value::Array(chunk.iter().cloned().map(Value::String).collect()),
-        );
-        if let Some(extra) = extra {
-            body.insert(extra.to_owned(), Value::Bool(true));
-        }
-        let citations = held.to_request_json();
-        let has_citations = citations.is_some();
-        if let Some(c) = citations {
-            body.insert("knownCitations".to_owned(), c);
-        }
-        let resp = client.post_json_verified(
-            storage,
-            "/containers/writer-projections/query",
-            Some(&Value::Object(body.clone())),
-            true,
-        )?;
-        let batch = match decode_container_writer_projections_batch(&resp, chunk, held) {
-            Ok(batch) => batch,
-            Err(_) if has_citations => {
-                let cited = extract_cited_held_citations(&resp);
-                let retry_resp = retry_query_without_citations(
-                    storage,
-                    client,
-                    "/containers/writer-projections/query",
-                    body,
-                    &cited,
-                    held,
-                )?;
-                decode_container_writer_projections_batch(&retry_resp, chunk, held)?
-            }
-            Err(err) => return Err(err),
-        };
-        all.extend(batch.results);
-        merge_used_citations(&mut used, batch.used_citations);
-    }
-    Ok(DecodedContainerProjectionBatch {
-        results: all,
-        used_citations: used,
-    })
+    let query = ProjectionQuery {
+        endpoint: "/containers/writer-projections/query",
+        ids_field: "containerIds",
+        extra,
+        decode: decode_container_writer_projections_batch,
+    };
+    query.run(storage, client, container_ids, held)
 }
 
 /// Queries `POST /documents/writer-projections/query` in batches of up to 32
@@ -161,62 +120,76 @@ pub fn query_document_writer_projections(
     document_ids: &[String],
     held: &mut HeldProjectionCitations,
 ) -> Result<DecodedDocumentProjectionBatch, SyncError> {
-    let unique = deduplicate_non_empty(document_ids, "documentIds")?;
-    let mut all = Vec::with_capacity(unique.len());
-    let mut used = UsedHeldCitations::default();
-    for chunk in unique.chunks(MAX_WRITER_PROJECTION_BATCH_ITEMS) {
-        let mut body = Map::new();
-        body.insert(
-            "documentIds".to_owned(),
-            Value::Array(chunk.iter().cloned().map(Value::String).collect()),
-        );
-        let citations = held.to_request_json();
-        let has_citations = citations.is_some();
-        if let Some(c) = citations {
-            body.insert("knownCitations".to_owned(), c);
-        }
-        let resp = client.post_json_verified(
-            storage,
-            "/documents/writer-projections/query",
-            Some(&Value::Object(body.clone())),
-            true,
-        )?;
-        let batch = match decode_document_writer_projections_batch(&resp, chunk, held) {
-            Ok(batch) => batch,
-            Err(_) if has_citations => {
-                let cited = extract_cited_held_citations(&resp);
-                let retry_resp = retry_query_without_citations(
-                    storage,
-                    client,
-                    "/documents/writer-projections/query",
-                    body,
-                    &cited,
-                    held,
-                )?;
-                decode_document_writer_projections_batch(&retry_resp, chunk, held)?
-            }
-            Err(err) => return Err(err),
-        };
-        all.extend(batch.results);
-        merge_used_citations(&mut used, batch.used_citations);
-    }
-    Ok(DecodedDocumentProjectionBatch {
-        results: all,
-        used_citations: used,
-    })
+    let query = ProjectionQuery {
+        endpoint: "/documents/writer-projections/query",
+        ids_field: "documentIds",
+        extra: None,
+        decode: decode_document_writer_projections_batch,
+    };
+    query.run(storage, client, document_ids, held)
 }
 
-fn retry_query_without_citations(
-    storage: &mut (impl StoragePort + ?Sized),
-    client: &mut SyncHttpClient<'_, impl HttpPort + ?Sized, impl ClockPort + ?Sized>,
-    endpoint: &str,
-    mut body: Map<String, Value>,
-    cited: &UsedHeldCitations,
-    held: &mut HeldProjectionCitations,
-) -> Result<Value, SyncError> {
-    held.evict_or_clear(cited);
-    let _ = body.remove("knownCitations");
-    client.post_json_verified(storage, endpoint, Some(&Value::Object(body)), true)
+/// Decodes the answer for the given IDs.
+type DecodeBatch<T> =
+    fn(&Value, &[String], &HeldProjectionCitations) -> Result<DecodedProjectionBatch<T>, SyncError>;
+
+/// A query for folders or for documents.
+struct ProjectionQuery<'a, T> {
+    endpoint: &'static str,
+    ids_field: &'static str,
+    /// The name of a flag to set in the request.
+    extra: Option<&'a str>,
+    decode: DecodeBatch<T>,
+}
+
+impl<T> ProjectionQuery<'_, T> {
+    /// Asks for `ids` in as many requests as it takes. If an answer that relies on
+    /// held citations can't be decoded, the request is sent again without any.
+    fn run(
+        &self,
+        storage: &mut (impl StoragePort + ?Sized),
+        client: &mut SyncHttpClient<'_, impl HttpPort + ?Sized, impl ClockPort + ?Sized>,
+        ids: &[String],
+        held: &mut HeldProjectionCitations,
+    ) -> Result<DecodedProjectionBatch<T>, SyncError> {
+        let unique = deduplicate_non_empty(ids, self.ids_field)?;
+        let mut all = DecodedProjectionBatch {
+            results: Vec::with_capacity(unique.len()),
+            used_citations: UsedHeldCitations::default(),
+        };
+        for chunk in unique.chunks(MAX_WRITER_PROJECTION_BATCH_ITEMS) {
+            let mut body = Map::new();
+            body.insert(
+                self.ids_field.to_owned(),
+                Value::Array(chunk.iter().cloned().map(Value::String).collect()),
+            );
+            if let Some(extra) = self.extra {
+                body.insert(extra.to_owned(), Value::Bool(true));
+            }
+            let citations = held.to_request_json();
+            let has_citations = citations.is_some();
+            if let Some(citations) = citations {
+                body.insert("knownCitations".to_owned(), citations);
+            }
+            let mut body = Value::Object(body);
+            let resp = client.post_json_verified(storage, self.endpoint, Some(&body), true)?;
+            let batch = match (self.decode)(&resp, chunk, held) {
+                Err(_) if has_citations => {
+                    held.evict_or_clear(&extract_cited_held_citations(&resp));
+                    if let Some(body) = body.as_object_mut() {
+                        let _ = body.remove("knownCitations");
+                    }
+                    let resp =
+                        client.post_json_verified(storage, self.endpoint, Some(&body), true)?;
+                    (self.decode)(&resp, chunk, held)?
+                }
+                batch => batch?,
+            };
+            all.results.extend(batch.results);
+            merge_used_citations(&mut all.used_citations, batch.used_citations);
+        }
+        Ok(all)
+    }
 }
 
 fn merge_used_citations(dst: &mut UsedHeldCitations, src: UsedHeldCitations) {

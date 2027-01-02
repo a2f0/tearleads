@@ -8,9 +8,9 @@ use tearleads_core::canonical::StringMap;
 use super::super::{ManifestBundleWire, SignedArtifactWire};
 use crate::sync::SyncError;
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
-use crate::sync::mutations::ack_verify::req_str;
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 use crate::sync::steps::doc::step_doc_parse::ContentKeyBundleWire;
+use crate::sync::transport::fields_parse::req_str;
 
 /// Owned map of verified document manifests indexed by `manifestHash`.
 ///

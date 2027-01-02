@@ -1,3 +1,4 @@
+mod key_log_walk;
 #[cfg(test)]
 pub(in crate::sync) mod projection_cache_stale_tests;
 #[cfg(test)]

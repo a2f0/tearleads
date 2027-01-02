@@ -3,7 +3,6 @@ import {
   type ChangeEvent,
   type RefObject,
   type SyntheticEvent,
-  type UIEvent,
   useCallback,
   useContext,
   useEffect,
@@ -16,17 +15,11 @@ import {
   HighlightedTextSpans,
   useScrollToActiveFindMatch,
 } from "../shared/find/HighlightedTextContent";
-import type { TextMatchRange } from "../shared/find/textMatchRanges";
+import { useEditorFindBackdrop } from "../shared/find/useEditorFindBackdrop";
+import type { TextDocumentFindModel } from "../shared/find/useTextDocumentFind";
 import "./NoteDocument.css";
 import "./NoteDocumentFind.css";
 import { NOTE_DOCUMENT_LABELS } from "./noteDocumentLabels";
-
-export interface NoteBodyFindProps {
-  readonly activeIndex: number;
-  readonly isOpen: boolean;
-  readonly matches: ReadonlyArray<TextMatchRange>;
-  readonly scrollRevision: number;
-}
 
 interface CaretSelection {
   start: number;
@@ -246,7 +239,7 @@ function NoteEditorTextarea({
   text,
 }: {
   editorRef?: RefObject<HTMLTextAreaElement | null> | undefined;
-  find?: NoteBodyFindProps | undefined;
+  find?: TextDocumentFindModel | undefined;
   ready: boolean;
   setText: (text: string) => void;
   syncing: boolean;
@@ -260,44 +253,16 @@ function NoteEditorTextarea({
     handleCompositionStart,
     handleCompositionEnd,
   } = useNoteEditorTextarea(text, setText, ready, editorRef, find?.isOpen);
-  const backdropRef = useRef<HTMLDivElement>(null);
-  const showBackdrop = Boolean(find?.isOpen && find.matches.length > 0);
-
-  const handleScroll = useCallback((event: UIEvent<HTMLTextAreaElement>) => {
-    const backdrop = backdropRef.current;
-    if (!backdrop) {
-      return;
-    }
-    backdrop.scrollTop = event.currentTarget.scrollTop;
-    backdrop.scrollLeft = event.currentTarget.scrollLeft;
-  }, []);
-
-  useScrollToActiveFindMatch({
-    isOpen: find?.isOpen ?? false,
-    matchHostRef: backdropRef,
-    mirrorContainerRef: backdropRef,
-    scrollContainerRef: ref,
-    scrollRevision: find?.scrollRevision ?? 0,
-    showHighlights: showBackdrop,
-    syncKey: text,
+  const { backdrop, handleScroll } = useEditorFindBackdrop({
+    className: "note-document-editor note-document-editor--backdrop",
+    editorRef: ref,
+    find,
+    text,
   });
 
   return (
     <div className="note-document-editor-stage">
-      {showBackdrop && find ? (
-        <div
-          aria-hidden="true"
-          className="note-document-editor note-document-editor--backdrop document-find-backdrop"
-          ref={backdropRef}
-        >
-          <HighlightedTextSpans
-            activeIndex={find.activeIndex}
-            matches={find.matches}
-            text={text}
-            trailingNewlineSentinel
-          />
-        </div>
-      ) : null}
+      {backdrop}
       <MiniAppEditor
         ref={setTextareaRef}
         className="note-document-editor"
@@ -336,7 +301,7 @@ function NoteReadOnlyBody({
   ready,
   text,
 }: {
-  find?: NoteBodyFindProps | undefined;
+  find?: TextDocumentFindModel | undefined;
   readOnlyBodyRef?: RefObject<HTMLElement | null> | undefined;
   ready: boolean;
   text: string;
@@ -397,7 +362,7 @@ export function NoteBody({
   text,
 }: {
   editorRef?: RefObject<HTMLTextAreaElement | null> | undefined;
-  find?: NoteBodyFindProps | undefined;
+  find?: TextDocumentFindModel | undefined;
   readOnly: boolean;
   readOnlyBodyRef?: RefObject<HTMLElement | null> | undefined;
   ready: boolean;

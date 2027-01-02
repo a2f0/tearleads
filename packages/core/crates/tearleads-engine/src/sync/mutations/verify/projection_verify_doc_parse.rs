@@ -5,7 +5,6 @@ use serde_json::Value;
 
 use super::{BundleMapWire, DocumentProjectionWire, ManifestBundleSliceWire, ManifestBundleWire};
 use crate::sync::SyncError;
-use crate::sync::mutations::ack_verify::req_str;
 use crate::sync::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use crate::sync::steps::doc::step_doc_parse::ContentKeyBundleWire;
 use crate::sync::steps::policy::step_projection_checkpoints::{
@@ -23,6 +22,7 @@ pub(in crate::sync::mutations) use self::key_parse::{
     index_verified_projection_manifests, list_in, parse_document_link_step, require_signed_bundle,
     signed_bundle_or_null, verified_doc_head_parts,
 };
+use crate::sync::transport::fields_parse::req_str;
 
 /// Where a document names the present states of its folders.
 const PRESENT_FOLDERS: [&str; 2] = ["authorizingContainerPaths", "linkedContainerPublicPaths"];

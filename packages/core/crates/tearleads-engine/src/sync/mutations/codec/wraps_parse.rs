@@ -10,8 +10,6 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use super::plan_parse::parse_kek_keyring_wire;
 use crate::sync::SyncError;
 use crate::sync::crypto_kek::ContainerKekKeyringWire;
-use crate::sync::documents::document_stale_heal_parse::req_positive_u32;
-use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::folders::folder_group_keys::NewerGroupKeys;
 use crate::sync::folders::folder_key_parse::{
     groups_with_a_newer_key_in_state, outdated_levels_in_keks,
@@ -19,6 +17,7 @@ use crate::sync::folders::folder_key_parse::{
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 use crate::sync::mutations::projection_verify::{ContainerProjectionWire, DocumentProjectionWire};
 use crate::sync::steps::repair::step_repair_parse::parse_group_head;
+use crate::sync::transport::fields_parse::{req_epoch, req_str};
 use crate::sync::trust::principal_sync::ExpectedPrincipalHead;
 
 /// Borrowed wire view over a slice of verified container projections.
@@ -100,12 +99,7 @@ impl<'a> RawKekPathPairWire<'a> {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| SyncError::protocol("KEK level missing containerKeyEpochId"))?;
-        let key_epoch = req_positive_u32(
-            self.level,
-            "containerKeyEpoch",
-            "KEK level missing positive containerKeyEpoch",
-            "containerKeyEpoch exceeds u32",
-        )?;
+        let key_epoch = req_epoch(self.level, "containerKeyEpoch", "KEK level")?;
         Ok(KekPathLevelWire {
             container_id,
             key_epoch_id,
@@ -372,7 +366,7 @@ impl<'a> ContainerProjectionWire<'a> {
         self,
         label: &str,
     ) -> Result<&'a str, SyncError> {
-        req_field(self.as_raw(), "containerId", label)
+        req_str(self.as_raw(), "containerId", label)
     }
 
     #[inline(never)]

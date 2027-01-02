@@ -6,9 +6,7 @@ use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 
 use crate::sync::SyncError;
-use crate::sync::documents::document_stale_heal_support::{
-    req_field, verified_link_set_manifest_hash,
-};
+use crate::sync::documents::document_stale_heal_support::verified_link_set_manifest_hash;
 use crate::sync::documents::document_sync_types::MAX_DOCUMENT_PULL_BATCH_ITEMS;
 use crate::sync::documents::document_sync_wire::parse_document_sync_response;
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
@@ -19,6 +17,7 @@ use crate::sync::steps::doc::step_doc_pull_batch::{CachedExtraPull, PrimaryBatch
 use crate::sync::steps::policy::step_projection_checkpoints::{
     linked_folder_leaf_id, linked_folder_paths,
 };
+use crate::sync::transport::fields_parse::req_str;
 
 /// Borrowed wire JSON view over one document `contentKeyBundle` object.
 #[derive(Clone, Copy)]
@@ -66,7 +65,7 @@ impl<'a> ContentKeyBundleWire<'a> {
 
     /// Returns the required `contentKeyCommitment` string.
     pub(in crate::sync) fn require_commitment(self) -> Result<&'a str, SyncError> {
-        req_field(self.0, "contentKeyCommitment", "contentKeyBundle")
+        req_str(self.0, "contentKeyCommitment", "contentKeyBundle")
     }
 
     /// Returns the optional `targets` JSON array for DEK unwrapping.
@@ -227,7 +226,7 @@ pub(in crate::sync) fn parse_stale_heal_init(
         .get("documentManifest")
         .and_then(|m| m.get("state"))
         .ok_or_else(|| SyncError::protocol("documentManifest missing state"))?;
-    let organization_id = req_field(doc_state, "organizationId", "documentManifest.state")?;
+    let organization_id = req_str(doc_state, "organizationId", "documentManifest.state")?;
     let stale_bundle = ContentKeyBundleWire::require_from_head(head)?;
     let kek_targets = proj
         .get("documentKekTargets")
@@ -237,8 +236,7 @@ pub(in crate::sync) fn parse_stale_heal_init(
     )?;
     let stale_commitment = stale_bundle.require_commitment()?;
     let link_set_manifest_hash = verified_link_set_manifest_hash(proj, kek_targets)?;
-    let expected_target_hash =
-        req_field(kek_targets, "documentKeyTargetHash", "documentKekTargets")?;
+    let expected_target_hash = req_str(kek_targets, "documentKeyTargetHash", "documentKekTargets")?;
     Ok(ParsedStaleHealInit {
         organization_id,
         stale_bundle,

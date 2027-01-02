@@ -19,7 +19,6 @@ use self::parse::{
 };
 pub use self::parse::{ContainerProjectionWire, DocumentProjectionWire};
 use super::super::{SyncError, artifact_from_json, hex_lower, verify_obligations};
-use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_citations::assert_served_ancestors_descend_from_citations;
 use super::projection_replay::{
@@ -28,6 +27,7 @@ use super::projection_replay::{
 pub use super::projection_verify_doc::verify_document_writer_projection;
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
+use crate::sync::transport::fields_parse::req_str;
 
 /// Matches server `MAX_SAME_EPOCH_MANIFEST_HISTORY` (`1024`) plus maximum path
 /// depth (`MAX_CONTAINER_PATH_LENGTH = 100`) so containers with >512 grants still verify.

@@ -129,6 +129,44 @@ pub struct DocumentBundleVerificationContext<'a> {
     pub now_iso: &'a str,
 }
 
+/// What a verified manifest says about its object.
+struct VerifiedHead {
+    object_id: String,
+    organization_id: String,
+    epoch: f64,
+    manifest_hash: String,
+}
+
+impl VerifiedHead {
+    fn epoch(&self) -> Result<u64, SyncError> {
+        f64_to_u64(self.epoch)
+    }
+
+    /// Records this state as the newest one of its object.
+    fn record<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        object_kind: &str,
+        now_iso: &str,
+    ) -> Result<(), SyncError> {
+        let epoch = i64::try_from(self.epoch()?).map_err(|_| {
+            SyncError::Protocol(format!("{object_kind} manifest epoch exceeds i64"))
+        })?;
+        let _ = advance_access_manifest_checkpoint(
+            storage,
+            &AccessManifestCheckpoint {
+                object_kind: object_kind.to_owned(),
+                organization_id: self.organization_id.clone(),
+                object_id: self.object_id.clone(),
+                epoch,
+                manifest_hash: self.manifest_hash.clone(),
+                updated_at: now_iso.to_owned(),
+            },
+        )?;
+        Ok(())
+    }
+}
+
 fn verify_bundle_event(
     parts: &AccessManifestBundleParts<'_>,
     signer_public_key: &[u8],
@@ -181,7 +219,7 @@ pub fn verify_container_manifest_bundle<S: StoragePort + ?Sized>(
     )?;
     let pol_art = artifact_from_json(ctx.principal_policies.unwrap_or(&Value::Null))?;
 
-    let summary = read_artifacts(
+    let (head, parent_container_id, container_key_epoch_id) = read_artifacts(
         [
             (Some(&body_art), "body"),
             (Some(&ev_ev_art), "eventEvidence"),
@@ -217,41 +255,31 @@ pub fn verify_container_manifest_bundle<S: StoragePort + ?Sized>(
             })?;
             let st = &verified.derived.state;
             Ok((
-                st.container_id.as_str().to_owned(),
-                st.organization_id.as_str().to_owned(),
-                st.epoch,
-                hex_lower(&verified.manifest_hash),
+                VerifiedHead {
+                    object_id: st.container_id.as_str().to_owned(),
+                    organization_id: st.organization_id.as_str().to_owned(),
+                    epoch: st.epoch,
+                    manifest_hash: hex_lower(&verified.manifest_hash),
+                },
                 st.parent_container_id.map(|s| s.as_str().to_owned()),
                 st.key.container_key_epoch_id.map(|s| s.as_str().to_owned()),
             ))
         },
     )??;
 
-    let epoch = f64_to_u64(summary.2)?;
+    let epoch = head.epoch()?;
     if ctx.persist_checkpoint {
-        let epoch_i64 = i64::try_from(epoch)
-            .map_err(|_| SyncError::protocol("container manifest epoch exceeds i64"))?;
-        let _ = advance_access_manifest_checkpoint(
-            storage,
-            &AccessManifestCheckpoint {
-                object_kind: "container".to_owned(),
-                organization_id: summary.1.clone(),
-                object_id: summary.0.clone(),
-                epoch: epoch_i64,
-                manifest_hash: summary.3.clone(),
-                updated_at: ctx.now_iso.to_owned(),
-            },
-        )?;
+        head.record(storage, "container", ctx.now_iso)?;
     }
 
     Ok(VerifiedContainerManifestSummary {
-        container_id: summary.0,
-        organization_id: summary.1,
+        container_id: head.object_id,
+        organization_id: head.organization_id,
         epoch,
-        manifest_hash: summary.3,
+        manifest_hash: head.manifest_hash,
         event_hash,
-        parent_container_id: summary.4,
-        container_key_epoch_id: summary.5,
+        parent_container_id,
+        container_key_epoch_id,
     })
 }
 
@@ -289,7 +317,7 @@ pub fn verify_document_link_set_bundle<S: StoragePort + ?Sized>(
     };
     let path_hashes_art = artifact_undefined();
 
-    let summary = read_artifacts(
+    let (head, linked_container_ids) = read_artifacts(
         [
             (Some(&body_art), "body"),
             (Some(&evi_art), "evidence"),
@@ -309,10 +337,12 @@ pub fn verify_document_link_set_bundle<S: StoragePort + ?Sized>(
             })?;
             let st = &verified.derived.state;
             Ok((
-                st.document_id.as_str().to_owned(),
-                st.organization_id.as_str().to_owned(),
-                st.epoch,
-                hex_lower(&verified.manifest_hash),
+                VerifiedHead {
+                    object_id: st.document_id.as_str().to_owned(),
+                    organization_id: st.organization_id.as_str().to_owned(),
+                    epoch: st.epoch,
+                    manifest_hash: hex_lower(&verified.manifest_hash),
+                },
                 st.linked_container_ids
                     .iter()
                     .map(|id| id.as_str().to_owned())
@@ -321,36 +351,24 @@ pub fn verify_document_link_set_bundle<S: StoragePort + ?Sized>(
         },
     )??;
 
-    let epoch = f64_to_u64(summary.2)?;
-    if !ctx.historical && get_document_purge_checkpoint(storage, &summary.0)?.is_some() {
+    let epoch = head.epoch()?;
+    if !ctx.historical && get_document_purge_checkpoint(storage, &head.object_id)?.is_some() {
         return Err(SyncError::Protocol(format!(
             "refusing live projection for terminally purged document {}",
-            summary.0
+            head.object_id
         )));
     }
     if ctx.persist_checkpoint {
-        let epoch_i64 = i64::try_from(epoch)
-            .map_err(|_| SyncError::protocol("document manifest epoch exceeds i64"))?;
-        let _ = advance_access_manifest_checkpoint(
-            storage,
-            &AccessManifestCheckpoint {
-                object_kind: "document".to_owned(),
-                organization_id: summary.1.clone(),
-                object_id: summary.0.clone(),
-                epoch: epoch_i64,
-                manifest_hash: summary.3.clone(),
-                updated_at: ctx.now_iso.to_owned(),
-            },
-        )?;
+        head.record(storage, "document", ctx.now_iso)?;
     }
 
     Ok(VerifiedDocumentManifestSummary {
-        document_id: summary.0,
-        organization_id: summary.1,
+        document_id: head.object_id,
+        organization_id: head.organization_id,
         epoch,
-        manifest_hash: summary.3,
+        manifest_hash: head.manifest_hash,
         event_hash,
-        linked_container_ids: summary.4,
+        linked_container_ids,
     })
 }
 

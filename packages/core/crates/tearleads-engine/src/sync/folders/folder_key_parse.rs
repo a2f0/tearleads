@@ -11,7 +11,7 @@ use tearleads_core::canonical::StringMap;
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_stale_heal_support::{
-    VerifiedHeadMap, collect_verified_container_heads, req_field,
+    VerifiedHeadMap, collect_verified_container_heads,
 };
 use crate::sync::folders::folder_group_keys::{FolderGroupKeyChecker, NewerGroupKeys};
 use crate::sync::folders::folder_key_currency::new_document::VerifiedTargetContainer;
@@ -20,6 +20,7 @@ use crate::sync::ids::OrganizationId;
 use crate::sync::mutations::stale_levels::path_states;
 use crate::sync::mutations::{GroupPrincipalPolicyRef, UserEncryptionTarget};
 use crate::sync::runner::executor::projection_org_id;
+use crate::sync::transport::fields_parse::{req_epoch, req_str};
 use crate::sync::trust::parse::trust_projection_parse::FolderStateRef;
 use crate::sync::trust::people_with_newer_keys::{lowers_access, names_older_key};
 
@@ -117,8 +118,8 @@ fn hangs_on_present_key(
     below: &Value,
     doc_projection: &Value,
 ) -> Result<bool, SyncError> {
-    let present = req_field(above, "containerKeyEpochId", "folder state")?;
-    let pin = req_field(below, "parentManifestHash", "folder state")?;
+    let present = req_str(above, "containerKeyEpochId", "folder state")?;
+    let pin = req_str(below, "parentManifestHash", "folder state")?;
     let mut pinned = served_folder_bundles(doc_projection)
         .filter(|bundle| bundle.get("manifestHash").and_then(Value::as_str) == Some(pin))
         .peekable();
@@ -149,14 +150,14 @@ impl FolderPublicKey {
             ));
         }
         let state = state_of(folder)?;
-        if req_field(state, "containerKeyEpochId", "folder state")?
-            != req_field(level, "containerKeyEpochId", "folder key level")?
+        if req_str(state, "containerKeyEpochId", "folder state")?
+            != req_str(level, "containerKeyEpochId", "folder key level")?
         {
             return Err(SyncError::protocol(
                 "folder state containerKeyEpochId disagrees with its key level",
             ));
         }
-        let key = req_field(state, "containerKeyPublicKey", "folder state")?;
+        let key = req_str(state, "containerKeyPublicKey", "folder state")?;
         Ok(Self::from_verified_path(
             key,
             outdated_levels_in_keks(keks).next(),
@@ -180,11 +181,11 @@ impl FolderPublicKey {
             let [above, below] = pair else { continue };
             if !hangs_on_present_key(state_of(above)?, state_of(below)?, doc_projection)? {
                 outdated_elsewhere =
-                    Some(req_field(state_of(below)?, "containerId", "folder state")?);
+                    Some(req_str(state_of(below)?, "containerId", "folder state")?);
                 break;
             }
         }
-        let key = req_field(state_of(folder)?, "containerKeyPublicKey", "folder state")?;
+        let key = req_str(state_of(folder)?, "containerKeyPublicKey", "folder state")?;
         Ok(Self::from_verified_public_path(key, outdated_elsewhere))
     }
 }
@@ -247,19 +248,12 @@ pub(in crate::sync) fn extract_target_container(
     let leaf_state = leaf_m
         .get("state")
         .ok_or_else(|| SyncError::protocol("container leaf missing state"))?;
-    let ctr_ke = u32::try_from(
-        leaf_k
-            .get("containerKeyEpoch")
-            .and_then(Value::as_u64)
-            .filter(|&e| e >= 1)
-            .ok_or_else(|| SyncError::protocol("container leaf KEK missing epoch"))?,
-    )
-    .map_err(|_| SyncError::protocol("containerKeyEpoch exceeds u32"))?;
+    let ctr_ke = req_epoch(leaf_k, "containerKeyEpoch", "container leaf KEK")?;
     let mut dep_hashes = Vec::with_capacity(path.len());
     let mut target_path_refs = Vec::with_capacity(path.len());
     for node in path {
-        let mh = req_field(node, "manifestHash", "container path bundle")?;
-        let cid = req_field(
+        let mh = req_str(node, "manifestHash", "container path bundle")?;
+        let cid = req_str(
             node.get("state")
                 .ok_or_else(|| SyncError::protocol("path missing state"))?,
             "containerId",
@@ -269,9 +263,9 @@ pub(in crate::sync) fn extract_target_container(
         target_path_refs.push(crate::json_obj! { "containerId": cid, "manifestHash": mh });
     }
     Ok(VerifiedTargetContainer {
-        org_id: req_field(leaf_state, "organizationId", "container leaf state")?.to_owned(),
-        ctr_mh: req_field(leaf_m, "manifestHash", "container leaf manifest")?.to_owned(),
-        ctr_ke_id: req_field(leaf_k, "containerKeyEpochId", "container leaf KEK")?.to_owned(),
+        org_id: req_str(leaf_state, "organizationId", "container leaf state")?.to_owned(),
+        ctr_mh: req_str(leaf_m, "manifestHash", "container leaf manifest")?.to_owned(),
+        ctr_ke_id: req_str(leaf_k, "containerKeyEpochId", "container leaf KEK")?.to_owned(),
         ctr_ke,
         public_key: FolderPublicKey::of_path(path, keks)?,
         dep_hashes,
