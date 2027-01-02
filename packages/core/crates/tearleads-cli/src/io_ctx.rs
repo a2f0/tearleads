@@ -20,6 +20,7 @@ use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::identity_index::SavedIdentity;
 use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::KeychainBackend;
+use tearleads_host::targets::TargetName;
 use zeroize::Zeroizing;
 
 use crate::args::GlobalOptions;
@@ -140,6 +141,21 @@ pub(crate) struct DerivedIdentity {
 }
 
 tearleads_core::debug_fields! { DerivedIdentity { signing_fingerprint, .. } }
+
+impl DerivedIdentity {
+    /// Opens an empty in-memory store of this account.
+    pub(crate) fn open_memory_store(
+        &self,
+        target: TargetName,
+        now_ms: i64,
+    ) -> Result<NativeAccountStore, CliError> {
+        Ok(NativeAccountStore::open_ephemeral(
+            target,
+            &self.signing_fingerprint,
+            now_ms,
+        )?)
+    }
+}
 
 /// Validates a 24-word English BIP-39 recovery key and derives its ML-DSA-87 +
 /// ML-KEM-1024 key pairs and SHA-256 signing fingerprint.
@@ -274,8 +290,7 @@ pub(crate) fn open_account_store<K: KeychainBackend, F: HttpPortFactory>(
 /// Returns [`CliError`] when the random source fails.
 pub(crate) fn random_peer_id<R: RngPort + ?Sized>(rng: &mut R) -> Result<u64, CliError> {
     let mut peer_seed = [0_u8; 32];
-    rng.fill_bytes(&mut peer_seed)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    rng.fill_bytes(&mut peer_seed).map_err(CliError::runtime)?;
     Ok(derive_peer_id(&peer_seed))
 }
 
@@ -289,6 +304,25 @@ pub(crate) const fn should_use_ephemeral_store<K: KeychainBackend, F: HttpPortFa
     global.ephemeral || global.key_stdin || global.api_url.is_some() || env.data_dir.is_none()
 }
 
+/// Refuses `--key-stdin` for a command that also asks for `second_secret`, unless a person types
+/// both.
+///
+/// # Errors
+/// Returns [`CliError::Runtime`] if the recovery key would come from a pipe.
+pub(crate) fn refuse_two_piped_secrets(
+    global: &GlobalOptions,
+    io: &impl CliIo,
+    command: &str,
+    second_secret: &str,
+) -> Result<(), CliError> {
+    if !global.key_stdin || io.stdin_is_terminal() {
+        return Ok(());
+    }
+    Err(CliError::Runtime(format!(
+        "{command} --key-stdin reads the recovery key and then the {second_secret}, so it needs a terminal: piped stdin carries only one of them."
+    )))
+}
+
 /// Opens an account store for an online command: ephemeral in-memory when
 /// [`should_use_ephemeral_store`] holds, otherwise persistent under `StoreLock`.
 ///
@@ -300,14 +334,22 @@ pub(crate) fn open_sync_account_store<K: KeychainBackend, F: HttpPortFactory>(
     cred: &LoadedCredential,
 ) -> Result<NativeAccountStore, CliError> {
     if should_use_ephemeral_store(env, global) {
-        let now_ms = i64::try_from(env.clock.now_ms()).unwrap_or(i64::MAX);
-        return Ok(NativeAccountStore::open_ephemeral(
-            global.target,
-            &cred.derived.signing_fingerprint,
-            now_ms,
-        )?);
+        return open_empty_account_store(env, global, cred);
     }
     open_account_store(env, global, cred)
+}
+
+/// Opens an empty in-memory account store, for a command that has to list everything anew.
+///
+/// # Errors
+/// Returns [`CliError`] if SQLite or the blob store cannot be set up.
+pub(crate) fn open_empty_account_store<K: KeychainBackend, F: HttpPortFactory>(
+    env: &CliEnv<K, F>,
+    global: &GlobalOptions,
+    cred: &LoadedCredential,
+) -> Result<NativeAccountStore, CliError> {
+    let now_ms = i64::try_from(env.clock.now_ms()).unwrap_or(i64::MAX);
+    cred.derived.open_memory_store(global.target, now_ms)
 }
 
 /// Optional environment variable carrying a serialized

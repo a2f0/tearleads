@@ -13,7 +13,7 @@ use crate::keepass::kdbx_time::{
 };
 use crate::keepass::streams::InnerStreamCipher;
 use crate::keepass::xml::escape_xml;
-use crate::keepass::{KeepassError, KeepassErrorKind, KeepassOutputEntry, KeepassOutputGroup};
+use crate::keepass::{KeepassError, KeepassOutputEntry, KeepassOutputGroup};
 
 const EMPTY_UUID_B64: &str = "AAAAAAAAAAAAAAAAAAAAAA==";
 const UNNAMED_FIELD: &str = "Untitled attribute";
@@ -28,12 +28,8 @@ pub(crate) fn build_kdbx4_xml<R: RngPort + ?Sized>(
     inner_stream: &mut InnerStreamCipher,
     rng: &mut R,
 ) -> Result<String, KeepassError> {
-    let now_secs = parse_iso_to_unix_secs(now_iso).ok_or_else(|| {
-        KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            format!("invalid write timestamp '{now_iso}'"),
-        )
-    })?;
+    let now_secs = parse_iso_to_unix_secs(now_iso)
+        .ok_or_else(|| KeepassError::corrupt(format!("invalid write timestamp '{now_iso}'")))?;
     let now_b64 = encode_kdbx4_timestamp(now_secs);
     let mut used_uuids = BTreeSet::new();
     let root_uuid = choose_uuid(root.id.as_deref(), &mut used_uuids, rng)?;
@@ -126,13 +122,10 @@ fn write_entry_xml<R: RngPort + ?Sized>(
         None => ("False", now_b64.to_owned()),
         Some(raw) => {
             let secs = parse_iso_to_unix_secs(raw).ok_or_else(|| {
-                KeepassError::new(
-                    KeepassErrorKind::Corrupt,
-                    format!(
-                        "The entry \"{}\" expires at \"{raw}\", which is not a time.",
-                        entry.title
-                    ),
-                )
+                KeepassError::corrupt(format!(
+                    "The entry \"{}\" expires at \"{raw}\", which is not a time.",
+                    entry.title
+                ))
             })?;
             ("True", encode_kdbx4_timestamp(secs))
         }
@@ -221,7 +214,7 @@ fn choose_uuid<R: RngPort + ?Sized>(
     loop {
         let mut raw = [0_u8; 16];
         rng.fill_bytes(&mut raw)
-            .map_err(|e| KeepassError::new(KeepassErrorKind::Corrupt, e.to_string()))?;
+            .map_err(|e| KeepassError::corrupt(e.to_string()))?;
         if raw.iter().all(|&b| b == 0) {
             continue;
         }

@@ -76,6 +76,37 @@ impl KeepassError {
             message: message.into(),
         }
     }
+
+    pub(crate) fn corrupt(message: impl Into<String>) -> Self {
+        Self::new(KeepassErrorKind::Corrupt, message)
+    }
+
+    /// A database that is damaged: `why` completes the sentence.
+    pub(crate) fn unreadable(why: impl fmt::Display) -> Self {
+        Self::corrupt(format!("The database could not be read: {why}."))
+    }
+
+    pub(crate) fn cut_off() -> Self {
+        Self::unreadable("the file is cut off or damaged")
+    }
+
+    pub(crate) fn wrong_key() -> Self {
+        Self::new(
+            KeepassErrorKind::WrongKey,
+            "The master password or key file is wrong.",
+        )
+    }
+
+    pub(crate) fn unsupported(message: impl Into<String>) -> Self {
+        Self::new(KeepassErrorKind::Unsupported, message)
+    }
+
+    /// A database of a format that is not read: `format` says which.
+    pub(crate) fn unsupported_format(format: impl fmt::Display) -> Self {
+        Self::unsupported(format!(
+            "This database uses a format the importer does not support ({format}). KDBX 3.1 and 4 with AES or ChaCha20 are supported; Twofish is not."
+        ))
+    }
 }
 
 impl fmt::Display for KeepassError {

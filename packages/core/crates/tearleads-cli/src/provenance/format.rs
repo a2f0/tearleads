@@ -10,7 +10,6 @@ use tearleads_engine::editing::{DocumentBlameReport, DocumentContributor};
 
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, printable};
-use crate::provenance::format_actor;
 
 pub(super) struct LabelContext {
     pub(super) own_user_id: String,
@@ -25,6 +24,16 @@ impl LabelContext {
         }
         let canonical = canonical_peer_owner_device_id(device_id);
         self.device_labels.get(canonical).cloned()
+    }
+
+    /// Names a user with the device and key they used.
+    fn actor(&self, user_id: &str, device_id: &str, key_fingerprint: &str) -> String {
+        let fp_short = short_fp(key_fingerprint);
+        match self.device_label(user_id, device_id) {
+            Some(lbl) => format!("{user_id} [{lbl} ({device_id})] ({fp_short})"),
+            None if !device_id.is_empty() => format!("{user_id} [{device_id}] ({fp_short})"),
+            None => format!("{user_id} ({fp_short})"),
+        }
     }
 }
 
@@ -81,17 +90,15 @@ pub(super) fn format_document_report_lines(
     }
     lines.push(format!("spans ({}):", data.spans.len()));
     for span in data.spans {
-        let lbl = labels.device_label(&span.writer_user_id, &span.writer_device_id);
         lines.push(format!(
             "  peer {} [{}..{})  {}  {}  {}",
             span.peer_id,
             span.start_counter,
             span.end_counter,
             span.authority_kind.as_str(),
-            format_actor(
+            labels.actor(
                 &span.writer_user_id,
                 &span.writer_device_id,
-                lbl.as_deref(),
                 &span.writer_key_fingerprint
             ),
             span.signed_at
@@ -156,11 +163,9 @@ pub(super) fn format_access_event_line(
     ev: &VerifiedAccessEventAttributionRecord,
     labels: &LabelContext,
 ) -> String {
-    let lbl = labels.device_label(&ev.signer_user_id, &ev.signer_device_id);
-    let actor = format_actor(
+    let actor = labels.actor(
         &ev.signer_user_id,
         &ev.signer_device_id,
-        lbl.as_deref(),
         &ev.signer_key_fingerprint,
     );
     let epoch_part = if ev.epoch > 0 && !is_terminal_access_event(&ev.event_type) {
@@ -180,28 +185,15 @@ pub(super) fn format_blob_event_line(
     ev: &BlobVerifiedAttributionRecord,
     labels: &LabelContext,
 ) -> String {
-    let binder_lbl = labels.device_label(&ev.binder_user_id, &ev.binder_device_id);
-    let binder = format_actor(
+    let binder = labels.actor(
         &ev.binder_user_id,
         &ev.binder_device_id,
-        binder_lbl.as_deref(),
         &ev.binder_key_fingerprint,
     );
-    let uploader_part = match ev.uploader.as_ref() {
-        Some(up) => {
-            let up_lbl = labels.device_label(&up.user_id, &up.device_id);
-            format!(
-                "  uploaded_by={}",
-                format_actor(
-                    &up.user_id,
-                    &up.device_id,
-                    up_lbl.as_deref(),
-                    &up.key_fingerprint
-                )
-            )
-        }
-        None => String::new(),
-    };
+    let uploader_part = ev.uploader.as_ref().map_or_else(String::new, |up| {
+        let uploader = labels.actor(&up.user_id, &up.device_id, &up.key_fingerprint);
+        format!("  uploaded_by={uploader}")
+    });
     format!(
         "  {}  doc={} slot={} blob={}  bound_by={}{}  {}",
         ev.event_type.as_str(),

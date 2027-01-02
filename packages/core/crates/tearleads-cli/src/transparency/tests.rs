@@ -24,17 +24,17 @@ use tearleads_core::transparency::{
 use tearleads_engine::keyring::format_unix_ms_iso8601;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::NativeClock;
-use tearleads_host::identity_index::SavedIdentity;
 use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::MemoryKeychain;
 use tearleads_host::targets::TargetName;
-use zeroize::Zeroizing;
 
 use crate::args::{Command, TransparencyCommand, parse_cli_args};
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, HttpPortFactory};
 use crate::runner::run_cli;
-use crate::test_support::{MockIo, TempDirGuard, argv, env_with_keys, make_identity};
+use crate::test_support::{
+    MockIo, TempDirGuard, argv, env_with_keys, make_identity, run_on, run_stdout,
+};
 
 const LOG_ID: &str = "transparency.tearleads.com/v1/local";
 const WITNESS_ID: &str = "witness.local.test/v1";
@@ -175,6 +175,12 @@ impl MockServerState {
             visible_leaf: Some(leaf),
             tamper_json: None,
         });
+    }
+
+    /// The hash by which a later leaf names the visible leaf at `index`.
+    fn commitment_at(&self, index: usize) -> String {
+        let leaf = self.entries[index].visible_leaf.as_ref().unwrap();
+        leaf.commitment_hash().to_owned()
     }
 
     fn push_opaque(&mut self, label: &str) {
@@ -475,6 +481,12 @@ impl HttpPortFactory for MockMonitorFactory {
     }
 }
 
+type MonitorEnv = CliEnv<MemoryKeychain, MockMonitorFactory>;
+
+fn hex64(fill: char) -> String {
+    std::iter::repeat_n(fill, 64).collect()
+}
+
 fn device_leaf(version: u64, prev: Option<&str>, state_fill: char) -> TransparencyLeaf {
     let mut state_hash = String::with_capacity(64);
     for _ in 0..64 {
@@ -495,36 +507,26 @@ fn device_leaf(version: u64, prev: Option<&str>, state_fill: char) -> Transparen
 }
 
 fn pop_leaf(user_id: &str, stmt_fill: char) -> TransparencyLeaf {
-    let hash = |c: char| std::iter::repeat_n(c, 64).collect::<String>();
     TransparencyLeaf::RootIdentityPop(RootIdentityPopLeaf {
         user_id: user_id.to_owned(),
-        root_signing_key_fingerprint: hash('1'),
-        root_recovery_key_fingerprint: hash('2'),
-        identity_bundle_fingerprint: hash('3'),
-        statement_hash: hash(stmt_fill),
+        root_signing_key_fingerprint: hex64('1'),
+        root_recovery_key_fingerprint: hex64('2'),
+        identity_bundle_fingerprint: hex64('3'),
+        statement_hash: hex64(stmt_fill),
     })
 }
 
-fn setup_saved_env(
-    state: Arc<Mutex<MockServerState>>,
-) -> (
-    CliEnv<MemoryKeychain, MockMonitorFactory>,
-    TempDirGuard,
-    String,
-) {
+fn setup_saved_env(state: Arc<Mutex<MockServerState>>) -> (MonitorEnv, TempDirGuard, String) {
     let tmp = TempDirGuard::new("transparency-monitor").unwrap();
     let ident = make_identity(0x5a).unwrap();
     let keychain = MemoryKeychain::new();
     let key_store = RecoveryKeyStore::new(keychain);
-    key_store
-        .save_identity(
+    ident
+        .save_in(
+            &key_store,
             TargetName::Development,
-            SavedIdentity {
-                signing_fingerprint: ident.fingerprint.clone(),
-                user_id: "user-monitor".to_owned(),
-                label: Some("monitor".to_owned()),
-            },
-            &Zeroizing::new(ident.phrase.clone()),
+            "user-monitor",
+            "monitor",
         )
         .unwrap();
     let manifest_json =
@@ -539,7 +541,7 @@ fn setup_saved_env(
     (env, tmp, manifest_path.to_string_lossy().into_owned())
 }
 
-fn open_test_store(env: &CliEnv<MemoryKeychain, MockMonitorFactory>) -> NativeAccountStore {
+fn open_test_store(env: &MonitorEnv) -> NativeAccountStore {
     let ident = make_identity(0x5a).unwrap();
     NativeAccountStore::open_persistent(
         env.data_dir.as_deref().unwrap(),
@@ -551,12 +553,22 @@ fn open_test_store(env: &CliEnv<MemoryKeychain, MockMonitorFactory>) -> NativeAc
     .unwrap()
 }
 
-fn current_pin_size(env: &CliEnv<MemoryKeychain, MockMonitorFactory>) -> Option<u64> {
+fn current_pin_size(env: &MonitorEnv) -> Option<u64> {
     let mut store = open_test_store(env);
     list_transparency_log_pins(store.db_mut())
         .unwrap()
         .first()
         .map(|p| p.latest_seen_checkpoint.unsigned.tree_size)
+}
+
+/// A server whose log holds what `populate` puts there.
+fn state_with(
+    now_secs: u64,
+    populate: impl FnOnce(&mut MockServerState),
+) -> Arc<Mutex<MockServerState>> {
+    let mut s = MockServerState::new(now_secs);
+    populate(&mut s);
+    Arc::new(Mutex::new(s))
 }
 
 fn state_with_device_chain(now_secs: u64, count: u64) -> Arc<Mutex<MockServerState>> {
@@ -625,36 +637,32 @@ fn verify_manifest_and_pins_work_offline() {
     let state = Arc::new(Mutex::new(MockServerState::new(now_secs)));
     let (mut env, tmp, manifest_arg) = setup_saved_env(state);
 
-    let mut io = MockIo::new();
-    run_cli(
-        &argv(&[
+    let out = run_stdout(
+        &mut env,
+        &[
             "transparency",
             "verify-manifest",
             "--trust-manifest",
             &manifest_arg,
             "--json",
-        ]),
-        &mut env,
-        &mut io,
+        ],
     )
     .unwrap();
-    let json_val: Value = serde_json::from_str(&io.stdout_str()).unwrap();
+    let json_val: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(json_val["status"].as_str(), Some("valid"));
     assert_eq!(json_val["tier"].as_str(), Some("local"));
     assert_eq!(json_val["globalLog"]["logId"].as_str(), Some(LOG_ID));
 
     let bad_path = tmp.path().join("bad.json");
     fs::write(&bad_path, r#"{"version":99}"#).unwrap();
-    let mut bad_io = MockIo::new();
-    let bad_err = run_cli(
-        &argv(&[
+    let bad_err = run_stdout(
+        &mut env,
+        &[
             "transparency",
             "verify-manifest",
             "--trust-manifest",
             &bad_path.to_string_lossy(),
-        ]),
-        &mut env,
-        &mut bad_io,
+        ],
     )
     .unwrap_err();
     assert!(
@@ -663,11 +671,10 @@ fn verify_manifest_and_pins_work_offline() {
             .contains("invalid transparency trust manifest")
     );
 
-    let mut pins_io = MockIo::new();
-    run_cli(
-        &argv(&["transparency", "pins", "--env", "development"]),
+    let pins_io = run_on(
         &mut env,
-        &mut pins_io,
+        MockIo::new(),
+        &["transparency", "pins", "--env", "development"],
     )
     .unwrap();
     assert!(
@@ -680,24 +687,20 @@ fn verify_manifest_and_pins_work_offline() {
 #[test]
 fn honest_full_and_incremental_audit_verifies_root_consistency_and_persists_pins() {
     let now_secs = NativeClock.now_ms() / 1_000;
-    let state = Arc::new(Mutex::new(MockServerState::new(now_secs)));
-    {
-        let mut s = state.lock().unwrap();
+    let state = state_with(now_secs, |s| {
         let v1 = device_leaf(1, None, 'a');
         let v2 = device_leaf(2, Some(v1.commitment_hash()), 'b');
         s.push_visible(v1);
         s.push_opaque("other-tenant-leaf-1");
         s.push_visible(v2);
-    }
+    });
     let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
 
     // Round 1: cold audit from genesis -> size 3 verifies full RFC 6962 root & lineage.
-    let mut json_args = audit_args(&manifest_arg);
-    json_args.push("--json".to_owned());
-    let mut io1 = MockIo::new();
-    run_cli(&json_args, &mut env, &mut io1).unwrap();
-    let rep1: Value = serde_json::from_str(&io1.stdout_str()).unwrap();
+    let json_args = json_audit_args(&manifest_arg);
+    let rep1 = audit_report(&mut env, &json_args);
     assert_eq!(rep1["status"].as_str(), Some("verified"));
+    assert_eq!(rep1["apiOrigin"], TargetName::Development.api_origin());
     assert_eq!(rep1["logs"][0]["signedTreeSize"].as_u64(), Some(3));
     assert_eq!(rep1["logs"][0]["entriesAudited"].as_u64(), Some(3));
     assert_eq!(rep1["logs"][0]["visibleEntriesVerified"].as_u64(), Some(2));
@@ -706,31 +709,22 @@ fn honest_full_and_incremental_audit_verifies_root_consistency_and_persists_pins
     assert_eq!(current_pin_size(&env), Some(3));
 
     // Pins command now reports the persisted pin.
-    let mut pins_io = MockIo::new();
-    run_cli(
-        &argv(&["transparency", "pins", "--env", "development", "--json"]),
+    let pins_out = run_stdout(
         &mut env,
-        &mut pins_io,
+        &["transparency", "pins", "--env", "development", "--json"],
     )
     .unwrap();
-    let pins_json: Value = serde_json::from_str(&pins_io.stdout_str()).unwrap();
+    let pins_json: Value = serde_json::from_str(&pins_out).unwrap();
     assert_eq!(pins_json["pins"][0]["seenTreeSize"].as_u64(), Some(3));
 
     // Round 2: grow log to size 5 -> audit checks consistency + full 0..5 root & lineage replay.
     {
         let mut s = state.lock().unwrap();
-        let prev_hash = s.entries[2]
-            .visible_leaf
-            .as_ref()
-            .unwrap()
-            .commitment_hash()
-            .to_owned();
+        let prev_hash = s.commitment_at(2);
         s.push_visible(device_leaf(3, Some(&prev_hash), 'c'));
         s.push_opaque("other-tenant-leaf-4");
     }
-    let mut io2 = MockIo::new();
-    run_cli(&json_args, &mut env, &mut io2).unwrap();
-    let rep2: Value = serde_json::from_str(&io2.stdout_str()).unwrap();
+    let rep2 = audit_report(&mut env, &json_args);
     assert_eq!(rep2["logs"][0]["previousTreeSize"].as_u64(), Some(3));
     assert_eq!(rep2["logs"][0]["signedTreeSize"].as_u64(), Some(5));
     assert_eq!(rep2["logs"][0]["entriesAudited"].as_u64(), Some(5));
@@ -750,8 +744,29 @@ fn audit_args(manifest_arg: &str) -> Vec<String> {
     ])
 }
 
+fn json_audit_args(manifest_arg: &str) -> Vec<String> {
+    let mut args = audit_args(manifest_arg);
+    args.push("--json".to_owned());
+    args
+}
+
+/// Runs the audit that `json_args` ask for, and returns its report.
+fn audit_report(env: &mut MonitorEnv, json_args: &[String]) -> Value {
+    let mut io = MockIo::new();
+    run_cli(json_args, env, &mut io).unwrap();
+    serde_json::from_str(&io.stdout_str()).unwrap()
+}
+
+/// A saved account that has passed one audit of the log, and the arguments for the next one.
+fn audited_env(state: &Arc<Mutex<MockServerState>>) -> (MonitorEnv, TempDirGuard, Vec<String>) {
+    let (mut env, tmp, manifest_arg) = setup_saved_env(Arc::clone(state));
+    let args = audit_args(&manifest_arg);
+    run_cli(&args, &mut env, &mut MockIo::new()).unwrap();
+    (env, tmp, args)
+}
+
 fn assert_audit_refused(
-    env: &mut CliEnv<MemoryKeychain, MockMonitorFactory>,
+    env: &mut MonitorEnv,
     args: &[String],
     expected_substr: &str,
     expected_pin: Option<u64>,

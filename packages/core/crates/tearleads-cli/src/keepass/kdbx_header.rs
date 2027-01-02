@@ -7,7 +7,7 @@ use argon2::Algorithm;
 use zeroize::Zeroizing;
 
 use crate::keepass::crypto::{Argon2KdfInput, OuterCipher, derive_aes_kdf, derive_argon2_kdf};
-use crate::keepass::streams::InnerStreamCipher;
+use crate::keepass::streams::{InnerStreamCipher, read_u32_le};
 use crate::keepass::{KeepassError, KeepassErrorKind, KeepassKdfConfig};
 
 pub(crate) const KDBX_SIG1: u32 = 0x9AA2_D903;
@@ -85,19 +85,11 @@ fn validate_kdbx_preamble(bytes: &[u8]) -> Result<u16, KeepassError> {
         ));
     }
     if sig2 == KDBX_SIG2_KDB1 {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Unsupported,
-            "This database uses a format the importer does not support (KeePass 1 .kdb). KDBX 3.1 and 4 with AES or ChaCha20 are supported; Twofish is not.",
-        ));
+        return Err(KeepassError::unsupported_format("KeePass 1 .kdb"));
     }
     let major = read_u16_le(bytes, 10);
     if major != 3 && major != 4 {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Unsupported,
-            format!(
-                "This database uses a format the importer does not support (KDBX {major}). KDBX 3.1 and 4 with AES or ChaCha20 are supported; Twofish is not."
-            ),
-        ));
+        return Err(KeepassError::unsupported_format(format!("KDBX {major}")));
     }
     Ok(major)
 }
@@ -108,28 +100,19 @@ fn read_outer_tlv<'a>(
     pos: &mut usize,
 ) -> Result<Option<(u8, &'a [u8])>, KeepassError> {
     let Some(&field_id) = bytes.get(*pos) else {
-        return Err(corrupt_cutoff());
+        return Err(KeepassError::cut_off());
     };
     *pos += 1;
-    let len = if major == 3 {
+    let data = if major == 3 {
         if *pos + 2 > bytes.len() {
-            return Err(corrupt_cutoff());
+            return Err(KeepassError::cut_off());
         }
-        let n = usize::from(read_u16_le(bytes, *pos));
+        let len = usize::from(read_u16_le(bytes, *pos));
         *pos += 2;
-        n
+        read_bytes(bytes, pos, len)?
     } else {
-        if *pos + 4 > bytes.len() {
-            return Err(corrupt_cutoff());
-        }
-        let n = usize::try_from(read_u32_le(bytes, *pos)).map_err(|_| corrupt_cutoff())?;
-        *pos += 4;
-        n
+        read_sized(bytes, pos)?
     };
-    let Some(data) = bytes.get(*pos..pos.saturating_add(len)) else {
-        return Err(corrupt_cutoff());
-    };
-    *pos += len;
     if field_id == 0 {
         return Ok(None);
     }
@@ -172,25 +155,16 @@ impl OuterHeaderBuilder {
         Ok(OuterHeader {
             major,
             raw_header_len,
-            cipher: self.cipher.ok_or_else(|| {
-                KeepassError::new(
-                    KeepassErrorKind::Corrupt,
-                    "The database could not be read: missing CipherID.",
-                )
-            })?,
+            cipher: self
+                .cipher
+                .ok_or_else(|| KeepassError::unreadable("missing CipherID"))?,
             compressed: self.compressed,
-            master_seed: self.master_seed.ok_or_else(|| {
-                KeepassError::new(
-                    KeepassErrorKind::Corrupt,
-                    "The database could not be read: missing MasterSeed.",
-                )
-            })?,
-            encryption_iv: self.encryption_iv.ok_or_else(|| {
-                KeepassError::new(
-                    KeepassErrorKind::Corrupt,
-                    "The database could not be read: missing EncryptionIV.",
-                )
-            })?,
+            master_seed: self
+                .master_seed
+                .ok_or_else(|| KeepassError::unreadable("missing MasterSeed"))?,
+            encryption_iv: self
+                .encryption_iv
+                .ok_or_else(|| KeepassError::unreadable("missing EncryptionIV"))?,
             transform_seed: self.transform_seed,
             transform_rounds: self.transform_rounds,
             protected_stream_key: self.protected_stream_key,
@@ -207,10 +181,7 @@ fn parse_cipher_uuid(data: &[u8]) -> Result<OuterCipher, KeepassError> {
     } else if data == CIPHER_CHACHA20 {
         Ok(OuterCipher::ChaCha20)
     } else {
-        Err(KeepassError::new(
-            KeepassErrorKind::Unsupported,
-            "This database uses a format the importer does not support (unknown cipher). KDBX 3.1 and 4 with AES or ChaCha20 are supported; Twofish is not.",
-        ))
+        Err(KeepassError::unsupported_format("unknown cipher"))
     }
 }
 
@@ -218,12 +189,9 @@ fn parse_compression_flags(data: &[u8]) -> Result<bool, KeepassError> {
     match read_exact_u32(data, "CompressionFlags")? {
         0 => Ok(false),
         1 => Ok(true),
-        other => Err(KeepassError::new(
-            KeepassErrorKind::Unsupported,
-            format!(
-                "This database uses a format the importer does not support (compression {other}). KDBX 3.1 and 4 with AES or ChaCha20 are supported; Twofish is not."
-            ),
-        )),
+        other => Err(KeepassError::unsupported_format(format!(
+            "compression {other}"
+        ))),
     }
 }
 
@@ -232,84 +200,48 @@ pub(crate) fn derive_kdbx4_kdf(
     composite_key: &[u8; 32],
     params: &BTreeMap<String, VarValue>,
 ) -> Result<Zeroizing<[u8; 32]>, KeepassError> {
-    let Some(VarValue::Bytes(uuid)) = params.get("$UUID") else {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            "The database could not be read: KDF parameters missing $UUID.",
-        ));
+    let bytes = |key: &str| match params.get(key) {
+        Some(VarValue::Bytes(b)) => Some(b.as_slice()),
+        _ => None,
     };
-    if uuid.as_slice() == KDF_AES || uuid.as_slice() == KDF_AES_LEGACY {
-        let Some(VarValue::Bytes(seed)) = params.get("S") else {
-            return Err(KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                "The database could not be read: AES-KDF missing seed.",
-            ));
-        };
-        let Some(VarValue::U64(rounds)) = params.get("R") else {
-            return Err(KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                "The database could not be read: AES-KDF missing rounds.",
-            ));
-        };
-        return derive_aes_kdf(composite_key, seed, *rounds);
+    let long = |key: &str| match params.get(key) {
+        Some(VarValue::U64(n)) => Some(*n),
+        _ => None,
+    };
+    let short = |key: &str| match params.get(key) {
+        Some(VarValue::U32(n)) => Some(*n),
+        _ => None,
+    };
+    let missing = |what: &'static str| move || KeepassError::unreadable(what);
+
+    let uuid = bytes("$UUID").ok_or_else(missing("KDF parameters missing $UUID"))?;
+    if uuid == KDF_AES || uuid == KDF_AES_LEGACY {
+        let seed = bytes("S").ok_or_else(missing("AES-KDF missing seed"))?;
+        let rounds = long("R").ok_or_else(missing("AES-KDF missing rounds"))?;
+        return derive_aes_kdf(composite_key, seed, rounds);
     }
-    let algorithm = if uuid.as_slice() == KDF_ARGON2D {
+    let algorithm = if uuid == KDF_ARGON2D {
         Algorithm::Argon2d
-    } else if uuid.as_slice() == KDF_ARGON2ID {
+    } else if uuid == KDF_ARGON2ID {
         Algorithm::Argon2id
     } else {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Unsupported,
-            "This database uses a format the importer does not support (unknown KDF). KDBX 3.1 and 4 with AES or ChaCha20 are supported; Twofish is not.",
-        ));
+        return Err(KeepassError::unsupported_format("unknown KDF"));
     };
-    let Some(VarValue::Bytes(salt)) = params.get("S") else {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            "The database could not be read: Argon2 KDF missing salt.",
-        ));
-    };
-    let Some(VarValue::U64(memory_bytes)) = params.get("M") else {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            "The database could not be read: Argon2 KDF missing M.",
-        ));
-    };
-    let Some(VarValue::U64(iterations)) = params.get("I") else {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            "The database could not be read: Argon2 KDF missing I.",
-        ));
-    };
-    let Some(VarValue::U32(parallelism)) = params.get("P") else {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            "The database could not be read: Argon2 KDF missing P.",
-        ));
-    };
-    let version = match params.get("V") {
-        Some(VarValue::U32(v)) => *v,
-        _ => 0x13,
-    };
-    let secret_key = match params.get("K") {
-        Some(VarValue::Bytes(b)) => Some(b.as_slice()),
-        _ => None,
-    };
-    let assoc_data = match params.get("A") {
-        Some(VarValue::Bytes(b)) => Some(b.as_slice()),
-        _ => None,
-    };
+    let salt = bytes("S").ok_or_else(missing("Argon2 KDF missing salt"))?;
+    let memory_bytes = long("M").ok_or_else(missing("Argon2 KDF missing M"))?;
+    let iterations = long("I").ok_or_else(missing("Argon2 KDF missing I"))?;
+    let parallelism = short("P").ok_or_else(missing("Argon2 KDF missing P"))?;
     derive_argon2_kdf(
         composite_key,
         &Argon2KdfInput {
             algorithm,
-            version,
+            version: short("V").unwrap_or(0x13),
             salt,
-            memory_bytes: *memory_bytes,
-            iterations: *iterations,
-            parallelism: *parallelism,
-            secret_key,
-            assoc_data,
+            memory_bytes,
+            iterations,
+            parallelism,
+            secret_key: bytes("K"),
+            assoc_data: bytes("A"),
         },
     )
 }
@@ -325,18 +257,10 @@ pub(crate) fn parse_kdbx4_inner_header(
     let mut binary_lengths = Vec::new();
     loop {
         let Some(&field_id) = payload.get(pos) else {
-            return Err(corrupt_cutoff());
+            return Err(KeepassError::cut_off());
         };
         pos += 1;
-        if pos + 4 > payload.len() {
-            return Err(corrupt_cutoff());
-        }
-        let len = usize::try_from(read_u32_le(payload, pos)).map_err(|_| corrupt_cutoff())?;
-        pos += 4;
-        let Some(data) = payload.get(pos..pos.saturating_add(len)) else {
-            return Err(corrupt_cutoff());
-        };
-        pos += len;
+        let data = read_sized(payload, &mut pos)?;
         match field_id {
             0 => break,
             1 => stream_id = read_exact_u32(data, "InnerRandomStreamID")?,
@@ -351,12 +275,11 @@ pub(crate) fn parse_kdbx4_inner_header(
 
 fn parse_var_dict(bytes: &[u8]) -> Result<BTreeMap<String, VarValue>, KeepassError> {
     if bytes.len() < 2 {
-        return Err(corrupt_cutoff());
+        return Err(KeepassError::cut_off());
     }
     let version = read_u16_le(bytes, 0);
     if (version & 0xFF00) > 0x0100 {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Unsupported,
+        return Err(KeepassError::unsupported(
             "Unsupported VariantDictionary version.",
         ));
     }
@@ -364,42 +287,25 @@ fn parse_var_dict(bytes: &[u8]) -> Result<BTreeMap<String, VarValue>, KeepassErr
     let mut out = BTreeMap::new();
     loop {
         let Some(&ty) = bytes.get(pos) else {
-            return Err(corrupt_cutoff());
+            return Err(KeepassError::cut_off());
         };
         pos += 1;
         if ty == 0 {
             return Ok(out);
         }
-        if pos + 4 > bytes.len() {
-            return Err(corrupt_cutoff());
-        }
-        let name_len = usize::try_from(read_u32_le(bytes, pos)).map_err(|_| corrupt_cutoff())?;
-        pos += 4;
-        let Some(name_bytes) = bytes.get(pos..pos.saturating_add(name_len)) else {
-            return Err(corrupt_cutoff());
-        };
-        pos += name_len;
+        let name_bytes = read_sized(bytes, &mut pos)?;
         let name = String::from_utf8(name_bytes.to_vec())
-            .map_err(|_| KeepassError::new(KeepassErrorKind::Corrupt, "Invalid UTF-8 KDF key."))?;
-        if pos + 4 > bytes.len() {
-            return Err(corrupt_cutoff());
-        }
-        let val_len = usize::try_from(read_u32_le(bytes, pos)).map_err(|_| corrupt_cutoff())?;
-        pos += 4;
-        let Some(val_bytes) = bytes.get(pos..pos.saturating_add(val_len)) else {
-            return Err(corrupt_cutoff());
-        };
-        pos += val_len;
+            .map_err(|_| KeepassError::corrupt("Invalid UTF-8 KDF key."))?;
+        let val_bytes = read_sized(bytes, &mut pos)?;
         let value = match ty {
             0x04 => VarValue::U32(read_exact_u32(val_bytes, &name)?),
             0x05 => VarValue::U64(read_exact_u64(val_bytes, &name)?),
             0x08 | 0x0C | 0x0D | 0x18 => VarValue::Ignored,
             0x42 => VarValue::Bytes(val_bytes.to_vec()),
             _ => {
-                return Err(KeepassError::new(
-                    KeepassErrorKind::Unsupported,
-                    format!("Unsupported VariantDictionary type 0x{ty:02x}."),
-                ));
+                return Err(KeepassError::unsupported(format!(
+                    "Unsupported VariantDictionary type 0x{ty:02x}."
+                )));
             }
         };
         let _ = out.insert(name, value);
@@ -436,19 +342,29 @@ pub(crate) fn write_tlv_u32(out: &mut Vec<u8>, id: u8, data: &[u8]) {
     out.extend_from_slice(data);
 }
 
-fn corrupt_cutoff() -> KeepassError {
-    KeepassError::new(
-        KeepassErrorKind::Corrupt,
-        "The database could not be read: the file is cut off or damaged.",
-    )
+/// The field at `pos`: its size as `u32 LE`, and then that many bytes.
+fn read_sized<'a>(bytes: &'a [u8], pos: &mut usize) -> Result<&'a [u8], KeepassError> {
+    if *pos + 4 > bytes.len() {
+        return Err(KeepassError::cut_off());
+    }
+    let len = usize::try_from(read_u32_le(bytes, *pos)).map_err(|_| KeepassError::cut_off())?;
+    *pos += 4;
+    read_bytes(bytes, pos, len)
+}
+
+fn read_bytes<'a>(bytes: &'a [u8], pos: &mut usize, len: usize) -> Result<&'a [u8], KeepassError> {
+    let data = bytes
+        .get(*pos..pos.saturating_add(len))
+        .ok_or_else(KeepassError::cut_off)?;
+    *pos += len;
+    Ok(data)
 }
 
 fn copy_32(data: &[u8], label: &str) -> Result<[u8; 32], KeepassError> {
     if data.len() != 32 {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            format!("The database could not be read: {label} must be 32 bytes."),
-        ));
+        return Err(KeepassError::unreadable(format!(
+            "{label} must be 32 bytes"
+        )));
     }
     let mut out = [0_u8; 32];
     out.copy_from_slice(data);
@@ -462,31 +378,16 @@ fn read_u16_le(bytes: &[u8], offset: usize) -> u16 {
     ])
 }
 
-fn read_u32_le(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes([
-        *bytes.get(offset).unwrap_or(&0),
-        *bytes.get(offset + 1).unwrap_or(&0),
-        *bytes.get(offset + 2).unwrap_or(&0),
-        *bytes.get(offset + 3).unwrap_or(&0),
-    ])
-}
-
 fn read_exact_u32(data: &[u8], label: &str) -> Result<u32, KeepassError> {
     if data.len() != 4 {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            format!("The database could not be read: {label} must be 4 bytes."),
-        ));
+        return Err(KeepassError::unreadable(format!("{label} must be 4 bytes")));
     }
     Ok(read_u32_le(data, 0))
 }
 
 fn read_exact_u64(data: &[u8], label: &str) -> Result<u64, KeepassError> {
-    let arr: [u8; 8] = data.try_into().map_err(|_| {
-        KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            format!("The database could not be read: {label} must be 8 bytes."),
-        )
-    })?;
+    let arr: [u8; 8] = data
+        .try_into()
+        .map_err(|_| KeepassError::unreadable(format!("{label} must be 8 bytes")))?;
     Ok(u64::from_le_bytes(arr))
 }

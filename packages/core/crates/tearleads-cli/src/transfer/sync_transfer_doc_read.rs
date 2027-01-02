@@ -25,7 +25,11 @@ use crate::error::CliError;
 use crate::online_sync_doc_lanes::{CliStorePorts, DocumentBatchRun};
 use crate::online_sync_keys::DOCUMENTS_APP_KIND;
 use crate::online_sync_lanes::DocumentBatchSyncOptions;
-use crate::sync_transfer::PersonalAccountContext;
+use crate::store_session::StoreSession;
+use crate::sync_transfer::{
+    PersonalAccountContext, api_label, collect_export_subtree, resolve_personal_account,
+    select_export_folder,
+};
 use crate::trace::Tracer;
 
 type DiscoveredDocMap = BTreeMap<String, String>;
@@ -52,6 +56,111 @@ tearleads_core::debug_fields! { |it| PulledDocumentSnapshot {
     attachment_count
 } }
 
+/// A folder to export, with everything in it.
+pub(crate) struct ExportedFolder {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    /// The folder itself and then every folder under it, parents first.
+    pub(crate) subtree: Vec<ContainerRecord>,
+    /// The documents in each of those folders, by folder id.
+    pub(crate) documents: BTreeMap<String, Vec<PulledDocumentSnapshot>>,
+}
+
+impl ExportedFolder {
+    /// Turns the folder and everything under it into what an export writes.
+    ///
+    /// `convert` gets every folder, parents first, with its path below the exported folder and
+    /// its documents. What it makes of the folders under it goes into `subfolders`.
+    ///
+    /// # Errors
+    /// Returns [`CliError::Runtime`] if there is no folder to export.
+    pub(crate) fn convert<T>(
+        &self,
+        mut convert: impl FnMut(&ContainerRecord, &str, &[PulledDocumentSnapshot]) -> T,
+        subfolders: fn(&mut T) -> &mut Vec<T>,
+    ) -> Result<T, CliError> {
+        let top = self
+            .subtree
+            .first()
+            .ok_or_else(|| CliError::Runtime("The export has no folder.".to_owned()))?;
+        Ok(self.convert_folder(top, "", &mut convert, subfolders))
+    }
+
+    fn convert_folder<T>(
+        &self,
+        folder: &ContainerRecord,
+        path: &str,
+        convert: &mut impl FnMut(&ContainerRecord, &str, &[PulledDocumentSnapshot]) -> T,
+        subfolders: fn(&mut T) -> &mut Vec<T>,
+    ) -> T {
+        let documents = self
+            .documents
+            .get(&folder.id)
+            .map_or(&[][..], Vec::as_slice);
+        let mut converted = convert(folder, path, documents);
+        for child in &self.subtree {
+            if child.parent_id.as_deref() == Some(folder.id.as_str()) {
+                let child_path = path_below(path, child.display_name.as_deref().unwrap_or(""));
+                let below = self.convert_folder(child, &child_path, convert, subfolders);
+                subfolders(&mut converted).push(below);
+            }
+        }
+        converted
+    }
+}
+
+/// The path of `name` in the folder at `path`, which is empty for the exported folder.
+pub(crate) fn path_below(path: &str, name: &str) -> String {
+    if path.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{path}/{name}")
+    }
+}
+
+/// Reads the folder that `selector` names, or has as its id, for `command_name`.
+///
+/// # Errors
+/// Returns [`CliError`] if the folder cannot be selected or a document cannot be read.
+pub(crate) fn read_export_folder<H, K, R>(
+    store: &mut NativeAccountStore,
+    client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
+    session: &StoreSession<'_>,
+    command_name: &str,
+    selector: &str,
+) -> Result<ExportedFolder, CliError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let (now_iso, tracer) = (session.now_iso, session.tracer);
+    let params = session.account_params(command_name);
+    let mut account = resolve_personal_account(store, client, rng, params, tracer)?;
+    let top = select_export_folder(
+        &account.containers,
+        &account.root_id,
+        &account.metadata_ready_ids,
+        selector,
+        &api_label(session.global),
+    )?;
+    let (id, name) = (top.id.clone(), top.display_name.clone().unwrap_or_default());
+    let subtree: Vec<ContainerRecord> =
+        collect_export_subtree(&account.containers, top, &account.metadata_ready_ids)?
+            .into_iter()
+            .cloned()
+            .collect();
+    let documents =
+        read_subtree_documents(&mut account, store, client, rng, &subtree, now_iso, tracer)?;
+    Ok(ExportedFolder {
+        id,
+        name,
+        subtree,
+        documents,
+    })
+}
+
 /// Discovers and pulls every document across `subtree`, returning projected
 /// snapshots keyed by container ID (deduplicating repeated listings per folder
 /// and pulling each unique document once without fetching blobs).
@@ -60,7 +169,7 @@ pub(crate) fn read_subtree_documents<H, K, R>(
     store: &mut NativeAccountStore,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
-    subtree: &[&ContainerRecord],
+    subtree: &[ContainerRecord],
     now_iso: &str,
     tracer: &Tracer,
 ) -> Result<BTreeMap<String, Vec<PulledDocumentSnapshot>>, CliError>
@@ -88,7 +197,7 @@ fn discover_subtree_document_ids<H, K, R>(
     store: &mut NativeAccountStore,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
-    subtree: &[&ContainerRecord],
+    subtree: &[ContainerRecord],
     now_iso: &str,
 ) -> Result<(BTreeMap<String, Vec<String>>, DiscoveredDocMap), CliError>
 where

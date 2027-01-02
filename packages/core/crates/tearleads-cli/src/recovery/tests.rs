@@ -589,12 +589,10 @@ fn cli_session_refreshes_sequential_new_devices_and_rejects_stranger_or_forged_r
     let clock = FixedClock;
     let crypto = PureRustBulkCrypto;
     let mut http = MultiVersionChainHttp::from_v1(&fx);
-    let mut store = NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        &fx.derived.signing_fingerprint,
-        1,
-    )
-    .unwrap();
+    let mut store = fx
+        .derived
+        .open_memory_store(TargetName::Development, 1)
+        .unwrap();
     let mut client = SyncHttpClient::new(ORIGIN, &mut http, &clock).unwrap();
     client
         .set_session(SessionContext {

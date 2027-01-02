@@ -94,6 +94,8 @@ pub(crate) struct TransferState {
     pub(crate) created_doc_count: usize,
     pub(crate) logout_calls: usize,
     pub(crate) omit_device_chain: bool,
+    /// Refuse every new document.
+    pub(crate) refuse_documents: bool,
     /// Folders that the listing gives another name document than their signed head.
     pub(crate) misnamed: BTreeMap<String, String>,
     /// Remaining one-shot HTTP 500 write-sync failures injected per document ID.

@@ -58,6 +58,7 @@ mod runner;
 mod secrets;
 mod seed_assets;
 mod seed_registrar;
+mod store_session;
 #[path = "transfer/sync_transfer.rs"]
 mod sync_transfer;
 #[path = "transfer/sync_transfer_doc_create.rs"]
@@ -66,6 +67,8 @@ mod sync_transfer_doc_create;
 mod sync_transfer_doc_read;
 #[path = "transfer/sync_transfer_folders.rs"]
 mod sync_transfer_folders;
+#[path = "transfer/sync_transfer_restore.rs"]
+mod sync_transfer_restore;
 mod trace;
 mod trace_http;
 mod transparency;
@@ -112,6 +115,9 @@ mod cli_transfer_mock_state;
 #[path = "transfer/cli_transfer_mock_write.rs"]
 mod cli_transfer_mock_write;
 #[cfg(test)]
+#[path = "transfer/cli_transfer_refusal_tests.rs"]
+mod cli_transfer_refusal_tests;
+#[cfg(test)]
 #[path = "transfer/cli_transfer_tests.rs"]
 mod cli_transfer_tests;
 #[cfg(test)]
@@ -131,6 +137,9 @@ mod cmd_seed_v9_tests;
 #[cfg(test)]
 #[path = "keepass/keepass_compat_tests.rs"]
 mod keepass_compat_tests;
+#[cfg(test)]
+#[path = "keepass/keepass_damage_tests.rs"]
+mod keepass_damage_tests;
 #[cfg(test)]
 #[path = "keepass/keepass_map_tests.rs"]
 mod keepass_map_tests;
