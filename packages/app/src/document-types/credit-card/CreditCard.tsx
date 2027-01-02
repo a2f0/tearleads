@@ -102,6 +102,7 @@ function CreditCardReadFields(params: { fields: CreditCardDocumentFields }) {
           label: "Card Number",
           masked:
             hasCreditCardValue(fields.cardNumber) && !isCardNumberRevealed,
+          span: "wide",
           value: fields.cardNumber,
         },
         {
@@ -171,6 +172,7 @@ function CreditCardEditFields(
         placeholder="4111 1111 1111 1111"
         ready={ready}
         revealLabel={CREDIT_CARD_NUMBER_REVEAL_LABEL}
+        span="wide"
         value={fields.cardNumber}
       />
       <CreditCardTextField

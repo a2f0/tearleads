@@ -1,4 +1,9 @@
+import {
+  useCurrentWindow,
+  useRoutedPaneOverlayHost,
+} from "@tearleads/windowing";
 import { type CSSProperties, useCallback, useId, useRef } from "react";
+import { createPortal } from "react-dom";
 import {
   MiniAppActions,
   MiniAppButton,
@@ -108,6 +113,12 @@ export function AvatarEditorDialog({
         ? AVATAR_EDITOR_LABELS.encodeError
         : null;
 
+  const currentWindow = useCurrentWindow();
+  const routedPane = useRoutedPaneOverlayHost();
+  const windowHost = currentWindow?.overlayHost ?? null;
+  const portalHost = windowHost ?? routedPane.host;
+  const layer = windowHost ? "section" : routedPane.host ? "raised" : "section";
+
   async function handleApply() {
     const avatarBlob = await editor.applyCrop();
     if (avatarBlob) {
@@ -115,8 +126,8 @@ export function AvatarEditorDialog({
     }
   }
 
-  return (
-    <MiniAppModalBackdrop role="presentation">
+  const dialog = (
+    <MiniAppModalBackdrop layer={layer} role="presentation">
       <MiniAppModalPanel
         aria-labelledby={titleId}
         aria-modal="true"
@@ -163,4 +174,9 @@ export function AvatarEditorDialog({
       </MiniAppModalPanel>
     </MiniAppModalBackdrop>
   );
+
+  // Portal out of inline-size query containers (e.g. structured property
+  // sections and lead bands) so WebKit/Safari layout containment never traps
+  // the takeover inside the avatar's card.
+  return portalHost ? createPortal(dialog, portalHost) : dialog;
 }
