@@ -188,7 +188,7 @@ test("page loads", async ({ page }) => {
   const sqliteWarnings: string[] = [];
   page.on("console", (message) => {
     const text = message.text();
-    if (text.includes("Ignoring inability to install OPFS sqlite3_vfs:")) {
+    if (text.includes("sqlite3_vfs:")) {
       sqliteWarnings.push(text);
     }
   });

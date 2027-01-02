@@ -9,7 +9,7 @@ import { useDocumentFindHeaderSlot } from "./DocumentFindScope";
 import { DOCUMENT_FIND_LABELS } from "./documentFindLabels";
 import type { DocumentFindOpenOptions } from "./documentFindMachine";
 
-/** The part of a document's Find controller its bar draws and drives. */
+/** A document's Find controller, as its bar draws and drives it. */
 export interface DocumentFindBarModel {
   readonly activeIndex: number;
   /** Find can open here now: its host enables it and nothing suppresses it. */

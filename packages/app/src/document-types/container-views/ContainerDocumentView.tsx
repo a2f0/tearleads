@@ -5,7 +5,7 @@ import type {
   DocumentSummary,
   DomainScope,
 } from "@tearleads/client-sdk";
-import { type ReactNode, useCallback, useMemo, useState } from "react";
+import { type ReactNode, useMemo } from "react";
 import {
   MiniAppButton,
   MiniAppStatus,
@@ -16,7 +16,12 @@ import {
   DocumentRowPlace,
 } from "../shared/DocumentRowPlace";
 import { DefaultContainerView } from "./default/DefaultContainerView";
+import { containerViewValue } from "./shared/containerViewResourceMachine";
 import { useContainerViewResource } from "./shared/useContainerViewResource";
+import {
+  useContainerSessionKey,
+  useLoadPrimaryDocument,
+} from "./shared/usePrimaryDocument";
 
 /** What the folder shows of its document, as the folder's host keeps it. */
 export interface ContainerDocumentPlace {
@@ -43,15 +48,7 @@ function usePrimaryDocument({
   revision,
   readOnly,
 }: ContainerDocumentViewProps) {
-  const load = useCallback(() => {
-    void revision;
-    return node.primaryDocumentId
-      ? documentQueries.loadContainerDocumentSummary({
-          containerId: node.id,
-          documentId: node.primaryDocumentId,
-        })
-      : Promise.resolve(null);
-  }, [node.id, node.primaryDocumentId, documentQueries, revision]);
+  const load = useLoadPrimaryDocument(node, documentQueries, revision);
   const identity = useMemo(
     () => ({}),
     [
@@ -81,16 +78,11 @@ function ContainerViewSession(props: ContainerDocumentViewProps) {
   const { node, documentQueries, revision } = props;
   const { rows, setShowContents, showContents } = props.place;
   const primary = usePrimaryDocument(props);
-  const document =
-    primary.status === "ready" || primary.status === "refreshing"
-      ? primary.value
-      : null;
+  const document = containerViewValue(primary);
   const view = document ? resolveContainerView(document) : null;
   return (
     <>
-      {node.primaryDocumentId &&
-      (primary.status === "ready" || primary.status === "refreshing") &&
-      !document ? (
+      {node.primaryDocumentId && document === null ? (
         <MiniAppStatus>
           Primary document is unavailable on this device. Showing contents.
         </MiniAppStatus>
@@ -143,17 +135,6 @@ function ContainerViewSession(props: ContainerDocumentViewProps) {
 
 /** Remount all view-local requests, drafts and saves on container/account changes. */
 export function ContainerDocumentView(props: ContainerDocumentViewProps) {
-  const [session, setSession] = useState({
-    scope: props.scope,
-    containerId: props.node.id,
-    key: 0,
-  });
-  if (session.scope !== props.scope || session.containerId !== props.node.id) {
-    setSession({
-      scope: props.scope,
-      containerId: props.node.id,
-      key: session.key + 1,
-    });
-  }
-  return <ContainerViewSession key={session.key} {...props} />;
+  const sessionKey = useContainerSessionKey(props.scope, props.node.id);
+  return <ContainerViewSession key={sessionKey} {...props} />;
 }
