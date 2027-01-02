@@ -19,6 +19,7 @@ const OPERATION_FIELDS = {
   newDevice: ["user"],
   purgeDocument: ["actor", "document"],
   purgeFolder: ["actor", "folder"],
+  removeDevice: ["by", "device"],
   removeFromGroup: ["group", "user"],
   restartDevice: ["device"],
   restoreLostEdit: ["document", "lostLine", "resentLine"],

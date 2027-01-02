@@ -299,6 +299,18 @@ function deviceChoices(turn: Turn): readonly Choice[] {
       1,
       turn.state.users.map(({ name }) => ({ kind: "newDevice", user: name })),
     ),
+    ...oneOf(
+      turn,
+      2,
+      turn.state.users.flatMap(({ devices }) => {
+        const names = devices.map(({ label }) => label);
+        return pairs(names, names, (by, device) => ({
+          by,
+          device,
+          kind: "removeDevice",
+        }));
+      }),
+    ),
   ];
 }
 

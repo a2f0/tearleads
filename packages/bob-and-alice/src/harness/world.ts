@@ -14,6 +14,8 @@ import {
   asShown,
   createAdmitOnce,
   heldSummary,
+  installsOf,
+  newUser,
   primary,
   requireWriteReachedApi,
   settleOrganizationMutation,
@@ -77,7 +79,7 @@ export class World {
       name,
       this.deviceOptions(overrides),
     );
-    const user: User = { name, userId: device.userId, keys, devices: [device] };
+    const user = newUser(name, device, keys);
     this.users.push(user);
     this.model.addUser(user.userId);
     this.model.addContainer({
@@ -104,7 +106,7 @@ export class World {
     prepare: (device: Device) => T,
     overrides?: Persistence,
   ): Promise<[Device, T]> {
-    const label = `${user.name}-device-${user.devices.length + 1}`;
+    const label = `${user.name}-device-${installsOf(user).length + 1}`;
     const device = await this.openBlankDevice(label, user, overrides);
     try {
       const prepared = prepare(device);
@@ -489,7 +491,7 @@ export class World {
 
   dispose(): void {
     for (const user of this.users) {
-      for (const device of user.devices) device.dispose();
+      for (const device of installsOf(user)) device.dispose();
     }
   }
 }

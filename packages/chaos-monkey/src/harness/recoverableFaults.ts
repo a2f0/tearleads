@@ -1,6 +1,7 @@
 import { expect } from "bun:test";
 import { startApiServer } from "@tearleads/bob-and-alice/harness/apiServer";
 import { Device } from "@tearleads/bob-and-alice/harness/device";
+import { expectStaysRemoved } from "@tearleads/bob-and-alice/harness/deviceRemoval";
 import { readPreparedText } from "@tearleads/bob-and-alice/harness/documentReads";
 import { expectAccess } from "@tearleads/bob-and-alice/harness/expectations";
 import {
@@ -40,6 +41,13 @@ function expectNoUnexpectedIncidents(state: ChaosState): void {
 export async function verifyWorldState(state: ChaosState): Promise<void> {
   for (const document of state.documents.values()) {
     await expectAccess(state.world, document, isOffline);
+  }
+  for (const removed of state.users.flatMap((user) => user.removedDevices)) {
+    for (const documents of [state.documents, state.purged.documents]) {
+      for (const document of documents.values()) {
+        await expectStaysRemoved(state.world, document, removed);
+      }
+    }
   }
   for (const folder of state.purged.folders.values()) {
     await expectFolderGone(state.world, folder, isOffline);

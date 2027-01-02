@@ -247,6 +247,18 @@ export class AccessModel {
       .map((version) => version.text);
   }
 
+  /** The same for each document that `userId` could read at any time. */
+  allTextsVisibleWithoutAccess(
+    userId: string,
+  ): ReadonlyMap<string, readonly string[]> {
+    return new Map(
+      [...this.documents.keys()].map((documentId) => [
+        documentId,
+        this.textsVisibleWithoutAccess(userId, documentId),
+      ]),
+    );
+  }
+
   private recordVersion(documentId: string, text: string): void {
     this.requireDocument(documentId).versions.push({
       text,

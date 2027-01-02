@@ -10,22 +10,23 @@ import { addsOnly } from "./refusedEdits";
 import { trace } from "./trace";
 import type { SharedDocument, World } from "./world";
 
+/**
+ * Fails if `text` is neither one of those that `device` `mayHave`, nor one of its
+ * own edits of them that it could not send.
+ */
 export function assertNoLeak(
   world: World,
   document: SharedDocument,
   device: Device,
   text: string | null,
+  mayHave: readonly string[] = world.model.textsVisibleWithoutAccess(
+    device.userId,
+    document.documentId,
+  ),
 ): void {
   // An empty local shell contains no disclosed plaintext. Current readers
   // still have to match the exact latest text, including intentional empties.
-  const allowed = new Set<string | null>([
-    null,
-    "",
-    ...world.model.textsVisibleWithoutAccess(
-      device.userId,
-      document.documentId,
-    ),
-  ]);
+  const allowed = new Set<string | null>([null, "", ...mayHave]);
   const kept = world.refusedEdits.on(device, document.documentId);
   const own =
     text !== null &&
