@@ -203,6 +203,7 @@ export class World {
     const created = await (await device.tree()).createChild(parent.id, name);
     if (!created) throw device.failure(`could not create ${name}`);
     await device.idle();
+    await requireWriteReachedApi(device, created.id, "create");
     this.model.addContainer({ containerId: created.id, parentId: parent.id });
     return { id: created.id, name };
   }
@@ -216,6 +217,7 @@ export class World {
     );
     if (!moved) throw device.failure(`could not move ${folder.name}`);
     await device.idle();
+    await requireWriteReachedApi(device, folder.id, "move");
     this.model.moveContainer(folder.id, parent.id);
   }
 
@@ -307,6 +309,7 @@ export class World {
       });
     if (!linked) throw device.failure(`could not link into ${folder.name}`);
     await device.idle();
+    await requireWriteReachedApi(device, document.documentId, "link");
     this.model.linkDocument(document.documentId, folder.id);
   }
 
@@ -330,6 +333,7 @@ export class World {
     if (!unlinked) throw device.failure(`could not unlink ${folder.name}`);
     await options?.beforeSettle?.();
     await device.idle(options?.timeoutMs);
+    await requireWriteReachedApi(device, document.documentId, "unlink");
     this.model.unlinkDocument(document.documentId, folder.id);
   }
 

@@ -345,15 +345,14 @@ fn org_read_model_delta_bindings_and_purge_cascade() {
         ApplyOrgReadModelOutcome::Applied
     );
 
-    // Second requester ("bob") applying the same cursor gets AlreadyApplied and joins requesters.
-    let bob_same = ApplyOrgReadModelInput {
-        requester_user_id: "bob".to_owned(),
+    let replayed_by = |user_id: &str| ApplyOrgReadModelInput {
+        requester_user_id: user_id.to_owned(),
         is_org_admin: false,
-        requested_cursor: None,
         ..snap_in.clone()
     };
+    // Second requester ("bob") applying the same cursor gets AlreadyApplied and joins requesters.
     assert_eq!(
-        apply_org_read_model_response(&mut db, &bob_same).unwrap(),
+        apply_org_read_model_response(&mut db, &replayed_by("bob")).unwrap(),
         ApplyOrgReadModelOutcome::AlreadyApplied
     );
     assert_eq!(
@@ -361,14 +360,8 @@ fn org_read_model_delta_bindings_and_purge_cascade() {
         Some("cur-1".to_owned())
     );
     // An unknown/inactive user replaying the same cursor is treated as Stale and not added.
-    let eve_same = ApplyOrgReadModelInput {
-        requester_user_id: "eve".to_owned(),
-        is_org_admin: false,
-        requested_cursor: None,
-        ..snap_in.clone()
-    };
     assert_eq!(
-        apply_org_read_model_response(&mut db, &eve_same).unwrap(),
+        apply_org_read_model_response(&mut db, &replayed_by("eve")).unwrap(),
         ApplyOrgReadModelOutcome::Stale
     );
     assert_eq!(

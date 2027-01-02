@@ -3,8 +3,8 @@ import {
   createLocalStorageLocalKeyringManifestStore,
   type LocalKeyring,
 } from "@tearleads/client-sdk";
+import { createFakeIndexedDb } from "@tearleads/test-utils";
 import { cleanup, renderHook } from "@testing-library/react";
-import { createFakeIndexedDb } from "../../../test/helpers/fakeIndexedDb";
 import {
   createRecordingLocalKeyring,
   withTestIndexedDb,

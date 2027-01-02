@@ -226,7 +226,7 @@ fn a_refused_move_does_not_take_a_newer_head_back() {
     let from_its_start = note.heads[0].clone();
     device
         .lane
-        .restore_verified_doc_projection_snapshot(note.id.clone(), from_its_start);
+        .insert_verified_doc_projection(note.id.clone(), from_its_start);
     assert!(!send_move(&mut device, &note, refuses(403)));
     assert_eq!(device.links(&note), [OTHER]);
     // The next listing asks for the head, which ends the refused move.

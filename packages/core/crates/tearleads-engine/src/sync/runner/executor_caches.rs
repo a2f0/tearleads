@@ -125,23 +125,6 @@ impl DefaultSyncLaneExecutor {
         self.projection_cache_state.trust_commit_epoch += 1;
     }
 
-    /// Scopes refusal-reconciliation freshness checks for an active intent
-    /// replay turn to evictions recorded after `since_epoch`.
-    pub fn set_replay_eviction_since(&mut self, since_epoch: Option<u64>) {
-        self.projection_cache_state.replay_eviction_since = since_epoch;
-    }
-
-    /// Restores a verified document projection snapshot into `verified_doc_projections`
-    /// only (without populating `prefetched_doc_projections`) for deterministic tape
-    /// replay.
-    pub fn restore_verified_doc_projection_snapshot(
-        &mut self,
-        document_id: String,
-        projection: Value,
-    ) {
-        self.insert_verified_doc_projection(document_id, projection);
-    }
-
     /// Re-applies projection cache evictions recorded after `since_epoch` onto
     /// a committed replay scratch executor so tape replay never restores entries
     /// evicted concurrently.
@@ -191,16 +174,17 @@ impl DefaultSyncLaneExecutor {
         self.remove_verified_doc_projection(document_id);
     }
 
-    /// Snapshots a cached verified document projection if it is still current
-    /// (manifest epoch and hash against the local `documents` row, plus no newer
-    /// head owed on disk), otherwise evicts the stale cached head and returns
-    /// `None`.
-    pub fn snapshot_fresh_doc_projection<S: tearleads_client::ports::StoragePort + ?Sized>(
+    /// Forgets the cached head of `document_id` unless it is still current: its
+    /// manifest epoch and hash match the local `documents` row, and no newer head is
+    /// owed on disk.
+    pub fn forget_stale_document_head<S: tearleads_client::ports::StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
         document_id: &str,
-    ) -> Option<Value> {
-        let proj = self.verified_doc_projections.get(document_id)?;
+    ) {
+        let Some(proj) = self.verified_doc_projections.get(document_id) else {
+            return;
+        };
         let fresh = match tearleads_client::repos::documents::find_document_by_server_id(
             storage,
             &self.default_app_kind,
@@ -215,11 +199,8 @@ impl DefaultSyncLaneExecutor {
             }
             _ => true,
         };
-        if fresh {
-            Some(proj.clone())
-        } else {
+        if !fresh {
             self.forget_document_head(document_id);
-            None
         }
     }
 
@@ -410,7 +391,10 @@ impl DefaultSyncLaneExecutor {
             self.transparency_manifest
                 .clone_from(&prev.transparency_manifest);
         }
-        self.projection_cache_state.trust_commit_epoch = prev.trust_commit_epoch() + 1;
+        // A queued change in flight still asks what was forgotten since it began.
+        self.projection_cache_state
+            .clone_from(&prev.projection_cache_state);
+        self.note_trust_commit();
         self.carry_over_loro_lifetime_from(prev);
         self.asked_people.clone_from(&prev.asked_people);
         for (user_id, &epoch) in &prev.hinted_user_key_epochs {
