@@ -19,10 +19,12 @@ use crate::sync::step_doc::DocumentSyncStepMachine;
 use crate::sync::step_http::SyncStepProgress;
 use crate::sync::steps::policy::step_projection::ProjectionTarget;
 use crate::sync::steps::policy::step_projection_codec::decode_projection_query_result;
-use crate::sync::steps::step_machine_attach_security_tests::{sec_deps, sec_json_resp};
+use crate::sync::steps::step_machine_attach_security_tests::sec_deps;
 use crate::sync::steps::step_machine_repair_fixture::{
     TestActor, build_stale_ancestor_repair_sequence,
 };
+use crate::test_support::SyncPage;
+use crate::test_support::json_resp;
 use crate::test_support::{TestRng, seed_container};
 
 const FOLDER: &str = "ctr-leaf-direct";
@@ -52,15 +54,8 @@ impl Served {
 
     fn accept(&mut self, body: &Value) -> Value {
         let updates = body["outgoingUpdates"].as_array().unwrap().clone();
-        let ids: Vec<&Value> = updates.iter().map(|update| &update["id"]).collect();
-        let accepted = json!({
-            "documentId": self.id, "commitLsn": "0/0", "commitLsnMode": "untracked",
-            "acceptedOutgoingUpdateIds": ids, "contentKeyBundles": [], "updates": [],
-            "pullPage": { "hasMore": false, "nextCursor": Value::Null, "throughUpdateCount": 0,
-                "throughUpdateId": Value::Null },
-        });
         self.received.extend(updates);
-        accepted
+        SyncPage::of(self.id).accepting_sent(body).json()
     }
 }
 
@@ -79,11 +74,11 @@ impl Server {
                 .url
                 .ends_with(&format!("/documents/{}/sync", document.id))
             {
-                return sec_json_resp(200, &document.accept(&body));
+                return json_resp(200, &document.accept(&body));
             }
             let is_asked_for = body.to_string().contains(document.id);
             if is_asked_for && request.url.ends_with("/documents/writer-projections/query") {
-                return sec_json_resp(200, &document.answer);
+                return json_resp(200, &document.answer);
             }
         }
         let is_folder_query = request
@@ -96,7 +91,7 @@ impl Server {
         } else {
             &self.name
         };
-        sec_json_resp(200, &as_name_answer(served.answer.clone()))
+        json_resp(200, &as_name_answer(served.answer.clone()))
     }
 }
 

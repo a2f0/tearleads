@@ -5,7 +5,7 @@ import { readPreparedText } from "@tearleads/bob-and-alice/harness/documentReads
 import { expectAccess } from "@tearleads/bob-and-alice/harness/expectations";
 import { until } from "@tearleads/bob-and-alice/harness/until";
 import type { SharedDocument } from "@tearleads/bob-and-alice/harness/world";
-import type { ChaosState } from "./chaosState";
+import { type ChaosState, isOffline } from "./chaosState";
 import { restoreDatabase, snapshotDatabase } from "./databaseSnapshot";
 import { unexpectedIncidents } from "./expectedIncidents";
 import { connectRealtimeSocket } from "./realtimeClient";
@@ -29,10 +29,13 @@ function expectNoUnexpectedIncidents(state: ChaosState): void {
   throw new Error([...lines, JSON.stringify(found, null, 2)].join("\n"));
 }
 
-/** Every device shows each note as the model has it, with nothing unexplained. */
+/**
+ * Every device shows each note as the model has it, with nothing unexplained. One
+ * that is offline may be behind.
+ */
 export async function verifyWorldState(state: ChaosState): Promise<void> {
   for (const document of state.documents.values()) {
-    await expectAccess(state.world, document);
+    await expectAccess(state.world, document, isOffline);
   }
   expectNoUnexpectedIncidents(state);
 }
@@ -42,12 +45,15 @@ async function settleDevices(state: ChaosState): Promise<void> {
   for (const device of allDevices(state)) await device.idle();
 }
 
-/** Ends every session, and waits until each device has signed in again. */
+/**
+ * Ends every session, and waits until each device that is online has signed in
+ * again. The others find out when they return.
+ */
 export async function wipeSessions(state: ChaosState): Promise<void> {
   const refusedRefreshes = (device: Device) =>
     refusalCodes(device).filter((code) => code === "session_refresh_required")
       .length;
-  const devices = allDevices(state);
+  const devices = allDevices(state).filter((device) => !isOffline(device));
   const before = new Map(
     devices.map((device) => [device, refusedRefreshes(device)]),
   );

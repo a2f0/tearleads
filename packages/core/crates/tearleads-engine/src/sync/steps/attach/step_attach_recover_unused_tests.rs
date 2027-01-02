@@ -43,17 +43,17 @@ pub(super) fn restore(
     let mut machine = recovery_of_label(bytes);
     let answer = |req: &HttpRequest| {
         if req.url.contains("/kek-log") {
-            return sec_json_resp(200, &json!({ "epochs": [] }));
+            return json_resp(200, &json!({ "epochs": [] }));
         }
         if req.url.contains("/recoverable?") {
-            return sec_json_resp(200, served);
+            return json_resp(200, served);
         }
         if req.url.ends_with("/download") {
             let descriptor = json!({
                 "blobId": BLOB, "byteLength": file.len(),
                 "sha256": hex_lower(&sha256_bytes(file)), "source": { "kind": "api" },
             });
-            return sec_json_resp(200, &descriptor);
+            return json_resp(200, &descriptor);
         }
         raw_resp(200, file.to_vec())
     };

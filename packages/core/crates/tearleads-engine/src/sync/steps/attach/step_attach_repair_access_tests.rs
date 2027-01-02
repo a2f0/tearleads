@@ -28,6 +28,7 @@ use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, signer_keys_for, status_resp,
 };
 use crate::sync::tests::sync_realtime_tests::MockWs;
+use crate::test_support::SyncPage;
 
 use super::repair_tests::{
     BROKEN_BINDING, BROKEN_BLOB, PAYLOAD, bind_ack_resp, broken_listing, dummy_summary,
@@ -379,15 +380,7 @@ fn doc_changed_409_resp() -> HttpResponse {
 }
 
 fn empty_doc_sync_ok_resp() -> HttpResponse {
-    status_resp(
-        200,
-        &json!({
-            "documentId": DOC,
-            "commitLsn": "0/0", "commitLsnMode": "untracked",
-            "acceptedOutgoingUpdateIds": [], "contentKeyBundles": [], "updates": [],
-            "pullPage": { "hasMore": false, "nextCursor": Value::Null, "throughUpdateCount": 0, "throughUpdateId": Value::Null },
-        }),
-    )
+    status_resp(200, &SyncPage::of(DOC).json())
 }
 
 #[test]

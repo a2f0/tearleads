@@ -124,9 +124,9 @@ fn remote_recovery_aborts_with_storage_full_instead_of_skipping_candidate() {
     let err = h
         .drive_with_blobs(&mut machine, Some(&mut full_blobs), |req| {
             if req.url.contains("/attachments/recoverable?") {
-                sec_json_resp(200, &json!({ "attachments": [summary] }))
+                json_resp(200, &json!({ "attachments": [summary] }))
             } else if req.url.ends_with("/download") {
-                sec_json_resp(
+                json_resp(
                     200,
                     &json!({
                         "blobId": blob_id,

@@ -20,17 +20,13 @@ use tearleads_client::repos::intents::{LocalIntentLane, upsert_local_intent};
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringSet;
-use tearleads_core::envelope::dek::{DekRecipient, wrap_dek};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_core::keying::principal::{
-    PrincipalState, principal_container_grant_root, principal_member_envelopes_root,
-    principal_membership_root, principal_projection_root, principal_state_payload_ciphertext_hash,
-};
-use tearleads_core::keying::read_artifact;
-use tearleads_core::pqc::{ml_dsa87_sign, ml_kem1024_keygen};
 use tearleads_sqlite::NativeSqliteConnection;
 
+use crate::sync::trust::signed_policy_fixture::{
+    PolicyDraft, citing_folder, member_envelopes, served_policy,
+};
+use crate::test_support::json_resp;
 use crate::test_support::{AttachmentTestFixture, TestRng};
 
 use crate::sync::attachments::{
@@ -38,6 +34,7 @@ use crate::sync::attachments::{
     DocumentAttachmentSlotIntent, parse_document_attachments_list,
 };
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
+use crate::sync::hex_lower;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::attach::step_attach_detach::DetachRemovedSlotsStep;
@@ -46,13 +43,10 @@ use crate::sync::steps::attach::step_attach_hydrate_download::{
 };
 use crate::sync::steps::policy::step_policy_warmup::GroupPolicyWarmupStep;
 use crate::sync::steps::step_http::SyncStepProgress;
-use crate::sync::steps::step_machine_attach_security_tests::{
-    SEC_ENV, sec_deps, sec_json_resp, seed_loro_doc,
-};
+use crate::sync::steps::step_machine_attach_security_tests::{SEC_ENV, sec_deps, seed_loro_doc};
 use crate::sync::steps::step_machine_repair_fixture::{
     TestActor, build_stale_ancestor_doc_fixture,
 };
-use crate::sync::{artifact_from_json, hex_lower};
 
 #[test]
 fn step_attach_detach_rejects_bad_ack_and_org_change_restoring_slot_states() {
@@ -133,22 +127,14 @@ fn step_attach_detach_rejects_bad_ack_and_org_change_restoring_slot_states() {
     );
     let _ = step_a.step(&mut deps, None, &mut warmed).unwrap();
     let _ = step_a
-        .step(
-            &mut deps,
-            Some(Ok(sec_json_resp(200, &list_body))),
-            &mut warmed,
-        )
+        .step(&mut deps, Some(Ok(json_resp(200, &list_body))), &mut warmed)
         .unwrap();
     let bad_ack = json!({
         "bindingId": "wrong", "blobId": "blob-rm", "documentId": doc_id,
         "slotId": "slot-rm", "eventHash": "f".repeat(64),
     });
     let err_a = step_a
-        .step(
-            &mut deps,
-            Some(Ok(sec_json_resp(200, &bad_ack))),
-            &mut warmed,
-        )
+        .step(&mut deps, Some(Ok(json_resp(200, &bad_ack))), &mut warmed)
         .unwrap_err();
     assert!(
         err_a
@@ -163,24 +149,16 @@ fn step_attach_detach_rejects_bad_ack_and_org_change_restoring_slot_states() {
         DetachRemovedSlotsStep::new("loc-det".to_owned(), doc_id.to_owned(), Value::Null, access);
     let _ = step_b.step(&mut deps, None, &mut warmed).unwrap();
     let _ = step_b
-        .step(
-            &mut deps,
-            Some(Ok(sec_json_resp(200, &list_body))),
-            &mut warmed,
-        )
+        .step(&mut deps, Some(Ok(json_resp(200, &list_body))), &mut warmed)
         .unwrap();
     let stale_409 = json!({ "code": "attachment_access_state_stale", "error": "stale" });
     let _ = step_b
-        .step(
-            &mut deps,
-            Some(Ok(sec_json_resp(409, &stale_409))),
-            &mut warmed,
-        )
+        .step(&mut deps, Some(Ok(json_resp(409, &stale_409))), &mut warmed)
         .unwrap();
     let err_b = step_b
         .step(
             &mut deps,
-            Some(Ok(sec_json_resp(200, &org2_batch))),
+            Some(Ok(json_resp(200, &org2_batch))),
             &mut warmed,
         )
         .unwrap_err();
@@ -209,87 +187,10 @@ fn step_policy_warmup_rejects_unchanged_and_tampered_member_envelopes_root() {
     let mut warmed = StringSet::new();
 
     // Build signed 2-state group policy chain (v1 -> v2) so v1 requires historical envelopes fetch.
-    let sign_state = |ver: u64, key_epoch: u64, prev: Option<&str>, seed: u8| {
-        let (gpk, gsk) = ml_kem1024_keygen(&[seed; 64]).unwrap();
-        let (gfp, gb64) = (
-            hex_lower(&sha256_bytes(&gpk)),
-            encode_canonical_base64(&gpk),
-        );
-        let wrapped = wrap_dek(
-            &gsk,
-            &[DekRecipient {
-                public_key: &actor.target.public_key,
-                encapsulation_seed: &[seed; 32],
-            }],
-        )
-        .unwrap();
-        let proj = json!([{
-            "userId": "alice", "role": "admin", "identityBundleFingerprint": "a".repeat(64),
-        }]);
-        let grants = json!([]);
-        let envs = json!([{
-            "userId": "alice", "userKeyEpoch": 1,
-            "userDeviceStateHash": actor.target.user_device_state_hash,
-            "memberKeyFingerprint": actor.target.key_fingerprint,
-            "kemCipherText": encode_canonical_base64(&wrapped[0].kem_ciphertext),
-            "wrappedKey": encode_canonical_base64(&wrapped[0].wrapped_key),
-        }]);
-        let root_of = |v: &Value,
-                       lbl: &str,
-                       f: fn(
-            tearleads_core::keying::JsValue<'_>,
-        ) -> tearleads_core::keying::KeyingResult<[u8; 32]>| {
-            let art = artifact_from_json(v).unwrap();
-            hex_lower(&read_artifact(Some(&art), lbl, f).unwrap().unwrap())
-        };
-        let ct = format!("enc-v{ver}");
-        let mut st = json!({
-            "principalType": "group", "principalId": "grp-1", "version": ver, "prevStateHash": prev,
-            "keyEpoch": key_epoch, "encapsulationPublicKey": gb64, "keyFingerprint": gfp,
-            "membershipMode": "projection",
-            "membershipRoot": root_of(&proj, "m", principal_membership_root),
-            "memberEnvelopesRoot": root_of(&envs, "e", principal_member_envelopes_root),
-            "projectionRoot": root_of(&proj, "p", principal_projection_root),
-            "grantRoot": root_of(&grants, "g", principal_container_grant_root),
-            "payloadCiphertextHash": hex_lower(&principal_state_payload_ciphertext_hash(&ct)),
-            "memberCount": 1, "grantCount": 0, "externalAuthority": Value::Null,
-            "signedAt": "2026-04-07T00:00:00.000Z", "signerDeviceId": "root",
-            "signerUserId": "alice", "signerUserKeyFingerprint": actor.signer_fp,
-        });
-        let art = artifact_from_json(&st).unwrap();
-        let (frame, sh) = read_artifact(Some(&art), "st", |v| {
-            let p = PrincipalState::normalize(v)?;
-            Ok((p.frame(), hex_lower(&p.hash())))
-        })
-        .unwrap()
-        .unwrap();
-        let sig = ml_dsa87_sign(&frame, &actor.author.signer_secret_key, &[], &[], true).unwrap();
-        st["signature"] = Value::String(encode_canonical_base64(&sig));
-        st["stateHash"] = Value::String(sh.clone());
-        (st, sh, gfp, proj, grants, envs, ct)
-    };
-    let (st1, sh1, fp1, proj1, grants1, _, _) = sign_state(1, 1, None, 0x71);
-    let (st2, sh2, _, proj2, grants2, envs2, ct2) = sign_state(2, 2, Some(&sh1), 0x72);
-    let bundle = json!({
-        "currentState": st2, "currentPayload": { "ciphertext": ct2 },
-        "currentProjection": proj2, "currentGrants": grants2,
-        "currentMemberEnvelopes": {
-            "principalType": "group", "principalId": "grp-1", "epoch": 2,
-            "stateHash": sh2, "envelopes": envs2,
-        },
-        "previousStates": [{ "state": st1, "projection": proj1, "grants": grants1 }],
-    });
-    let citing_proj = json!({
-        "path": [{
-            "state": {
-                "organizationId": "org-1",
-                "referencedPrincipalHeads": [{
-                    "principalType": "group", "principalId": "grp-1",
-                    "version": 1, "keyEpoch": 1, "stateHash": sh1, "keyFingerprint": fp1,
-                }],
-            },
-        }],
-    });
+    let v1 = PolicyDraft::first("group", "grp-1").sign(0x71, &actor.author, &actor.target);
+    let v2 = PolicyDraft::after(&v1.head).sign(0x72, &actor.author, &actor.target);
+    let bundle = served_policy(&v2, &[&v1]);
+    let citing_proj = citing_folder(&v1.head);
     let mut deps = sec_deps(&mut exec, &mut db, None, &mut rng, &mut held);
 
     // A) unchanged: true on unconditional fetch is rejected.
@@ -298,7 +199,7 @@ fn step_policy_warmup_rejects_unchanged_and_tampered_member_envelopes_root() {
     let err_a = step_a
         .step(
             &mut deps,
-            Some(Ok(sec_json_resp(200, &json!({ "unchanged": true })))),
+            Some(Ok(json_resp(200, &json!({ "unchanged": true })))),
             &mut warmed,
         )
         .unwrap_err();
@@ -308,23 +209,15 @@ fn step_policy_warmup_rejects_unchanged_and_tampered_member_envelopes_root() {
     let mut step_b = GroupPolicyWarmupStep::for_projection(&deps, &citing_proj);
     let _ = step_b.step(&mut deps, None, &mut warmed).unwrap();
     let SyncStepProgress::NeedHttp(env_req) = step_b
-        .step(
-            &mut deps,
-            Some(Ok(sec_json_resp(200, &bundle))),
-            &mut warmed,
-        )
+        .step(&mut deps, Some(Ok(json_resp(200, &bundle))), &mut warmed)
         .unwrap()
     else {
         panic!("expected historical member-envelopes request");
     };
     assert!(env_req.url.contains("/policy/member-envelopes?stateHash="));
-    let tampered_envs = sec_json_resp(
-        200,
-        &json!({
-            "principalType": "group", "principalId": "grp-1", "epoch": 1,
-            "stateHash": sh1, "envelopes": [],
-        }),
-    );
+    let mut tampered_envs = member_envelopes(&v1);
+    tampered_envs["envelopes"] = json!([]);
+    let tampered_envs = json_resp(200, &tampered_envs);
     let err_b = step_b
         .step(&mut deps, Some(Ok(tampered_envs)), &mut warmed)
         .unwrap_err();

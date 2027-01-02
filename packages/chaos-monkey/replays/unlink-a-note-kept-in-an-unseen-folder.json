@@ -1,0 +1,35 @@
+{
+  "failure": "[not_found] container 'Aux' not found",
+  "operations": [
+    {
+      "kind": "createFolder",
+      "actor": "alice",
+      "folder": "Folder-3",
+      "parent": "Shared"
+    },
+    {
+      "kind": "linkDocument",
+      "actor": "alice",
+      "document": "note-1",
+      "folder": "Folder-3"
+    },
+    {
+      "kind": "verify"
+    },
+    {
+      "kind": "linkDocument",
+      "actor": "alice",
+      "document": "note-1",
+      "folder": "Aux"
+    },
+    {
+      "kind": "unlinkDocument",
+      "actor": "bob",
+      "document": "note-1",
+      "folder": "Shared"
+    },
+    {
+      "kind": "verify"
+    }
+  ]
+}

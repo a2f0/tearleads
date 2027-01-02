@@ -20,6 +20,7 @@ use zeroize::Zeroizing;
 
 use crate::admin::policy_history_index_write::persist_policy_bundle_history_index;
 use crate::admin::policy_history_persist::store_verified_policy;
+use crate::admin::policy_types::PrincipalHeadRef;
 use crate::sync::SyncError;
 use crate::sync::keys::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
@@ -35,7 +36,6 @@ use crate::sync::steps::policy::step_policy_warmup::parse::MemberEnvelopesWire;
 use crate::sync::transport::remote_reset::run_sync_savepoint;
 use crate::sync::trust::held_people::{HeldPeople, StoredPeople};
 use crate::sync::trust::organization_admins::VerifiedPolicyBundleRef;
-use crate::sync::trust::principal_sync::ExpectedPrincipalHead;
 use crate::sync::trust::principal_sync_fetch::{earlier_states, hash_among};
 use crate::sync::trust::root_founders::Founders;
 use crate::sync::trust::vouched_users::VouchedUsers;
@@ -233,7 +233,7 @@ fn missing_held_identities(
 pub(in crate::sync) fn policy_satisfies_target(
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     caller_keys: &CallerUnwrapKeys,
-    target: &ExpectedPrincipalHead,
+    target: &PrincipalHeadRef,
     author_user_id: &str,
     held: &HeldPeople,
 ) -> bool {

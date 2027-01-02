@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
     ContainerMutationPlanHead, MAX_ROTATION_CONTAINER_REKEYS, SyncLanePorts,
 };
@@ -318,12 +318,7 @@ fn run_personal_driver_case(
     let mut http = make_personal_stage_http(behavior, Arc::clone(&trace));
     let clock = FixedClock(5_000);
     let mut client = SyncHttpClient::new("https://api.test", &mut http, &clock).unwrap();
-    let _ = client.set_session(SessionContext {
-        user_id: TEST_USER_ID.to_owned(),
-        token: "tok".to_owned(),
-        issued_at_ms: 5_000,
-        login_ws_ticket: None,
-    });
+    let _ = client.set_session(crate::test_support::test_session(TEST_USER_ID, 5_000));
     let mut held = HeldProjectionCitations::default();
     let mut plan_state = build_257_plan_state();
     let mut effects = PersonalOrgRotationEffects::default();

@@ -17,21 +17,14 @@ use tearleads_client::repos::watermarks::{
     ContainerSyncLane, get_container_sync_watermark, get_document_lane_revalidation,
     list_owed_document_lane_containers,
 };
-use tearleads_core::canonical::StringMap;
 
 use crate::blobs::PureRustBulkCrypto;
-use crate::materializer::DocumentMaterializationInput;
 use crate::sync::containers_wire::{ContainerDocumentTombstoneWire, SyncWatermarkWire};
 use crate::sync::crawl::containers_docs::{DocumentLanePageApplyInput, apply_document_lane_page};
 use crate::sync::crawl::containers_types::DocumentLaneCrawlOutcome;
-use crate::sync::document_pull::{
-    ApplyPulledPageInput, WriterKeyMap, judge_and_apply_pulled_document_page,
-};
-use crate::sync::documents::document_sync_types::{
-    DocumentSyncPullPageWire, DocumentSyncResponseWire,
-};
+use crate::sync::document_pull::{ApplyPulledPageInput, judge_and_apply_pulled_document_page};
+use crate::sync::documents::document_sync_types::DocumentSyncResponseWire;
 use crate::sync::ids::ContainerId;
-use crate::sync::projections_logs::RecoveredDocumentDeks;
 use crate::sync::runner::executor_doc_adopt_cleanup::free_note_from_document;
 use crate::sync::runner::executor_doc_adopt_move::folder_shown_after_read;
 use crate::sync::runner::executor_doc_adopt_tests::{
@@ -40,6 +33,7 @@ use crate::sync::runner::executor_doc_adopt_tests::{
     setup_adopted_move_with_links, setup_unsent_moved_doc, sorted_intent_targets,
 };
 use crate::sync::steps::doc::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
+use crate::sync::tests::written_document::WrittenDocument;
 use crate::test_support::{TestRng, read_document_head, seed_container};
 
 #[test]
@@ -377,33 +371,11 @@ fn superseded_discovery_shell_is_not_resurrected_by_pull_or_placeholder() {
             .is_none()
     );
 
-    let deks = RecoveredDocumentDeks::default();
-    let writers = WriterKeyMap::new();
-    let auths = StringMap::new();
-    let mat = DocumentMaterializationInput {
-        local_id: "doc-real",
-        document_id: Some("doc-real"),
-        container_id: Some("archive"),
-        organization_id: Some("org-1"),
-        icon: None,
-        updated_at: NOW,
-    };
+    let doc = WrittenDocument::new("doc-real", 1);
     let response = DocumentSyncResponseWire {
-        document_id: "doc-real".to_owned(),
-        accepted_outgoing_update_ids: Vec::new(),
-        accepted_outgoing_update_created_at: None,
         commit_lsn: None,
         commit_lsn_tracked: false,
-        content_key_bundles: Vec::new(),
-        pull_page: DocumentSyncPullPageWire {
-            has_more: false,
-            next_cursor: None,
-            processed_cursor_missing: false,
-            committed_version_vector: None,
-            through_update_count: 0,
-            through_update_id: None,
-        },
-        updates: Vec::new(),
+        ..doc.page("0/0", Vec::new())
     };
     let out = judge_and_apply_pulled_document_page(
         &mut conn,
@@ -411,18 +383,9 @@ fn superseded_discovery_shell_is_not_resurrected_by_pull_or_placeholder() {
         &response,
         &ApplyPulledPageInput {
             app_kind: "documents",
-            local_id: "doc-real",
-            organization_id: "org-1",
             own_peer_id: 1,
-            deks: &deks,
-            writer_public_keys: &writers,
-            document_authorizations: &auths,
-            is_first_page: true,
-            sent_processed_cursor: None,
-            rebuild_budget_bytes: None,
-            new_row_salt: None,
-            projection_metadata: Some(&mat),
-            now_iso: NOW,
+            projection_metadata: Some(&doc.placed_in("archive", "doc-real", NOW)),
+            ..doc.input("doc-real", NOW)
         },
     )
     .unwrap();

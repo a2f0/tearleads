@@ -9,9 +9,9 @@ use crate::sync::attachments::BlobAttachmentSummaryWire;
 use crate::sync::documents::document_sync_types::DocumentSyncUpdateWire;
 use crate::sync::runner::executor_principal_signers::ReferencedGroupTarget;
 use crate::sync::runner::parse::HistoricalContentKeyBundlesRef;
+use crate::sync::steps::repair::step_repair_parse::parse_group_head;
 use crate::sync::trust::parse::principal_policy_parse::PolicyBundleWire;
 use crate::sync::trust::parse::served_org_parse::ServedProjectionRef;
-use crate::sync::trust::principal_sync::ExpectedPrincipalHead;
 
 /// Borrowed view over a single served manifest bundle JSON object (for example a
 /// path entry or history entry inside a container/document projection).
@@ -284,29 +284,12 @@ pub(in crate::sync) fn for_each_attachment_binding_signer<'a>(
 }
 
 fn push_group_target(org_id: &str, h: &Value, out: &mut Vec<ReferencedGroupTarget>) {
-    if h.get("principalType").and_then(Value::as_str) != Some("group") {
-        return;
+    if let Some(head) = parse_group_head(h) {
+        out.push(ReferencedGroupTarget {
+            organization_id: org_id.to_owned(),
+            head,
+        });
     }
-    let (Some(pid), Some(ver), Some(ep), Some(fp), Some(sh)) = (
-        h.get("principalId").and_then(Value::as_str),
-        h.get("version").and_then(Value::as_u64),
-        h.get("keyEpoch").and_then(Value::as_u64),
-        h.get("keyFingerprint").and_then(Value::as_str),
-        h.get("stateHash").and_then(Value::as_str),
-    ) else {
-        return;
-    };
-    out.push(ReferencedGroupTarget {
-        organization_id: org_id.to_owned(),
-        head: ExpectedPrincipalHead {
-            principal_type: "group".to_owned(),
-            principal_id: pid.to_owned(),
-            version: ver,
-            key_epoch: ep,
-            key_fingerprint: fp.to_owned(),
-            state_hash: sh.to_owned(),
-        },
-    });
 }
 
 fn collect_bundle_group_refs_raw(bundle: &Value, out: &mut Vec<ReferencedGroupTarget>) {

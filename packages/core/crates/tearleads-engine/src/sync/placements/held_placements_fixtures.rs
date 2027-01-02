@@ -46,6 +46,7 @@ use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::sync::transport::lane_ports::SyncLanePorts;
 use crate::sync::trust::invented_signer_batch_tests::answer_for;
 use crate::sync::trust::served_organization_tests::document_named;
+use crate::test_support::SyncPage;
 use crate::test_support::{FixedClock, TestRng, seed_container, seed_document_stub, seed_founder};
 
 /// The folder that each note is made in.
@@ -418,20 +419,7 @@ pub(super) fn takes_text(note: &Note) -> impl Fn(&HttpRequest) -> HttpResponse +
     let id = note.id.clone();
     move |request| {
         let body: Value = serde_json::from_slice(&request.body).unwrap();
-        let sent = body["outgoingUpdates"].as_array().cloned();
-        let sent = sent.unwrap_or_default();
-        json_resp(
-            200,
-            &json!({
-                "documentId": id, "commitLsn": "0/0", "commitLsnMode": "untracked",
-                "acceptedOutgoingUpdateIds": Vec::from_iter(sent.iter().map(|one| &one["id"])),
-                "contentKeyBundles": [], "updates": [],
-                "pullPage": {
-                    "hasMore": false, "nextCursor": null,
-                    "throughUpdateCount": 0, "throughUpdateId": null,
-                },
-            }),
-        )
+        json_resp(200, &SyncPage::of(&id).accepting_sent(&body).json())
     }
 }
 

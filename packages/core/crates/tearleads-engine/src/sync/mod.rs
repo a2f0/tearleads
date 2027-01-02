@@ -112,7 +112,7 @@ pub use self::transport::error::{OwnDeviceFault, STEP_HTTP_YIELD_MARKER, SyncErr
 pub(crate) use self::transport::hex_digest::{decode_sha256_hex, hex_nibble};
 pub use self::transport::hex_digest::{hex_lower, is_sha256_hex};
 pub(crate) use self::transport::primitives::{
-    MAX_SAFE_JS_INTEGER, artifact_undefined, validate_path_segment,
+    MAX_SAFE_JS_INTEGER, artifact_undefined, opt_artifact, validate_path_segment,
 };
 pub use self::transport::primitives::{artifact_from_json, f64_to_u64, verify_obligations};
 pub use self::transport::writer_key_map::WriterKeyMap;
@@ -124,6 +124,9 @@ pub(crate) use self::trust::device_chain_warmup::{
 };
 pub(crate) use self::trust::organization_admins::VerifiedAdminsAuthorityToken;
 pub use self::trust::organization_admins::{OrganizationAdmins, VerifiedPolicyBundleRef};
+pub(crate) use self::trust::parse::principal_policy_wire::{
+    checkpoint_pin_to_json, signers_to_json,
+};
 pub use self::trust::people_with_newer_keys::MAX_WORKFLOW_HTTP_STEPS;
 pub use self::trust::principal_sync_fetch::{
     PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_authority_and_resolver,

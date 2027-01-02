@@ -53,7 +53,6 @@ use crate::sync::steps::repair::step_recipient_refresh_fixtures::{
     CLOCK, Folder, Repaired, cited_version, cites_an_older_group, repair_document_while,
 };
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
-use crate::sync::transport::http::SessionContext;
 use crate::sync::trust::organization_admins_folder_fixtures::{founded_with, keys_in};
 use crate::sync::trust::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::{SyncError, hex_lower};
@@ -360,12 +359,7 @@ pub(in crate::sync) fn read_on_the_page_as(
 ) -> Result<VerifiedPrincipalHistorySummary, SyncError> {
     const PAGE_CLOCK: FixedClock = FixedClock(1_775_100_000_000);
     let mut client = SyncHttpClient::new(ORIGIN, server, &PAGE_CLOCK).unwrap();
-    let session = SessionContext {
-        user_id: ALICE.to_owned(),
-        token: "tok".to_owned(),
-        issued_at_ms: PAGE_CLOCK.0,
-        login_ws_ticket: None,
-    };
+    let session = crate::test_support::test_session(ALICE, PAGE_CLOCK.0);
     client.set_session(session).unwrap();
     let signers: Vec<_> = signers
         .iter()

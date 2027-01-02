@@ -22,6 +22,7 @@ use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
 use crate::blobs::PureRustBulkCrypto;
+use crate::test_support::json_resp;
 use crate::test_support::{FixedClock, TestRng};
 
 use crate::sync::SyncError;
@@ -42,7 +43,7 @@ use crate::sync::steps::step_http::{
     ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     run_step_machine_blocking,
 };
-use crate::sync::transport::http::{SessionContext, SyncHttpClient};
+use crate::sync::transport::http::SyncHttpClient;
 use crate::sync::transport::lane_ports::SyncLanePorts;
 
 struct QueuedHttp(VecDeque<HttpResponse>);
@@ -52,17 +53,6 @@ impl HttpPort for QueuedHttp {
         self.0
             .pop_front()
             .ok_or_else(|| PortError::Io("unexpected HTTP request".to_owned()))
-    }
-}
-
-fn json_resp(status: u16, body: &Value) -> HttpResponse {
-    HttpResponse {
-        status,
-        headers: vec![HttpHeader {
-            name: "content-type".to_owned(),
-            value: "application/json".to_owned(),
-        }],
-        body: serde_json::to_vec(body).unwrap(),
     }
 }
 
@@ -107,12 +97,7 @@ fn blocking_step_runner_preserves_ambiguous_503_and_prep_exhausted_attempts() {
     ]));
     let mut client1 = SyncHttpClient::new("https://api.example", &mut http1, &clock).unwrap();
     client1
-        .set_session(SessionContext {
-            user_id: "u-1".to_owned(),
-            token: "tok".to_owned(),
-            issued_at_ms: 0,
-            login_ws_ticket: None,
-        })
+        .set_session(crate::test_support::test_session("u-1", 0))
         .unwrap();
     client1.set_preparation_wait_hook(|_| {});
     let mut issued = false;
@@ -150,12 +135,7 @@ fn blocking_step_runner_preserves_ambiguous_503_and_prep_exhausted_attempts() {
     let mut http2 = QueuedHttp(VecDeque::from([prep_202(), prep_202(), prep_202()]));
     let mut client2 = SyncHttpClient::new("https://api.example", &mut http2, &clock).unwrap();
     client2
-        .set_session(SessionContext {
-            user_id: "u-1".to_owned(),
-            token: "tok".to_owned(),
-            issued_at_ms: 0,
-            login_ws_ticket: None,
-        })
+        .set_session(crate::test_support::test_session("u-1", 0))
         .unwrap();
     client2.set_max_preparation_attempts(3);
     client2.set_preparation_wait_hook(|_| {});

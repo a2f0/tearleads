@@ -23,7 +23,7 @@ use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 use crate::sync::runner::executor_authz::build_optional_policies;
 use crate::sync::runner::executor_types::SignedAccessSideEffects;
 use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
-use crate::sync::{SyncError, artifact_from_json, artifact_undefined};
+use crate::sync::{SyncError, artifact_from_json, opt_artifact};
 
 /// Resolves the caller's verified effective access level along `ctr_proj` via
 /// `tearleads-core`'s canonical `container_path_access` resolver (identical to
@@ -206,10 +206,7 @@ fn container_path_level(
 ) -> Result<Option<String>, SyncError> {
     let path_art = artifact_from_json(path.as_value())?;
     let user_art = artifact_from_json(&Value::String(user_id.to_owned()))?;
-    let policies_art = match build_optional_policies(group_policies) {
-        Some(policies) => artifact_from_json(&policies)?,
-        None => artifact_undefined(),
-    };
+    let policies_art = opt_artifact(build_optional_policies(group_policies).as_ref())?;
     let level = read_artifacts(
         [
             (Some(&path_art), "path"),

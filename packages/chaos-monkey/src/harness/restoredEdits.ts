@@ -1,16 +1,18 @@
 import { expect } from "bun:test";
 import {
-  hasUnsentEdit,
   readPreparedText,
+  unsentChanges,
 } from "@tearleads/bob-and-alice/harness/documentReads";
+import { agreeToMoves } from "@tearleads/bob-and-alice/harness/heldPlaces";
 import { addsOnly } from "@tearleads/bob-and-alice/harness/refusedEdits";
 import { until } from "@tearleads/bob-and-alice/harness/until";
 import type {
   SharedDocument,
   World,
 } from "@tearleads/bob-and-alice/harness/world";
+import { isOffline } from "./chaosState";
 
-/** Whether some device still keeps an edit of `document` that was refused. */
+/** Whether some device still keeps an edit of `document` that nobody else has. */
 export function hasWaitingEdit(
   world: World,
   { documentId }: SharedDocument,
@@ -24,10 +26,11 @@ export function hasWaitingEdit(
 
 /**
  * A refused edit waits on its device and is sent once its writer may write
- * again. Lets every device whose user may do so now send what it kept, checks
- * that the note gained exactly those lines, and records the text as the edit it
- * has become, which every other device must then show. Returns whether there was
- * anything to send.
+ * again, and one made offline once the device returns, if its user agrees to
+ * where the note is by then. Lets every device that is online, and whose user may
+ * write now, send what it kept, checks that the note gained exactly those lines,
+ * and records the text as the edit it has become, which every other device must
+ * then show. Returns whether there was anything to send.
  */
 export async function sendRestoredEdits(
   world: World,
@@ -39,7 +42,9 @@ export async function sendRestoredEdits(
     .filter(({ userId }) => world.model.canWrite(userId, documentId))
     .flatMap(({ devices }) => devices)
     .filter(
-      (device) => world.refusedEdits.on(device, documentId).texts.size > 0,
+      (device) =>
+        !isOffline(device) &&
+        world.refusedEdits.on(device, documentId).texts.size > 0,
     );
   const [writer] = restored;
   if (!writer) return false;
@@ -55,7 +60,11 @@ export async function sendRestoredEdits(
     await until(
       async () => {
         await readPreparedText(device, ref);
-        return !(await hasUnsentEdit(device, documentId));
+        const unsent = await unsentChanges(device, documentId);
+        if (world.options.agreesToMoves) {
+          await agreeToMoves(world.model, device, unsent);
+        }
+        return unsent.length === 0;
       },
       `${device.label} to send the edit it kept`,
       timeoutMs,

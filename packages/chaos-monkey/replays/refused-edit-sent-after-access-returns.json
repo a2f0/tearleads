@@ -10,12 +10,14 @@
     {
       "document": "note-1",
       "folder": "Aux",
-      "kind": "linkDocument"
+      "kind": "linkDocument",
+      "actor": "alice"
     },
     {
       "folder": "Shared",
       "user": "bob",
-      "kind": "revokeUser"
+      "kind": "revokeUser",
+      "actor": "alice"
     },
     {
       "device": "bob",
@@ -26,7 +28,8 @@
     {
       "folder": "Aux",
       "user": "bob",
-      "kind": "shareWithUser"
+      "kind": "shareWithUser",
+      "actor": "alice"
     }
   ]
 }

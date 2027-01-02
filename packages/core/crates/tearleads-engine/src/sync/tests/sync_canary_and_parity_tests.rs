@@ -9,23 +9,16 @@ use tearleads_client::ports::{
 use tearleads_client::repos::verdicts::list_final_void_update_ids;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
-use tearleads_core::pqc::ml_dsa87_keygen;
 
 use super::sync_document_voids_tests::{
-    WireUpdateTarget, build_encrypted_wire_update, make_apply_input, make_doc_auths,
-    make_single_dek, make_valid_note_update_bytes, make_writer_keys, test_doc_lane_item,
-    test_lane_page_resp,
+    make_valid_note_update_bytes, test_doc_lane_item, test_lane_page_resp,
 };
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
+use super::written_document::WrittenDocument;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::containers::crawl_container_document_lane;
-use crate::sync::crypto_records::compute_document_content_record_ciphertext_hash;
-use crate::sync::document_pull::{DOCUMENT_VERDICT_JUDGE, judge_and_apply_pulled_document_page};
-use crate::sync::document_sync_wire::{
-    DocumentSyncPullPageWire, DocumentSyncResponseWire, DocumentSyncUpdateWire,
-};
-use crate::sync::document_write::{WriteHeaderSignInput, sign_write_header};
+use crate::sync::document_pull::DOCUMENT_VERDICT_JUDGE;
 use crate::sync::projections::fetch_document_dek_log;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
@@ -100,143 +93,38 @@ impl BulkCryptoPort for FailFirstOpenCryptoPort {
     }
 }
 
-fn resign_wire_update(
-    rng: &mut TestRng,
-    mut wire: DocumentSyncUpdateWire,
-    new_encrypted_data: String,
-    pub_k: &[u8],
-    priv_k: &[u8],
-) -> DocumentSyncUpdateWire {
-    let ct_hash = compute_document_content_record_ciphertext_hash(&new_encrypted_data);
-    let dep = "1".repeat(64);
-    let meta_hash = wire.write_header["metadataHash"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let nonce_hash = wire.write_header["nonceDomainHash"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let signed = sign_write_header(
-        rng,
-        &WriteHeaderSignInput {
-            organization_id: "org-1",
-            object_kind: "document",
-            object_id: &wire.document_id,
-            access_manifest_hash: &"3".repeat(64),
-            content_key_epoch: wire.access_epoch,
-            target_hash: &"5".repeat(64),
-            content_record_id: &wire.id,
-            nonce_domain_hash: &nonce_hash,
-            metadata_hash: &meta_hash,
-            ciphertext_hash: &ct_hash,
-            dependency_manifest_hashes: &[dep],
-            writer_user_id: "writer-1",
-            writer_device_id: "dev-1",
-            writer_public_key: pub_k,
-            signed_at: "2026-04-01T00:00:00.000Z",
-        },
-        priv_k,
-    )
-    .unwrap();
-    wire.encrypted_data = new_encrypted_data;
-    wire.write_header = signed.header_json;
-    wire
-}
-
-fn pull_resp(doc_id: &str, update: DocumentSyncUpdateWire) -> DocumentSyncResponseWire {
-    DocumentSyncResponseWire {
-        document_id: doc_id.to_owned(),
-        accepted_outgoing_update_ids: Vec::new(),
-        accepted_outgoing_update_created_at: None,
-        commit_lsn: Some("0/1".to_owned()),
-        commit_lsn_tracked: true,
-        content_key_bundles: Vec::new(),
-        pull_page: DocumentSyncPullPageWire {
-            through_update_count: 1,
-            through_update_id: Some(update.id.clone()),
-            ..DocumentSyncPullPageWire::default()
-        },
-        updates: vec![update],
-    }
-}
-
-fn tamper_envelope_and_resign(
-    rng: &mut TestRng,
-    base: DocumentSyncUpdateWire,
-    pub_k: &[u8],
-    priv_k: &[u8],
-    mutate: impl FnOnce(&mut Value),
-) -> DocumentSyncUpdateWire {
-    let mut env: Value = serde_json::from_str(&base.encrypted_data).unwrap();
-    mutate(&mut env);
-    resign_wire_update(
-        rng,
-        base,
-        serde_json::to_string(&env).unwrap(),
-        pub_k,
-        priv_k,
-    )
-}
-
 #[test]
 fn malformed_envelope_and_failing_canary_never_void_while_confirmed_aead_refusal_voids() {
     let dir = TempTestDir::new("canary-and-envelope-parity");
     let mut db = open_chacha_db(&dir, "canary.db", 0x6d);
-    let mut rng = TestRng(88);
-    let (pub_k, priv_k) = ml_dsa87_keygen(&[0x6d_u8; 32]).unwrap();
-    let dek = [0x8d_u8; 32];
-    let deks = make_single_dek(dek);
-    let writer_keys = make_writer_keys("writer-1", "dev-1", pub_k.clone());
-    let doc_auths = make_doc_auths("doc-can", "org-1", "writer-1", "write");
+    let mut doc = WrittenDocument::new("doc-can", 0x6d);
+    let update_id = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
     let payload = make_valid_note_update_bytes();
-
-    let u_good = build_encrypted_wire_update(
-        &mut rng,
-        WireUpdateTarget::new(
-            "doc-can",
-            "org-1",
-            "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
-            1,
-        ),
-        &dek,
-        &payload,
-        (&pub_k, &priv_k),
-        false,
-    );
-    let apply =
-        |db: &mut _, crypto: &dyn BulkCryptoPort, resp: &DocumentSyncResponseWire, loc: &str| {
-            let inp = make_apply_input(
-                loc,
-                &deks,
-                &writer_keys,
-                &doc_auths,
-                None,
-                "2026-04-01T00:00:01Z",
-            );
-            judge_and_apply_pulled_document_page(db, crypto, resp, &inp)
-        };
+    let now_iso = "2026-04-01T00:00:01Z";
 
     // 1. Malformed envelope signed by authorized writer (`encrypted_record`) -> non-void error!
-    let u_bad_env = tamper_envelope_and_resign(&mut rng, u_good.clone(), &pub_k, &priv_k, |env| {
-        env["format"] = Value::String("wrong.format".to_owned());
+    let u_bad_env = doc.seal_with(update_id, &payload, |env| {
+        env["format"] = json!("wrong.format");
     });
-    let bad_env_err = apply(
-        &mut db,
-        &PureRustBulkCrypto,
-        &pull_resp("doc-can", u_bad_env),
-        "loc-1",
-    )
-    .unwrap_err();
+    let bad_env_err = doc
+        .pull(&mut db, &doc.page("0/1", vec![u_bad_env]), "loc-1", now_iso)
+        .unwrap_err();
     assert!(
         matches!(bad_env_err, SyncError::Crypto(ref m) if m.contains("encryptedData header")),
         "expected non-void encrypted_record Crypto error, got {bad_env_err:?}"
     );
 
     // 2. Always-refusing runtime fails record-sized canary (`decrypt_runtime`) -> non-void error!
-    let good_resp = pull_resp("doc-can", u_good.clone());
+    let u_good = doc.seal(update_id, &payload);
+    let good_resp = doc.page("0/1", vec![u_good.clone()]);
     assert!(matches!(
-        apply(&mut db, &AlwaysRefuseCryptoPort, &good_resp, "loc-2"),
+        doc.pull_through(
+            &AlwaysRefuseCryptoPort,
+            &mut db,
+            &good_resp,
+            "loc-2",
+            now_iso
+        ),
         Err(SyncError::Port(PortError::CryptoFailed(_)))
     ));
     assert_eq!(
@@ -248,24 +136,22 @@ fn malformed_envelope_and_failing_canary_never_void_while_confirmed_aead_refusal
 
     // 3. Transient single refusal succeeds on second open after first canary -> accepted, zero voids!
     let flaky = FailFirstOpenCryptoPort(AtomicUsize::new(0));
-    let flaky_ok = apply(&mut db, &flaky, &good_resp, "loc-3").unwrap();
-    assert_eq!(flaky_ok.accepted_update_ids, vec![u_good.id.clone()]);
+    let flaky_ok = doc
+        .pull_through(&flaky, &mut db, &good_resp, "loc-3", now_iso)
+        .unwrap();
+    assert_eq!(flaky_ok.accepted_update_ids, vec![u_good.id]);
     assert_eq!(flaky_ok.voided_update_ids.len(), 0);
 
     // 4. Genuine tampered AEAD ciphertext tag under committed key (canaries pass!) -> Decrypt void!
-    let u_bad_tag = tamper_envelope_and_resign(&mut rng, u_good, &pub_k, &priv_k, |env| {
+    let u_bad_tag = doc.seal_with(update_id, &payload, |env| {
         let mut ct = decode_canonical_base64(env["ciphertext"].as_str().unwrap()).unwrap();
         let last = ct.len() - 1;
         ct[last] ^= 0xff;
         env["ciphertext"] = Value::String(encode_canonical_base64(&ct));
     });
-    let void_out = apply(
-        &mut db,
-        &PureRustBulkCrypto,
-        &pull_resp("doc-can", u_bad_tag),
-        "loc-4",
-    )
-    .unwrap();
+    let void_out = doc
+        .pull(&mut db, &doc.page("0/1", vec![u_bad_tag]), "loc-4", now_iso)
+        .unwrap();
     assert_eq!(void_out.voided_update_ids.len(), 1);
     let stage_row = db
         .exec(&SqlQuery {

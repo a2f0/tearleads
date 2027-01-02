@@ -11,12 +11,7 @@ use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
 use tearleads_core::envelope::dek::{DekRecipient, wrap_dek};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_core::keying::principal::{
-    PrincipalState, principal_container_grant_root, principal_member_envelopes_root,
-    principal_membership_root, principal_projection_root, principal_state_payload_ciphertext_hash,
-};
-use tearleads_core::keying::read_artifact;
-use tearleads_core::pqc::{ml_dsa87_sign, ml_kem1024_keygen};
+use tearleads_core::pqc::ml_kem1024_keygen;
 use zeroize::Zeroizing;
 
 use crate::sync::tests::sync_container_query_helpers::{
@@ -25,9 +20,10 @@ use crate::sync::tests::sync_container_query_helpers::{
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_root_plan, status_resp,
 };
+use crate::sync::trust::invented_signer_policy_v2_tests::v1_group_ref;
+use crate::sync::trust::signed_policy_fixture::{PolicyDraft, served_policy};
 use crate::test_support::{FixedClock, TestRng};
 
-use crate::sync::artifact_from_json;
 use crate::sync::hex_lower;
 use crate::sync::keys::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use crate::sync::mutations::ContainerShareRecipient;
@@ -39,115 +35,6 @@ use crate::sync::runner::executor_principal_signers::collect_projection_group_re
 use crate::sync::runner::executor_principals::unwrap_current_group_kem_key;
 use crate::sync::runner::executor_trust::fetch_and_verify_container_projection;
 use crate::sync::runner::fixtures::migrated_storage;
-
-struct SignedGroupBundle {
-    policy_ref: GroupPrincipalPolicyRef,
-    policy_bundle: Value,
-    group_kem_sk: Vec<u8>,
-}
-
-macro_rules! root_hex {
-    ($value:expr, $label:expr, $f:expr) => {{
-        let art = artifact_from_json($value).unwrap();
-        hex_lower(&read_artifact(Some(&art), $label, $f).unwrap().unwrap())
-    }};
-}
-
-fn build_signed_group_policy_bundle(
-    group_id: &str,
-    alice: &UserActor,
-    signed_at: &str,
-) -> SignedGroupBundle {
-    let (grp_pub, grp_sec) = ml_kem1024_keygen(&[0x77_u8; 64]).unwrap();
-    let grp_fp = hex_lower(&sha256_bytes(&grp_pub));
-    let grp_b64 = encode_canonical_base64(&grp_pub);
-    let wrapped = wrap_dek(
-        &grp_sec,
-        &[DekRecipient {
-            public_key: &alice.target.public_key,
-            encapsulation_seed: &[0x55_u8; 32],
-        }],
-    )
-    .unwrap();
-    let projection = json!([{
-        "userId": alice.author.signer_user_id,
-        "role": "admin",
-        "identityBundleFingerprint": "a".repeat(64),
-    }]);
-    let grants = json!([]);
-    let envelopes = json!([{
-        "userId": alice.author.signer_user_id,
-        "userKeyEpoch": alice.target.user_key_epoch,
-        "userDeviceStateHash": alice.target.user_device_state_hash,
-        "memberKeyFingerprint": alice.target.key_fingerprint,
-        "kemCipherText": encode_canonical_base64(&wrapped[0].kem_ciphertext),
-        "wrappedKey": encode_canonical_base64(&wrapped[0].wrapped_key),
-    }]);
-    let payload_ct = "encrypted-group-policy-v1";
-    let unsigned = json!({
-        "principalType": "group",
-        "principalId": group_id,
-        "version": 1,
-        "prevStateHash": Value::Null,
-        "keyEpoch": 1,
-        "encapsulationPublicKey": grp_b64,
-        "keyFingerprint": grp_fp,
-        "membershipMode": "projection",
-        "membershipRoot": root_hex!(&projection, "m", principal_membership_root),
-        "memberEnvelopesRoot": root_hex!(&envelopes, "e", principal_member_envelopes_root),
-        "projectionRoot": root_hex!(&projection, "p", principal_projection_root),
-        "grantRoot": root_hex!(&grants, "g", principal_container_grant_root),
-        "payloadCiphertextHash": hex_lower(&principal_state_payload_ciphertext_hash(payload_ct)),
-        "memberCount": 1,
-        "grantCount": 0,
-        "externalAuthority": Value::Null,
-        "signedAt": signed_at,
-        "signerDeviceId": "root",
-        "signerUserId": alice.author.signer_user_id,
-        "signerUserKeyFingerprint": alice.author.signer_key_fingerprint(),
-    });
-    let st_art = artifact_from_json(&unsigned).unwrap();
-    let (frame, state_hash) = read_artifact(Some(&st_art), "state", |v| {
-        let st = PrincipalState::normalize(v)?;
-        Ok((st.frame(), hex_lower(&st.hash())))
-    })
-    .unwrap()
-    .unwrap();
-    let sig = ml_dsa87_sign(&frame, &alice.author.signer_secret_key, &[], &[], true).unwrap();
-    let mut signed = unsigned;
-    signed["signature"] = Value::String(encode_canonical_base64(&sig));
-    signed["stateHash"] = Value::String(state_hash.clone());
-    let policy_bundle = json!({
-        "currentState": signed,
-        "currentPayload": { "ciphertext": payload_ct },
-        "currentProjection": projection,
-        "currentGrants": grants,
-        "currentMemberEnvelopes": {
-            "principalType": "group",
-            "principalId": group_id,
-            "epoch": 1,
-            "stateHash": state_hash,
-            "envelopes": envelopes,
-        },
-        "previousStates": [],
-    });
-    let policy_ref = GroupPrincipalPolicyRef {
-        principal_id: group_id.to_owned(),
-        version: 1,
-        key_epoch: 1,
-        state_hash,
-        key_fingerprint: grp_fp,
-        encapsulation_public_key_b64: grp_b64,
-        member_user_ids: vec![alice.author.signer_user_id.clone()],
-        member_identities: tearleads_core::canonical::StringMap::new(),
-        historical_heads: Vec::new(),
-    };
-    SignedGroupBundle {
-        policy_ref,
-        policy_bundle,
-        group_kem_sk: grp_sec,
-    }
-}
 
 fn build_group_granted_container_projection(
     alice: &UserActor,
@@ -242,10 +129,11 @@ fn group_granted_projection_warms_after_verify_and_forged_never_pins_policy() {
         "2026-04-07T12:00:00.000Z",
     );
     let alice = UserActor::new(&mut test_rng, org_id, "alice", "root");
-    let grp = build_signed_group_policy_bundle(group_id, &alice, now_iso);
+    let grp = PolicyDraft::first("group", group_id).sign(0x77, &alice.author, &alice.target);
+    let policy_bundle = served_policy(&grp, &[]);
     let valid_proj = build_group_granted_container_projection(
         &alice,
-        &grp.policy_ref,
+        &v1_group_ref(group_id, &grp, &[&alice]),
         container_id,
         org_id,
         now_iso,
@@ -267,7 +155,7 @@ fn group_granted_projection_warms_after_verify_and_forged_never_pins_policy() {
     let (mut forged_http, policy_fetches) = make_policy_mock_http(
         encode_container_query_response(&[&forged_proj]),
         group_id,
-        grp.policy_bundle.clone(),
+        policy_bundle.clone(),
     );
     let mut client = authed_mock_client(&mut forged_http, &clock);
     let mut held = HeldProjectionCitations::default();
@@ -300,7 +188,7 @@ fn group_granted_projection_warms_after_verify_and_forged_never_pins_policy() {
     let (mut valid_http, _) = make_policy_mock_http(
         encode_container_query_response(&[&valid_proj]),
         group_id,
-        grp.policy_bundle,
+        policy_bundle,
     );
     let mut client2 = authed_mock_client(&mut valid_http, &clock);
     let verified = fetch_and_verify_container_projection(
@@ -319,13 +207,13 @@ fn group_granted_projection_warms_after_verify_and_forged_never_pins_policy() {
     assert_eq!(cp.organization_id, org_id);
     assert!(exec.group_policies().contains_key(group_id));
     let expected_ep =
-        derive_principal_recipient_key_epoch_id("group", group_id, 1, &grp.policy_ref.state_hash);
+        derive_principal_recipient_key_epoch_id("group", group_id, 1, &grp.head.state_hash);
     assert_eq!(
         exec.caller_keys()
             .group_secret_keys_by_epoch_id
             .get(&expected_ep)
             .map(|k| k.as_slice()),
-        Some(grp.group_kem_sk.as_slice())
+        grp.principal_secret_key.as_deref().map(Vec::as_slice)
     );
 }
 

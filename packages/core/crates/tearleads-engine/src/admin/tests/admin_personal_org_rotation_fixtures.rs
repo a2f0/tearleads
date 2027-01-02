@@ -15,7 +15,7 @@ use crate::auth::device_enrollment::{
 };
 use crate::auth::tests::auth_device_enrollment_tests::StatefulDeviceChainHttp;
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::http::SyncHttpClient;
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_test_helpers::{UserActor, ack_from_mutation_request};
 use crate::sync::tests::sync_folder_deletion_helpers::encode_deletions;
@@ -429,12 +429,7 @@ pub(crate) fn enroll_dev4(
     let clock = FixedClock(NOW_MS);
     let mut dev4_client = SyncHttpClient::new(ORIGIN, &mut later_chain, &clock).unwrap();
     dev4_client
-        .set_session(SessionContext {
-            user_id: ALICE.to_owned(),
-            token: "tok".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })
+        .set_session(crate::test_support::test_session(ALICE, clock.0))
         .unwrap();
     let DeviceEnrollmentOutcome::Enrolled { .. } = enroll_user_device(
         &mut db4,

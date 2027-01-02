@@ -10,7 +10,7 @@ use crate::sync::SyncError;
 mod primitives_wire;
 
 pub use self::primitives_wire::artifact_from_json;
-pub(crate) use self::primitives_wire::artifact_undefined;
+pub(crate) use self::primitives_wire::{artifact_undefined, opt_artifact};
 
 /// Verifies every [`tearleads_core::keying::SignatureObligation`] in order
 /// using ML-DSA-87 (empty context `&[]`), returning the first failing

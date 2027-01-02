@@ -33,7 +33,7 @@ use crate::admin::policy_mutations_ops::{
 };
 use crate::admin::policy_types::SignedPrincipalPolicyOutput;
 use crate::sync::device_chain::{SyncUserDeviceChainParams, sync_user_device_chain};
-use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{CallerUnwrapKeys, UserEncryptionTarget};
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
@@ -176,12 +176,7 @@ impl Team {
         SyncHttpClient<'_, DishonestServer, FixedClock>,
     ) {
         let mut client = SyncHttpClient::new(ORIGIN, &mut self.server, &CLOCK).unwrap();
-        let session = SessionContext {
-            user_id: ALICE.to_owned(),
-            token: "tok".to_owned(),
-            issued_at_ms: CLOCK.0,
-            login_ws_ticket: None,
-        };
+        let session = crate::test_support::test_session(ALICE, CLOCK.0);
         client.set_session(session).unwrap();
         (&mut self.db, client)
     }

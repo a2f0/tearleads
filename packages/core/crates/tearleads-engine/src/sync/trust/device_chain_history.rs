@@ -16,11 +16,10 @@ use crate::sync::trust::auth::{
     verify_user_identity_response_with_pop,
 };
 use crate::sync::trust::device_chain::{
-    SyncUserDeviceChainParams, apply_advance_to_chain, fetch_device_chain_pages,
-    verify_chain_extends_checkpoint, verify_chain_links,
+    PreparedDeviceChainSync, SyncUserDeviceChainParams, SyncedUserDeviceChain,
+    fetch_device_chain_pages, verify_device_chain_pages,
 };
 use crate::sync::trust::parse::auth_parse::UserIdentityResponseWire;
-use crate::sync::trust::parse::device_chain_parse::DeviceChainLinksWire;
 use crate::sync::trust::transparency_gate::{
     RootIdentityTransparencyCheck, TransparencyResponseWire, advance_concurrent_pin_retry,
     capture_global_transparency_request_with_tape, enforce_root_identity_transparency_with_tape,
@@ -237,40 +236,9 @@ where
         starting_chain: None,
         now_iso,
     };
-    let advance = verify_chain_links(&params, DeviceChainLinksWire::from_wire(&pages.links))?;
-    let chain =
-        apply_advance_to_chain(None, user_id, &root_signing_fp, &root_recovery_fp, &advance)?;
-    let head_ver_i64 = i64::try_from(f64_to_u64(chain.head_version)?)
-        .map_err(|_| SyncError::protocol("device chain head version out of i64 range"))?;
-    let head_hash = chain
-        .head_state_hash
-        .as_deref()
-        .ok_or_else(|| SyncError::protocol("verified device chain missing head state hash"))?;
-    if let Some(srv_ver) = pages.server_head_version
-        && i64::try_from(srv_ver).ok() != Some(head_ver_i64)
-    {
-        return Err(SyncError::Protocol(format!(
-            "device-states server head version {srv_ver} disagreed with verified version {head_ver_i64}"
-        )));
-    }
-    if let Some(srv_hash) = pages.server_head_hash.as_deref()
-        && srv_hash != head_hash
-    {
-        return Err(SyncError::protocol(
-            "device-states server head stateHash disagreed with verified head hash",
-        ));
-    }
-    if let Some(cp) = &stored_cp {
-        verify_chain_extends_checkpoint(
-            client.api_origin(),
-            user_id,
-            cp,
-            0,
-            None,
-            head_ver_i64,
-            &advance.state_hashes,
-        )?;
-    }
+    let prep = PreparedDeviceChainSync::from_genesis(root_signing_fp, root_recovery_fp, stored_cp);
+    let SyncedUserDeviceChain { chain, advance, .. } =
+        verify_device_chain_pages(client.api_origin(), params, prep, pages)?;
     let history = chain_history_from_genesis(&chain, &advance)?;
     Ok(Some(StagedVerifiedDeviceChain {
         chain,

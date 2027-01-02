@@ -12,8 +12,9 @@ use tearleads_client::repos::documents::{
 };
 
 use crate::blobs::BlobStorePort;
+use crate::test_support::json_resp;
 
-use super::{NEWER, NEWER_BLOB, SHARED, SHARED_BLOB, World, sec_json_resp};
+use super::{NEWER, NEWER_BLOB, SHARED, SHARED_BLOB, World};
 
 fn note_failure(world: &mut World) -> DocumentSyncFailure {
     get_document(&mut world.db, "note", "loc-a")
@@ -23,7 +24,7 @@ fn note_failure(world: &mut World) -> DocumentSyncFailure {
 }
 
 fn missing_409_resp() -> HttpResponse {
-    sec_json_resp(
+    json_resp(
         409,
         &json!({ "code": BLOB_BYTES_MISSING_REFUSAL_CODE, "error": "Blob bytes not found" }),
     )
@@ -61,7 +62,7 @@ fn rebind_lost_slot_and_assert_cleared(
         world.served_slot("a", "slot-lost", "bind-lost-2", repaired_blob, SHARED);
     let mut entries = other_summaries.to_vec();
     entries.push(rep_sum);
-    let listing = sec_json_resp(200, &json!({ "attachments": entries }));
+    let listing = json_resp(200, &json!({ "attachments": entries }));
     assert_eq!(
         world
             .download_pass("a", &[listing, rep_desc, rep_bytes])
@@ -105,10 +106,10 @@ fn setup_large_signed_url_world(
         "url": format!("https://r2.example.test/signed/{big_blob}"),
         "expiresAt": "2026-01-01T00:05:00.000Z"
     });
-    let big_desc = sec_json_resp(200, &big_desc_val);
+    let big_desc = json_resp(200, &big_desc_val);
     let (ok_sum, ok_desc, ok_bytes) =
         world.served_slot("a", "slot-ok", "bind-ok-1", NEWER_BLOB, NEWER);
-    let listing = sec_json_resp(200, &json!({ "attachments": [big_sum, ok_sum] }));
+    let listing = json_resp(200, &json!({ "attachments": [big_sum, ok_sum] }));
     (
         world,
         big,
@@ -177,7 +178,7 @@ fn missing_blob_bytes_skips_broken_slot_hydrates_sibling_and_clears_on_replaceme
         world.served_slot("a", "slot-lost", "bind-lost-1", SHARED_BLOB, SHARED);
     let (ok_sum, ok_desc, ok_bytes) =
         world.served_slot("a", "slot-ok", "bind-ok-1", NEWER_BLOB, NEWER);
-    let listing = sec_json_resp(200, &json!({ "attachments": [lost_sum, ok_sum] }));
+    let listing = json_resp(200, &json!({ "attachments": [lost_sum, ok_sum] }));
     let asked = world.download_pass(
         "a",
         &[
@@ -244,7 +245,7 @@ fn missing_blob_clears_when_repaired_even_with_oversized_sibling() {
         world.served_slot("a", "slot-lost", "bind-lost-1", SHARED_BLOB, SHARED);
     let (ok_sum, ok_desc, ok_bytes) =
         world.served_slot("a", "slot-ok", "bind-ok-1", NEWER_BLOB, NEWER);
-    let listing = sec_json_resp(200, &json!({ "attachments": [big_sum, lost_sum, ok_sum] }));
+    let listing = json_resp(200, &json!({ "attachments": [big_sum, lost_sum, ok_sum] }));
     let asked = world.download_pass(
         "a",
         &[
@@ -276,7 +277,7 @@ fn transient_signed_url_error_on_large_blob_hydrates_sibling_and_retries() {
         // Pre-existing blob_bytes_missing from an earlier session must not clear
         // while the signed-URL retry ends in a deferred error.
         seed_failure(&mut world, BLOB_BYTES_MISSING_REFUSAL_CODE, "prev");
-        let err_resp = sec_json_resp(status, &json!({ "error": "signed url failure" }));
+        let err_resp = json_resp(status, &json!({ "error": "signed url failure" }));
 
         let (idx, downloads, res) = run_attach_machine(
             &mut world,
@@ -330,8 +331,8 @@ fn signed_url_404_on_large_blob_reports_missing_without_retrying() {
     let big_blob = "44444444-4444-4444-8444-4444444444e0";
     let (mut world, _big, [listing, big_desc, _big_bytes, ok_desc, ok_bytes]) =
         setup_large_signed_url_world(0x40, b'z', big_blob);
-    let r2_404 = sec_json_resp(404, &json!({ "error": "NoSuchKey" }));
-    let report_ok = sec_json_resp(200, &json!({ "blobId": big_blob, "bytesMissing": true }));
+    let r2_404 = json_resp(404, &json!({ "error": "NoSuchKey" }));
+    let report_ok = json_resp(200, &json!({ "blobId": big_blob, "bytesMissing": true }));
 
     let asked = world.download_pass(
         "a",
@@ -356,7 +357,7 @@ fn signed_url_400_on_large_blob_defers_without_clearing_missing_failure() {
     let (mut world, _big, [listing, big_desc, _big_bytes, ok_desc, ok_bytes]) =
         setup_large_signed_url_world(0x43, b'w', "44444444-4444-4444-8444-4444444444e3");
     seed_failure(&mut world, BLOB_BYTES_MISSING_REFUSAL_CODE, "prev");
-    let r2_400 = sec_json_resp(400, &json!({ "error": "ExpiredToken" }));
+    let r2_400 = json_resp(400, &json!({ "error": "ExpiredToken" }));
 
     let (idx, downloads, res) =
         run_attach_machine(&mut world, &[listing, big_desc, r2_400, ok_desc, ok_bytes]);

@@ -151,12 +151,7 @@ pub(super) fn new_install(
 }
 
 pub(super) fn make_session(user_id: &str) -> SessionContext {
-    SessionContext {
-        user_id: user_id.to_owned(),
-        token: "tok-dev-test".to_owned(),
-        issued_at_ms: 1_765_000_000_000,
-        login_ws_ticket: None,
-    }
+    crate::test_support::test_session(user_id, 1_765_000_000_000)
 }
 
 struct DeviceTestCtx<'a> {

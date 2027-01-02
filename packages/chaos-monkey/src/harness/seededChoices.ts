@@ -1,6 +1,12 @@
+import { ROOT } from "./actors";
 import { canApply } from "./applyOperation";
 import type { ChaosOperation } from "./chaosOperations";
-import { type ChaosState, canOpenNote } from "./chaosState";
+import {
+  type ChaosState,
+  canOpenNote,
+  isOffline,
+  offlineDevices,
+} from "./chaosState";
 
 /** Deterministic 32-bit PRNG (Mulberry32) so any seed replays identically. */
 function createSeededRng(seed: number): () => number {
@@ -21,9 +27,10 @@ interface Choice {
 /** One moment of a seeded run: what there is, and how to pick from it. */
 interface Turn {
   readonly state: ChaosState;
-  readonly next: () => number;
+  /** How many steps the run takes after this one. */
+  readonly left: number;
   readonly pick: <Item>(items: readonly Item[]) => Item;
-  /** A line of text that no other edit of the run writes. */
+  /** A line of text that no other edit of the run writes with this `tag`. */
   readonly line: (actor: string, tag: string) => string;
 }
 
@@ -51,52 +58,59 @@ function pairs<One, Other, Pair>(
   return [...ones].flatMap((one) => all.map((other) => pair(one, other)));
 }
 
+/** What each user could do to each place, whether they may or not. */
 function noteChoices(turn: Turn): readonly Choice[] {
-  const { line, pick, state } = turn;
+  const { line, state } = turn;
+  const users = state.users.map(({ name }) => name);
   const folders = [...state.folders.keys()];
   const documents = [...state.documents.keys()];
-  const places = pairs(documents, folders, (document, folder) => ({
-    document,
-    folder,
+  const deeds = pairs(users, folders, (actor, folder) => ({ actor, folder }));
+  const moves = pairs(deeds, [ROOT, ...folders], (deed, parent) => ({
+    ...deed,
+    parent,
   }));
-  const choices: Choice[] = [];
-  if (folders.length < MAX_FOLDERS) {
-    const folder = `Folder-${folders.length + 1}`;
-    choices.push({
-      choose: () => ({ folder, kind: "createFolder", parent: pick(folders) }),
-      weight: 1,
-    });
-  }
-  if (documents.length < MAX_DOCUMENTS) {
-    choices.push({
-      choose: () => ({
-        document: `note-${documents.length + 1}`,
-        folder: pick(folders),
+  const places = pairs(documents, deeds, (document, deed) => ({
+    ...deed,
+    document,
+  }));
+  const folder = `Folder-${folders.length + 1}`;
+  const document = `note-${documents.length + 1}`;
+  const lists: readonly (readonly [number, readonly ChaosOperation[]])[] = [
+    [
+      folders.length < MAX_FOLDERS ? 1 : 0,
+      deeds.map(({ actor, folder: parent }) => ({
+        actor,
+        folder,
+        kind: "createFolder",
+        parent,
+      })),
+    ],
+    [
+      documents.length < MAX_DOCUMENTS ? 2 : 0,
+      deeds.map((deed) => ({
+        ...deed,
+        document,
         kind: "createDocument",
-        line: line(state.alice.name, "create"),
-      }),
-      weight: 2,
-    });
-  }
-  return [
-    ...choices,
-    ...oneOf(
-      turn,
-      2,
-      places.map((place) => ({ ...place, kind: "linkDocument" })),
-    ),
-    ...oneOf(
-      turn,
-      2,
-      places.map((place) => ({ ...place, kind: "unlinkDocument" })),
-    ),
+        line: line(deed.actor, "create"),
+      })),
+    ],
+    [2, places.map((place) => ({ ...place, kind: "linkDocument" }))],
+    [2, places.map((place) => ({ ...place, kind: "unlinkDocument" }))],
+    [2, moves.map((move) => ({ ...move, kind: "moveFolder" }))],
   ];
+  return lists.flatMap(([weight, operations]) =>
+    weight > 0 ? oneOf(turn, weight, operations) : [],
+  );
 }
 
 function shareChoices(turn: Turn): readonly Choice[] {
-  const { peers, folders } = turn.state;
-  const shares = pairs(folders.keys(), peers, (folder, { name }) => ({
+  const { folders, peers, users } = turn.state;
+  const deeds = pairs(folders.keys(), users, (folder, { name }) => ({
+    actor: name,
     folder,
+  }));
+  const shares = pairs(deeds, peers, (deed, { name }) => ({
+    ...deed,
     user: name,
   }));
   return [
@@ -113,9 +127,9 @@ function shareChoices(turn: Turn): readonly Choice[] {
   ];
 }
 
-/** A group gets to read a folder in two of five cases, and to write in it else. */
+/** Each level is as likely as the next. */
 function grantChoices(
-  { next, pick, state }: Turn,
+  { pick, state }: Turn,
   shares: readonly { folder: string; group: string }[],
 ): readonly Choice[] {
   const possible = shares
@@ -129,7 +143,7 @@ function grantChoices(
     {
       choose: () => ({
         ...pick(possible),
-        level: next() < 0.4 ? "read" : "write",
+        level: pick(["admin", "read", "write"] as const),
       }),
       weight: 2,
     },
@@ -189,15 +203,44 @@ async function chooseEdit(turn: Turn): Promise<ChaosOperation> {
     const { name } = state.alice;
     return { device: name, document, kind, line: line(name, "edit") };
   }
-  const tag = model.canWrite(user.userId, note.documentId)
-    ? "edit"
-    : "refused-edit";
+  let tag = "offline-edit";
+  if (!isOffline(device)) {
+    tag = model.canWrite(user.userId, note.documentId)
+      ? "edit"
+      : "refused-edit";
+  }
   return {
     device: device.label,
     document,
     kind,
     line: line(user.name, tag),
   };
+}
+
+function labels({ state }: Turn): readonly string[] {
+  return state.users.flatMap(({ devices }) =>
+    devices.map(({ label }) => label),
+  );
+}
+
+function networkChoices(turn: Turn): readonly Choice[] {
+  const devices = labels(turn);
+  // Each device that leaves needs a later step to return in.
+  const mayLeave = offlineDevices(turn.state).length < turn.left;
+  return [
+    ...(mayLeave
+      ? oneOf(
+          turn,
+          3,
+          devices.map((device) => ({ device, kind: "goOffline" })),
+        )
+      : []),
+    ...oneOf(
+      turn,
+      2,
+      devices.map((device) => ({ device, kind: "goOnline" })),
+    ),
+  ];
 }
 
 function deviceChoices(turn: Turn): readonly Choice[] {
@@ -228,13 +271,11 @@ function faultChoices(turn: Turn): readonly Choice[] {
   return [
     { choose: () => ({ kind: "wipeKeyValueStore" }), weight: 3 },
     { choose: () => ({ kind: "rotateCursorKey" }), weight: 3 },
-    {
-      choose: () => ({
-        device: anyDevice(turn).device.label,
-        kind: "dropRealtimeHub",
-      }),
-      weight: 2,
-    },
+    ...oneOf(
+      turn,
+      2,
+      labels(turn).map((device) => ({ device, kind: "dropRealtimeHub" })),
+    ),
     {
       choose: () => ({
         document: pick(documents),
@@ -256,21 +297,19 @@ function faultChoices(turn: Turn): readonly Choice[] {
 
 /**
  * Chooses the operations of a seeded run, one by one, from what can be done in
- * `state` at that moment. The same seed makes the same choices.
+ * `state` at that moment. The same seed makes the same choices. The last steps
+ * bring back every device that is still offline, so that the run ends with all of
+ * them up to date.
  */
 export function createSeededChooser(
   state: ChaosState,
   seed: number,
-): (step: number) => ChaosOperation | Promise<ChaosOperation> {
+): (step: number, left: number) => ChaosOperation | Promise<ChaosOperation> {
   const next = createSeededRng(seed);
-  let edits = 0;
-  return (step) => {
+  return (step, left) => {
     const turn: Turn = {
-      line(actor, tag) {
-        edits += 1;
-        return `step-${step}-rev-${edits}-${actor}-${tag}\n`;
-      },
-      next,
+      left,
+      line: (actor, tag) => `step-${step}-${actor}-${tag}\n`,
       pick(items) {
         const picked = items[Math.floor(next() * items.length)];
         if (picked === undefined) throw new Error("Nothing to pick from");
@@ -278,11 +317,16 @@ export function createSeededChooser(
       },
       state,
     };
+    const away = offlineDevices(state);
+    if (away.length > left) {
+      return { device: turn.pick(away).label, kind: "goOnline" };
+    }
     const choices = [
       ...noteChoices(turn),
       ...shareChoices(turn),
       ...groupChoices(turn),
       ...deviceChoices(turn),
+      ...networkChoices(turn),
       ...faultChoices(turn),
     ];
     const total = choices.reduce((sum, { weight }) => sum + weight, 0);

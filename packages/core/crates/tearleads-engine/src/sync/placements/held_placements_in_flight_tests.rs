@@ -35,6 +35,7 @@ use crate::sync::tests::sync_container_test_helpers::{
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::sync::transport::lane_ports::SyncLanePorts;
 use crate::test_support::FixedClock;
+use crate::test_support::SyncPage;
 
 const HEADS: &str = "/documents/writer-projections/query";
 
@@ -387,17 +388,10 @@ fn a_page_does_not_show_a_note_where_it_is_hidden() {
             if asked.get("pullCursor").is_some_and(Value::is_string) {
                 return status_resp(500, &json!({ "error": "later" }));
             }
-            json_resp(
-                200,
-                &json!({
-                    "documentId": "doc-1", "commitLsn": "0/0", "commitLsnMode": "untracked",
-                    "acceptedOutgoingUpdateIds": [], "contentKeyBundles": [], "updates": [],
-                    "pullPage": {
-                        "hasMore": true, "nextCursor": "page-2",
-                        "throughUpdateCount": 0, "throughUpdateId": null,
-                    },
-                }),
-            )
+            let mut page = SyncPage::of("doc-1").json();
+            page["pullPage"]["hasMore"] = json!(true);
+            page["pullPage"]["nextCursor"] = json!("page-2");
+            json_resp(200, &page)
         });
         let mut step = DocumentSyncStepMachine::new("documents", &*note.local_id, &*note.id);
         let synced = run_step_machine_blocking(

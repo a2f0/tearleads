@@ -16,19 +16,17 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
-use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::document_shape::{
-    DocumentAttachment, add_document_attachments, initialize_document_kind, read_document_text,
-    set_document_text,
+    DocumentAttachment, add_document_attachments, initialize_document_kind, set_document_text,
 };
 use crate::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
-    import_update_slice,
 };
 use crate::sync::mutations::{build_container_parent_wrap, rebase_container_writer_projection};
 use crate::sync::tests::sync_container_query_helpers::share_container_at;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
 use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor, signer_keys_for};
+use crate::sync::trust::served_organization_tests::fixtures::opened_text;
 use crate::test_support::{TestRng, seed_container, seed_founder};
 
 use super::new_document::FolderForNewDocument;
@@ -41,7 +39,6 @@ use crate::sync::keys::crypto_kek_wrap::{
     compute_container_kek_recipient_target_hash, compute_container_key_epoch_hash,
     unwrap_container_kek_from_wrap,
 };
-use crate::sync::keys::crypto_records::{DocumentUpdateRecordMeta, decrypt_document_loro_update};
 use crate::sync::mutations::build_new_document_plan;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_chains::TrustedUserChainHistory;
@@ -382,26 +379,8 @@ impl Removed {
         update: &Value,
     ) -> Option<String> {
         let key = self.bob_opens(document_id, bundle)?;
-        let field = |name: &str| update[name].as_str().unwrap();
-        let opened = decrypt_document_loro_update(
-            &PureRustBulkCrypto,
-            &key,
-            &DocumentUpdateRecordMeta {
-                organization_id: "org-1",
-                document_id,
-                content_key_epoch: key_epoch_of(bundle),
-                update_id: field("id"),
-                partial_start_vv: field("partialStartVersionVector"),
-                partial_end_vv: field("partialEndVersionVector"),
-                dependency_vv: field("dependencyVersionVector"),
-            },
-            field("plaintextHash"),
-            field("encryptedData"),
-        )
-        .unwrap();
-        let read = create_document_with_peer_id(9).unwrap();
-        import_update_slice(&read, &opened).unwrap();
-        Some(read_document_text(&read))
+        let epoch = key_epoch_of(bundle);
+        Some(opened_text(&key, "org-1", document_id, epoch, update))
     }
 }
 

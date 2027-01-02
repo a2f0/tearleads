@@ -359,7 +359,7 @@ impl PrincipalKey {
 
 /// Signs `policy` with a new key, which is wrapped for `targets` and has the epoch after
 /// the one in `policy`.
-pub(super) fn sign_policy_with_new_key<R: RngPort + ?Sized>(
+pub(crate) fn sign_policy_with_new_key<R: RngPort + ?Sized>(
     rng: &mut R,
     signer: &PrincipalSigner<'_>,
     policy: &SignPrincipalPolicyInput<'_>,

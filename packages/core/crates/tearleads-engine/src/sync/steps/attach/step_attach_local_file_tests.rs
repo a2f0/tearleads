@@ -31,6 +31,7 @@ use zeroize::Zeroizing;
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource};
 use crate::crdt::document_shape::DocumentAttachment;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, authed_client};
+use crate::test_support::json_resp;
 use crate::test_support::{
     AttachmentBindingIds, AttachmentTestFixture, FixedClock, TestRng,
     build_signed_attachment_summary_json, raw_resp,
@@ -55,7 +56,7 @@ use crate::sync::steps::attach::step_attach_stage::{
 };
 use crate::sync::steps::step_http::SyncStepProgress;
 use crate::sync::steps::step_machine_attach_security_tests::{
-    SEC_ENV, fixture_exec, sec_deps, sec_json_resp, seed_loro_doc,
+    SEC_ENV, fixture_exec, sec_deps, seed_loro_doc,
 };
 
 pub(in crate::sync) const SHARED: &[u8] = b"the same file in two notes";
@@ -208,7 +209,7 @@ impl World {
         let (slot, bind) = (format!("slot-{name}"), format!("bind-{name}"));
         let (summary, desc, body) = self.served_slot(name, &slot, &bind, blob_id, bytes);
         vec![
-            sec_json_resp(200, &json!({ "attachments": [summary] })),
+            json_resp(200, &json!({ "attachments": [summary] })),
             desc,
             body,
         ]
@@ -243,7 +244,7 @@ impl World {
             (&"a".repeat(64), &"b".repeat(64)),
             (&[0x61_u8; 32], &plan),
         );
-        let desc = sec_json_resp(
+        let desc = json_resp(
             200,
             &json!({
                 "blobId": blob_id, "byteLength": plan.encrypted_byte_length,

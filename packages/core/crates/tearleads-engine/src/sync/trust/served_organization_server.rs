@@ -10,6 +10,7 @@ use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, authed_mock_client, status_resp,
 };
 use crate::sync::tests::sync_transport_tests::json_resp;
+use crate::test_support::SyncPage;
 
 use crate::sync::SyncError;
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
@@ -35,21 +36,12 @@ pub(in crate::sync) fn dishonest_server(
         return status_resp(500, &json!({ "error": "kept what it was sent" }));
     }
     let body: Value = serde_json::from_slice(&req.body).unwrap();
-    let ids: Vec<Value> = body["outgoingUpdates"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|update| update["id"].clone())
-        .collect();
     json_resp(
         200,
-        &json!({
-            "documentId": DOCUMENT, "acceptedOutgoingUpdateIds": ids,
-            "commitLsn": "0/16B3748", "commitLsnMode": "tracked", "contentKeyBundles": [],
-            "pullPage": { "hasMore": false, "nextCursor": null,
-                "throughUpdateCount": 0, "throughUpdateId": null },
-            "updates": [],
-        }),
+        &SyncPage::of(DOCUMENT)
+            .at_lsn("0/16B3748")
+            .accepting_sent(&body)
+            .json(),
     )
 }
 

@@ -15,6 +15,7 @@ use crate::admin::policy_history_bundle::whole_history_of;
 use crate::admin::policy_history_resume::{
     ResumeHistoryOutcome, ResumeHistoryRequest, ResumedVerifiedHistory, try_resume_verified_history,
 };
+use crate::admin::policy_types::PrincipalHeadRef;
 
 use super::step_policy_warmup::parse::{
     PolicyBundleWire, ServedProjectionsWire, VerifiedPolicyBundleRef,
@@ -30,7 +31,7 @@ use crate::sync::runner::executor_principals::{
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps};
 use crate::sync::transport::verified_read::MAX_VERIFIED_READ_RESTARTS;
 use crate::sync::trust::organization_admins::OrganizationAdmins;
-use crate::sync::trust::principal_sync::{ExpectedPrincipalHead, PrincipalPolicySignerKey};
+use crate::sync::trust::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::trust::principal_sync_resume::verify_principal_policy_bundle_with_resume;
 
 /// The organization page reads no more pages of one history either.
@@ -390,7 +391,7 @@ pub(in crate::sync) fn resumed_in<'a>(
 pub(in crate::sync) struct GroupBundleVerifyContext<'a> {
     pub(in crate::sync) signers: &'a [PrincipalPolicySignerKey],
     pub(in crate::sync) admins: Option<&'a OrganizationAdmins>,
-    pub(in crate::sync) expected_head: Option<&'a ExpectedPrincipalHead>,
+    pub(in crate::sync) expected_head: Option<&'a PrincipalHeadRef>,
     pub(in crate::sync) existing_cp: &'a PrincipalPolicyCheckpoint,
     pub(in crate::sync) resumed: Option<&'a ResumedVerifiedHistory>,
     pub(in crate::sync) author_uid: &'a str,
