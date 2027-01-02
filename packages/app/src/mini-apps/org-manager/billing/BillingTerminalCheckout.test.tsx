@@ -2,12 +2,11 @@ import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
+import { stubBillingEngine } from "../../../../test/helpers/billing/billingEngine";
 import { billingFixture } from "../../../../test/helpers/billing/organizationBillingTestFixtures";
-import { createMockEngineClient } from "../../../../test/helpers/engine/mockEngineClient";
 import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
 import * as BillingProvider from "../../../providers/billing/BillingProvider";
 import { DirectCheckoutProvider } from "../../../providers/direct-checkout/DirectCheckoutProvider";
-import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
 import * as IdentityProvider from "../../../providers/identity/IdentityProvider";
 import { LogProvider } from "../../../providers/logging/LogProvider";
@@ -48,42 +47,19 @@ function stubTerminalBilling(status: "deleting" | "purged") {
       persistSession: () => Promise.resolve(true),
     } as ReturnType<typeof IdentityProvider.useIdentity>),
   );
-  const loadStripeCheckoutOptions = mock(() =>
-    Promise.resolve({ options: [] }),
-  );
-  const mockEngine = createMockEngineClient();
+  const getStripeOptions = mock(() => ({ options: [] }));
   spies.push(
-    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
-      mockEngine.client,
-    ),
-    spyOn(engineWorkflows, "loadEngineBillingHistory").mockResolvedValue(null),
-    spyOn(engineWorkflows, "loadEngineBillingManagementUrl").mockResolvedValue({
-      managementUrl: null,
-    }),
-    spyOn(
-      engineWorkflows,
-      "loadEngineStripeCheckoutOptions",
-    ).mockImplementation(loadStripeCheckoutOptions),
+    stubBillingEngine({ getStripeOptions }),
     spyOn(
       engineWorkflows,
       "recoverEnginePurgedOrganization",
     ).mockImplementation(() => new Promise(() => undefined)),
     spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
       network: { online: true },
-      organizations: {
-        cancelStripeSubscription: () => Promise.resolve({ cancelAt: null }),
-        claimNativeSubscription: () => Promise.resolve(null),
-        loadBillingHistory: () => Promise.resolve(null),
-        loadBillingManagementUrl: () =>
-          Promise.resolve({
-            managementUrl: null,
-          }),
-        loadStripeCheckoutOptions,
-      },
       session: {},
     } as never),
   );
-  return loadStripeCheckoutOptions;
+  return getStripeOptions;
 }
 
 function wrapperFor(lane: "native" | "stripe") {
@@ -137,7 +113,7 @@ test.each([
   ["deleting", "native"],
   ["purged", "native"],
 ] as const)("a %s org is not offered %s checkout", async (status, lane) => {
-  const loadStripeCheckoutOptions = stubTerminalBilling(status);
+  const getStripeOptions = stubTerminalBilling(status);
   const view = render(
     <BillingPanel
       isOrgAdmin
@@ -157,7 +133,7 @@ test.each([
       ),
     ).toBeDefined(),
   );
-  expect(loadStripeCheckoutOptions).not.toHaveBeenCalled();
+  expect(getStripeOptions).not.toHaveBeenCalled();
   expect(view.queryByText(ORG_MANAGER_LABELS.billingSubscribe)).toBeNull();
   expect(view.queryByText(ORG_MANAGER_LABELS.billingRestore)).toBeNull();
   expect(

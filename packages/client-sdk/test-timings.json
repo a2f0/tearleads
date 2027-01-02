@@ -109,7 +109,6 @@
     "src/engine-workflows/org/engineOrgGroupDeletion.test.ts": 4,
     "src/engine/remoteEngineOpenParams.test.ts": 4,
     "src/engine/remoteLogoutAbortsFetches.test.ts": 4,
-    "src/workflows/organizations/billingStripeCheckout.test.ts": 4,
     "src/client/billing/purchases.concurrentCheckout.test.ts": 3,
     "src/client/localKeyring/localKeyringPinCode.manifestStore.test.ts": 3,
     "src/client/localKeyring/localKeyringPinCode.test.ts": 3,

@@ -435,7 +435,6 @@ test("purged organization recovery uses its existing replacement without creatin
     organizationId: personalOrgId,
   };
   const finalize = mock(() => Promise.resolve(true));
-  const claim = spyOn(tearleads.organizations, "claimNativeSubscription");
   const flow = renderWiredMove({
     client,
     organizationId: personalOrgId,
@@ -449,7 +448,6 @@ test("purged organization recovery uses its existing replacement without creatin
   // verify no POST /organizations is issued by store-restore wiring.
   await flow.trigger();
   expect(proxiedOrgCreates()).toHaveLength(0);
-  expect(claim).not.toHaveBeenCalled();
   // The real API returns 409 for claiming a non-restore personal org; check the
   // replacement short-circuit directly through useRestoreOrganizationWiring too.
   const wiringHook = renderHook(() =>

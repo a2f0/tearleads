@@ -17,8 +17,8 @@ const NO_MANAGEMENT_URL: ManagementUrlSnapshot = {
 };
 
 /**
- * Loads the active organization's subscription-management URL through the SDK
- * facade so an admin can open the provider's manage/cancel page. The server
+ * Loads the active organization's subscription-management URL through the
+ * engine so an admin can open the provider's manage/cancel page. The server
  * resolves the URL from the organization's stored customer id, so it works for
  * ANY admin — not just the buyer whose device holds the subscription. `enabled`
  * gates the fetch (only for admins of an org that has a provider-managed
@@ -36,12 +36,11 @@ export function useBillingManagementUrl(
     enabled,
     failed: NO_MANAGEMENT_URL,
     failureMessage: "Failed to load billing management URL",
-    read: async (tearleads, engineClient) => {
-      const result = engineClient
-        ? await loadEngineBillingManagementUrl(engineClient, organizationId)
-        : await tearleads.organizations.loadBillingManagementUrl(
-            organizationId,
-          );
+    read: async (engineClient) => {
+      const result = await loadEngineBillingManagementUrl(
+        engineClient,
+        organizationId,
+      );
       const url = result?.managementUrl ?? null;
       return {
         managementUrl: url && isValidBillingManagementUrl(url) ? url : null,

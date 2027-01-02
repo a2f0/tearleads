@@ -4,6 +4,7 @@ import {
   SyncBillingGate,
 } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { stubBillingEngine } from "../../../test/helpers/billing/billingEngine";
 import * as TearleadsProvider from "../sdk/TearleadsProvider";
 import {
   useBillingBlockedOrganizationIds,
@@ -44,13 +45,15 @@ function billing(
 test("useBillingBlockedOrganizationIds combines active org block with lapsed outside orgs and excludes free local orgs", async () => {
   const gate = new SyncBillingGate();
   spies.push(
+    stubBillingEngine({
+      getStatus: ({ organizationId }) => ({
+        billing: billing(
+          organizationId,
+          organizationId === "lapsed-org" ? "disabled" : "local",
+        ),
+      }),
+    }),
     spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-      organizations: {
-        loadBillingForOrganization: async (organizationId: string) =>
-          organizationId === "lapsed-org"
-            ? billing(organizationId, "disabled")
-            : billing(organizationId, "local"),
-      },
       syncBillingGate: gate,
     } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>),
   );

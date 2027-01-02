@@ -66,7 +66,7 @@ test("an org that cannot sync is offered the in-app card checkout", async () => 
 
 test("a checkout eligibility failure is visible instead of leaving a blank panel", async () => {
   stubEnvironment(false, {
-    loadStripeCheckoutOptions: () => Promise.reject(new Error("409")),
+    answers: { getStripeOptions: () => Promise.reject(new Error("409")) },
   });
   const view = renderPanel();
 
@@ -77,7 +77,7 @@ test("a checkout eligibility failure is visible instead of leaving a blank panel
 
 test("an unconfigured checkout stays absent without showing a failure", async () => {
   stubEnvironment(false, {
-    loadStripeCheckoutOptions: () => Promise.resolve({ options: [] }),
+    answers: { getStripeOptions: () => ({ options: [] }) },
   });
   const view = renderPanel();
 
@@ -130,11 +130,11 @@ test("the card checkout replaces RevenueCat's subscribe list, not adds to it", a
 });
 
 test("Stripe cancellation renders from the snapshot without a management lookup", async () => {
-  const loadBillingManagementUrl = mock(() =>
+  const getManagementUrl = mock(() =>
     Promise.reject(new Error("provider unavailable")),
   );
   stubEnvironment(true, {
-    loadBillingManagementUrl,
+    answers: { getManagementUrl },
     canCancelDirectly: true,
     isActive: true,
     managementUrl: null,
@@ -146,7 +146,7 @@ test("Stripe cancellation renders from the snapshot without a management lookup"
       name: ORG_MANAGER_LABELS.billingCancelSubscription,
     }),
   );
-  expect(loadBillingManagementUrl).not.toHaveBeenCalled();
+  expect(getManagementUrl).not.toHaveBeenCalled();
   expect(cancelButton.classList.contains("mini-app-button")).toBe(true);
   expect(cancelButton.classList.contains("mini-app-row--button")).toBe(false);
   expect(view.queryByText(ORG_MANAGER_LABELS.billingSubscribe)).toBeNull();
@@ -154,8 +154,9 @@ test("Stripe cancellation renders from the snapshot without a management lookup"
 
 test("native takeover keeps Stripe cancellation when its store URL lookup fails", async () => {
   stubEnvironment(true, {
-    loadBillingManagementUrl: () =>
-      Promise.reject(new Error("store unavailable")),
+    answers: {
+      getManagementUrl: () => Promise.reject(new Error("store unavailable")),
+    },
     canCancelDirectly: true,
     isActive: true,
     managementUrl: "https://rc.example/manage",

@@ -3,10 +3,9 @@ import {
   resolveOrganizationBillingView,
   type SyncBillingGate,
 } from "@tearleads/client-sdk";
-import { loadEngineBilling } from "@tearleads/client-sdk/engine-workflows";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
+import { useEffect, useMemo, useState } from "react";
 import { useTearleads } from "../sdk/TearleadsProvider";
+import { useLoadOrganizationBilling } from "./engineBillingClient";
 
 /**
  * Explicit per-organization billing probe state for a 402-blocked non-active
@@ -194,15 +193,8 @@ export function useBillingBlockedOrganizationIds(input: {
   readonly activeBillingBlockedOrganizationId: string | null;
   readonly identityKey: string | null;
 }): ReadonlySet<string> {
-  const { organizations, syncBillingGate } = useTearleads();
-  const engineClient = useIdentityEngineClient();
-  const loadBilling = useCallback(
-    (organizationId: string) =>
-      engineClient
-        ? loadEngineBilling(engineClient, organizationId)
-        : organizations.loadBillingForOrganization(organizationId),
-    [engineClient, organizations],
-  );
+  const { syncBillingGate } = useTearleads();
+  const loadBilling = useLoadOrganizationBilling();
   const outsideLapsedIds = useOutsideLapsedOrganizationIds({
     activeOrganizationId: input.activeOrganizationId,
     gate: syncBillingGate,

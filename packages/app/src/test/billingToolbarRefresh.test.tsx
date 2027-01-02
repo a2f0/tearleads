@@ -130,7 +130,9 @@ test("the toolbar Refresh waits while a checkout is in flight", async () => {
 
 test("losing admin rights mid history load releases the toolbar Refresh", async () => {
   // The admin-only history read never settles, so its first load stays open.
-  stubEnvironment(false, { loadBillingHistory: () => new Promise(() => {}) });
+  stubEnvironment(false, {
+    answers: { getHistory: () => new Promise(() => {}) },
+  });
   const rosterRefresh = () => undefined;
   const view = render(orgManagerWindow({ billingOpen: true, rosterRefresh }), {
     wrapper,

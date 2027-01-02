@@ -3,27 +3,16 @@ import type {
   Organizations,
 } from "@tearleads/client-sdk";
 import {
-  cancelEngineStripeSubscription,
-  changeEngineStripePlan,
-  checkEngineNativePurchaseEligibility,
-  claimEngineNativeSubscription,
   createEngineOrgManagerActions,
-  createEngineStripeCheckout,
-  createEngineStripeCheckoutSession,
   ensureAuthenticatedEngineSyncSession,
   listEngineAccessiblePendingBlobDeletions,
   listEngineLocalOrganizations,
   listEngineOrgSyncPauses,
   listEnginePendingBlobDeletions,
   listEngineUserOrganizations,
-  loadEngineBilling,
-  loadEngineBillingHistory,
-  loadEngineBillingManagementUrl,
-  loadEngineStripeCheckoutOptions,
   refreshEngineUserOrganizations,
   setEngineOrganizationLeaveRequested,
   setEngineOrgSyncPause,
-  startEngineTrial,
   subscribeEngineOrgSyncPauses,
   subscribeEngineUserOrganizations,
 } from "@tearleads/client-sdk/engine-workflows";
@@ -74,101 +63,6 @@ function createEngineMembershipsFacade(
   };
 }
 
-function createEngineBillingMethods(
-  deps: EngineAuthFacadeDeps,
-  resolveOrgId: (organizationId?: string) => string | null,
-) {
-  const { engine, origin, shell } = deps;
-  const sessionCtx = { apiBaseUrl: origin, tearleads: shell };
-  const withAuthedOrg = async <T>(
-    organizationId: string | undefined,
-    work: (orgId: string) => Promise<T>,
-  ): Promise<T | null> => {
-    const orgId = resolveOrgId(organizationId);
-    if (!orgId) return null;
-    await ensureAuthenticatedEngineSyncSession(engine, origin, shell);
-    return work(orgId);
-  };
-  return {
-    cancelStripeSubscription(organizationId?: string) {
-      return withAuthedOrg(organizationId, (orgId) =>
-        cancelEngineStripeSubscription(engine, orgId),
-      );
-    },
-    changeStripePlan(
-      priceId: string,
-      currentSeatCount: number,
-      organizationId?: string,
-    ) {
-      return withAuthedOrg(organizationId, (orgId) =>
-        changeEngineStripePlan(engine, orgId, priceId, currentSeatCount),
-      );
-    },
-    async checkNativePurchaseEligibility(
-      organizationId: string,
-      store: Parameters<Organizations["checkNativePurchaseEligibility"]>[1],
-    ) {
-      await ensureAuthenticatedEngineSyncSession(engine, origin, shell);
-      return checkEngineNativePurchaseEligibility(
-        engine,
-        organizationId,
-        store,
-      );
-    },
-    async claimNativeSubscription(
-      organizationId: string,
-      store: Parameters<Organizations["claimNativeSubscription"]>[1],
-    ) {
-      await ensureAuthenticatedEngineSyncSession(engine, origin, shell);
-      return claimEngineNativeSubscription(engine, organizationId, store);
-    },
-    createStripeCheckout(priceId: string, organizationId?: string) {
-      return withAuthedOrg(organizationId, (orgId) =>
-        createEngineStripeCheckout(engine, orgId, priceId),
-      );
-    },
-    createStripeCheckoutSession(
-      priceId: string,
-      returnUrl: string,
-      organizationId?: string,
-    ) {
-      return withAuthedOrg(organizationId, (orgId) =>
-        createEngineStripeCheckoutSession(engine, orgId, priceId, returnUrl),
-      );
-    },
-    loadBilling() {
-      const orgId = resolveOrgId();
-      return orgId
-        ? loadEngineBilling(engine, orgId, sessionCtx)
-        : Promise.resolve(null);
-    },
-    loadBillingForOrganization(organizationId: string) {
-      return loadEngineBilling(engine, organizationId, sessionCtx);
-    },
-    loadBillingHistory(organizationId?: string) {
-      return withAuthedOrg(organizationId, (orgId) =>
-        loadEngineBillingHistory(engine, orgId),
-      );
-    },
-    loadBillingManagementUrl(organizationId?: string) {
-      return withAuthedOrg(organizationId, (orgId) =>
-        loadEngineBillingManagementUrl(engine, orgId),
-      );
-    },
-    loadStripeCheckoutOptions(organizationId?: string) {
-      return withAuthedOrg(organizationId, (orgId) =>
-        loadEngineStripeCheckoutOptions(engine, orgId),
-      );
-    },
-    startTrial(organizationId?: string) {
-      const orgId = resolveOrgId(organizationId);
-      return orgId
-        ? startEngineTrial(engine, orgId, sessionCtx)
-        : Promise.resolve(null);
-    },
-  };
-}
-
 export function createEngineOrganizationsFacade(
   deps: EngineAuthFacadeDeps,
 ): Organizations {
@@ -179,15 +73,10 @@ export function createEngineOrganizationsFacade(
     tearleads: shell,
   });
   const sessionCtx = { apiBaseUrl: origin, tearleads: shell };
-  const resolveOrgId = (organizationId?: string): string | null =>
-    organizationId ??
-    shell.session.organizationId ??
-    shell.session.defaultOrganizationId;
 
   return {
     ...shell.organizations,
     ...actions,
-    ...createEngineBillingMethods(deps, resolveOrgId),
     addUserToGroup(input) {
       return actions.addUserToGroup(
         input.groupId,

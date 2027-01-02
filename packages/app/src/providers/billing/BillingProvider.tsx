@@ -4,10 +4,6 @@ import {
   type SyncBillingGate,
 } from "@tearleads/client-sdk";
 import {
-  loadEngineBilling,
-  startEngineTrial,
-} from "@tearleads/client-sdk/engine-workflows";
-import {
   createContext,
   type Dispatch,
   type PropsWithChildren,
@@ -21,7 +17,6 @@ import {
   useState,
 } from "react";
 import { useCryptoSession } from "../crypto/CryptoSessionProvider";
-import { useOptionalEngineHost } from "../engine/EngineProvider";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../host/AppHostConfigProvider";
 import { useLog } from "../logging/LogProvider";
@@ -39,10 +34,9 @@ import {
   type ScopedBillingState,
   trialRequestIsCurrent,
 } from "./billingProviderState";
+import { createEngineBillingClient } from "./engineBillingClient";
 
-type LoadedBilling = Awaited<
-  ReturnType<BillingClient["organizations"]["loadBilling"]>
->;
+type LoadedBilling = Awaited<ReturnType<BillingClient["loadBilling"]>>;
 
 function applyLoadedBilling(
   setState: Dispatch<SetStateAction<ScopedBillingState>>,
@@ -111,7 +105,7 @@ function useBillingRefresh(
     };
     setState(retainBillingState(organizationId, true, null));
     try {
-      const next = await client.organizations.loadBilling();
+      const next = await client.loadBilling();
       if (readRequestIsCurrent(guard, request)) {
         applyLoadedBilling(setState, organizationId, next, blockVersion);
       }
@@ -149,7 +143,7 @@ function useStartBillingTrial(
     guard.billingMutationVersionRef.current++;
     setState(retainBillingState(organizationId, false, null));
     try {
-      const next = await client.organizations.startTrial();
+      const next = await client.startTrial();
       if (
         !trialRequestIsCurrent(
           guard,
@@ -284,9 +278,8 @@ function useScopedBillingState(
 }
 
 /**
- * Dependency-injected core of the billing provider. Billing methods on the SDK
- * facade operate on the active organization, so every result is scoped back to
- * the organization that initiated it. The returned value is memoized so this
+ * Dependency-injected core of the billing provider. Every result is scoped back
+ * to the organization that initiated it. The returned value is memoized so this
  * root-level context reference stays stable across unrelated re-renders — only a
  * real billing/loading/error change churns it. Exported for direct hook testing
  * without the full SDK/session provider stack.
@@ -320,32 +313,21 @@ export function syncBillingBlockAppliesToOrganization(
 export function BillingProvider({ children }: PropsWithChildren) {
   const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const tearleads = useTearleads();
-  const engineHost = useOptionalEngineHost();
   const engineClient = useIdentityEngineClient();
   const { logError } = useLog();
   const { isAuthenticated, organizationId } = useCryptoSession();
-  const rustEngineLifecycleOwned = Boolean(
-    engineHost?.lifecycleSnapshot.hasLifecycleOwner,
-  );
   const activeOrganizationId =
-    isAuthenticated && (!rustEngineLifecycleOwned || engineClient !== null)
-      ? organizationId
-      : null;
-  const billingClient = useMemo<BillingClient>(() => {
-    if (!engineClient || !activeOrganizationId) {
-      return tearleads;
-    }
-    const session = { apiBaseUrl, tearleads };
-    return {
-      network: tearleads.network,
-      organizations: {
-        loadBilling: () =>
-          loadEngineBilling(engineClient, activeOrganizationId, session),
-        startTrial: () =>
-          startEngineTrial(engineClient, activeOrganizationId, session),
-      },
-    };
-  }, [activeOrganizationId, apiBaseUrl, engineClient, tearleads]);
+    isAuthenticated && engineClient ? organizationId : null;
+  const billingClient = useMemo(
+    () =>
+      createEngineBillingClient({
+        engineClient,
+        network: tearleads.network,
+        organizationId: activeOrganizationId,
+        session: { apiBaseUrl, tearleads },
+      }),
+    [activeOrganizationId, apiBaseUrl, engineClient, tearleads],
+  );
   const blockVersionRef = useRef(0);
   const { billingBlockVersion, value } = useScopedBillingState(
     billingClient,

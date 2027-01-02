@@ -1,6 +1,7 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
+import { billingRequest } from "../../../../test/helpers/billing/billingEngine";
 import { createBillingSpyScope } from "../../../../test/helpers/org-manager/billingTestHarness";
 import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
 import type { OpenSubscriptionManagementFn } from "../../../host/AppHostConfig";
@@ -52,25 +53,22 @@ function renderOpenManagementHook(
 }
 
 async function expectManagementUrl(
-  loadBillingManagementUrl: () => Promise<{ managementUrl: string | null }>,
+  getManagementUrl: () => Promise<{ managementUrl: string | null }>,
   expected: string | null,
   online = true,
 ) {
   let pendingLoad: Promise<unknown> | null = null;
   const loadMock = mock(() => {
-    const result = loadBillingManagementUrl();
+    const result = getManagementUrl();
     pendingLoad = result.catch(() => undefined);
     return result;
   });
-  const logged = spyScope.stubOrganizations(
-    { loadBillingManagementUrl: loadMock },
-    online,
-  );
+  const logged = spyScope.stubBilling({ getManagementUrl: loadMock }, online);
   const { result } = renderHook(() => useBillingManagementUrl("org-1", true));
   await waitFor(() => expect(loadMock).toHaveBeenCalledTimes(1));
   await act(async () => {
     await pendingLoad;
-    await Promise.resolve();
+    await Bun.sleep(0);
   });
   await waitFor(() =>
     expect(result.current).toEqual({ managementUrl: expected }),
@@ -103,7 +101,7 @@ test("a failed lookup degrades to no link and is reported while online", async (
 test("a failed lookup while offline is not reported", async () => {
   // Offline, the background read fails on every visit; that is expected.
   const logged = await expectManagementUrl(
-    () => Promise.reject(new TypeError("Failed to fetch")),
+    () => Promise.reject(new Error("Failed to fetch")),
     null,
     false,
   );
@@ -111,23 +109,22 @@ test("a failed lookup while offline is not reported", async () => {
 });
 
 test("a disabled hook never asks", async () => {
-  const loadBillingManagementUrl = mock(() =>
-    Promise.resolve({ managementUrl: "https://rc.example/manage" }),
-  );
-  spyScope.stubOrganizations({ loadBillingManagementUrl });
+  const getManagementUrl = mock(() => ({
+    managementUrl: "https://rc.example/manage",
+  }));
+  spyScope.stubBilling({ getManagementUrl });
 
   const { result } = renderHook(() => useBillingManagementUrl("org-1", false));
 
   expect(result.current).toEqual({ managementUrl: null });
-  expect(loadBillingManagementUrl).not.toHaveBeenCalled();
+  expect(getManagementUrl).not.toHaveBeenCalled();
 });
 
 test("a URL fetched for a previous org never leaks across a switch", async () => {
   // The scope check is what keeps a stale value from showing under a new org
   // before its own fetch resolves.
-  spyScope.stubOrganizations({
-    loadBillingManagementUrl: () =>
-      Promise.resolve({ managementUrl: "https://rc.example/org-1" }),
+  spyScope.stubBilling({
+    getManagementUrl: () => ({ managementUrl: "https://rc.example/org-1" }),
   });
 
   const { result, rerender } = renderHook(
@@ -204,10 +201,9 @@ test("management surfaces a native-sheet failure", async () => {
   expect(onNativeManagementClosed).not.toHaveBeenCalled();
 });
 
-test("replacing the SDK runtime re-fetches for the same organization", async () => {
-  spyScope.stubOrganizations({
-    loadBillingManagementUrl: () =>
-      Promise.resolve({ managementUrl: "https://rc.example/first" }),
+test("another engine is asked again for the same organization", async () => {
+  spyScope.stubBilling({
+    getManagementUrl: () => ({ managementUrl: "https://rc.example/first" }),
   });
   const { rerender, result } = renderHook(() =>
     useBillingManagementUrl("org-1", true),
@@ -216,16 +212,14 @@ test("replacing the SDK runtime re-fetches for the same organization", async () 
     expect(result.current.managementUrl).toBe("https://rc.example/first"),
   );
 
-  // A runtime replacement (identity switch / SDK re-init) with the same
-  // organization and reload token must re-fetch instead of serving the old
-  // runtime's state.
-  spyScope.stubOrganizations({
-    loadBillingManagementUrl: () =>
-      Promise.resolve({ managementUrl: "https://rc.example/second" }),
+  // Another engine (an identity switch) with the same organization and reload
+  // token must be asked instead of serving the old engine's state.
+  spyScope.stubBilling({
+    getManagementUrl: () => ({ managementUrl: "https://rc.example/second" }),
   });
   rerender();
-  // The old runtime's URL must not be visible even while the new runtime's
-  // load is still in flight — its state is scoped out immediately.
+  // The old engine's URL must not be visible even while the new engine's load
+  // is still in flight — its state is scoped out immediately.
   expect(result.current.managementUrl).not.toBe("https://rc.example/first");
   await waitFor(() =>
     expect(result.current.managementUrl).toBe("https://rc.example/second"),
@@ -252,25 +246,20 @@ test("useOpenSubscriptionManagement refuses invalid URLs without calling window.
 });
 
 test("forwards explicit organizationId to management URL and billing history loads", async () => {
-  const loadBillingManagementUrl = mock((_organizationId?: string) =>
-    Promise.resolve({ managementUrl: "https://rc.example/manage" }),
-  );
-  const loadBillingHistory = mock((organizationId?: string) =>
-    Promise.resolve({
-      entries: [],
-      organizationId: organizationId ?? "org-1",
-    }),
-  );
-  spyScope.stubOrganizations({ loadBillingHistory, loadBillingManagementUrl });
+  const getManagementUrl = mock(() => null);
+  const getHistory = mock(() => null);
+  spyScope.stubBilling({ getHistory, getManagementUrl });
 
   renderHook(() => useBillingManagementUrl("org-explicit", true));
   renderHook(() => useBillingHistory("org-explicit", true));
 
   await waitFor(() =>
-    expect(loadBillingManagementUrl).toHaveBeenCalledWith("org-explicit"),
+    expect(getManagementUrl).toHaveBeenCalledWith(
+      billingRequest("org-explicit"),
+    ),
   );
   await waitFor(() =>
-    expect(loadBillingHistory).toHaveBeenCalledWith("org-explicit"),
+    expect(getHistory).toHaveBeenCalledWith(billingRequest("org-explicit")),
   );
 });
 

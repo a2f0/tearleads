@@ -21,10 +21,9 @@ const FAILED_HISTORY: BillingHistorySnapshot = {
 };
 
 /**
- * Loads the active organization's billing lifecycle history through the SDK
- * facade (mirroring how the billing snapshot is loaded). The facade reads the
- * ACTIVE organization, so every result is scoped back to the organization that
- * requested it and stale responses are dropped. `enabled` gates the fetch:
+ * Loads the active organization's billing lifecycle history through the
+ * engine. Every result is scoped back to the organization that requested it and
+ * stale responses are dropped. `enabled` gates the fetch:
  * the panel only requests history for org admins. Disabling it mid-load drops
  * that load and reports nothing in flight, because the panel's Refresh waits
  * on it. `reloadToken` re-fetches when it changes — pass the billing snapshot
@@ -41,10 +40,11 @@ export function useBillingHistory(
     enabled,
     failed: FAILED_HISTORY,
     failureMessage: "Failed to load billing history",
-    read: async (tearleads, engineClient) => {
-      const history = engineClient
-        ? await loadEngineBillingHistory(engineClient, organizationId)
-        : await tearleads.organizations.loadBillingHistory(organizationId);
+    read: async (engineClient) => {
+      const history = await loadEngineBillingHistory(
+        engineClient,
+        organizationId,
+      );
       return history?.organizationId === organizationId
         ? { ...NO_HISTORY, entries: history.entries }
         : FAILED_HISTORY;

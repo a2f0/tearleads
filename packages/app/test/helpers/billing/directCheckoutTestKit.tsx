@@ -1,4 +1,4 @@
-import { mock, spyOn } from "bun:test";
+import { mock } from "bun:test";
 import type {
   DirectCheckoutCapability,
   DirectCheckoutSession,
@@ -10,12 +10,12 @@ import { useDirectCheckoutFlow } from "../../../src/mini-apps/org-manager/billin
 import { DirectCheckoutProvider } from "../../../src/providers/direct-checkout/DirectCheckoutProvider";
 import { AppHostConfigProvider } from "../../../src/providers/host/AppHostConfigProvider";
 import { LogProvider } from "../../../src/providers/logging/LogProvider";
-import * as TearleadsProvider from "../../../src/providers/sdk/TearleadsProvider";
 import { createHostConfigForTest } from "../testHostConfig";
+import { type BillingAnswers, stubBillingEngine } from "./billingEngine";
 
 // spyOn patches the shared module namespace; bun runs every test file in one
-// process, so an unrestored spy would hand OTHER suites a stub Tearleads
-// client (and fail them on a missing store). Restore after each test.
+// process, so an unrestored spy would hand OTHER suites this engine. Restore
+// after each test.
 const spies: { mockRestore: () => void }[] = [];
 export function restoreDirectCheckoutSpies() {
   for (const spy of spies.splice(0)) {
@@ -35,36 +35,22 @@ export const OPTION = {
 };
 export type MountInput = Parameters<DirectCheckoutCapability["mount"]>[0];
 
-export function stubTearleads(overrides?: {
-  createStripeCheckout?: () => Promise<unknown>;
-  createStripeCheckoutSession?: (
-    priceId: string,
-    returnUrl: string,
-    organizationId?: string,
-  ) => Promise<unknown>;
-  loadStripeCheckoutOptions?: () => Promise<unknown>;
-}) {
-  const organizations = {
-    loadStripeCheckoutOptions: mock(
-      overrides?.loadStripeCheckoutOptions ??
-        (() => Promise.resolve({ options: [OPTION] })),
+/** An engine that offers `OPTION` and starts any checkout. */
+export function stubCheckoutEngine(overrides: BillingAnswers = {}) {
+  const answers = {
+    createStripeCheckout: mock(
+      overrides.createStripeCheckout ??
+        (() => ({ clientSecret: "pi_secret", subscriptionId: "sub_1" })),
     ),
-    createStripeCheckout:
-      overrides?.createStripeCheckout ??
-      mock(() =>
-        Promise.resolve({ subscriptionId: "sub_1", clientSecret: "pi_secret" }),
-      ),
     createStripeCheckoutSession: mock(
-      overrides?.createStripeCheckoutSession ??
-        (() => Promise.resolve({ url: null })),
+      overrides.createStripeCheckoutSession ?? (() => ({ url: null })),
     ),
-  };
-  spies.push(
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-      organizations,
-    } as never),
-  );
-  return organizations;
+    getStripeOptions: mock(
+      overrides.getStripeOptions ?? (() => ({ options: [OPTION] })),
+    ),
+  } satisfies BillingAnswers;
+  spies.push(stubBillingEngine(answers));
+  return answers;
 }
 
 /**

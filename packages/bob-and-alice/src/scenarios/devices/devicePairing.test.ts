@@ -8,6 +8,7 @@ import {
 } from "../../harness/groupKeyEpochs";
 import { pairNewDevice } from "../../harness/pairing";
 import { registerSeedIdentity } from "../../harness/registration";
+import { startTrial } from "../../harness/startTrial";
 import { until } from "../../harness/until";
 import { useScenarioWorld } from "../scenarioSetup.testUtils";
 import {
@@ -278,7 +279,7 @@ test("seedless paired devices can create organizations, create groups, share con
   expect(createdOrg).not.toBeNull();
   if (!createdOrg) throw new Error("seedless createOrganization returned null");
   alicePaired.enterOrganization(createdOrg.organizationId);
-  await alicePaired.sdk.organizations.startTrial();
+  await startTrial(alicePaired);
   await alicePaired.idle();
 
   // 2. Seedless paired Alice creates a group, adds Bob, and shares a folder

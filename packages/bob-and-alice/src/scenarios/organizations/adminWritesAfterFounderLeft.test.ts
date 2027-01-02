@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { readText } from "../../harness/documentReads";
 import { expectNoSecurityIncidents } from "../../harness/expectations";
+import { startTrial } from "../../harness/startTrial";
 import { type User, World } from "../../harness/world";
 
 let world: World | null = null;
@@ -31,7 +32,7 @@ test("an admin removes the founder from Admins, then from Members, and goes on w
   });
   if (!second) throw founding.failure("could not found the organization");
   founding.enterOrganization(second.organizationId);
-  await founding.sdk.organizations.startTrial();
+  await startTrial(founding);
   await founding.idle();
   const root = { id: second.containerId, name: "Second" };
   current.model.addContainer({

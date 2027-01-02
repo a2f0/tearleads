@@ -1,7 +1,6 @@
 import type {
   DirectCheckoutCapability,
   EngineClient,
-  Tearleads,
 } from "@tearleads/client-sdk";
 import {
   createEngineStripeCheckout,
@@ -9,6 +8,7 @@ import {
 } from "@tearleads/client-sdk/engine-workflows";
 import type { StripeSyncOptionResponse } from "@tearleads/validators/response";
 import { useCallback, useEffect, useRef } from "react";
+import { requireEngineClient } from "../../../providers/engine/requireEngineClient";
 import { readCheckoutAppearance } from "../billing/checkoutAppearance";
 import {
   CHECKOUT_LABELS,
@@ -204,14 +204,13 @@ export function useMountOnStart(
 }
 
 export interface ConfirmCheckoutDeps {
-  readonly engineClient?: EngineClient | null | undefined;
+  readonly engineClient: EngineClient | null;
   readonly logError: LogError;
   /** Marks activation pending and starts the shared billing poll. */
   readonly onPaid: () => void;
   readonly organizationId: string;
   /** Fetches the offer again after the server refused the chosen plan. */
   readonly reloadOptions: () => void;
-  readonly tearleads: Tearleads;
 }
 
 /**
@@ -284,18 +283,12 @@ async function runHostedStripeCheckout(
 ): Promise<void> {
   try {
     const returnUrl = globalThis.location?.href ?? "";
-    const session = deps.engineClient
-      ? await createEngineStripeCheckoutSession(
-          deps.engineClient,
-          deps.organizationId,
-          priceId,
-          returnUrl,
-        )
-      : await deps.tearleads.organizations.createStripeCheckoutSession(
-          priceId,
-          returnUrl,
-          deps.organizationId,
-        );
+    const session = await createEngineStripeCheckoutSession(
+      requireEngineClient(deps.engineClient),
+      deps.organizationId,
+      priceId,
+      returnUrl,
+    );
     const url = session?.url;
     if (!url || !isValidStripeCheckoutUrl(url)) {
       if (url) {
@@ -383,16 +376,11 @@ export function useConfirmCheckout(
     }
     const { attempt, plan, session } = confirming;
     const startPayment = async () => {
-      const intent = deps.engineClient
-        ? await createEngineStripeCheckout(
-            deps.engineClient,
-            deps.organizationId,
-            plan.priceId,
-          )
-        : await deps.tearleads.organizations.createStripeCheckout(
-            plan.priceId,
-            deps.organizationId,
-          );
+      const intent = await createEngineStripeCheckout(
+        requireEngineClient(deps.engineClient),
+        deps.organizationId,
+        plan.priceId,
+      );
       if (!intent) {
         throw new Error("No signed-in organization to subscribe");
       }
