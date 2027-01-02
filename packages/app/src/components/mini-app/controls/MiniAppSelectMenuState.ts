@@ -18,6 +18,7 @@ import {
   handleSelectMenuKeyDown,
   INITIAL_SELECT_MENU_STATE,
   type MiniAppSelectMenuEvent,
+  type MiniAppSelectMenuKeyControls,
   resolveHighlightMeta,
   transitionMiniAppSelectMenuState,
 } from "./miniAppSelectMenuMachine";
@@ -304,16 +305,7 @@ function useSelectMenuNavigationActions(params: {
   return { commitSelection, highlightEdge, moveHighlight, setHighlightedId };
 }
 
-function useSelectMenuKeyHandlers(params: {
-  closeAndFocusTrigger: () => void;
-  commitSelection: () => void;
-  highlightEdge: (edge: "end" | "start") => void;
-  moveHighlight: (direction: -1 | 1) => void;
-  open: boolean;
-  openList: (initialSearchQuery?: string) => void;
-  optionCount: number;
-  searchable: boolean;
-}) {
+function useSelectMenuKeyHandlers(params: MiniAppSelectMenuKeyControls) {
   const {
     closeAndFocusTrigger,
     commitSelection,

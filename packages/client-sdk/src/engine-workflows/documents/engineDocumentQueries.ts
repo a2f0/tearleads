@@ -169,21 +169,28 @@ async function listEngineFolderMoveIds(
   return [...new Set(folderIds)];
 }
 
+function dispatchListRecoveryFolders(
+  client: EngineClient,
+  input: RecoveryOrganizationQueryInput,
+) {
+  return client.dispatch({
+    ...(input.accessibleOrganizationIds
+      ? { accessibleOrganizationIds: input.accessibleOrganizationIds }
+      : {}),
+    ...(input.currentOrganizationId
+      ? { currentOrganizationId: input.currentOrganizationId }
+      : {}),
+    method: "listRecoveryFolders",
+  });
+}
+
 export async function loadEngineRecoverySummary(
   client: EngineClient,
   input: RecoveryOrganizationQueryInput,
 ): Promise<RecoverySummary | null> {
   const [pendingRes, foldersRes, noticesRes, moveIds] = await Promise.all([
     client.dispatch({ method: "listPendingWrites" }),
-    client.dispatch({
-      ...(input.accessibleOrganizationIds
-        ? { accessibleOrganizationIds: input.accessibleOrganizationIds }
-        : {}),
-      ...(input.currentOrganizationId
-        ? { currentOrganizationId: input.currentOrganizationId }
-        : {}),
-      method: "listRecoveryFolders",
-    }),
+    dispatchListRecoveryFolders(client, input),
     client.dispatch({ method: "listLocalSyncNotices" }),
     listEngineFolderMoveIds(client),
   ]);
@@ -335,15 +342,7 @@ function createEngineRecoveryQueryMethods(
     },
     listRecoveryFolderMoveIds: () => listEngineFolderMoveIds(client),
     async listRecoveryFolders(input) {
-      const response = await client.dispatch({
-        ...(input.accessibleOrganizationIds
-          ? { accessibleOrganizationIds: input.accessibleOrganizationIds }
-          : {}),
-        ...(input.currentOrganizationId
-          ? { currentOrganizationId: input.currentOrganizationId }
-          : {}),
-        method: "listRecoveryFolders",
-      });
+      const response = await dispatchListRecoveryFolders(client, input);
       return response.kind === "recoveryFolders"
         ? response.recoveryFolders.map(mapEngineRecoveryFolder)
         : [];

@@ -1,8 +1,8 @@
 import { useLongPress } from "@tearleads/windowing";
 import {
   type ButtonHTMLAttributes,
+  type ComponentProps,
   createElement,
-  forwardRef,
   type HTMLAttributes,
 } from "react";
 import { classNames } from "../../shared/classNames";
@@ -19,11 +19,11 @@ interface MiniAppRowStyleProps {
 }
 
 type MiniAppRowProps =
-  | (HTMLAttributes<HTMLDivElement> &
+  | (ComponentProps<"div"> &
       MiniAppRowStyleProps & {
         as?: "div";
       })
-  | (HTMLAttributes<HTMLLIElement> &
+  | (ComponentProps<"li"> &
       MiniAppRowStyleProps & {
         as: "li";
       });
@@ -50,26 +50,28 @@ function getMiniAppRowClassName({
   );
 }
 
-export const MiniAppRow = forwardRef<HTMLElement, MiniAppRowProps>(
-  function MiniAppRow(
-    { as = "div", className, density, header, selected, variant, ...props },
-    ref,
-  ) {
-    const rowClassName = getMiniAppRowClassName({
-      className,
-      density,
-      header,
-      selected,
-      variant,
-    });
+export function MiniAppRow({
+  as = "div",
+  className,
+  density,
+  header,
+  selected,
+  variant,
+  ...props
+}: MiniAppRowProps) {
+  const rowClassName = getMiniAppRowClassName({
+    className,
+    density,
+    header,
+    selected,
+    variant,
+  });
 
-    return createElement(as, {
-      ...props,
-      className: rowClassName,
-      ref,
-    });
-  },
-);
+  return createElement(as, {
+    ...props,
+    className: rowClassName,
+  });
+}
 
 export function MiniAppRowButton({
   className,

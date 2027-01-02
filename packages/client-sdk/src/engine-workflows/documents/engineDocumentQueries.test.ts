@@ -303,3 +303,26 @@ test("parseEngineDocumentHistoryVerifiedRanges validates authorityKind, optional
   expect(stripped?.[0]).not.toHaveProperty("authorUserId");
   expect(stripped?.[0]).not.toHaveProperty("writerDeviceId");
 });
+
+test("the recovery list and its summary ask for the same organizations", async () => {
+  const asked: EngineClientCommand[] = [];
+  const queries = createEngineDocumentQueries({
+    dispatch: async (command: EngineClientCommand) => {
+      if (command.method === "listRecoveryFolders") asked.push(command);
+      return { kind: "recoveryFolders", recoveryFolders: [] };
+    },
+  } as unknown as EngineClient);
+  const input = {
+    accessibleOrganizationIds: ["org-1", "org-2"],
+    currentOrganizationId: "org-1",
+  };
+
+  await queries.listRecoveryFolders(input);
+  await queries.getRecoverySummary(input);
+  const command = { ...input, method: "listRecoveryFolders" } as const;
+  expect(asked).toEqual([command, command]);
+
+  // Without organizations the command does not name them at all.
+  await queries.listRecoveryFolders({ currentOrganizationId: null });
+  expect(Object.keys(asked[2] ?? {})).toEqual(["method"]);
+});
