@@ -29,7 +29,6 @@
     "packages/core/crates/tearleads-core/src/handlers": 521,
     "packages/core/crates/tearleads-core/src/keying/container/grants": 266,
     "packages/core/crates/tearleads-core/src/keying/document": 139,
-    "packages/core/crates/tearleads-core/src/keying/principal/policy": 254,
     "packages/core/crates/tearleads-core/src/provenance": 133,
     "packages/core/crates/tearleads-core/src/transparency": 226,
     "packages/core/crates/tearleads-engine/src": 108,
