@@ -1,6 +1,11 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { createRef } from "react";
+import { type ComponentProps, createRef } from "react";
+import {
+  installClipboard,
+  recordClipboardWrites,
+} from "../../../../test/helpers/clipboard";
+import { undoAfterEach } from "../../../../test/helpers/undoAfterEach";
 import {
   MiniAppButton,
   MiniAppCheckbox,
@@ -17,29 +22,29 @@ import {
 } from "../MiniAppLayout";
 import { MiniAppSelectMenu } from "./MiniAppSelectMenu";
 
-const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(
-  Navigator.prototype,
-  "clipboard",
-);
+const restores = undoAfterEach();
 
-afterEach(() => {
-  cleanup();
-  if (originalClipboardDescriptor) {
-    Object.defineProperty(
-      Navigator.prototype,
-      "clipboard",
-      originalClipboardDescriptor,
-    );
-  } else {
-    delete (Navigator.prototype as { clipboard?: Clipboard }).clipboard;
-  }
-});
-
-function installClipboard(writeText: Clipboard["writeText"]): void {
-  Object.defineProperty(Navigator.prototype, "clipboard", {
-    configurable: true,
-    get: () => ({ writeText }),
-  });
+/** A menu with A chosen out of A and B, and what it reported. */
+function renderChoiceMenu(
+  props: Partial<ComponentProps<typeof MiniAppSelectMenu>> = {},
+) {
+  const changes: string[] = [];
+  const view = render(
+    <MiniAppSelectMenu
+      ariaLabel="Choice picker"
+      onChange={(value) => {
+        changes.push(value);
+      }}
+      options={[
+        { id: "a", label: "A" },
+        { id: "b", label: "B" },
+      ]}
+      value="a"
+      {...props}
+    />,
+  );
+  const trigger = view.getByRole("combobox", { name: "Choice picker" });
+  return { changes, trigger, view };
 }
 
 test("mini app buttons preserve default type and variant classes", () => {
@@ -67,10 +72,11 @@ test("mini app buttons preserve default type and variant classes", () => {
 test("mini app clipboard button copies non-empty values after caller click handlers", async () => {
   const copied: string[] = [];
   const clickOrder: string[] = [];
-  installClipboard((value) => {
-    copied.push(value);
-    clickOrder.push("clipboard");
-    return Promise.resolve();
+  installClipboard(restores, {
+    writeText: async (value) => {
+      copied.push(value);
+      clickOrder.push("clipboard");
+    },
   });
   const view = render(
     <MiniAppClipboardButton
@@ -101,11 +107,7 @@ test("mini app clipboard button copies non-empty values after caller click handl
 });
 
 test("mini app clipboard button disables empty values and respects prevented clicks", () => {
-  const copied: string[] = [];
-  installClipboard((value) => {
-    copied.push(value);
-    return Promise.resolve();
-  });
+  const copied = recordClipboardWrites(restores);
   const blankView = render(
     <MiniAppClipboardButton label="Copy blank" value="  " />,
   );
@@ -135,11 +137,7 @@ test("mini app clipboard button disables empty values and respects prevented cli
 });
 
 test("mini app clipboard button resolves a function value at click time", () => {
-  const copied: string[] = [];
-  installClipboard((value) => {
-    copied.push(value);
-    return Promise.resolve();
-  });
+  const copied = recordClipboardWrites(restores);
   let current = "first";
   const view = render(
     <MiniAppClipboardButton label="Copy lazy" value={() => current} />,
@@ -163,11 +161,7 @@ test("mini app clipboard button resolves a function value at click time", () => 
 });
 
 test("mini app clipboard button skips a function value that resolves empty", () => {
-  const copied: string[] = [];
-  installClipboard((value) => {
-    copied.push(value);
-    return Promise.resolve();
-  });
+  const copied = recordClipboardWrites(restores);
   const view = render(
     <MiniAppClipboardButton label="Copy empty lazy" value={() => "  "} />,
   );
@@ -249,21 +243,7 @@ test("mini app checkboxes preserve label activation and imperative focus", () =>
 });
 
 test("mini app select menu does not report re-selecting the current option", () => {
-  const changes: string[] = [];
-  const view = render(
-    <MiniAppSelectMenu
-      ariaLabel="Choice picker"
-      onChange={(value) => {
-        changes.push(value);
-      }}
-      options={[
-        { id: "a", label: "A" },
-        { id: "b", label: "B" },
-      ]}
-      value="a"
-    />,
-  );
-  const trigger = view.getByRole("combobox", { name: "Choice picker" });
+  const { changes, trigger, view } = renderChoiceMenu();
   const pick = (label: string) => {
     fireEvent.click(trigger);
     // The closed trigger also shows the selected label; pick the option.
@@ -288,21 +268,7 @@ test("mini app select menu does not report re-selecting the current option", () 
 });
 
 test("mini app select menu keyboard commit of the current option is silent", () => {
-  const changes: string[] = [];
-  const view = render(
-    <MiniAppSelectMenu
-      ariaLabel="Choice picker"
-      onChange={(value) => {
-        changes.push(value);
-      }}
-      options={[
-        { id: "a", label: "A" },
-        { id: "b", label: "B" },
-      ]}
-      value="a"
-    />,
-  );
-  const trigger = view.getByRole("combobox", { name: "Choice picker" });
+  const { changes, trigger, view } = renderChoiceMenu();
 
   // Enter opens with the current option highlighted; Enter again commits it.
   fireEvent.keyDown(trigger, { key: "Enter" });
@@ -318,19 +284,7 @@ test("mini app select menu keyboard commit of the current option is silent", () 
 });
 
 test("mini app select menu closes a portaled list when the page scrolls", () => {
-  const view = render(
-    <MiniAppSelectMenu
-      ariaLabel="Choice picker"
-      onChange={() => undefined}
-      options={[
-        { id: "a", label: "A" },
-        { id: "b", label: "B" },
-      ]}
-      portaled
-      value="a"
-    />,
-  );
-  const trigger = view.getByRole("combobox", { name: "Choice picker" });
+  const { trigger, view } = renderChoiceMenu({ portaled: true });
 
   fireEvent.click(trigger);
   const listbox = view.getByRole("listbox");
@@ -343,16 +297,9 @@ test("mini app select menu closes a portaled list when the page scrolls", () => 
 });
 
 test("mini app select menu keeps an in-flow list open when the page scrolls", () => {
-  const view = render(
-    <MiniAppSelectMenu
-      ariaLabel="Choice picker"
-      onChange={() => undefined}
-      options={[{ id: "a", label: "A" }]}
-      value="a"
-    />,
-  );
+  const { trigger, view } = renderChoiceMenu();
 
-  fireEvent.click(view.getByRole("combobox", { name: "Choice picker" }));
+  fireEvent.click(trigger);
   expect(view.getByRole("listbox")).toBeTruthy();
 
   // Not portaled: the list scrolls with its trigger, so nothing to re-anchor.
@@ -361,20 +308,9 @@ test("mini app select menu keeps an in-flow list open when the page scrolls", ()
 });
 
 test("mini app select menu reports a re-select when asked to", () => {
-  const changes: string[] = [];
-  const view = render(
-    <MiniAppSelectMenu
-      ariaLabel="Sort picker"
-      onChange={(value) => {
-        changes.push(value);
-      }}
-      options={[{ id: "a", label: "A" }]}
-      reportReselect
-      value="a"
-    />,
-  );
+  const { changes, trigger, view } = renderChoiceMenu({ reportReselect: true });
 
-  fireEvent.click(view.getByRole("combobox", { name: "Sort picker" }));
+  fireEvent.click(trigger);
   fireEvent.click(view.getByRole("option", { name: "A" }));
 
   expect(changes).toEqual(["a"]);

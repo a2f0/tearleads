@@ -1,17 +1,16 @@
-import { forwardRef, type InputHTMLAttributes } from "react";
+import type { ComponentProps } from "react";
 import { classNames } from "../../shared/classNames";
 import "./MiniAppRange.css";
 
-export const MiniAppRange = forwardRef<
-  HTMLInputElement,
-  Omit<InputHTMLAttributes<HTMLInputElement>, "type">
->(function MiniAppRange({ className, ...props }, ref) {
+export function MiniAppRange({
+  className,
+  ...props
+}: Omit<ComponentProps<"input">, "type">) {
   return (
     <input
       {...props}
       className={classNames("mini-app-range", className)}
-      ref={ref}
       type="range"
     />
   );
-});
+}

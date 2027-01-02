@@ -1,16 +1,12 @@
-import {
-  useCurrentWindow,
-  useWindowTitleBarAction,
-} from "@tearleads/windowing";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useWindowTitleBarAction } from "@tearleads/windowing";
+import { useMemo } from "react";
 import {
   CheckIcon,
   ClipboardIcon,
 } from "../../../components/icons/themedIcons";
+import { useClipboardCopy } from "../../../components/mini-app/controls/MiniAppButton";
 
 const COPY_REPORT_LABEL = "Copy report for support";
-const CLIPBOARD_COPIED_STATUS_TEXT = "Successfully copied to clipboard";
-const CLIPBOARD_COPIED_STATE_DURATION_MS = 1200;
 const COPY_REPORT_ICON = <ClipboardIcon aria-hidden size={18} />;
 const COPIED_ICON = <CheckIcon aria-hidden size={18} />;
 
@@ -18,62 +14,17 @@ const COPIED_ICON = <CheckIcon aria-hidden size={18} />;
 export function useSystemMonitorCopyReportAction(
   buildReport: () => string,
 ): void {
-  const currentWindow = useCurrentWindow();
-  const [copied, setCopied] = useState(false);
-  const copiedTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      if (copiedTimeoutRef.current) {
-        clearTimeout(copiedTimeoutRef.current);
-      }
-    };
-  }, []);
-
-  const handleCopy = useCallback(() => {
-    // The Clipboard API is genuinely absent in insecure contexts.
-    if (!navigator.clipboard) {
-      return;
-    }
-
-    const report = buildReport();
-    if (report.trim().length === 0) {
-      return;
-    }
-
-    void navigator.clipboard
-      .writeText(report)
-      .then(() => {
-        if (!mountedRef.current) {
-          return;
-        }
-        if (copiedTimeoutRef.current) {
-          clearTimeout(copiedTimeoutRef.current);
-        }
-        setCopied(true);
-        currentWindow?.showStatusMessage(CLIPBOARD_COPIED_STATUS_TEXT);
-        copiedTimeoutRef.current = setTimeout(() => {
-          if (mountedRef.current) {
-            setCopied(false);
-          }
-          copiedTimeoutRef.current = null;
-        }, CLIPBOARD_COPIED_STATE_DURATION_MS);
-      })
-      .catch(() => undefined);
-  }, [buildReport, currentWindow]);
+  const { copied, copy } = useClipboardCopy({ reportsFailure: false });
 
   const action = useMemo(
     () => ({
       icon: copied ? COPIED_ICON : COPY_REPORT_ICON,
       id: "system-monitor-copy-report",
       label: COPY_REPORT_LABEL,
-      onClick: handleCopy,
+      onClick: () => copy(buildReport()),
       priority: 100,
     }),
-    [copied, handleCopy],
+    [buildReport, copied, copy],
   );
 
   useWindowTitleBarAction(action);
