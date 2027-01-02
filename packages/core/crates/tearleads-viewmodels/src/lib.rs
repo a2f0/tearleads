@@ -10,7 +10,7 @@ pub mod documents;
 mod handlers;
 /// Headless runtime lifecycle state machines and host profile policy (`SliceId::Runtime`).
 pub mod runtime;
-/// Subscribable slice identifiers, revision counters, snapshots, and observers.
+/// Slice identifiers and revision counters.
 pub mod slice;
 /// Headless store state machines partitioned across ViewModel slices.
 pub mod slices;
@@ -19,9 +19,6 @@ pub mod store;
 
 use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse};
 use thiserror::Error;
-
-/// Semantic version of `tearleads-viewmodels`.
-pub const VIEWMODELS_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Protobuf RPC method prefix owned by `tearleads-viewmodels`.
 pub const VIEWMODELS_METHOD_PREFIX: &str = "tearleads.viewmodels.v1.";
@@ -100,27 +97,16 @@ mod tests {
     };
 
     use super::*;
-    use crate::slice::{SliceId, SliceObserver, SliceRevision};
+    use crate::slice::{SliceId, SliceRevision};
     use crate::store::{MAX_VIEWMODEL_SESSIONS, SessionRegistry, ViewModelSession};
     use crate::test_rpc::{call_rpc, call_rpc_err};
-
-    struct RecordingObserver(Vec<(SliceId, SliceRevision)>);
-
-    impl SliceObserver for RecordingObserver {
-        fn on_slice_changed(&mut self, slice: SliceId, revision: SliceRevision) {
-            self.0.push((slice, revision));
-        }
-    }
 
     #[test]
     fn touching_one_slice_does_not_bump_unrelated_slices() {
         let mut session = ViewModelSession::new(1, "db:id:epoch".to_owned());
-        let mut observer = RecordingObserver(Vec::new());
 
-        let dirty = session.mark_dirty_and_notify(
-            &[SliceId::SyncQueues, SliceId::SyncQueues, SliceId::Explorer],
-            &mut observer,
-        );
+        let dirty =
+            session.mark_dirty(&[SliceId::SyncQueues, SliceId::SyncQueues, SliceId::Explorer]);
         assert_eq!(
             dirty,
             vec![
@@ -128,7 +114,6 @@ mod tests {
                 (SliceId::SyncQueues, SliceRevision(1)),
             ]
         );
-        assert_eq!(observer.0, dirty);
         assert_eq!(session.revision(SliceId::Explorer), SliceRevision(1));
         assert_eq!(session.revision(SliceId::SyncQueues), SliceRevision(1));
         assert_eq!(session.revision(SliceId::Runtime), SliceRevision(0));

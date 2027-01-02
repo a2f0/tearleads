@@ -1,27 +1,17 @@
-//! Encrypted Blob Store v2 chunked AES-256-GCM streaming encryption and
-//! random-access range decryption matching
-//! `packages/client-sdk/src/data/blobs/encryptedBlobByteSource.ts`.
+//! The AES-256-GCM sealing and opening of one chunk of an Encrypted Blob Store
+//! v2 blob. The byte sources in `sources.rs` go through the chunks.
 
 use tearleads_client::ports::BulkCryptoPort;
-use tearleads_core::keying::base64::encode_canonical_base64;
 
 use super::envelope::{
-    AES_GCM_IV_BYTES, AES_GCM_TAG_BYTES, ENCRYPTED_BLOB_CHUNK_SIZE, ENCRYPTED_BLOB_STORE_FORMAT,
-    ENCRYPTED_BLOB_STORE_VERSION, EncryptedBlobEnvelope, KeyDerivationEnvelope,
-    ParsedEncryptedBlobEnvelope, get_chunk_count, get_chunk_plaintext_byte_length,
-    serialize_encrypted_blob_envelope,
+    AES_GCM_IV_BYTES, AES_GCM_TAG_BYTES, ENCRYPTED_BLOB_CHUNK_SIZE, ParsedEncryptedBlobEnvelope,
+    get_chunk_plaintext_byte_length,
 };
 use super::{BlobByteSource, BlobError};
 
-const CIPHER_AES_256_GCM: &str = "aes-256-gcm";
-
 /// Derives per-chunk 12-byte AES-GCM IV via bitwise XOR of the trailing
 /// big-endian `u32` word with `chunk_index`.
-#[must_use]
-pub fn derive_chunk_iv(
-    base_iv: &[u8; AES_GCM_IV_BYTES],
-    chunk_index: u32,
-) -> [u8; AES_GCM_IV_BYTES] {
+fn derive_chunk_iv(base_iv: &[u8; AES_GCM_IV_BYTES], chunk_index: u32) -> [u8; AES_GCM_IV_BYTES] {
     let mut iv = *base_iv;
     let tail = u32::from_be_bytes([iv[8], iv[9], iv[10], iv[11]]);
     let xored = (tail ^ chunk_index).to_be_bytes();
@@ -37,7 +27,7 @@ pub fn derive_chunk_iv(
 ///
 /// # Errors
 /// Returns [`BlobError::InvalidInput`] if `namespace` or `storage_key` exceeds `u32::MAX` bytes.
-pub fn chunk_additional_data(
+fn chunk_additional_data(
     namespace: &str,
     storage_key: &str,
     chunk_index: u32,
@@ -85,59 +75,6 @@ pub(super) fn encrypt_one_chunk<C: BulkCryptoPort + ?Sized>(
     Ok(ciphertext)
 }
 
-/// Encrypts `plaintext` into the complete v2 wire payload using `crypto` (`BulkCryptoPort`).
-///
-/// # Errors
-/// Returns [`BlobError::InvalidInput`] or [`BlobError::Crypto`].
-pub fn encrypt_blob_bytes<C: BulkCryptoPort + ?Sized>(
-    crypto: &C,
-    key: &[u8; 32],
-    base_iv: &[u8; AES_GCM_IV_BYTES],
-    namespace: &str,
-    storage_key: &str,
-    key_derivation: Option<KeyDerivationEnvelope>,
-    plaintext: &[u8],
-) -> Result<Vec<u8>, BlobError> {
-    if namespace.is_empty() {
-        return Err(BlobError::InvalidInput(
-            "Encrypted blob store namespace must be non-empty.".to_owned(),
-        ));
-    }
-    let plaintext_len = u64::try_from(plaintext.len()).unwrap_or(u64::MAX);
-    let chunk_count = get_chunk_count(plaintext_len)?;
-    let envelope = EncryptedBlobEnvelope {
-        chunk_count,
-        chunk_size: ENCRYPTED_BLOB_CHUNK_SIZE,
-        cipher: CIPHER_AES_256_GCM.to_owned(),
-        format: ENCRYPTED_BLOB_STORE_FORMAT.to_owned(),
-        iv: encode_canonical_base64(base_iv),
-        key_derivation,
-        plaintext_byte_length: plaintext_len,
-        version: ENCRYPTED_BLOB_STORE_VERSION,
-    };
-    let (header_bytes, prefix_bytes) = serialize_encrypted_blob_envelope(&envelope)?;
-    let total_cap = prefix_bytes.len()
-        + plaintext.len()
-        + usize::try_from(chunk_count).unwrap_or(0) * AES_GCM_TAG_BYTES;
-    let mut out = Vec::with_capacity(total_cap);
-    out.extend_from_slice(&prefix_bytes);
-
-    let seal_key = BlobChunkSealKey {
-        key,
-        base_iv,
-        namespace,
-        storage_key,
-    };
-    for chunk_index in 0..chunk_count {
-        let start = usize::try_from(chunk_index).unwrap_or(0) * ENCRYPTED_BLOB_CHUNK_SIZE;
-        let len = get_chunk_plaintext_byte_length(plaintext_len, chunk_index)?;
-        let slice = plaintext.get(start..start + len).unwrap_or(&[]);
-        let ciphertext = encrypt_one_chunk(crypto, &seal_key, &header_bytes, chunk_index, slice)?;
-        out.extend_from_slice(&ciphertext);
-    }
-    Ok(out)
-}
-
 pub(super) fn decrypt_one_chunk<S: BlobByteSource + ?Sized, C: BulkCryptoPort + ?Sized>(
     source: &S,
     parsed: &ParsedEncryptedBlobEnvelope,
@@ -174,70 +111,15 @@ pub(super) fn decrypt_one_chunk<S: BlobByteSource + ?Sized, C: BulkCryptoPort + 
 }
 
 /// Key and AAD scope needed to authenticate and decrypt chunks of an encrypted v2 blob.
-pub struct BlobDecryptContext<'a> {
+pub(super) struct BlobDecryptContext<'a> {
     /// AES-256-GCM key bytes.
-    pub key: &'a [u8; 32],
+    pub(super) key: &'a [u8; 32],
     /// Encrypted blob store namespace bound in chunk AAD.
-    pub namespace: &'a str,
+    pub(super) namespace: &'a str,
     /// Storage key bound in chunk AAD.
-    pub storage_key: &'a str,
+    pub(super) storage_key: &'a str,
 }
 
 tearleads_core::debug_fields! { BlobDecryptContext<'_> {
     key: "[REDACTED]", namespace, storage_key
 } }
-
-/// Decrypts an arbitrary plaintext byte range `[offset, offset + len)` from an
-/// encrypted v2 `BlobByteSource`, authenticating every overlapping 5 MiB chunk
-/// (including chunk `0` when `plaintext_byte_length == 0` and `len == 0`).
-///
-/// # Errors
-/// Returns [`BlobError::InvalidInput`] on out-of-range reads or
-/// [`BlobError::Integrity`] on authentication/format failures.
-pub fn decrypt_blob_range<S: BlobByteSource + ?Sized, C: BulkCryptoPort + ?Sized>(
-    source: &S,
-    parsed: &ParsedEncryptedBlobEnvelope,
-    crypto: &C,
-    ctx: &BlobDecryptContext<'_>,
-    offset: u64,
-    len: usize,
-) -> Result<Vec<u8>, BlobError> {
-    let end = offset
-        .checked_add(u64::try_from(len).unwrap_or(u64::MAX))
-        .ok_or_else(|| BlobError::InvalidInput("Blob read range overflow.".to_owned()))?;
-    if end > parsed.envelope.plaintext_byte_length {
-        return Err(BlobError::InvalidInput(
-            "Blob read range exceeds plaintext byte length.".to_owned(),
-        ));
-    }
-    if len == 0 {
-        if parsed.envelope.plaintext_byte_length == 0 {
-            let _ = decrypt_one_chunk(source, parsed, crypto, ctx, 0)?;
-        }
-        return Ok(Vec::new());
-    }
-    let chunk_size_u64 = u64::try_from(ENCRYPTED_BLOB_CHUNK_SIZE).unwrap_or(1);
-    let first_chunk = u32::try_from(offset / chunk_size_u64).unwrap_or(0);
-    let last_chunk = u32::try_from((end - 1) / chunk_size_u64).unwrap_or(0);
-    let mut output = vec![0_u8; len];
-    for chunk_index in first_chunk..=last_chunk {
-        let plain = decrypt_one_chunk(source, parsed, crypto, ctx, chunk_index)?;
-        let chunk_offset = u64::from(chunk_index) * chunk_size_u64;
-        let chunk_end = chunk_offset + u64::try_from(plain.len()).unwrap_or(0);
-        let inter_start = offset.max(chunk_offset);
-        let inter_end = end.min(chunk_end);
-        if inter_start < inter_end {
-            let src_start = usize::try_from(inter_start - chunk_offset).unwrap_or(0);
-            let src_end = usize::try_from(inter_end - chunk_offset).unwrap_or(0);
-            let dst_start = usize::try_from(inter_start - offset).unwrap_or(0);
-            let dst_end = usize::try_from(inter_end - offset).unwrap_or(0);
-            if let (Some(src), Some(dst)) = (
-                plain.get(src_start..src_end),
-                output.get_mut(dst_start..dst_end),
-            ) {
-                dst.copy_from_slice(src);
-            }
-        }
-    }
-    Ok(output)
-}

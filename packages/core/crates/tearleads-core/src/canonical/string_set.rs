@@ -114,20 +114,6 @@ impl StringSet {
         self.index.retain(|k, _| predicate(k.as_str()));
     }
 
-    /// Returns `true` if `self` and `other` share no elements.
-    #[inline(never)]
-    #[must_use]
-    pub fn is_disjoint(&self, other: &Self) -> bool {
-        self.index.keys().all(|k| !other.index.contains_key(k))
-    }
-
-    /// Returns `true` if every element of `self` is contained in `other`.
-    #[inline(never)]
-    #[must_use]
-    pub fn is_subset(&self, other: &Self) -> bool {
-        self.index.keys().all(|k| other.index.contains_key(k))
-    }
-
     /// Iterates elements present in `self` and absent from `other` in
     /// ascending lexicographical order.
     #[inline(never)]
@@ -259,11 +245,6 @@ mod tests {
 
         let a: StringSet = ["b".to_owned(), "a".to_owned()].into_iter().collect();
         let b = StringSet::from(["a".to_owned(), "b".to_owned(), "c".to_owned()]);
-        let c = StringSet::from(["d".to_owned()]);
-        assert!(a.is_subset(&b));
-        assert!(!b.is_subset(&a));
-        assert!(a.is_disjoint(&c));
-        assert!(!a.is_disjoint(&b));
         assert_eq!(
             b.difference(&a).map(String::as_str).collect::<Vec<_>>(),
             vec!["c"]
