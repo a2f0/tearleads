@@ -30,7 +30,9 @@ async function firstFailure(
       );
     } catch (error) {
       if (!(error instanceof ChaosRunError)) throw error;
-      if (failureKind(error.record.failure) === wanted) return error.record;
+      const kind = failureKind(error.record.failure);
+      if (kind === wanted) return error.record;
+      console.log(`Failed in another way: ${kind}`);
     }
   }
   return null;
@@ -51,7 +53,7 @@ test(
     console.log(`Looking for: ${wanted}`);
     const first = await firstFailure(saved.operations, wanted);
     if (!first) {
-      throw new Error(`The run passed ${attempts} times; nothing to shrink`);
+      throw new Error(`The run did not fail like that in ${attempts} attempts`);
     }
     let path = await save(first);
     let smallest = first;

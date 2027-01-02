@@ -97,16 +97,13 @@ async function run(
   const state = await createChaosState(world, cleanups);
   const next = plan(state);
   const applied: ChaosOperation[] = [];
-  for (let operation = await next(); operation; operation = await next()) {
-    applied.push(operation);
-    try {
+  try {
+    for (let operation = await next(); operation; operation = await next()) {
+      applied.push(operation);
       if (!(await applyOperation(state, operation))) applied.pop();
-    } catch (error) {
-      throw new ChaosRunError(
-        recordFailure(state, start, applied, error),
-        error,
-      );
     }
+  } catch (error) {
+    throw new ChaosRunError(recordFailure(state, start, applied, error), error);
   }
   return applied;
 }
