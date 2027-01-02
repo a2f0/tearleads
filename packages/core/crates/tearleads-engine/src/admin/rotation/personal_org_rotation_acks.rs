@@ -18,7 +18,7 @@ use crate::sync::http::SyncHttpClient;
 use crate::sync::ids::{OrganizationId, PrincipalId, StateHash};
 pub(super) use crate::sync::mutations::VerifiedWriterProjection as VerifiedRotationProjection;
 use crate::sync::mutations::{
-    ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead,
+    ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead, PinnedReciteScope,
     match_acknowledged_mutations_by_container_id,
     persist_acknowledged_container_mutations_atomically, recite_pinned_descendants_best_effort,
 };
@@ -312,8 +312,7 @@ where
         storage,
         client,
         rng,
-        committed.organization_id.as_str(),
-        &ancestor_ids,
+        &PinnedReciteScope::below(committed.organization_id.as_str(), &ancestor_ids),
         ctx,
     )?;
     for cid in recited {

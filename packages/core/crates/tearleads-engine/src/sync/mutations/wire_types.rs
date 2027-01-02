@@ -78,26 +78,8 @@ pub struct ContainerMutationKekAck {
 /// Validated hash-only acknowledgement from container create/share/rekey/revoke/move.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContainerMutationAck {
-    /// 64-hex bundle citation digest.
-    pub bundle_digest: String,
-    /// Container ID.
-    pub container_id: String,
-    /// Owning organization ID.
-    pub organization_id: String,
-    /// Parent container ID (`None` for root).
-    pub parent_id: Option<String>,
-    /// Optional system slot (`sys_v1_...`).
-    pub system_slot: Option<String>,
-    /// Verified manifest epoch (`>= 1`).
-    pub manifest_epoch: u64,
-    /// 64-hex `manifestHash`.
-    pub manifest_hash: String,
-    /// 64-hex `eventHash`.
-    pub event_hash: String,
-    /// Server creation timestamp.
-    pub created_at: String,
-    /// Server update timestamp.
-    pub updated_at: String,
+    /// The folder and its committed state.
+    pub head: ContainerHeadAck,
     /// Committed KEK hashes.
     pub container_kek: ContainerMutationKekAck,
 }
@@ -121,9 +103,10 @@ pub struct ContainerCreateWithMetadataAck {
     pub metadata_document: DocumentCreateAck,
 }
 
-/// Validated acknowledgement for `POST /containers/{id}/recite`.
+/// The folder state that the server committed. `POST /containers/{id}/recite` answers
+/// nothing else.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContainerReciteAck {
+pub struct ContainerHeadAck {
     /// 64-hex bundle citation digest.
     pub bundle_digest: String,
     /// Container ID.
@@ -134,7 +117,7 @@ pub struct ContainerReciteAck {
     pub parent_id: Option<String>,
     /// Optional system slot.
     pub system_slot: Option<String>,
-    /// Verified manifest epoch (`>= 2`).
+    /// Verified manifest epoch (`>= 1`).
     pub manifest_epoch: u64,
     /// 64-hex `manifestHash`.
     pub manifest_hash: String,
@@ -146,7 +129,7 @@ pub struct ContainerReciteAck {
     pub updated_at: String,
 }
 
-impl ContainerReciteAck {
+impl ContainerHeadAck {
     /// Whether this names the folder of `plan`, in the same place.
     pub(super) fn names_folder_of(&self, plan: &ContainerMutationPlanHead) -> bool {
         self.container_id == plan.container_id
@@ -336,24 +319,21 @@ pub(crate) fn classify_parkable_move_error<'a>(
 }
 
 /// Classifies terminal 4xx HTTP / 2FA intent-replay errors into `local_intents`
-/// error state via CAS and returns `Ok(true)` when parked; transient failures
-/// propagate as `Err(err)`.
+/// error state via CAS; transient failures propagate as `Err(err)`.
 ///
 /// # Errors
 /// Returns [`SyncError`] on transient transport/5xx errors or SQLite failure.
-pub fn park_or_propagate_intent_http_error<S: StoragePort + ?Sized>(
+pub(super) fn park_or_propagate_intent_http_error<S: StoragePort + ?Sized>(
     storage: &mut S,
-    lane: LocalIntentLane,
     intent: &LocalIntentRecord,
     err: SyncError,
-    denied_code: &str,
     now_iso: &str,
-) -> Result<bool, SyncError> {
-    let classify = match lane {
-        LocalIntentLane::ContainerMove => classify_parkable_move_error,
-        _ => classify_parkable_intent_http_error,
+) -> Result<(), SyncError> {
+    let parkable = match intent.lane {
+        LocalIntentLane::ContainerMove => classify_parkable_move_error(&err, "move_access_denied"),
+        _ => classify_parkable_intent_http_error(&err, "write_access_denied"),
     };
-    let Some((status, code)) = classify(&err, denied_code) else {
+    let Some((status, code)) = parkable else {
         return Err(err);
     };
     let msg = err.to_string();
@@ -361,10 +341,10 @@ pub fn park_or_propagate_intent_http_error<S: StoragePort + ?Sized>(
         &intent.hold,
         LocalIntentHold::Held { kind, .. } if kind == WOKEN_REFUSED_MOVE_HOLD_KIND
     );
-    let parked = record_local_intent_error_cas(
+    let _ = record_local_intent_error_cas(
         storage,
         &RecordIntentErrorCas {
-            lane,
+            lane: intent.lane,
             subject_id: &intent.subject_id,
             expected_id: &intent.id,
             expected_updated_at: &intent.updated_at,
@@ -375,7 +355,7 @@ pub fn park_or_propagate_intent_http_error<S: StoragePort + ?Sized>(
             now_iso,
         },
     )?;
-    Ok(parked)
+    Ok(())
 }
 
 /// Returns `true` when `err` explicitly reports that a document targeted by a

@@ -22,13 +22,13 @@ use super::plan_create_assemble::{
 use super::plan_helpers::{
     ProjectionLeaf, initial_group_grant_lists, mint_epoch_one_kek, read_projection_leaf_wire,
 };
+use super::plan_kek_rotate::wrap_for_parent;
 use super::projection_verify::ContainerProjectionWire;
 use super::wire_types::{ContainerMutationPlanHead, MAX_CONTAINER_PATH_LENGTH};
 #[cfg(test)]
 use super::wraps::build_container_user_wrap;
 use super::wraps::{
-    CallerUnwrapKeys, ParentContainerWrapTarget, assert_parent_public_key_matches_held_kek,
-    build_container_group_wrap, build_container_parent_wrap, resolve_author_access_on_projection,
+    CallerUnwrapKeys, build_container_group_wrap, resolve_author_access_on_projection,
     unwrap_container_kek_path_for_mutation,
 };
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -238,27 +238,9 @@ fn build_child_create_wraps<R: RngPort + ?Sized>(
     rng: &mut R,
     spec: &ChildCreateWrapSpec<'_>,
 ) -> Result<Vec<Value>, SyncError> {
-    let target = spec.parent.as_parent()?;
-    let parent_pk = target.public_key.for_wrapping()?;
-    assert_parent_public_key_matches_held_kek(
-        spec.parent.container_id,
-        spec.parent.key_epoch_id,
-        parent_pk,
-        spec.unwrapped_keks,
-    )?;
-    let parent_ep_hash = spec.parent.key_epoch_hash()?;
-    let (parent_wrap, _) = build_container_parent_wrap(
-        rng,
-        spec.epoch_id,
-        spec.manifest_hash,
-        &ParentContainerWrapTarget {
-            container_id: spec.parent.container_id,
-            key_epoch_id: spec.parent.key_epoch_id,
-            key_epoch_hash: parent_ep_hash,
-            public_key_b64: parent_pk,
-        },
-        spec.container_kek,
-    )?;
+    let key = (spec.epoch_id, spec.manifest_hash);
+    let parent = spec.parent.as_parent()?;
+    let parent_wrap = wrap_for_parent(rng, &parent, key, spec.container_kek, spec.unwrapped_keks)?;
     let mut wraps = vec![parent_wrap];
     for &(pol, _) in spec.initial_group_grants {
         spec.checkpoints.check_group(pol)?;

@@ -157,7 +157,7 @@ impl LiveClient {
 pub fn create_shared_folder(alice: &mut LiveClient, bob_id: &str, root_cid: &str) -> String {
     let root_proj = alice.verify_container_projection(root_cid);
     let created = alice.create_child_container(root_proj.projection);
-    let folder_id = created.ack.container.container_id.clone();
+    let folder_id = created.ack.container.head.container_id.clone();
     alice.share_container_with_user(&folder_id, created.writer_projection, bob_id, "write");
     folder_id
 }

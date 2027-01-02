@@ -11,13 +11,11 @@ use zeroize::Zeroizing;
 
 use crate::sync::containers::crawl_container_parent_lane;
 use crate::sync::coordinator::SyncLanePorts;
-use crate::sync::document_write::{
-    DocumentCreateAck, DocumentCreatePlanExpectation, create_document_on_server,
-};
+use crate::sync::document_write::{DocumentCreateAck, create_document_on_server};
 use crate::sync::error::HttpStatusError;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
-    ContainerMutationContext, ContainerProjectionWire, projection_for_wrapping,
+    ContainerMutationContext, ContainerProjectionWire, DocumentCreatePlan, projection_for_wrapping,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::{
@@ -30,9 +28,7 @@ use super::{
     warm_projection_signers, with_warmed_signers,
 };
 use crate::seed::SeedError;
-use crate::seed::document_builder::{
-    BuiltSeedDocument, SeededDocumentCreatePlan, build_seeded_document_create_plan,
-};
+use crate::seed::document_builder::{BuiltSeedDocument, build_seeded_document_create_plan};
 use crate::seed::refusals_remote_helpers::{
     projection_leaf_container_id, projection_leaf_parent_id,
 };
@@ -218,7 +214,7 @@ pub(in crate::seed) fn build_create_plan_with_kek_repair<
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
     warmed_slot: &mut Option<WriterKeyMap>,
-) -> Result<SeededDocumentCreatePlan, SeedError> {
+) -> Result<DocumentCreatePlan, SeedError> {
     match build_seeded_document_create_plan(
         lane.crypto,
         lane.rng,
@@ -291,15 +287,7 @@ pub(in crate::seed) fn create_seeded_document_with_recovery<
             lane.storage,
             lane.client,
             &plan.request,
-            &DocumentCreatePlanExpectation {
-                expected_document_id: &plan.document_id,
-                expected_content_key_epoch: 1,
-                expected_bundle_digest: &plan.bundle_digest,
-                expected_event_hash: &plan.event_hash,
-                expected_manifest_hash: &plan.manifest_hash,
-                expected_target_hash: &plan.target_hash,
-                expected_seed_update_id: plan.seed_update_id.as_deref(),
-            },
+            &plan.expectation(),
             Some(("documents", target.local_id, &target.built.version_vector)),
         ) {
             Ok(ack) => {

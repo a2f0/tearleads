@@ -12,9 +12,7 @@ use tearleads_engine::crdt::document_shape::{
 use tearleads_engine::crdt::{create_document_with_peer_id, export_all_updates};
 use tearleads_engine::seed::document_builder::build_document_create_plan;
 use tearleads_engine::sync::document_sync_wire::MAX_DOCUMENT_SYNC_REQUEST_BYTES;
-use tearleads_engine::sync::document_write::{
-    DocumentCreatePlanExpectation, create_document_on_server, random_uuid_v4,
-};
+use tearleads_engine::sync::document_write::{create_document_on_server, random_uuid_v4};
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::ContainerMutationAuthor;
 use tearleads_host::account_store::NativeAccountStore;
@@ -130,21 +128,8 @@ where
             "The initial document content must fit in one seeded create.".to_owned(),
         ));
     }
-    let _ack = create_document_on_server(
-        storage,
-        client,
-        &plan.request,
-        &DocumentCreatePlanExpectation {
-            expected_document_id: input.document_id,
-            expected_content_key_epoch: 1,
-            expected_bundle_digest: &plan.bundle_digest,
-            expected_event_hash: &plan.event_hash,
-            expected_manifest_hash: &plan.manifest_hash,
-            expected_target_hash: &plan.target_hash,
-            expected_seed_update_id: plan.seed_update_id.as_deref(),
-        },
-        None,
-    )?;
+    let _ack =
+        create_document_on_server(storage, client, &plan.request, &plan.expectation(), None)?;
     Ok(())
 }
 

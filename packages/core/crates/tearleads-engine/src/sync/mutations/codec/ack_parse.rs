@@ -12,7 +12,7 @@ use tearleads_core::canonical::{StringSet, compare_canonical_strings};
 use crate::sync::crypto_kek_wrap::compute_container_key_epoch_hash;
 use crate::sync::document_write::{DocumentCreatePlanExpectation, verify_initial_sync_ack_json};
 use crate::sync::mutations::wire_types::{
-    ContainerMutationKekAck, ContainerMutationPlanHead, ContainerReciteAck,
+    ContainerHeadAck, ContainerMutationKekAck, ContainerMutationPlanHead,
 };
 use crate::sync::proj::projections_citations::{
     compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
@@ -146,7 +146,7 @@ impl<'a> ContainerMutationAckWire<'a> {
     pub(in crate::sync::mutations) fn parse_base(
         self,
         label: &str,
-    ) -> Result<ContainerReciteAck, SyncError> {
+    ) -> Result<ContainerHeadAck, SyncError> {
         parse_manifest_mutation_base(self.0, label)
     }
 
@@ -312,10 +312,7 @@ pub(in crate::sync::mutations) fn expected_targets_json(
     Ok(rows.into_iter().map(|(_, v)| v).collect())
 }
 
-fn parse_manifest_mutation_base(
-    resp: &Value,
-    label: &str,
-) -> Result<ContainerReciteAck, SyncError> {
+fn parse_manifest_mutation_base(resp: &Value, label: &str) -> Result<ContainerHeadAck, SyncError> {
     let bundle_digest = req_str(resp, "bundleDigest", label)?.to_owned();
     if !is_sha256_hex(&bundle_digest) {
         return Err(SyncError::Protocol(format!("{label} invalid bundleDigest")));
@@ -345,7 +342,7 @@ fn parse_manifest_mutation_base(
         Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
         _ => return Err(SyncError::Protocol(format!("{label} invalid systemSlot"))),
     };
-    Ok(ContainerReciteAck {
+    Ok(ContainerHeadAck {
         bundle_digest,
         container_id: req_str(resp, "containerId", label)?.to_owned(),
         organization_id: req_str(resp, "organizationId", label)?.to_owned(),

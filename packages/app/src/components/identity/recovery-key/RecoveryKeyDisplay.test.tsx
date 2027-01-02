@@ -1,36 +1,27 @@
-import { afterEach, expect, test } from "bun:test";
-import type { Tearleads } from "@tearleads/client-sdk";
-import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
-import {
-  act,
-  fireEvent,
-  render,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { expect, test } from "bun:test";
+import { act, fireEvent, within } from "@testing-library/react";
 import { useState } from "react";
 import {
-  createIdentityManagerHostConfig,
-  IdentityManagerTestRuntime,
-} from "../../../../test/helpers/identity/identityManagerTestRuntime";
+  holdClipboardWrites,
+  installClipboard,
+  recordClipboardWrites,
+} from "../../../../test/helpers/clipboard";
+import { createIdentityManagerHostConfig } from "../../../../test/helpers/identity/identityManagerTestRuntime";
 import {
-  ACKNOWLEDGEMENT_LABEL,
-  cleanupRecoveryKeyTestEnvironment,
-  installClipboardWriteMock,
-  installDeferredClipboardWriteMock,
+  confirmDisclosure,
+  importTestSeedPhrase,
   renderRecoveryKeyView,
 } from "../../../../test/helpers/identity/recoveryKeyTestKit";
-import "../../../../test/helpers/msw/server";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
+import {
+  isolateIdentityRuntime,
+  renderInIdentityRuntime,
+} from "../../../../test/helpers/identity/renderInIdentityRuntime";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { RecoveryKeyBackupControls } from "./RecoveryKeyBackupControls";
-import {
-  RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE,
-  type RecoveryKeyBackupOption,
-} from "./recoveryKeyDisclosure";
+import type { RecoveryKeyBackupOption } from "./recoveryKeyDisclosure";
 import { useRecoveryKeyDisclosure } from "./useRecoveryKeyDisclosure";
 
-afterEach(cleanupRecoveryKeyTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+const restores = isolateIdentityRuntime();
 
 /** A host with a password manager, so every action is offered. */
 const WITH_KEYCHAIN = createIdentityManagerHostConfig().withOverrides({
@@ -88,13 +79,7 @@ test("revealing swaps the row's label in place and shows the key below the menu"
   const { seedPhrase, view } = await renderRecoveryKeyView(0x52);
   const before = actionRows(view);
 
-  fireEvent.click(view.getByRole("button", { name: "View Recovery Key" }));
-  fireEvent.change(view.getByLabelText(ACKNOWLEDGEMENT_LABEL), {
-    target: { value: RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE },
-  });
-  await act(async () => {
-    fireEvent.click(view.getByRole("button", { name: "Show Passphrase" }));
-  });
+  await confirmDisclosure(view, "View Recovery Key", "Show Passphrase");
 
   const after = actionRows(view);
   expect(after.rows[0]?.textContent).toBe("Hide");
@@ -145,36 +130,22 @@ async function renderConfigurableControls(
   options: readonly RecoveryKeyBackupOption[],
   entropyByte: number,
 ) {
-  const sdk: { current: Tearleads | null } = { current: null };
-  const renderWith = (nextOptions: readonly RecoveryKeyBackupOption[]) => (
-    <IdentityManagerTestRuntime
-      hostConfig={WITH_KEYCHAIN}
-      onTearleadsReady={(ready) => {
-        sdk.current = ready;
-      }}
-    >
-      <ConfigurableBackupHarness options={nextOptions} />
-    </IdentityManagerTestRuntime>
+  const { tearleads, view } = await renderInIdentityRuntime(
+    <ConfigurableBackupHarness options={options} />,
+    { hostConfig: WITH_KEYCHAIN },
   );
-  const view = render(renderWith(options));
-  await waitFor(() => expect(sdk.current).not.toBeNull());
-  const seedPhrase = createIdentitySeedPhraseFromEntropy(
-    new Uint8Array(32).fill(entropyByte),
-  );
-  await act(async () => {
-    await sdk.current?.identity.importSeedPhrase(seedPhrase);
-  });
+  const seedPhrase = await importTestSeedPhrase(tearleads, entropyByte);
   await view.findByRole("list", { name: "Recovery key actions" });
   return {
     rerenderOptions: (nextOptions: readonly RecoveryKeyBackupOption[]) =>
-      view.rerender(renderWith(nextOptions)),
+      view.rerender(<ConfigurableBackupHarness options={nextOptions} />),
     seedPhrase,
     view,
   };
 }
 
 test("backup controls follow the configured action list, order, and per-action confirmation", async () => {
-  const writes = installClipboardWriteMock();
+  const writes = recordClipboardWrites(restores);
   const { seedPhrase, view } = await renderConfigurableControls(
     [
       { action: "copy", requireConfirmation: true },
@@ -207,13 +178,7 @@ test("backup controls follow the configured action list, order, and per-action c
   expect(view.getByDisplayValue(seedPhrase)).toBeTruthy();
 
   // Confirming the gated action completes it as usual.
-  fireEvent.click(view.getByRole("button", { name: "Copy Recovery Key" }));
-  fireEvent.change(view.getByLabelText(ACKNOWLEDGEMENT_LABEL), {
-    target: { value: RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE },
-  });
-  await act(async () => {
-    fireEvent.click(view.getByRole("button", { name: "Copy to Clipboard" }));
-  });
+  await confirmDisclosure(view, "Copy Recovery Key", "Copy to Clipboard");
   expect(writes).toEqual([seedPhrase]);
 });
 
@@ -255,10 +220,7 @@ test("removing a configured option clears its lingering error and suppresses its
     );
 
   // Trigger a copy error when the clipboard is unavailable, then drop copy.
-  Object.defineProperty(Navigator.prototype, "clipboard", {
-    configurable: true,
-    get: () => undefined,
-  });
+  installClipboard(restores, undefined);
   await act(async () => {
     fireEvent.click(view.getByRole("button", { name: "Copy Recovery Key" }));
   });
@@ -268,13 +230,13 @@ test("removing a configured option clears its lingering error and suppresses its
   expect(view.queryByRole("alert")).toBeNull();
 
   // Start an in-flight copy; dropping an unrelated action still lets copy report.
-  const clipboard = installDeferredClipboardWriteMock();
+  const clipboard = holdClipboardWrites(restores);
   rerenderOptions([
     { action: "copy", requireConfirmation: false },
     { action: "reveal", requireConfirmation: false },
   ]);
   fireEvent.click(view.getByRole("button", { name: "Copy Recovery Key" }));
-  expect(clipboard.writes).toEqual([seedPhrase]);
+  expect(clipboard.written).toEqual([seedPhrase]);
   rerenderOptions([{ action: "copy", requireConfirmation: false }]);
   await act(async () => {
     clipboard.settle();

@@ -1,14 +1,12 @@
 //! What `ListPendingWrites` says of the organization and the last attempt.
 
-use std::collections::HashMap;
-
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_proto::engine::v1::{
     ListPendingWritesRequest, ListPendingWritesResponse, PendingWriteObjectKind,
     PendingWriteOperationKind,
 };
 
-use super::{query_rpc, save_doc};
+use super::{query_rpc, save_note};
 use crate::containers::tests_proto_containers::{TestRes, boot_root, create_child};
 use crate::host_bridge::HostStoragePort;
 use crate::tests_proto_dispatch::ProtoHarness;
@@ -56,8 +54,7 @@ fn waiting_writes_name_their_organization_and_last_attempt() -> TestRes<()> {
         ("unfiled", "folder-wait"),
         ("bare", "folder-wait"),
     ] {
-        let (fields, rows) = (HashMap::new(), Vec::new());
-        let _ = save_doc(&mut h, note, folder, "note", Some(note), fields, rows)?;
+        save_note(&mut h, note, folder, note)?;
     }
     for sql in WAITING {
         let _ = HostStoragePort::new(&h.host).exec(&SqlQuery {

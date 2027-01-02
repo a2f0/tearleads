@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpRequest, HttpResponse, RngPort};
+use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, RngPort};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_sqlite::NativeSqliteConnection;
@@ -22,11 +22,12 @@ use crate::sync::SyncError;
 use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
 use crate::sync::crypto_kek_wrap::unwrap_container_kek_from_wrap;
 use crate::sync::mutations::{
-    ChildContainerCreateInput, ContainerCreatePlan, ContainerRotationPlanInput,
-    ContainerShareRecipient, GroupPrincipalPolicyRef, build_child_container_create_plan,
-    build_container_rekey_plan, create_container, move_container,
-    rebase_container_writer_projection, rekey_container, repair_document_ancestors_standalone,
-    replay_move_container, revoke_container, share_container,
+    ChildContainerCreateInput, ContainerCreatePlan, ContainerMutationContext,
+    ContainerProjectionWire, ContainerRotationPlanInput, ContainerShareRecipient,
+    GroupPrincipalPolicyRef, MoveMode, MovedContainerOutcome, SyncLanePorts,
+    build_child_container_create_plan, build_container_rekey_plan, create_container,
+    move_container, rebase_container_writer_projection, rekey_container,
+    repair_document_ancestors_standalone, revoke_container, share_container,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -125,6 +126,27 @@ pub(crate) fn rekeyed_for(
     )
     .unwrap()
     .writer_projection
+}
+
+/// Replays the move of `container_id` with the copies that the server has now.
+pub(crate) fn replay_move(
+    lane: &mut SyncLanePorts<
+        '_,
+        '_,
+        NativeSqliteConnection,
+        impl HttpPort,
+        PureRustBulkCrypto,
+        FixedClock,
+        impl RngPort,
+    >,
+    [container_id, destination_id]: [&str; 2],
+    ctx: &ContainerMutationContext<'_>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<MovedContainerOutcome, SyncError> {
+    let source = lane.fetch_container(container_id, ctx)?;
+    let destination = lane.fetch_container(destination_id, ctx)?;
+    let [source, destination] = [&source, &destination].map(ContainerProjectionWire::from_wire);
+    move_container(lane, source, destination, MoveMode::Replay, ctx, known_keks)
 }
 
 fn revoke_bob(world_rng: &mut TestRng, alice: &UserActor, bob: &UserActor, proj: &Value) -> Value {
@@ -333,12 +355,12 @@ pub(crate) fn run(
             &mut lane,
             crate::sync::mutations::ContainerProjectionWire::from_wire(p),
             crate::sync::mutations::ContainerProjectionWire::from_wire(to),
-            false,
+            MoveMode::Direct,
             &ctx,
             known,
         )
         .map(drop),
-        Op::ReplayMove(id, to) => replay_move_container(&mut lane, id, to, &ctx, known).map(drop),
+        Op::ReplayMove(id, to) => replay_move(&mut lane, [id, to], &ctx, known).map(drop),
         Op::Create(p) => {
             let spec = crate::sync::mutations::CreateContainerSpec {
                 container_id: Some("ctr-new"),

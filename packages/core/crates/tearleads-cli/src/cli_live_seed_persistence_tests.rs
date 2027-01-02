@@ -30,7 +30,7 @@ use tearleads_engine::auth::device_enrollment::{
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::deterministic::{derive_stable_document_id, seed_folder_id};
 use tearleads_engine::sync::mutations::{
-    ContainerMutationAuthor, ContainerMutationContext, create_container, move_container,
+    ContainerMutationAuthor, ContainerMutationContext, MoveMode, create_container, move_container,
 };
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::NativeClock;
@@ -271,7 +271,7 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
                 &mut lane,
                 tearleads_engine::sync::mutations::ContainerProjectionWire::from_wire(&src_proj),
                 tearleads_engine::sync::mutations::ContainerProjectionWire::from_wire(&dst_proj),
-                false,
+                MoveMode::Direct,
                 &ctx,
                 &mut known_keks,
             );
@@ -404,7 +404,7 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
             );
             acct.sync.held_citations = held_citations;
             let created = created?;
-            Ok(created.ack.container.container_id)
+            Ok(created.ack.container.head.container_id)
         },
     )
     .expect("create enrolled-device-signed container");

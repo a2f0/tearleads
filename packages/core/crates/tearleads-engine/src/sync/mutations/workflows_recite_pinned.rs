@@ -30,22 +30,39 @@ use super::workflows_move_recite::{
 };
 use crate::sync::proj::projections_citations::complete_served_access_manifest_bundle;
 
-/// Scope and step-budget options for pinned descendant recitation passes.
-pub(super) struct PinnedReciteScope<'a> {
+/// Which locally pinned folders are signed again, and how many requests stay for others.
+#[derive(Debug, Clone, Copy)]
+pub struct PinnedReciteScope<'a> {
     pub(super) organization_id: &'a str,
     pub(super) ancestor_ids: &'a [String],
     pub(super) skip_subtree: Option<&'a str>,
     pub(super) reserve_steps: usize,
 }
 
+impl<'a> PinnedReciteScope<'a> {
+    /// All below `ancestor_ids` in `organization_id`.
+    #[must_use]
+    pub const fn below(organization_id: &'a str, ancestor_ids: &'a [String]) -> Self {
+        Self {
+            organization_id,
+            ancestor_ids,
+            skip_subtree: None,
+            reserve_steps: 0,
+        }
+    }
+}
+
 /// Deduplicated container IDs mutated by `ack` (primary + carried rekeys) in commit order.
 #[must_use]
 pub fn rotation_changed_ids(ack: &ContainerRotationAck) -> Vec<String> {
     let mut ids = Vec::with_capacity(1 + ack.carried_rekeys.len());
-    ids.push(ack.primary.container_id.clone());
+    ids.push(ack.primary.head.container_id.clone());
     for carried in &ack.carried_rekeys {
-        if !ids.iter().any(|existing| existing == &carried.container_id) {
-            ids.push(carried.container_id.clone());
+        if !ids
+            .iter()
+            .any(|existing| existing == &carried.head.container_id)
+        {
+            ids.push(carried.head.container_id.clone());
         }
     }
     ids
@@ -187,37 +204,14 @@ pub(in crate::sync) fn build_pinned_descendant_recite_projection<S: StoragePort 
     ))
 }
 
-/// Best-effort recitation of locally pinned descendants under `ancestor_ids`
-/// inside `organization_id` with zero extra projection fetches.
+/// Best-effort recitation of the locally pinned folders in `scope` with zero extra
+/// projection fetches.
 ///
 /// # Errors
 /// Propagates transport, `401`/`402`/`408`/`429`/`5xx`, and ack-forgery errors;
 /// isolates non-admin, budget-exhausted, and per-descendant `4xx` refusals
 /// (excluding `401`/`402`/`408`/`429`).
 pub fn recite_held_pinned_descendants<S, H, K, R>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    rng: &mut R,
-    organization_id: &str,
-    ancestor_ids: &[String],
-    ctx: &ContainerMutationContext<'_>,
-) -> Result<Vec<String>, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    let scope = PinnedReciteScope {
-        organization_id,
-        ancestor_ids,
-        skip_subtree: None,
-        reserve_steps: 0,
-    };
-    recite_held_pinned_descendants_excluding(storage, client, rng, &scope, ctx)
-}
-
-fn recite_held_pinned_descendants_excluding<S, H, K, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
@@ -292,7 +286,7 @@ where
     Ok(recited)
 }
 
-/// Signs the locally pinned folders below `changed` again, and returns them.
+/// Signs the locally pinned folders in `scope` again, and returns them.
 /// The server has that change by then, so it stands. If recitation fails for
 /// any reason other than a step-driven HTTP yield, local recitation writes are
 /// rolled back, any integrity refusal is recorded as a security incident, and
@@ -301,29 +295,6 @@ where
 /// # Errors
 /// Propagates step-driven HTTP yield sentinels and unrecoverable SQLite errors.
 pub fn recite_pinned_descendants_best_effort<S, H, K, R>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    rng: &mut R,
-    organization_id: &str,
-    changed: &[String],
-    ctx: &ContainerMutationContext<'_>,
-) -> Result<Vec<String>, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    let scope = PinnedReciteScope {
-        organization_id,
-        ancestor_ids: changed,
-        skip_subtree: None,
-        reserve_steps: 0,
-    };
-    recite_pinned_descendants_best_effort_excluding(storage, client, rng, &scope, ctx)
-}
-
-pub(super) fn recite_pinned_descendants_best_effort_excluding<S, H, K, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
@@ -341,7 +312,7 @@ where
     }
     let mut failure = None;
     let recited = run_in_savepoint(storage, "recite_below_change", |tx| {
-        recite_held_pinned_descendants_excluding(tx, client, rng, scope, ctx).map_err(|err| {
+        recite_held_pinned_descendants(tx, client, rng, scope, ctx).map_err(|err| {
             let undone = if err.is_storage_full() {
                 RepoError::Storage(tearleads_client::ports::PortError::StorageFull(
                     err.to_string(),
@@ -418,8 +389,7 @@ mod tests {
             &mut storage,
             &mut client,
             &mut rng,
-            "org-1",
-            &["ctr-1".to_owned()],
+            &PinnedReciteScope::below("org-1", &["ctr-1".to_owned()]),
             &ctx,
         )
         .expect_err("StorageFull must propagate instead of being swallowed or masked");

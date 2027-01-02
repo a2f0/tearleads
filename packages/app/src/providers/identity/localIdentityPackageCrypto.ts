@@ -37,7 +37,7 @@ function decodeBase64Bytes(value: string): Uint8Array {
   return new Uint8Array(base64ToBytes(value));
 }
 
-function readStringProperty(
+export function readStringProperty(
   value: object,
   property: string,
   label: string,

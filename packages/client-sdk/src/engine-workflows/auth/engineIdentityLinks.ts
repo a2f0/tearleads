@@ -11,8 +11,8 @@ import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import {
-  readNonEmptyString,
   readRecordField,
+  readTextField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
 import { ensureAuthenticatedEngineSyncSession } from "./engineAuthSessionHelpers";
@@ -54,8 +54,7 @@ function readVerifiedIdentity(
   answer: Readonly<Record<string, unknown>>,
   userId: string,
 ): VerifiedUserIdentity | null {
-  const read = (field: string) =>
-    readNonEmptyString(readRecordField(answer, field));
+  const read = (field: string) => readTextField(answer, field);
   const bundleFingerprint = read("bundleFingerprint");
   const encapsulationKeyFingerprint = read("encapsulationKeyFingerprint");
   const encapsulationPublicKey = read("encapsulationPublicKey");

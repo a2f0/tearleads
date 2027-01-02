@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use tearleads_proto::engine::v1 as pb;
 
-use crate::queries::tests_query_ops::exec_sql;
+use crate::queries::tests_query_ops::{container_req, exec_sql, folder_scope, query};
 use crate::session_state::WasmEngineState;
 use crate::test_host::{
     call_proto, get_blob_thumbnail_proto, nullable_fields, record_blob_thumbnail_proto,
@@ -49,18 +49,17 @@ fn enriched_calendar_sources_and_contact_candidates() {
         organization_id: Some("org-1".to_owned()),
         ..Default::default()
     });
-    let cal: pb::QueryCalendarResponse = call_proto(
+    let cal: pb::QueryCalendarResponse = query(
         &host,
         &mut state,
-        "tearleads.engine.v1.EngineQueryService/QueryCalendar",
+        "QueryCalendar",
         &pb::QueryCalendarRequest {
             start_date: "2026-05-01".to_owned(),
             end_date: "2026-05-31".to_owned(),
             scope: org_scope.clone(),
             ..Default::default()
         },
-    )
-    .unwrap();
+    );
     assert_eq!(cal.items.len(), 1);
     assert_eq!(cal.items[0].container_id.as_deref(), Some("ctr-root"));
     assert_eq!(cal.items[0].document_id.as_deref(), Some("srv-cal-1"));
@@ -72,16 +71,15 @@ fn enriched_calendar_sources_and_contact_candidates() {
     );
     assert_eq!(cal.sources.len(), 1);
 
-    let sources: pb::ListCalendarSourcesResponse = call_proto(
+    let sources: pb::ListCalendarSourcesResponse = query(
         &host,
         &mut state,
-        "tearleads.engine.v1.EngineQueryService/ListCalendarSources",
+        "ListCalendarSources",
         &pb::ListCalendarSourcesRequest {
             document_kinds: None,
             scope: org_scope,
         },
-    )
-    .unwrap();
+    );
     assert_eq!(sources.sources[0].local_id, "doc-cal-1");
     assert_eq!(sources.sources[0].color.as_deref(), Some("blue"));
 
@@ -100,16 +98,15 @@ fn enriched_calendar_sources_and_contact_candidates() {
         ("userId", "user-alice-1"),
     ]);
     let _ = save_document_proto(&host, &mut state, &contact);
-    let candidates: pb::ListContactIdentityCandidatesResponse = call_proto(
+    let candidates: pb::ListContactIdentityCandidatesResponse = query(
         &host,
         &mut state,
-        "tearleads.engine.v1.EngineQueryService/ListContactIdentityCandidates",
+        "ListContactIdentityCandidates",
         &pb::ListContactIdentityCandidatesRequest {
             user_id: Some("user-alice-1".to_owned()),
             ..Default::default()
         },
-    )
-    .unwrap();
+    );
     assert_eq!(candidates.candidates.len(), 1);
     assert_eq!(candidates.candidates[0].local_id, "doc-contact-1");
 }
@@ -144,13 +141,12 @@ fn pending_writes_dismiss_notice_and_blob_thumbnails() {
         Vec::new(),
     );
 
-    let pending: pb::ListPendingWritesResponse = call_proto(
+    let pending: pb::ListPendingWritesResponse = query(
         &host,
         &mut state,
-        "tearleads.engine.v1.EngineQueryService/ListPendingWrites",
+        "ListPendingWrites",
         &pb::ListPendingWritesRequest::default(),
-    )
-    .unwrap();
+    );
     assert_eq!(pending.orphaned_document_count, 1);
     assert_eq!(pending.orphaned_document_ids, vec!["doc-orphan"]);
     assert_eq!(pending.items.len(), 1);
@@ -275,17 +271,8 @@ fn folder_scoped_container_search_excludes_scoped_folder_itself() {
         ("f-child", Some("f-root"), "Home Child"),
         ("f-grand", Some("f-child"), "Home Grandchild"),
     ] {
-        upsert_container_req_proto(
-            &host,
-            &mut state,
-            &pb::UpsertContainerRequest {
-                id: id.to_owned(),
-                parent_id: parent_id.map(str::to_owned),
-                organization_id: "org-a".to_owned(),
-                display_name: Some(name.to_owned()),
-                ..Default::default()
-            },
-        );
+        let req = container_req(id, parent_id, "org-a", name);
+        upsert_container_req_proto(&host, &mut state, &req);
     }
     let mut query_ids = |include_subfolders: bool| -> Vec<String> {
         let mut req = pb::SearchDocumentsRequest::default();
@@ -294,10 +281,8 @@ fn folder_scoped_container_search_excludes_scoped_folder_itself() {
             values: vec![pb::SearchItemKind::Container.into()],
         });
         req.scope = Some(pb::QueryScopeFilter {
-            kind: pb::QueryScopeKind::Folder.into(),
-            container_id: Some("f-root".to_owned()),
             include_subfolders: Some(include_subfolders),
-            ..Default::default()
+            ..folder_scope(Some("f-root"), None)
         });
         let res = search_documents_proto(&host, &mut state, &req);
         let mut ids: Vec<String> = res
@@ -327,12 +312,8 @@ fn nothing_is_found_in_a_refused_root_folder() {
             &host,
             &mut state,
             &pb::UpsertContainerRequest {
-                id: id.to_owned(),
-                parent_id: parent_id.map(str::to_owned),
-                organization_id: "org-a".to_owned(),
-                display_name: Some(name.to_owned()),
                 server_created_at: Some("2026-04-07T00:00:00.000Z".to_owned()),
-                ..Default::default()
+                ..container_req(id, parent_id, "org-a", name)
             },
         );
     }
@@ -352,10 +333,8 @@ fn nothing_is_found_in_a_refused_root_folder() {
         values: vec![pb::SearchItemKind::Document.into()],
     });
     scoped_req.scope = Some(pb::QueryScopeFilter {
-        kind: pb::QueryScopeKind::Folder.into(),
-        container_id: Some("f-root".to_owned()),
         include_subfolders: Some(false),
-        ..Default::default()
+        ..folder_scope(Some("f-root"), None)
     });
     let mut global_req = pb::SearchDocumentsRequest::default();
     global_req.query = "Home".to_owned();

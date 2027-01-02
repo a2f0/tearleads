@@ -5,6 +5,7 @@ use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::v1::ErrorCode;
 
 use crate::host_bridge::HostStoragePort;
+use crate::queries::tests_query_ops::query;
 use crate::session_state::WasmEngineState;
 use crate::test_host::{
     NativeCallbackHost, assert_proto_cmd_err_tag, call_proto, explorer_slice, save_doc_proto_req,
@@ -185,13 +186,12 @@ fn recovery_folders_and_pending_downloads_surface_in_commands_and_slice_snapshot
     seed_recovery_and_pending_fixtures(&host, &mut state);
 
     // Verify listPendingDownloads returns both content + attachment items.
-    let pending: pb::ListPendingDownloadsResponse = call_proto(
+    let pending: pb::ListPendingDownloadsResponse = query(
         &host,
         &mut state,
-        "tearleads.engine.v1.EngineQueryService/ListPendingDownloads",
+        "ListPendingDownloads",
         &pb::ListPendingDownloadsRequest {},
-    )
-    .unwrap();
+    );
     assert_eq!(pending.items.len(), 2);
     assert!(pending.items.iter().any(|item| matches!(
         &item.item,
@@ -225,37 +225,28 @@ fn recovery_folders_and_pending_downloads_surface_in_commands_and_slice_snapshot
     assert_eq!(folders.recovery_folders.len(), 1);
     assert_eq!(folders.recovery_folders[0].container_id, "ctr-dormant");
     let revision = folders.recovery_folders[0].revision.clone();
+    let discard = |state: &mut WasmEngineState, expected_revision: String| -> bool {
+        let response: pb::DiscardRecoveryFolderResponse = call_proto(
+            &host,
+            state,
+            "tearleads.engine.v1.EngineContainerService/DiscardRecoveryFolder",
+            &pb::DiscardRecoveryFolderRequest {
+                container_id: "ctr-dormant".to_owned(),
+                organization_id: "org-rec".to_owned(),
+                expected_revision,
+            },
+        )
+        .unwrap();
+        response.discarded
+    };
 
     // Revision mismatch returns discarded: false and does NOT bump slice revisions.
     let explorer_rev = slice_rev(&host, &mut state, "explorer");
-    let discard_method = "tearleads.engine.v1.EngineContainerService/DiscardRecoveryFolder";
-    let wrong_discard: pb::DiscardRecoveryFolderResponse = call_proto(
-        &host,
-        &mut state,
-        discard_method,
-        &pb::DiscardRecoveryFolderRequest {
-            container_id: "ctr-dormant".to_owned(),
-            organization_id: "org-rec".to_owned(),
-            expected_revision: "wrong-revision".to_owned(),
-        },
-    )
-    .unwrap();
-    assert!(!wrong_discard.discarded);
+    assert!(!discard(&mut state, "wrong-revision".to_owned()));
     assert_eq!(slice_rev(&host, &mut state, "explorer"), explorer_rev);
 
     // Matching revision discards the folder, bumps slices, and clears recoveryFolderCount.
-    let ok_discard: pb::DiscardRecoveryFolderResponse = call_proto(
-        &host,
-        &mut state,
-        discard_method,
-        &pb::DiscardRecoveryFolderRequest {
-            container_id: "ctr-dormant".to_owned(),
-            organization_id: "org-rec".to_owned(),
-            expected_revision: revision,
-        },
-    )
-    .unwrap();
-    assert!(ok_discard.discarded);
+    assert!(discard(&mut state, revision));
     assert_eq!(slice_rev(&host, &mut state, "explorer"), explorer_rev + 1);
     assert_eq!(explorer_counts(&host, &mut state, "org-rec").1, 0);
 }

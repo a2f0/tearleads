@@ -156,7 +156,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let container_id = &created.ack.container.container_id;
+    let container_id = &created.ack.container.head.container_id;
     let end_vv = queue_container_metadata_fields(
         lane.storage,
         lane.rng,
@@ -219,7 +219,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let container_id = &created.ack.container.container_id;
+    let container_id = &created.ack.container.head.container_id;
     match push_created_container_display(
         lane,
         created,

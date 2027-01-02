@@ -42,13 +42,11 @@ use crate::sync::folders::folder_key_currency::new_document::extract_target_cont
 use crate::sync::keys::crypto_dek::unwrap_document_dek_from_targets;
 use crate::sync::keys::crypto_kek_wrap::unwrap_container_kek_from_wrap;
 use crate::sync::mutations::{
-    ContainerMutationAuthor, ContainerShareRecipient, GroupPrincipalPolicyRef, UserEncryptionTarget,
+    ContainerMutationAuthor, ContainerShareRecipient, DocumentCreatePlan, GroupPrincipalPolicyRef,
+    UserEncryptionTarget, build_new_document_plan,
 };
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
-use crate::sync::runner::executor_doc_ops::{
-    SignedDocumentCreatePlan, build_document_create_plan_with_id,
-};
 use crate::sync::runner::executor_principals::parse_verified_group_policy_ref;
 use crate::sync::runner::executor_trust::fetch_and_verify_container_projection;
 use crate::sync::steps::repair::step_recipient_refresh_fixtures::{
@@ -279,15 +277,10 @@ impl Install {
     }
 
     /// A document that Alice makes in the folder as `projection` has it.
-    pub(in crate::sync) fn document_in(
-        &self,
-        projection: &Value,
-        seed: u64,
-    ) -> SignedDocumentCreatePlan {
-        build_document_create_plan_with_id(
+    pub(in crate::sync) fn document_in(&self, projection: &Value, seed: u64) -> DocumentCreatePlan {
+        build_new_document_plan(
             &mut SplitMixRng(seed),
             &self.alice.author,
-            projection["containerId"].as_str().unwrap(),
             &extract_target_container(projection).unwrap(),
             None,
             SIGNED_AT,
@@ -323,7 +316,7 @@ impl Install {
 
 pub(in crate::sync) fn opens(
     keys: &StringMap<Zeroizing<[u8; 32]>>,
-    document: &SignedDocumentCreatePlan,
+    document: &DocumentCreatePlan,
 ) -> bool {
     let bundle = &document.request["contentKeyBundle"];
     unwrap_document_dek_from_targets(

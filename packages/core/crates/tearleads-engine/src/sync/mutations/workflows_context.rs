@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 
 use serde_json::Value;
-use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
@@ -170,28 +170,6 @@ impl ContainerMutationContext<'_> {
         )
     }
 
-    /// Accepts a projection the caller already held using the I/O handles in `ports`.
-    #[inline]
-    pub(in crate::sync::mutations) fn accept_held_on_lane<'p, S, H, K, C, R>(
-        &self,
-        ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
-        projection: Cow<'p, Value>,
-    ) -> Result<Cow<'p, Value>, SyncError>
-    where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-        C: tearleads_client::ports::BulkCryptoPort + ?Sized,
-        R: tearleads_client::ports::RngPort + ?Sized,
-    {
-        self.accept_held(
-            ports.storage,
-            ports.client,
-            ports.held_citations,
-            projection,
-        )
-    }
-
     /// Accepts a projection the caller already held. If this device has moved
     /// past it since, that is not the server's doing, so this asks the server
     /// once more and accepts only that answer.
@@ -227,9 +205,35 @@ tearleads_core::debug_fields! { |it| ContainerMutationContext<'_> {
     signer_public_keys_count = it.signer_public_keys.len(), now_iso
 } }
 
-/// Fetches one container and accepts it, like
-/// [`accept_container_projection`].
-pub(crate) fn fetch_single_container_projection<S, H, K>(
+impl<S, H, C, K, R> SyncLanePorts<'_, '_, S, H, C, K, R>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    /// Fetches one container and accepts it, like [`accept_container_projection`].
+    pub(in crate::sync) fn fetch_container(
+        &mut self,
+        container_id: &str,
+        ctx: &ContainerMutationContext<'_>,
+    ) -> Result<Value, SyncError> {
+        let held = &mut *self.held_citations;
+        fetch_single_container_projection(self.storage, self.client, held, container_id, ctx)
+    }
+
+    /// See [`ContainerMutationContext::accept_held`].
+    pub(in crate::sync::mutations) fn accept_held<'p>(
+        &mut self,
+        projection: Cow<'p, Value>,
+        ctx: &ContainerMutationContext<'_>,
+    ) -> Result<Cow<'p, Value>, SyncError> {
+        ctx.accept_held(self.storage, self.client, self.held_citations, projection)
+    }
+}
+
+fn fetch_single_container_projection<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,

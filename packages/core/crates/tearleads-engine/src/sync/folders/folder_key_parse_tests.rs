@@ -138,7 +138,7 @@ fn extract_target_container_parses_typed_target_and_dependency_hashes() {
     assert_eq!(target.ctr_mh, "mh-leaf");
     assert_eq!(target.ctr_ke_id, "ep-leaf-2");
     assert_eq!(target.ctr_ke, 2);
-    assert_eq!(target.dep_hashes, vec!["mh-root", "mh-leaf"]);
+    assert_eq!(target.dep_hashes, vec!["mh-leaf", "mh-root"]);
     assert_eq!(target.public_key.for_wrapping().unwrap(), "pk-leaf-2");
 }
 

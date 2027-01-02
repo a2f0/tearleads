@@ -343,7 +343,7 @@ fn swapped_link_set_hash_refused_descendant_403_and_share_409_retry() {
         &mut env.known_keks,
     )
     .unwrap();
-    assert_eq!(share_ack.manifest_epoch, 2);
+    assert_eq!(share_ack.head.manifest_epoch, 2);
 }
 
 fn assert_swapped_link_set_manifest_hash_refused(

@@ -14,8 +14,8 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::mutations::ContainerShareRecipient;
+use crate::sync::mutations::DocumentCreatePlan;
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::runner::executor_doc_ops::SignedDocumentCreatePlan;
 use crate::sync::step_doc::DocumentSyncStepMachine;
 use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::step_recipient_refresh_fixtures::CLOCK;
@@ -38,7 +38,7 @@ use super::{Device, ORG_ID, PLANS, Policies, Server, WORK, document_in};
 /// Alice's edited document in Carol's [`WORK`]. When Alice's device sends the edit,
 /// Carol has put the document into [`PLANS`] as well, which Alice cannot open.
 struct Edited {
-    document: SignedDocumentCreatePlan,
+    document: DocumentCreatePlan,
     before: Value,
     after: Value,
     is_linked: bool,

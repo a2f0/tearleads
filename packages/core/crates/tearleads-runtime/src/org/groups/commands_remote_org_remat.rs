@@ -18,7 +18,7 @@ use tearleads_engine::sync::mutations::carried_rekey_stages_policy::{
 };
 use tearleads_engine::sync::mutations::stale_levels::StaleLevels;
 use tearleads_engine::sync::mutations::{
-    ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead,
+    ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead, PinnedReciteScope,
     VerifiedWriterProjection, match_acknowledged_mutations_by_container_id,
     parse_descendant_rekeys_required, persist_acknowledged_container_mutations_atomically,
     recite_pinned_descendants_best_effort,
@@ -402,8 +402,7 @@ pub(crate) fn persist_container_rewrite<H: EngineHostCallbacks>(
                 ports.storage,
                 ports.client,
                 ports.rng,
-                &org_id,
-                &ancestor_ids,
+                &PinnedReciteScope::below(&org_id, &ancestor_ids),
                 &inputs.as_ctx(ports.signers),
             )?;
             for cid in recited_ids {

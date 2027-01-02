@@ -19,6 +19,7 @@ import type { CoLocatedEngineOpenOptions } from "../sqlite/engine-worker/protoco
 import {
   LocalBroadcastHub,
   realSqliteWasmBackend,
+  startLeaderAndFollower,
   TestLockManager,
   waitUntil,
 } from "../sqlite/engine-worker/tests/coLocatedEngine.testUtils";
@@ -227,13 +228,7 @@ describe("createEngineClient with multi-tab WorkerEngineTransport", () => {
     );
 
     try {
-      coordA.start();
-      await waitUntil(() => coordA.getState().status === "leader");
-      coordB.start();
-      await waitUntil(() => {
-        const st = coordB.getState();
-        return st.status === "follower" && st.leaderId === "tab-leader";
-      });
+      await startLeaderAndFollower(coordA, "tab-leader", coordB);
 
       let tabAExplorerUpdates = 0;
       let tabAOrgUpdates = 0;

@@ -6,7 +6,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
-use super::ancestor_repair::{fetch_single_container_projection, projection_for_wrapping};
+use super::ancestor_repair::projection_for_wrapping;
 use super::plan_helpers::read_projection_leaf_wire;
 use super::plan_move_recite::{
     AppliedContainerMove, MovePlanOutcome, assert_move_is_possible, build_container_move_plan,
@@ -18,7 +18,7 @@ use crate::sync::crawl::places::places_parse::parse_signed_child_projection_plac
 use crate::sync::crawl::signed_places::assert_signed_child_place_is_known;
 use crate::sync::transport::lane_ports::SyncLanePorts;
 
-/// Outcome of [`move_container`] or [`replay_move_container`].
+/// Outcome of [`move_container`].
 #[derive(Debug)]
 pub enum MovedContainerOutcome {
     /// Move had already been applied on the server (replay adoption, no extra rotation).
@@ -27,29 +27,19 @@ pub enum MovedContainerOutcome {
     Moved(Box<RotatedContainerResult>),
 }
 
-#[derive(Clone, Copy)]
-enum MoveMode {
-    Standard { adopt_applied_move: bool },
+/// Who asks for a move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveMode {
+    /// The user does, right now.
+    Direct,
+    /// A queue does, for the user, and may have asked before. So a move that the server
+    /// has already stands, and the folder is moved only to where the user knows who can
+    /// read it.
     Replay,
 }
 
-impl MoveMode {
-    const fn adopt_applied_move(self) -> bool {
-        match self {
-            Self::Standard { adopt_applied_move } => adopt_applied_move,
-            Self::Replay => true,
-        }
-    }
-
-    const fn check_child_place(self) -> bool {
-        matches!(self, Self::Replay)
-    }
-}
-
 /// Moves a container under `dest_projection` via `POST /containers/{id}/move`
-/// (handling carried descendant rekeys on `409`). When `adopt_applied_move` is
-/// `true` and the container already sits under the destination parent, adopts
-/// the already-applied move without submitting a redundant rotation.
+/// (handling carried descendant rekeys on `409`).
 ///
 /// # Errors
 /// Returns [`SyncError`] on path depth limit, cycle/root/system refusal, HTTP
@@ -58,86 +48,6 @@ pub fn move_container<S, H, K, C, R>(
     ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     source_projection: ContainerProjectionWire<'_>,
     dest_projection: ContainerProjectionWire<'_>,
-    adopt_applied_move: bool,
-    ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<MovedContainerOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    move_container_inner(
-        ports,
-        source_projection,
-        dest_projection,
-        MoveMode::Standard { adopt_applied_move },
-        ctx,
-        known_keks,
-    )
-}
-
-/// Replay variant of [`move_container`] that verifies the child's typed signed
-/// place before wrapping keys and again on the final `dest_projection` after
-/// any `accept_held` or `projection_for_wrapping` refresh.
-pub(in crate::sync) fn move_container_for_replay<S, H, K, C, R>(
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
-    source_projection: ContainerProjectionWire<'_>,
-    dest_projection: ContainerProjectionWire<'_>,
-    ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<MovedContainerOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    move_container_inner(
-        ports,
-        source_projection,
-        dest_projection,
-        MoveMode::Replay,
-        ctx,
-        known_keks,
-    )
-}
-
-#[inline(never)]
-fn is_move_applied(
-    mode: MoveMode,
-    src: ContainerProjectionWire<'_>,
-    dst: ContainerProjectionWire<'_>,
-) -> Result<bool, SyncError> {
-    Ok(mode.adopt_applied_move()
-        && read_projection_leaf_wire(src)?.parent_id
-            == Some(read_projection_leaf_wire(dst)?.container_id))
-}
-
-#[inline(never)]
-fn check_move_place<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    mode: MoveMode,
-    src: ContainerProjectionWire<'_>,
-    dst: ContainerProjectionWire<'_>,
-    signer_user_id: &str,
-) -> Result<(), SyncError> {
-    let leaf = read_projection_leaf_wire(src)?;
-    assert_move_is_possible(&leaf, &read_projection_leaf_wire(dst)?)?;
-    if !mode.check_child_place() {
-        return Ok(());
-    }
-    let places = parse_signed_child_projection_places(dst.as_raw(), leaf.container_id)?;
-    assert_signed_child_place_is_known(storage, signer_user_id, &places)
-}
-
-fn move_container_inner<S, H, K, C, R>(
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
-    source_projection: ContainerProjectionWire<'_>,
-    dest_projection: ContainerProjectionWire<'_>,
     mode: MoveMode,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
@@ -149,8 +59,8 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut src = ctx.accept_held_on_lane(ports, Cow::Borrowed(source_projection.as_raw()))?;
-    let mut dst = ctx.accept_held_on_lane(ports, Cow::Borrowed(dest_projection.as_raw()))?;
+    let mut src = ports.accept_held(Cow::Borrowed(source_projection.as_raw()), ctx)?;
+    let mut dst = ports.accept_held(Cow::Borrowed(dest_projection.as_raw()), ctx)?;
     let signer = &ctx.author.signer_user_id;
     let applied = is_move_applied(
         mode,
@@ -174,7 +84,7 @@ where
         )? {
             dst = Cow::Owned(renewed);
             // The repair can change folders above the source too.
-            src = ctx.accept_held_on_lane(ports, src)?;
+            src = ports.accept_held(src, ctx)?;
         }
         if StaleLevels::leaf_has_newer_group_key(
             ports.storage,
@@ -188,7 +98,7 @@ where
             known_keks,
         )? {
             src = Cow::Owned(renewed);
-            let refreshed = ctx.accept_held_on_lane(ports, dst)?;
+            let refreshed = ports.accept_held(dst, ctx)?;
             if matches!(refreshed, Cow::Owned(_))
                 && let Some(container_id) = StaleLevels::of(
                     ports.storage,
@@ -217,7 +127,7 @@ where
         ports.rng,
         &ctx.rotation_input(src_wire, None, &checkpoints, known_keks),
         dst_wire,
-        mode.adopt_applied_move(),
+        mode == MoveMode::Replay,
     )?;
     match outcome {
         MovePlanOutcome::AlreadyApplied(applied) => {
@@ -230,46 +140,30 @@ where
     }
 }
 
-/// Replays a queued move by fetching live projections for `container_id` and
-/// `destination_parent_id` and calling [`move_container`] with
-/// `adopt_applied_move = true`.
-///
-/// # Errors
-/// Returns [`SyncError`] on fetch, move planning, HTTP, or SQLite failure.
-pub fn replay_move_container<S, H, K, C, R>(
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
-    container_id: &str,
-    destination_parent_id: &str,
-    ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<MovedContainerOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    let source = fetch_single_container_projection(
-        ports.storage,
-        ports.client,
-        ports.held_citations,
-        container_id,
-        ctx,
-    )?;
-    let dest = fetch_single_container_projection(
-        ports.storage,
-        ports.client,
-        ports.held_citations,
-        destination_parent_id,
-        ctx,
-    )?;
-    move_container(
-        ports,
-        ContainerProjectionWire::from_wire(&source),
-        ContainerProjectionWire::from_wire(&dest),
-        true,
-        ctx,
-        known_keks,
-    )
+#[inline(never)]
+fn is_move_applied(
+    mode: MoveMode,
+    src: ContainerProjectionWire<'_>,
+    dst: ContainerProjectionWire<'_>,
+) -> Result<bool, SyncError> {
+    Ok(mode == MoveMode::Replay
+        && read_projection_leaf_wire(src)?.parent_id
+            == Some(read_projection_leaf_wire(dst)?.container_id))
+}
+
+#[inline(never)]
+fn check_move_place<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    mode: MoveMode,
+    src: ContainerProjectionWire<'_>,
+    dst: ContainerProjectionWire<'_>,
+    signer_user_id: &str,
+) -> Result<(), SyncError> {
+    let leaf = read_projection_leaf_wire(src)?;
+    assert_move_is_possible(&leaf, &read_projection_leaf_wire(dst)?)?;
+    if mode == MoveMode::Direct {
+        return Ok(());
+    }
+    let places = parse_signed_child_projection_places(dst.as_raw(), leaf.container_id)?;
+    assert_signed_child_place_is_known(storage, signer_user_id, &places)
 }

@@ -1,4 +1,7 @@
-import type { EngineRemoteDeviceActorInput } from "@tearleads/core/engine-wasm";
+import type {
+  EngineRemoteAuthWorkflowInput,
+  EngineRemoteDeviceActorInput,
+} from "@tearleads/core/engine-wasm";
 import type { UserDeviceDescriptor } from "@tearleads/crypto";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import type { RootPublicIdentity } from "../../client";
@@ -6,13 +9,15 @@ import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import {
   isPlainRecord,
-  readNonEmptyString,
   readRecordField,
+  readTextField,
+  runEngineRemoteAuthWorkflow,
 } from "../engineRemoteWorkflow";
 import { applyAuthenticatedEngineSession } from "./engineAuthSessionHelpers";
 import {
   closeEngineRootIdentityIfOpen,
   resolveRootSigningFingerprint,
+  runWithOptionalEngineRootIdentity,
 } from "./engineOpenIdentity";
 
 export function parseEngineDeviceDescriptor(
@@ -29,7 +34,7 @@ export function parseEngineDeviceDescriptor(
   ) {
     return null;
   }
-  return { os: readNonEmptyString(readRecordField(value, "os")), platform };
+  return { os: readTextField(value, "os"), platform };
 }
 
 export function resolveRootPublicKeys(identity: Tearleads["identity"]): {
@@ -79,15 +84,61 @@ export async function offerDeviceActor(
     : { kind: "enrolledDevice" };
 }
 
+/** Who changes the user's devices, and the root keys that the change names. */
+interface DeviceChangeCredentials {
+  readonly actor: EngineRemoteDeviceActorInput;
+  readonly rootRecoveryPublicKeyBase64: string;
+  readonly rootSigningPublicKeyBase64: string;
+  readonly userId: string;
+}
+
+/** Runs the workflow that `buildInput` makes of the credentials. */
+type RunDeviceChange = (
+  buildInput: (
+    credentials: DeviceChangeCredentials,
+  ) => EngineRemoteAuthWorkflowInput,
+) => Promise<Readonly<Record<string, unknown>>>;
+
+/**
+ * Binds a change to the user's devices to the identity that is signed in now.
+ * The root keys are opened for that identity alone. Null if nobody is signed in.
+ */
+export function bindDeviceChange(
+  client: EngineClient,
+  tearleads: Tearleads,
+): RunDeviceChange | null {
+  const userId = tearleads.session.userId;
+  const identitySnapshot = tearleads.identity.snapshot;
+  const rootPub = resolveRootPublicKeys(tearleads.identity);
+  if (!userId || !rootPub) return null;
+  return async (buildInput) => {
+    const actor = await offerDeviceActor(identitySnapshot);
+    return runWithOptionalEngineRootIdentity(
+      client,
+      identitySnapshot,
+      actor.kind === "root",
+      () => tearleads.identity.snapshot === identitySnapshot,
+      (hooks) =>
+        runEngineRemoteAuthWorkflow(
+          client,
+          buildInput({ actor, ...rootPub, userId }),
+          hooks,
+        ),
+    );
+  };
+}
+
 export function extractApprovedRootIdentity(
   data: Readonly<Record<string, unknown>>,
   signingFingerprint: string,
 ): RootPublicIdentity | null {
-  const signingPublicKeyBase64 = readNonEmptyString(
-    readRecordField(data, "rootSigningPublicKeyBase64"),
+  const signingPublicKeyBase64 = readTextField(
+    data,
+    "rootSigningPublicKeyBase64",
   );
-  const encapsulationPublicKeyBase64 = readNonEmptyString(
-    readRecordField(data, "rootEncapsulationPublicKeyBase64"),
+  const encapsulationPublicKeyBase64 = readTextField(
+    data,
+    "rootEncapsulationPublicKeyBase64",
   );
   if (!signingPublicKeyBase64 || !encapsulationPublicKeyBase64) {
     return null;

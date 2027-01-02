@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
+import { installFakeOpfs } from "@tearleads/test-utils";
 import {
   type BlobByteSource,
   type BlobBytes,
@@ -339,60 +340,7 @@ test("non-integrity AEAD errors propagate unchanged instead of turning into Blob
 });
 
 test("lazy encrypted blob store forwards close() across idle, initializing, and ready transitions", async () => {
-  const opfsFiles = new Map<string, BlobBytes>();
-  const makeFakeDirectory = () => ({
-    async getDirectoryHandle() {
-      return makeFakeDirectory();
-    },
-    async getFileHandle(name: string, options?: FileSystemGetFileOptions) {
-      if (!opfsFiles.has(name) && !options?.create) {
-        throw new DOMException("File not found", "NotFoundError");
-      }
-      return {
-        async createWritable() {
-          let pending = new Uint8Array();
-          return {
-            async abort() {
-              pending = new Uint8Array();
-            },
-            async close() {
-              opfsFiles.set(name, copyBytes(pending));
-            },
-            async write(chunk: Uint8Array) {
-              const next = new Uint8Array(
-                pending.byteLength + chunk.byteLength,
-              );
-              next.set(pending);
-              next.set(chunk, pending.byteLength);
-              pending = next;
-            },
-          };
-        },
-        async getFile() {
-          const bytes = opfsFiles.get(name);
-          if (!bytes) {
-            throw new DOMException("File not found", "NotFoundError");
-          }
-          return new Blob([bytes]);
-        },
-      };
-    },
-    async removeEntry(name: string) {
-      opfsFiles.delete(name);
-    },
-  });
-  const previousNavigator = Object.getOwnPropertyDescriptor(
-    globalThis,
-    "navigator",
-  );
-  Object.defineProperty(globalThis, "navigator", {
-    configurable: true,
-    value: {
-      storage: {
-        getDirectory: async () => makeFakeDirectory(),
-      },
-    },
-  });
+  const opfs = installFakeOpfs();
 
   try {
     // 1. Closing from `idle` never invokes keyProvider and rejects reads.
@@ -446,11 +394,7 @@ test("lazy encrypted blob store forwards close() across idle, initializing, and 
       "Encrypted blob store is closed.",
     );
   } finally {
-    if (previousNavigator) {
-      Object.defineProperty(globalThis, "navigator", previousNavigator);
-    } else {
-      Reflect.deleteProperty(globalThis, "navigator");
-    }
+    opfs.restore();
   }
 
   // Also verify the pure state transition returns `storeToClose` on late resolve

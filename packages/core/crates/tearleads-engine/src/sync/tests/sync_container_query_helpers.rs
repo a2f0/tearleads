@@ -12,7 +12,7 @@ use crate::sync::WriterKeyMap;
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::mutations::{
     AccessEventSignInput, ContainerCreatePlan, ContainerRotationPlan, ContainerShareRecipient,
-    MetadataDocumentCreatePlan, build_container_share_plan, build_metadata_document_create_plan,
+    DocumentCreatePlan, build_container_share_plan, build_metadata_document_create_plan,
     derive_document_link_set_manifest_from_state, sign_access_event,
 };
 use crate::sync::projections_wire::to_served_access_manifest_bundle;
@@ -261,7 +261,7 @@ pub(crate) fn share_container_to(
 /// `second_container_mh` in `dependencyManifestHashes`.
 pub(crate) fn sign_document_link_manifest(
     rng: &mut SplitMixRng,
-    doc_plan: &MetadataDocumentCreatePlan,
+    doc_plan: &DocumentCreatePlan,
     auth_container_mh: &str,
     second_container_id: &str,
     second_container_mh: &str,
@@ -371,7 +371,7 @@ impl LinkedDocPairFixture {
     pub(crate) fn linked_projection(
         &mut self,
         other_key_epoch: u32,
-    ) -> (MetadataDocumentCreatePlan, Value) {
+    ) -> (DocumentCreatePlan, Value) {
         build_linked_public_path_doc_projection(
             &mut self.rng,
             (&self.alice, &self.bob),
@@ -390,7 +390,7 @@ fn build_linked_public_path_doc_projection(
     (root, other): (&ContainerCreatePlan, &ContainerCreatePlan),
     other_key_epoch: u32,
     signed_at: &str,
-) -> (MetadataDocumentCreatePlan, Value) {
+) -> (DocumentCreatePlan, Value) {
     let doc_plan =
         build_metadata_document_create_plan(rng, root, &alice.author, signed_at).unwrap();
     let (root_shared, root_shared_mh) =
@@ -443,7 +443,7 @@ fn build_linked_public_path_doc_projection(
 
 /// Builds a document writer projection authorizing a single rotated `ctr-root` epoch.
 pub(crate) fn build_single_root_doc_projection(
-    doc_plan: &MetadataDocumentCreatePlan,
+    doc_plan: &DocumentCreatePlan,
     root_plan: &ContainerRotationPlan,
     key_epoch: u32,
     ckb: &Value,

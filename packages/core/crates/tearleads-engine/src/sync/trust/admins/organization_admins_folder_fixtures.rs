@@ -42,14 +42,12 @@ use crate::sync::mutations::wraps::{
     build_container_group_wrap, build_container_parent_wrap, build_container_user_wrap,
 };
 use crate::sync::mutations::{
-    AccessEventSignInput, GroupPrincipalPolicyRef, build_container_key_epoch_json,
-    derive_container_manifest_from_state, derive_document_link_set_manifest_from_state,
-    sign_access_event,
+    AccessEventSignInput, DocumentCreatePlan, GroupPrincipalPolicyRef,
+    build_container_key_epoch_json, derive_container_manifest_from_state,
+    derive_document_link_set_manifest_from_state, sign_access_event,
 };
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
-use crate::sync::runner::executor_doc_ops::{
-    SignedDocumentCreatePlan, create_document_in_container,
-};
+use crate::sync::runner::executor_doc_ops::create_document_in_container;
 use crate::sync::steps::doc::step_doc::DocumentSyncStepMachine;
 use crate::sync::steps::repair::step_recipient_refresh_fixtures::CLOCK;
 use crate::sync::steps::step_http::run_step_machine_blocking;
@@ -247,7 +245,7 @@ pub(in crate::sync) fn keys_in(
 }
 
 /// What the server answers for `document` while its folder is at `folder`.
-pub(in crate::sync) fn served(document: &SignedDocumentCreatePlan, folder: &Value) -> Value {
+pub(in crate::sync) fn served(document: &DocumentCreatePlan, folder: &Value) -> Value {
     let leaf = folder["path"].as_array().unwrap().last().unwrap();
     let level = folder["containerKeks"].as_array().unwrap().last().unwrap();
     let targets = json!([{
@@ -291,10 +289,7 @@ pub(in crate::sync) fn served(document: &SignedDocumentCreatePlan, folder: &Valu
     })
 }
 
-pub(in crate::sync) fn accepted(
-    document: &SignedDocumentCreatePlan,
-    request: &HttpRequest,
-) -> Value {
+pub(in crate::sync) fn accepted(document: &DocumentCreatePlan, request: &HttpRequest) -> Value {
     let body: Value = serde_json::from_slice(&request.body).unwrap();
     let sent = body["outgoingUpdates"].as_array().into_iter().flatten();
     json!({
@@ -344,7 +339,7 @@ impl Install {
     }
 
     /// A document in `folder` that the lane has read and the user has edited.
-    pub(in crate::sync) fn edit_a_document(&mut self, folder: &Value) -> SignedDocumentCreatePlan {
+    pub(in crate::sync) fn edit_a_document(&mut self, folder: &Value) -> DocumentCreatePlan {
         let document = self.document_in(folder, 1);
         let update = "11111111-2222-4333-8444-5555555555e7";
         seed_queued_doc(&mut self.db, LOCAL, &document.document_id, update);
@@ -354,7 +349,7 @@ impl Install {
 
     /// The server says that the folders and `document` changed, so the lane drops
     /// what it holds of them, as it does for every such event.
-    pub(in crate::sync) fn hear_of_a_change(&mut self, document: &SignedDocumentCreatePlan) {
+    pub(in crate::sync) fn hear_of_a_change(&mut self, document: &DocumentCreatePlan) {
         let folders = [FOLDER, CHILD].map(str::to_owned);
         self.lane.evict_container_projections(&folders.into());
         self.lane
@@ -365,7 +360,7 @@ impl Install {
     /// Returns what it wrote.
     pub(in crate::sync) fn sync(
         &mut self,
-        document: &SignedDocumentCreatePlan,
+        document: &DocumentCreatePlan,
         folder: &Value,
         pull_only: bool,
     ) -> (Vec<RecordedRequest>, Result<(), SyncError>) {

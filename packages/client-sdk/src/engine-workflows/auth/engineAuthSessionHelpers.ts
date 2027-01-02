@@ -23,8 +23,8 @@ import { runEngineSyncStart } from "../engineForegroundWork";
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import {
   EngineRemoteWorkflowError,
-  readNonEmptyString,
   readRecordField,
+  readTextField,
 } from "../engineRemoteWorkflow";
 
 const TWO_FACTOR_LOGIN_CODE_MAP: ReadonlyMap<string, TwoFactorLoginErrorCode> =
@@ -100,19 +100,21 @@ export function translateEngineAuthError(error: unknown): never {
   throw error;
 }
 
-async function isEngineSyncActive(client: EngineClient): Promise<boolean> {
+/** The status of the engine's sync while it is active, and null otherwise. */
+async function readActiveSyncStatus(client: EngineClient) {
   try {
     const statusRes = await client.dispatch({ method: "syncStatus" });
-    return (
-      statusRes.kind === "syncStatus" && statusRes.status.lifecycle === "active"
-    );
+    return statusRes.kind === "syncStatus" &&
+      statusRes.status.lifecycle === "active"
+      ? statusRes.status
+      : null;
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
     if (
       message.includes("sync_not_initialized") ||
       message.includes("sync runtime is not initialized")
     ) {
-      return false;
+      return null;
     }
     throw error;
   }
@@ -124,16 +126,13 @@ const endingSignIns = new WeakMap<EngineClient, Promise<unknown>>();
 /** Ends the engine's sign-in. What needs the engine next waits for that. */
 export function endEngineSignIn(client: EngineClient): void {
   const prev = endingSignIns.get(client);
-  const ending = prev
-    ? prev
-        .then(() =>
-          client.dispatch({ method: "syncLogout", revokeSession: false }),
-        )
-        .catch(() => undefined)
-    : client
-        .dispatch({ method: "syncLogout", revokeSession: false })
-        .catch(() => undefined);
-  endingSignIns.set(client, ending);
+  const logOut = () =>
+    client.dispatch({ method: "syncLogout", revokeSession: false });
+  const ending = prev ? prev.then(logOut) : logOut();
+  endingSignIns.set(
+    client,
+    ending.catch(() => undefined),
+  );
 }
 
 async function waitForEndedSignIns(
@@ -161,11 +160,11 @@ export async function ensureUnauthenticatedEngineSyncActive(
     return;
   }
   await waitForEndedSignIns(client);
-  if (await isEngineSyncActive(client)) {
+  if (await readActiveSyncStatus(client)) {
     return;
   }
   await runEngineSyncStart(client, async () => {
-    if (await isEngineSyncActive(client)) {
+    if (await readActiveSyncStatus(client)) {
       return;
     }
     await client.dispatch({
@@ -188,23 +187,8 @@ export async function ensureUnauthenticatedEngineSyncActive(
 export async function isEngineSyncAuthenticated(
   client: EngineClient,
 ): Promise<boolean> {
-  try {
-    const statusRes = await client.dispatch({ method: "syncStatus" });
-    return (
-      statusRes.kind === "syncStatus" &&
-      statusRes.status.lifecycle === "active" &&
-      statusRes.status.authenticated
-    );
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (
-      message.includes("sync_not_initialized") ||
-      message.includes("sync runtime is not initialized")
-    ) {
-      return false;
-    }
-    throw error;
-  }
+  const status = await readActiveSyncStatus(client);
+  return status?.authenticated ?? false;
 }
 
 export async function ensureAuthenticatedEngineSyncSession(
@@ -385,18 +369,14 @@ export function applyAuthenticatedEngineSession(
   tearleads: Tearleads,
   data: Readonly<Record<string, unknown>>,
 ): boolean {
-  const token = readNonEmptyString(readRecordField(data, "token"));
-  const userId = readNonEmptyString(readRecordField(data, "userId"));
+  const token = readTextField(data, "token");
+  const userId = readTextField(data, "userId");
   if (!token || !userId) {
     return false;
   }
-  const organizationId = readNonEmptyString(
-    readRecordField(data, "organizationId"),
-  );
+  const organizationId = readTextField(data, "organizationId");
   const isRoot = readRecordField(data, "isRoot") === true;
-  const twoFactorDeviceToken = readNonEmptyString(
-    readRecordField(data, "twoFactorDeviceToken"),
-  );
+  const twoFactorDeviceToken = readTextField(data, "twoFactorDeviceToken");
   const previous = tearleads.session.snapshot;
   tearleads.session.setContext({
     authToken: token,

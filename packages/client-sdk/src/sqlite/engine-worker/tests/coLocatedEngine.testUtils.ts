@@ -2,6 +2,7 @@ import type {
   CoLocatedRustBroadcastChannel,
   CoLocatedRustCrossTabMessage,
 } from "../coLocatedRustCrossTabMessages";
+import type { CoLocatedRustEngineCoordinator } from "../coLocatedRustEngineCoordinator";
 import type {
   CoLocatedDatabaseBackend,
   CoLocatedLockManager,
@@ -93,6 +94,21 @@ export async function waitUntil(
   timeoutMs?: number,
 ): Promise<void> {
   await waitFor(() => predicate() || undefined, timeoutMs);
+}
+
+/** Starts two tabs of one database so that the first leads and the second follows. */
+export async function startLeaderAndFollower(
+  leader: CoLocatedRustEngineCoordinator,
+  leaderId: string,
+  follower: CoLocatedRustEngineCoordinator,
+): Promise<void> {
+  leader.start();
+  await waitUntil(() => leader.getState().status === "leader");
+  follower.start();
+  await waitUntil(() => {
+    const state = follower.getState();
+    return state.status === "follower" && state.leaderId === leaderId;
+  });
 }
 
 /** In-memory BroadcastChannel hub for deterministic multi-tab coordinator tests. */

@@ -179,6 +179,19 @@ fn proto_system_and_slice_services_round_trip() -> Result<(), Box<dyn std::error
     Ok(())
 }
 
+fn delete_thumbnail(
+    h: &mut ProtoHarness,
+    storage_key: &str,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let response: DeleteBlobThumbnailResponse = h.call(
+        "tearleads.engine.v1.EngineThumbnailService/DeleteBlobThumbnail",
+        &DeleteBlobThumbnailRequest {
+            storage_key: storage_key.to_owned(),
+        },
+    )?;
+    Ok(response.deleted)
+}
+
 #[test]
 fn proto_thumbnails_and_dispatch_errors() -> Result<(), Box<dyn std::error::Error>> {
     let mut h = ProtoHarness::open_migrated()?;
@@ -243,13 +256,7 @@ fn proto_thumbnails_and_dispatch_errors() -> Result<(), Box<dyn std::error::Erro
         ErrorCode::InvalidArgument,
     )?;
 
-    let deleted: DeleteBlobThumbnailResponse = h.call(
-        "tearleads.engine.v1.EngineThumbnailService/DeleteBlobThumbnail",
-        &DeleteBlobThumbnailRequest {
-            storage_key: "thumb-1".to_owned(),
-        },
-    )?;
-    assert!(deleted.deleted);
+    assert!(delete_thumbnail(&mut h, "thumb-1")?);
     assert_eq!(h.slice_rev("explorer")?, Some(3));
     assert_eq!(h.slice_rev("document-session")?, Some(3));
 
@@ -306,13 +313,7 @@ fn proto_thumbnails_retry_delete_and_clear() -> Result<(), Box<dyn std::error::E
             renderer_version: Some(1),
         },
     )?;
-    let deleted: DeleteBlobThumbnailResponse = h.call(
-        "tearleads.engine.v1.EngineThumbnailService/DeleteBlobThumbnail",
-        &DeleteBlobThumbnailRequest {
-            storage_key: "thumb-1".to_owned(),
-        },
-    )?;
-    assert!(deleted.deleted);
+    assert!(delete_thumbnail(&mut h, "thumb-1")?);
     let read_small: ReadBlobResponse = h.call(
         "tearleads.engine.v1.EngineBlobService/ReadBlob",
         &ReadBlobRequest {

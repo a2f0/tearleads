@@ -7,13 +7,12 @@
 use serde_json::{Value, json};
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::policy_mutations::{
-    InitialGroupPolicyInput, InitialOrgPolicyInput, PrincipalSigner, build_initial_group_policy,
+    InitialGroupPolicyInput, InitialOrgPolicyInput, build_initial_group_policy,
     build_initial_organization_policy,
 };
 use tearleads_engine::admin::policy_types::SignedPrincipalPolicyOutput;
 use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
 use tearleads_engine::sync::mutations::{CallerUnwrapKeys, ContainerMutationAuthor};
-use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_proto::engine::v1::{
     EngineOrgServiceHandler, GetLocalPolicyHistoryPageRequest, PolicyHistoryGroupDetailsStatus,
     PolicyHistoryPrincipalType,
@@ -21,7 +20,7 @@ use tearleads_proto::engine::v1::{
 use zeroize::Zeroizing;
 
 use crate::auth::tests_remote_auth_ops::{deliver_json, setup_sync};
-use crate::host_bridge::{HostRng, HostStoragePort};
+use crate::host_bridge::HostRng;
 use crate::org::tests_remote_org_mutations::{NOW_ISO, ORG_ID, TestKeys, USER_ID, gen_keys};
 use crate::proto_dispatch::EngineDispatchCtx;
 use crate::session_state::WasmEngineState;
@@ -47,15 +46,7 @@ pub(crate) fn build_six_group_org(
     alice: &TestKeys,
 ) -> SixGroupOrgFixture {
     alice.verify_as(host, USER_ID);
-    let mut storage = HostStoragePort::new(host);
-    let checkpoints = RecipientCheckpoints::load_with_identities(&mut storage).unwrap();
-    let signer = PrincipalSigner {
-        user_id: USER_ID,
-        device_id: "root",
-        signing_public_key: &alice.verify_key,
-        signing_secret_key: &alice.sign_key,
-        checkpoints,
-    };
+    let signer = alice.signer(host, USER_ID);
     let (projection, target) = alice.group_member(USER_ID, "admin");
     let mut groups = Vec::new();
     for gid in [ADMINS, MEMBERS, G1, G2, G3, G4] {
