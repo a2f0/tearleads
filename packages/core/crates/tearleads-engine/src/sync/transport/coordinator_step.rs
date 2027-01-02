@@ -102,7 +102,10 @@ impl SyncEngine {
     /// Settles a lane whose run failed with `err`, backing it off for a retry. If the lane was
     /// woken in the meantime, neither `err` nor an earlier failure is true any more.
     pub fn settle_failed_lane(&mut self, key: &str, token: u64, now_ms: u64, err: &SyncError) {
-        if !self.scheduler.settle_failure(key, token, now_ms, true) {
+        if !self
+            .scheduler
+            .settle_failure(key, token, now_ms, err.asked_pause_ms())
+        {
             return self.clear_lane_failure(key);
         }
         self.record_lane_failure(key, err);
