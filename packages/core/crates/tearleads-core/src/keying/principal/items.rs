@@ -2,8 +2,7 @@
 //! checked, and the text each is hashed as.
 
 use super::collection::{
-    CollectionCarry, RootStep, RunError, item_text, normalize, normalize_run, out_of_order, root,
-    root_run,
+    CollectionCarry, RootStep, RunError, item_text, normalize_run, out_of_order, root, root_run,
 };
 use super::envelope::{GivenEnvelope, PrincipalStateMemberEnvelope, invalid_envelope};
 use super::text::ObjectText;
@@ -192,95 +191,38 @@ impl<'t> Normalized<'t> {
     }
 }
 
-/// `normalizePrincipalStateMembers`: the members in canonical order. A member
-/// given twice is kept twice; [`principal_membership_root`] refuses one.
-///
-/// # Errors
-///
-/// A plain `Error` for a collection that is no array of members.
-pub fn normalize_principal_state_members(
-    members: JsValue<'_>,
-) -> KeyingResult<Vec<PrincipalStateMember<'_>>> {
-    Ok(normalize(PrincipalCollectionKind::Members, members, false)?
-        .into_iter()
-        .filter_map(|item| match item {
-            Normalized::Member(member) => Some(member),
-            _ => None,
-        })
-        .collect())
-}
-
 /// `computePrincipalMembershipRoot`.
 ///
 /// # Errors
 ///
-/// As [`normalize_principal_state_members`], and for a member given twice.
+/// A plain `Error` for a collection that is no array of members, and for a
+/// member given twice.
 pub fn principal_membership_root(members: JsValue<'_>) -> KeyingResult<[u8; 32]> {
     root(PrincipalCollectionKind::Members, members)
-}
-
-/// `normalizePrincipalProjectionMembers`: the projection in canonical order.
-/// A member given twice is kept twice; [`principal_projection_root`] refuses
-/// one.
-///
-/// # Errors
-///
-/// `PrincipalPolicyValidationError` (`invalid_shape`) for a fingerprint that
-/// is not 64 lowercase hex; a plain `Error` for a collection that is no array
-/// of projection members.
-pub fn normalize_principal_projection_members(
-    projection: JsValue<'_>,
-) -> KeyingResult<Vec<PrincipalProjectionMember<'_>>> {
-    Ok(
-        normalize(PrincipalCollectionKind::Projection, projection, false)?
-            .into_iter()
-            .filter_map(|item| match item {
-                Normalized::Projection(member) => Some(member),
-                _ => None,
-            })
-            .collect(),
-    )
 }
 
 /// `computePrincipalProjectionRoot`.
 ///
 /// # Errors
 ///
-/// As [`normalize_principal_projection_members`], and for a member given
-/// twice.
+/// `PrincipalPolicyValidationError` (`invalid_shape`) for a fingerprint that
+/// is not 64 lowercase hex; a plain `Error` for a collection that is no array
+/// of projection members, and for a member given twice.
 pub fn principal_projection_root(projection: JsValue<'_>) -> KeyingResult<[u8; 32]> {
     root(PrincipalCollectionKind::Projection, projection)
-}
-
-/// `normalizePrincipalContainerGrants`: the grants in canonical order.
-///
-/// # Errors
-///
-/// A plain `Error` for a grant that is not one, and for two grants on one
-/// container.
-pub fn normalize_principal_container_grants(
-    grants: JsValue<'_>,
-) -> KeyingResult<Vec<PrincipalContainerGrant<'_>>> {
-    Ok(normalize(PrincipalCollectionKind::Grants, grants, false)?
-        .into_iter()
-        .filter_map(|item| match item {
-            Normalized::Grant(grant) => Some(grant),
-            _ => None,
-        })
-        .collect())
 }
 
 /// `computePrincipalContainerGrantRoot`.
 ///
 /// # Errors
 ///
-/// As [`normalize_principal_container_grants`].
+/// A plain `Error` for a grant that is not one, and for two grants on one
+/// container.
 pub fn principal_container_grant_root(grants: JsValue<'_>) -> KeyingResult<[u8; 32]> {
     root(PrincipalCollectionKind::Grants, grants)
 }
 
-/// `normalizePrincipalStateMemberEnvelopes`: the envelopes in canonical
-/// order.
+/// `computePrincipalMemberEnvelopesRoot`.
 ///
 /// # Errors
 ///
@@ -288,25 +230,6 @@ pub fn principal_container_grant_root(grants: JsValue<'_>) -> KeyingResult<[u8; 
 /// envelope, in canonical order, that is not one or that follows another for
 /// the same member. `@tearleads/crypto` throws it as its
 /// `PrincipalMemberEnvelopeValidationError`.
-pub fn normalize_principal_state_member_envelopes(
-    envelopes: JsValue<'_>,
-) -> KeyingResult<Vec<PrincipalStateMemberEnvelope<'_>>> {
-    Ok(
-        normalize(PrincipalCollectionKind::MemberEnvelopes, envelopes, false)?
-            .into_iter()
-            .filter_map(|item| match item {
-                Normalized::Envelope(envelope) => Some(envelope),
-                _ => None,
-            })
-            .collect(),
-    )
-}
-
-/// `computePrincipalMemberEnvelopesRoot`.
-///
-/// # Errors
-///
-/// As [`normalize_principal_state_member_envelopes`].
 pub fn principal_member_envelopes_root(envelopes: JsValue<'_>) -> KeyingResult<[u8; 32]> {
     root(PrincipalCollectionKind::MemberEnvelopes, envelopes)
 }

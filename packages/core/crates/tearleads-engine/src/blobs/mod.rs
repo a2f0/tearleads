@@ -9,7 +9,7 @@ pub mod envelope;
 /// Concrete byte sources and streaming AES-256-GCM encrypting/decrypting sources.
 pub mod sources;
 /// Chunked AES-256-GCM encryption and random-access range decryption.
-pub mod stream;
+mod stream;
 
 use std::sync::Arc;
 
@@ -19,10 +19,7 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 pub use self::crypto::{PureRustBulkCrypto, derive_pbkdf2_sha256_key};
-use self::envelope::{
-    AES_GCM_IV_BYTES, DEFAULT_BLOB_KDF_ITERATIONS, KeyDerivationEnvelope,
-    read_encrypted_blob_envelope,
-};
+use self::envelope::{AES_GCM_IV_BYTES, KeyDerivationEnvelope, read_encrypted_blob_envelope};
 pub use self::sources::{
     DecryptedBlobByteSource, EncryptedBlobByteSource, OwnedBlobSource, SharedBlobSource,
     SliceBlobSource, encrypt_blob_from_source, for_each_blob_chunk, read_all_blob_source,
@@ -274,7 +271,7 @@ pub enum EncryptedBlobKey {
     Passphrase {
         /// Secret passphrase UTF-8 bytes wiped on drop.
         passphrase: Zeroizing<String>,
-        /// PBKDF2 iterations (`DEFAULT_BLOB_KDF_ITERATIONS` = `310_000`).
+        /// PBKDF2 iterations, at least 1.
         iterations: u32,
     },
 }
@@ -344,15 +341,6 @@ impl<Inner, Crypto, Rng> EncryptedBlobStore<Inner, Crypto, Rng> {
             namespace,
             key,
         })
-    }
-
-    /// Convenience helper creating a passphrase key with default `310,000` iterations.
-    #[must_use]
-    pub fn passphrase_key(passphrase: impl Into<String>) -> EncryptedBlobKey {
-        EncryptedBlobKey::Passphrase {
-            passphrase: Zeroizing::new(passphrase.into()),
-            iterations: DEFAULT_BLOB_KDF_ITERATIONS,
-        }
     }
 
     /// Borrows the underlying raw store (for inspection in tests).
