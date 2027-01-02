@@ -1,8 +1,13 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
+import { settleAnimations } from "./domMeasure";
 import { apiResponse } from "./explorer/signedInGetInfo";
 import { SIGNED_IN_APP_URL } from "./signedInServer";
-import { switchToWindowedDesktop } from "./windowedDesktop";
+import {
+  appWindow,
+  openFromFooterMenu,
+  switchToWindowedDesktop,
+} from "./windowedDesktop";
 
 /*
  * Shared with Me lists folders in Explorer's style, so its column headings are
@@ -48,21 +53,6 @@ const ROUTE: Record<"Explorer" | "Shared with Me", string> = {
   "Shared with Me": "shared-with-me",
 };
 
-/** Lets a window's or a pane's entrance finish, so boxes are final. */
-async function settle(page: Page): Promise<void> {
-  await page.evaluate(() =>
-    Promise.all(
-      document
-        .getAnimations()
-        .filter(
-          (animation) =>
-            animation.effect?.getComputedTiming().endTime !== Infinity,
-        )
-        .map((animation) => animation.finished.catch(() => undefined)),
-    ),
-  );
-}
-
 /** The app's list frame, once its first row is on screen. */
 async function openList(
   page: Page,
@@ -72,16 +62,9 @@ async function openList(
   let scope: Locator;
   if (host === "window") {
     if (app !== "Explorer") {
-      await page.locator(".pane-footer-menu-button").first().click();
-      await page
-        .locator(".menu")
-        .getByRole("button", { name: app, exact: true })
-        .click();
+      await openFromFooterMenu(page, app);
     }
-    scope = page
-      .locator(".pane:not(.pane-hidden)")
-      .first()
-      .getByRole("region", { name: app, exact: true });
+    scope = appWindow(page, app);
   } else {
     await page.goto(`/app/${ROUTE[app]}`);
     scope = page.locator(SURFACE[host]);
@@ -90,7 +73,7 @@ async function openList(
   await expect(frame.locator("tbody tr").first()).toBeVisible({
     timeout: 60_000,
   });
-  await settle(page);
+  await settleAnimations(page);
   return frame;
 }
 

@@ -1,10 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
 import {
-  MiniAppWindow,
-  useWindowStateData,
-  WindowStateProvider,
-} from "@tearleads/windowing";
-import {
   act,
   cleanup,
   fireEvent,
@@ -12,16 +7,15 @@ import {
   waitFor,
 } from "@testing-library/react";
 import {
-  type ComponentType,
   createContext,
   type PropsWithChildren,
   useCallback,
   useContext,
   useState,
 } from "react";
-import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
-import { MiniAppBusProvider, useMiniAppBusActions } from "../../shared/bus/bus";
-import type { MiniAppDefinition, MiniAppId } from "../../types";
+import { createMiniApps } from "../../../../test/helpers/miniAppBusFixtures";
+import { MiniAppBusDesktop } from "../../../../test/helpers/miniAppBusWindows";
+import { useMiniAppBusActions } from "../../shared/bus/bus";
 import { useImportContactMessage } from "./useContactImport";
 
 // Records each import call and hands back a promise the test resolves manually,
@@ -34,10 +28,6 @@ function importContactByUserId(userId: string): Promise<string | null> {
   return new Promise((resolve) => {
     importResolvers.push(resolve);
   });
-}
-
-function EmptyMiniApp() {
-  return null;
 }
 
 // Lets a test hold the shared submit flag as if a manual dialog import were in
@@ -81,29 +71,6 @@ function ContactsProbe() {
   return <div>Contacts Ready</div>;
 }
 
-function createMiniApps(
-  contactsComponent: ComponentType,
-): Readonly<Record<MiniAppId, MiniAppDefinition>> {
-  return {
-    "backup-restore": { createComponent: () => EmptyMiniApp, title: "Backup" },
-    calendar: { createComponent: () => EmptyMiniApp, title: "Calendar" },
-    contacts: { createComponent: () => contactsComponent, title: "Contacts" },
-    "display-properties": {
-      createComponent: () => EmptyMiniApp,
-      title: "Display",
-    },
-    explorer: { createComponent: () => EmptyMiniApp, title: "Explorer" },
-    favorites: { createComponent: () => EmptyMiniApp, title: "Favorites" },
-    "identity-manager": { createComponent: () => EmptyMiniApp, title: "Ident" },
-    notes: { createComponent: () => EmptyMiniApp, title: "Notes" },
-    "org-manager": { createComponent: () => EmptyMiniApp, title: "Org" },
-    root: { createComponent: () => () => null, title: "Root" },
-    search: { createComponent: () => EmptyMiniApp, title: "Search" },
-    "shared-with-me": { createComponent: () => EmptyMiniApp, title: "Shared" },
-    "system-monitor": { createComponent: () => EmptyMiniApp, title: "Sys" },
-  };
-}
-
 function ImportButtons() {
   const { openMiniApp } = useMiniAppBusActions();
   const importUser = (userId: string) =>
@@ -123,146 +90,100 @@ function ImportButtons() {
   );
 }
 
-function WindowLayer() {
-  const { windows } = useWindowStateData();
-  return (
-    <>
-      {windows.map((entry) => (
-        <MiniAppWindow key={entry.id} windowId={entry.id} />
-      ))}
-    </>
-  );
-}
-
 afterEach(() => {
   cleanup();
   importedUserIds.length = 0;
   importResolvers.length = 0;
-  window.history.replaceState(null, "", "/");
 });
 
-test("a message arriving mid-import is processed once the import completes", async () => {
+function renderImports() {
   const view = render(
-    <WindowStateProvider>
-      <AppNavigationTestProvider
-        mode="windowed"
-        launcher={{ apps: createMiniApps(ContactsProbe) }}
-      >
-        <MiniAppBusProvider>
-          <ImportButtons />
-          <WindowLayer />
-        </MiniAppBusProvider>
-      </AppNavigationTestProvider>
-    </WindowStateProvider>,
+    <ManualSubmittingHarness>
+      <MiniAppBusDesktop apps={createMiniApps(undefined, ContactsProbe)}>
+        <ImportButtons />
+      </MiniAppBusDesktop>
+    </ManualSubmittingHarness>,
   );
+  return {
+    press: (name: string) =>
+      fireEvent.click(view.getByRole("button", { name })),
+    view,
+  };
+}
+
+/** Completes the import that started in this position. */
+async function finishImport(index: number): Promise<void> {
+  await act(async () => {
+    importResolvers[index]?.(`contact-${index + 1}`);
+  });
+}
+
+async function waitForImports(...userIds: string[]): Promise<void> {
+  await waitFor(() => expect(importedUserIds).toEqual(userIds));
+}
+
+test("a message arriving mid-import is processed once the import completes", async () => {
+  const { press } = renderImports();
 
   // First import starts and is left in flight.
-  fireEvent.click(view.getByRole("button", { name: "Import user-1" }));
-  await waitFor(() => expect(importedUserIds).toEqual(["user-1"]));
+  press("Import user-1");
+  await waitForImports("user-1");
 
   // Second message arrives while the first import is still pending. It must be
   // queued, not started, and not lost.
-  fireEvent.click(view.getByRole("button", { name: "Import user-2" }));
+  press("Import user-2");
   expect(importedUserIds).toEqual(["user-1"]);
 
   // Completing the first import releases the queued message.
-  await act(async () => {
-    importResolvers[0]?.("contact-1");
-  });
-  await waitFor(() => expect(importedUserIds).toEqual(["user-1", "user-2"]));
+  await finishImport(0);
+  await waitForImports("user-1", "user-2");
 });
 
 test("multiple messages queued during an import are all processed in order", async () => {
-  const view = render(
-    <WindowStateProvider>
-      <AppNavigationTestProvider
-        mode="windowed"
-        launcher={{ apps: createMiniApps(ContactsProbe) }}
-      >
-        <MiniAppBusProvider>
-          <ImportButtons />
-          <WindowLayer />
-        </MiniAppBusProvider>
-      </AppNavigationTestProvider>
-    </WindowStateProvider>,
-  );
+  const { press } = renderImports();
 
   // First import starts; two more messages arrive while it is in flight.
-  fireEvent.click(view.getByRole("button", { name: "Import user-1" }));
-  await waitFor(() => expect(importedUserIds).toEqual(["user-1"]));
-  fireEvent.click(view.getByRole("button", { name: "Import user-2" }));
-  fireEvent.click(view.getByRole("button", { name: "Import user-3" }));
+  press("Import user-1");
+  await waitForImports("user-1");
+  press("Import user-2");
+  press("Import user-3");
   expect(importedUserIds).toEqual(["user-1"]);
 
   // Draining the queue processes both queued messages, in arrival order.
-  await act(async () => {
-    importResolvers[0]?.("contact-1");
-  });
-  await waitFor(() => expect(importedUserIds).toEqual(["user-1", "user-2"]));
-  await act(async () => {
-    importResolvers[1]?.("contact-2");
-  });
-  await waitFor(() =>
-    expect(importedUserIds).toEqual(["user-1", "user-2", "user-3"]),
-  );
+  await finishImport(0);
+  await waitForImports("user-1", "user-2");
+  await finishImport(1);
+  await waitForImports("user-1", "user-2", "user-3");
 });
 
 test("a message waits while a manual import holds the shared submit flag", async () => {
-  const view = render(
-    <ManualSubmittingHarness>
-      <WindowStateProvider>
-        <AppNavigationTestProvider
-          mode="windowed"
-          launcher={{ apps: createMiniApps(ContactsProbe) }}
-        >
-          <MiniAppBusProvider>
-            <ImportButtons />
-            <WindowLayer />
-          </MiniAppBusProvider>
-        </AppNavigationTestProvider>
-      </WindowStateProvider>
-    </ManualSubmittingHarness>,
-  );
+  const { press, view } = renderImports();
 
   // Simulate a manual dialog import already in flight, then a background message
   // arrives. The queued import must not run while the shared flag is held.
-  fireEvent.click(view.getByRole("button", { name: "Begin manual import" }));
-  fireEvent.click(view.getByRole("button", { name: "Import user-1" }));
+  press("Begin manual import");
+  press("Import user-1");
   await waitFor(() => expect(view.getByText("Contacts Ready")).toBeTruthy());
   // Flush effects so a missing gate would have imported user-1 by now.
   await act(async () => {});
   expect(importedUserIds).toEqual([]);
 
   // Releasing the manual import lets the queued message drain.
-  fireEvent.click(view.getByRole("button", { name: "End manual import" }));
-  await waitFor(() => expect(importedUserIds).toEqual(["user-1"]));
+  press("End manual import");
+  await waitForImports("user-1");
 });
 
 test("consecutive duplicate user ids both import", async () => {
-  const view = render(
-    <WindowStateProvider>
-      <AppNavigationTestProvider
-        mode="windowed"
-        launcher={{ apps: createMiniApps(ContactsProbe) }}
-      >
-        <MiniAppBusProvider>
-          <ImportButtons />
-          <WindowLayer />
-        </MiniAppBusProvider>
-      </AppNavigationTestProvider>
-    </WindowStateProvider>,
-  );
+  const { press } = renderImports();
 
   // Import the same user twice: the first runs, the second queues behind it and
   // must still run once the first completes — the queue must not stall on a
   // repeated id.
-  fireEvent.click(view.getByRole("button", { name: "Import user-1" }));
-  await waitFor(() => expect(importedUserIds).toEqual(["user-1"]));
-  fireEvent.click(view.getByRole("button", { name: "Import user-1" }));
+  press("Import user-1");
+  await waitForImports("user-1");
+  press("Import user-1");
   expect(importedUserIds).toEqual(["user-1"]);
 
-  await act(async () => {
-    importResolvers[0]?.("contact-1");
-  });
-  await waitFor(() => expect(importedUserIds).toEqual(["user-1", "user-1"]));
+  await finishImport(0);
+  await waitForImports("user-1", "user-1");
 });

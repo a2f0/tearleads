@@ -8,6 +8,7 @@ use crate::sync::SyncError;
 use crate::sync::keys::crypto_dek::MAX_DOCUMENT_DEK_TARGETS_PER_EPOCH;
 use crate::sync::keys::crypto_kek::ContainerKekKeyringWire;
 use crate::sync::projections::KEY_LOG_PAGE_LIMIT;
+use crate::sync::transport::fields_parse::opt_string;
 
 /// Parsed parent-container KEK backstop wrap from a container KEK log epoch.
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
@@ -87,11 +88,11 @@ pub(crate) fn parse_optional_container_kek_keyring(
     let keyring = val?;
     Some(ContainerKekKeyringWire {
         version: u32::try_from(keyring.get("version")?.as_u64()?).ok()?,
-        sealing_suite: optional_text(keyring, "sealingSuite")?,
-        container_id: optional_text(keyring, "containerId")?,
-        container_key_epoch_id: optional_text(keyring, "containerKeyEpochId")?,
-        iv: optional_text(keyring, "iv")?,
-        sealed: optional_text(keyring, "sealed")?,
+        sealing_suite: opt_string(keyring, "sealingSuite")?,
+        container_id: opt_string(keyring, "containerId")?,
+        container_key_epoch_id: opt_string(keyring, "containerKeyEpochId")?,
+        iv: opt_string(keyring, "iv")?,
+        sealed: opt_string(keyring, "sealed")?,
     })
 }
 
@@ -102,8 +103,8 @@ pub(crate) fn parse_optional_document_dek_keyring(
 ) -> Option<SealedDocumentDekKeyringWire> {
     let keyring = val?;
     Some(SealedDocumentDekKeyringWire {
-        iv_b64: optional_text(keyring, "iv")?,
-        sealed_b64: optional_text(keyring, "sealed")?,
+        iv_b64: opt_string(keyring, "iv")?,
+        sealed_b64: opt_string(keyring, "sealed")?,
     })
 }
 
@@ -167,8 +168,8 @@ pub(crate) fn parse_container_kek_log_epochs(
                             return None;
                         }
                         Some(ParentContainerKekWrapWire {
-                            kem_ciphertext_b64: optional_text(wrap, "kemCipherText")?,
-                            wrapped_key_b64: optional_text(wrap, "wrappedKey")?,
+                            kem_ciphertext_b64: opt_string(wrap, "kemCipherText")?,
+                            wrapped_key_b64: opt_string(wrap, "wrappedKey")?,
                         })
                     })
                     .collect()
@@ -176,8 +177,8 @@ pub(crate) fn parse_container_kek_log_epochs(
             .unwrap_or_default();
         out.push(ContainerKekLogEpochWire {
             container_key_epoch: epoch,
-            container_key_epoch_id: optional_text(entry, "containerKeyEpochId"),
-            parent_container_key_epoch_id: optional_text(entry, "parentContainerKeyEpochId"),
+            container_key_epoch_id: opt_string(entry, "containerKeyEpochId"),
+            parent_container_key_epoch_id: opt_string(entry, "parentContainerKeyEpochId"),
             parent_wraps,
             bridge: parse_bridge(entry, "bridge", "predecessorContainerKeyEpochId"),
         });
@@ -202,7 +203,7 @@ pub(crate) fn parse_document_dek_log_epochs(
         };
         out.push(DocumentDekLogEpochWire {
             content_key_epoch: epoch,
-            content_key_commitment: optional_text(entry, "contentKeyCommitment"),
+            content_key_commitment: opt_string(entry, "contentKeyCommitment"),
             targets,
             predecessor_bridge: parse_bridge(entry, "predecessorBridge", "predecessorCommitment"),
         });
@@ -210,17 +211,13 @@ pub(crate) fn parse_document_dek_log_epochs(
     Ok(out)
 }
 
-fn optional_text(entry: &Value, field: &str) -> Option<String> {
-    Some(entry.get(field)?.as_str()?.to_owned())
-}
-
 /// Reads the bridge of a log entry. `tag_field` names the tag of the predecessor in it.
 fn parse_bridge(entry: &Value, bridge_field: &str, tag_field: &str) -> Option<KeyLogBridgeWire> {
     let bridge = entry.get(bridge_field)?;
     Some(KeyLogBridgeWire {
-        predecessor_tag: optional_text(bridge, tag_field)?,
-        iv_b64: optional_text(bridge, "iv")?,
-        wrapped_key_b64: optional_text(bridge, "wrappedKey")?,
+        predecessor_tag: opt_string(bridge, tag_field)?,
+        iv_b64: opt_string(bridge, "iv")?,
+        wrapped_key_b64: opt_string(bridge, "wrappedKey")?,
     })
 }
 

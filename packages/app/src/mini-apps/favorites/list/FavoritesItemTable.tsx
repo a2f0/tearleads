@@ -1,9 +1,5 @@
-import type {
-  ContainerItemRow,
-  ContainerItemSort,
-  ContainerItemSortKey,
-} from "@tearleads/client-sdk";
-import { type MouseEvent, type Ref, useMemo } from "react";
+import type { ContainerItemRow } from "@tearleads/client-sdk";
+import { useMemo } from "react";
 import type { MiniAppItemView } from "../../../components/mini-app/item-view/miniAppItemView";
 import { useKeyboardListNavigation } from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
@@ -21,7 +17,6 @@ import {
   MiniAppVirtualTableRows,
 } from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { classNames } from "../../../components/shared/classNames";
-import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAvatarUrls";
 import {
   getVisibleSharedItemColumnIds,
   type SharedItemColumnId,
@@ -36,35 +31,14 @@ import { FAVORITES_LABELS } from "../labels";
 import { getFavoriteItemRowKey } from "../model/favoritesItemModel";
 import { getFavoritesListStatus } from "./FavoritesListStatus";
 import { FAVORITES_COLUMN_WIDTHS_STORAGE_KEY } from "./favoritesColumnPreferences";
+import type { FavoritesListProps } from "./favoritesListProps";
 import "../../../components/mini-app/item-view/MiniAppItemView.css";
 
-export interface FavoritesItemTableProps {
-  readonly avatarUrlByLocalId: AvatarUrlById;
+interface FavoritesItemTableProps extends FavoritesListProps {
   readonly compact: boolean;
-  readonly contextRowKey: string | null;
-  readonly currentSelfContactLocalId: string | null | undefined;
-  readonly currentSigningFingerprint: string | null | undefined;
-  readonly currentUserId: string | null | undefined;
-  readonly error: string | null;
-  readonly frame: HTMLDivElement | null;
-  readonly frameRef: Ref<HTMLDivElement>;
   readonly hiddenColumns: ReadonlySet<SharedItemColumnId>;
-  readonly isLoading: boolean;
-  readonly onItemContextMenu: (
-    event: MouseEvent<HTMLElement>,
-    row: ContainerItemRow,
-  ) => void;
-  readonly onOpenExplorer: () => void;
-  readonly onOpenItem: (row: ContainerItemRow) => void;
-  readonly onSort: (key: ContainerItemSortKey) => void;
   readonly online: boolean;
-  readonly resetKey: string;
-  readonly rowHeight: number;
-  readonly rowOffset: number;
-  readonly rows: ReadonlyArray<ContainerItemRow>;
-  readonly sort: ContainerItemSort;
   readonly toggleColumn: (id: SharedItemColumnId) => void;
-  readonly totalCount: number;
   readonly view: Exclude<MiniAppItemView, "grid">;
 }
 

@@ -17,10 +17,10 @@ use super::super::document_write::random_uuid_v4;
 use super::super::http::SyncHttpClient;
 use super::super::ids::DocumentId;
 use super::envelope::BlobEncryptionPlan;
+use super::requests_wire::PartUpload;
 use super::verify_anchor::verify_self_authored_adopted_binding;
 use super::wire_http::{
-    get_multipart_blob_stage, initiate_multipart_blob_stage, list_document_attachments,
-    request_multipart_part_upload_grant, upload_multipart_part_to_signed_url,
+    list_document_attachments, open_stage, put_part, request_part_grant, resume_stage,
 };
 use super::wire_types::{
     MAX_MULTIPART_FIRST_PARTS, MultipartFirstPartRequest, MultipartPartUploadGrantWire,
@@ -75,10 +75,66 @@ pub(super) struct StageRequest<'a, Src: BlobByteSource + ?Sized> {
     pub(super) source: &'a Src,
 }
 
+/// What an upload keeps of the encrypted file between two parts.
 #[derive(Default)]
-struct StagePartCache {
-    prepared_first_parts: Vec<(u32, Vec<u8>, String)>,
+pub(crate) struct StagePartCache {
+    first_parts: Vec<(u32, Vec<u8>, String)>,
     last_encrypted_chunk: Option<(u32, Vec<u8>)>,
+}
+
+impl StagePartCache {
+    /// Encrypts the parts that the request for a stage describes, and keeps them.
+    pub(crate) fn encrypt_first_parts<C, Src>(
+        &mut self,
+        crypto: &C,
+        plan: &BlobEncryptionPlan,
+        source: &Src,
+    ) -> Result<Vec<MultipartFirstPartRequest>, SyncError>
+    where
+        C: BulkCryptoPort + ?Sized,
+        Src: BlobByteSource + ?Sized,
+    {
+        let count = plan.layout.part_count.min(MAX_MULTIPART_FIRST_PARTS);
+        let mut described = Vec::with_capacity(count);
+        for index in 0..count {
+            let (bytes, md5) = self.take_part(crypto, plan, source, index)?;
+            described.push(MultipartFirstPartRequest {
+                part_number: part_number(index),
+                byte_length: bytes.len(),
+                content_md5: md5.clone(),
+            });
+            self.first_parts.push((part_number(index), bytes, md5));
+        }
+        Ok(described)
+    }
+
+    /// The encrypted bytes of a part, and their MD5.
+    pub(crate) fn take_part<C, Src>(
+        &mut self,
+        crypto: &C,
+        plan: &BlobEncryptionPlan,
+        source: &Src,
+        index: usize,
+    ) -> Result<(Vec<u8>, String), SyncError>
+    where
+        C: BulkCryptoPort + ?Sized,
+        Src: BlobByteSource + ?Sized,
+    {
+        let mut kept = self.first_parts.iter();
+        if let Some(at) = kept.position(|(number, ..)| *number == part_number(index)) {
+            let (_, bytes, md5) = self.first_parts.swap_remove(at);
+            return Ok((bytes, md5));
+        }
+        let last = &mut self.last_encrypted_chunk;
+        let bytes = plan.encrypt_transport_part_cached(crypto, source, index, last)?;
+        let md5 = md5_base64(&bytes);
+        Ok((bytes, md5))
+    }
+}
+
+/// Parts are counted from 1.
+pub(crate) fn part_number(index: usize) -> u32 {
+    u32::try_from(index + 1).unwrap_or(1)
 }
 
 pub(super) fn stage_multipart_plan<S, H, K, C, R, Src>(
@@ -114,13 +170,7 @@ where
         .map(|m| m.stage_id.clone());
 
     let stage = if let Some(ref sid) = resume_stage_id {
-        match get_multipart_blob_stage(
-            client,
-            sid,
-            &plan.organization_id,
-            plan.encrypted_byte_length,
-            &plan.encrypted_sha256,
-        ) {
+        match resume_stage(client, sid, plan) {
             Ok(s) => s,
             Err(err) if is_multipart_stage_replaceable(&err) => {
                 let bindings = list_document_attachments(storage, client, document_id.as_str())?;
@@ -166,7 +216,8 @@ where
         )? {
             return Ok(StageAttempt::SupersededLocalSlot);
         }
-        initiate_fresh_stage(client, crypto, plan, source, &mut cache)?
+        let first_parts = cache.encrypt_first_parts(crypto, plan, source)?;
+        open_stage(client, plan, &first_parts)?
     };
     if !persist_stage_id(
         storage,
@@ -188,65 +239,6 @@ where
         stage_id: stage.stage_id,
         parts_uploaded,
     })
-}
-
-pub(crate) fn prepare_first_stage_parts<C, Src>(
-    crypto: &C,
-    plan: &BlobEncryptionPlan,
-    source: &Src,
-    first_count: usize,
-    prepared_first_parts: &mut Vec<(u32, Vec<u8>, String)>,
-    last_encrypted_chunk: &mut Option<(u32, Vec<u8>)>,
-) -> Result<Vec<MultipartFirstPartRequest>, SyncError>
-where
-    C: BulkCryptoPort + ?Sized,
-    Src: BlobByteSource + ?Sized,
-{
-    let mut first_reqs = Vec::with_capacity(first_count);
-    for idx in 0..first_count {
-        let part_num = u32::try_from(idx + 1).unwrap_or(1);
-        let bytes =
-            plan.encrypt_transport_part_cached(crypto, source, idx, last_encrypted_chunk)?;
-        let md5 = md5_base64(&bytes);
-        first_reqs.push(MultipartFirstPartRequest {
-            part_number: part_num,
-            byte_length: bytes.len(),
-            content_md5: md5.clone(),
-        });
-        prepared_first_parts.push((part_num, bytes, md5));
-    }
-    Ok(first_reqs)
-}
-
-fn initiate_fresh_stage<H, K, C, Src>(
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    plan: &BlobEncryptionPlan,
-    source: &Src,
-    cache: &mut StagePartCache,
-) -> Result<MultipartStageStatusWire, SyncError>
-where
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    Src: BlobByteSource + ?Sized,
-{
-    let first_count = plan.layout.part_count.min(MAX_MULTIPART_FIRST_PARTS);
-    let first_reqs = prepare_first_stage_parts(
-        crypto,
-        plan,
-        source,
-        first_count,
-        &mut cache.prepared_first_parts,
-        &mut cache.last_encrypted_chunk,
-    )?;
-    initiate_multipart_blob_stage(
-        client,
-        &plan.organization_id,
-        plan.encrypted_byte_length,
-        &plan.encrypted_sha256,
-        &first_reqs,
-    )
 }
 
 pub(crate) fn persist_stage_id<S: StoragePort + ?Sized>(
@@ -295,58 +287,24 @@ where
     C: BulkCryptoPort + ?Sized,
     Src: BlobByteSource + ?Sized,
 {
-    let uploaded_by_num: Vec<(u32, usize)> = stage
-        .uploaded_parts
-        .iter()
-        .map(|p| (p.part_number, p.byte_length))
-        .collect();
     let mut parts_uploaded = 0_usize;
-    for part_idx in 0..plan.layout.part_count {
-        let part_num = u32::try_from(part_idx + 1).unwrap_or(1);
-        let expected_len = plan.layout.part_byte_length(part_idx)?;
-        if uploaded_by_num
-            .iter()
-            .any(|&(n, len)| n == part_num && len == expected_len)
-        {
+    for index in 0..plan.layout.part_count {
+        let part_number = part_number(index);
+        if stage.has_part(part_number, plan.layout.part_byte_length(index)?) {
             continue;
         }
-        let (part_bytes, md5) = if let Some(pos) = cache
-            .prepared_first_parts
-            .iter()
-            .position(|(n, _, _)| *n == part_num)
-        {
-            let (_, bytes, md5) = cache.prepared_first_parts.swap_remove(pos);
-            (bytes, md5)
-        } else {
-            let bytes = plan.encrypt_transport_part_cached(
-                crypto,
-                source,
-                part_idx,
-                &mut cache.last_encrypted_chunk,
-            )?;
-            let md5 = md5_base64(&bytes);
-            (bytes, md5)
+        let (bytes, md5) = cache.take_part(crypto, plan, source, index)?;
+        let part = PartUpload {
+            stage,
+            part_number,
+            byte_length: bytes.len(),
+            content_md5: &md5,
         };
-        let grant = if let Some(pre_grant) = stage
-            .initial_part_grants
-            .iter()
-            .find(|g| g.part_number == part_num)
-            && pre_grant.byte_length == part_bytes.len()
-            && pre_grant.content_md5 == md5
-            && is_part_grant_fresh(pre_grant, client.now_ms())
-        {
-            pre_grant.clone()
-        } else {
-            request_multipart_part_upload_grant(
-                client,
-                &stage.stage_id,
-                &stage.upload_id,
-                part_num,
-                part_bytes.len(),
-                &md5,
-            )?
+        let grant = match part.early_grant(client.now_ms()) {
+            Some(grant) => grant.clone(),
+            None => request_part_grant(client, &part)?,
         };
-        let _etag = upload_multipart_part_to_signed_url(client, &grant, part_bytes)?;
+        put_part(client, &grant, bytes)?;
         parts_uploaded += 1;
     }
     Ok(parts_uploaded)

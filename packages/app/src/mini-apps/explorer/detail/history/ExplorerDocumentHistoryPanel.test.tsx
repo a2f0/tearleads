@@ -1,16 +1,16 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
-import type {
-  DocumentHistory,
-  DocumentHistoryChange,
-  DocumentSummary,
-  Tearleads,
-} from "@tearleads/client-sdk";
-import { act, cleanup, render } from "@testing-library/react";
+import { expect, spyOn, test } from "bun:test";
+import type { DocumentSummary, Tearleads } from "@tearleads/client-sdk";
+import { act, render } from "@testing-library/react";
+import { VIEW } from "../../../../../test/helpers/document-history/documentHistoryCopyControl";
+import {
+  NO_HISTORY_CHANGE,
+  noteHistory,
+} from "../../../../../test/helpers/documentHistoryFixture";
+import { undoAfterEach } from "../../../../../test/helpers/undoAfterEach";
 import * as Runtime from "../../../../providers/sdk/TearleadsProvider";
 import * as History from "../../../../stores/document-history/useDocumentHistory";
 import * as Verification from "../../../../stores/document-history/useDocumentHistoryVerification";
 import * as Documents from "../../../../stores/documents/DocumentsProvider";
-import { VIEW } from "./DocumentHistoryCopy.testFixtures";
 import { ExplorerDocumentHistoryPanel } from "./ExplorerDocumentHistoryPanel";
 import type { ExplorerDocumentVersionCopy } from "./useExplorerDocumentVersionCopy";
 
@@ -28,32 +28,8 @@ const NO_VERSION_COPY: ExplorerDocumentVersionCopy = {
   scope: {},
 };
 
-const restorers: Array<() => void> = [];
-afterEach(() => {
-  cleanup();
-  for (const restore of restorers.splice(0)) restore();
-});
-
-const NO_CHANGE: DocumentHistoryChange = {
-  attachments: { added: [], removed: [], replaced: [] },
-  fields: [],
-  kindChanged: false,
-  rows: { added: [], changed: [], removed: [] },
-  text: null,
-};
-const HISTORY: DocumentHistory = {
-  changeAt: () => NO_CHANGE,
-  close: () => undefined,
-  stops: [0, 1].map((index) => ({
-    committedAt: index * 1000,
-    endCounter: index + 1,
-    index,
-    peerId: "1",
-    startCounter: index,
-  })),
-  versionAt: () => [],
-  viewAt: () => VIEW,
-};
+const restorers = undoAfterEach();
+const HISTORY = noteHistory([{}, {}], { viewAt: () => VIEW });
 
 /** The SDK's save notifications, with a way to announce one. */
 function documentSaves() {
@@ -68,7 +44,7 @@ function documentSaves() {
       },
     },
   } as unknown as Tearleads);
-  restorers.push(() => spy.mockRestore());
+  restorers.push(spy);
   return {
     announce: (localId: string) => {
       for (const listener of [...listeners]) {
@@ -108,7 +84,7 @@ function mountPanel(input: {
       playing: false,
       run: 1,
       selectedIndex: 0,
-      shown: { change: NO_CHANGE, index: 0, view: VIEW },
+      shown: { change: NO_HISTORY_CHANGE, index: 0, view: VIEW },
       source: "local",
       status: "ready",
     },
@@ -125,11 +101,7 @@ function mountPanel(input: {
       <div data-read-only={String(readOnly)} data-testid="live-document" />
     ),
   );
-  restorers.push(
-    () => historySpy.mockRestore(),
-    () => verificationSpy.mockRestore(),
-    () => providerSpy.mockRestore(),
-  );
+  restorers.push(historySpy, verificationSpy, providerSpy);
   const view = render(
     <ExplorerDocumentHistoryPanel
       fallbackDocumentSummary={input.documentSummary}
@@ -169,7 +141,7 @@ function renderUnresolvedHistoryPanel(
 ) {
   const saves = documentSaves();
   const historySpy = spyOn(History, "useDocumentHistory");
-  restorers.push(() => historySpy.mockRestore());
+  restorers.push(historySpy);
   const view = render(
     <ExplorerDocumentHistoryPanel
       fallbackDocumentSummary={null}
@@ -213,7 +185,7 @@ test("a cold link opens History once the document hydrates", async () => {
     step: () => undefined,
     togglePlay: () => undefined,
   });
-  restorers.push(() => historySpy.mockRestore());
+  restorers.push(historySpy);
   // The link was opened before the document reached this device: the loader
   // has no summary for it yet.
   let hydrated: DocumentSummary | null = null;

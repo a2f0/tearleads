@@ -1,58 +1,31 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type {
   DocumentHistory,
-  DocumentHistoryChange,
-  DocumentHistoryStop,
   DocumentSummary,
   Tearleads,
 } from "@tearleads/client-sdk";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { noteHistory } from "../../../test/helpers/documentHistoryFixture";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import * as Runtime from "../../providers/sdk/TearleadsProvider";
 import { useDocumentHistory } from "./useDocumentHistory";
 
-const NO_CHANGE: DocumentHistoryChange = {
-  attachments: { added: [], removed: [], replaced: [] },
-  fields: [],
-  kindChanged: false,
-  rows: { added: [], changed: [], removed: [] },
-  text: null,
-};
-
-const restorers: Array<() => void> = [];
-afterEach(() => {
-  cleanup();
-  for (const restore of restorers.splice(0)) restore();
-});
-
+const restorers = undoAfterEach();
 /** A capture whose stops are `[peer, endCounter]` pairs, oldest first. */
 function capture(...ends: Array<[peerId: string, endCounter: number]>) {
   const closed = { count: 0 };
-  const stops: DocumentHistoryStop[] = ends.map(
-    ([peerId, endCounter], index) => ({
-      committedAt: index * 1000,
+  const history = noteHistory(
+    ends.map(([peerId, endCounter]) => ({
       endCounter,
-      index,
       peerId,
       startCounter: 0,
-    }),
-  );
-  const history: DocumentHistory = {
-    changeAt: () => NO_CHANGE,
-    close: () => {
-      closed.count += 1;
+    })),
+    {
+      close: () => {
+        closed.count += 1;
+      },
     },
-    stops,
-    versionAt: () => [],
-    viewAt: (index) => ({
-      attachments: [],
-      documentKind: "note",
-      fieldValidationIssues: [],
-      rows: [],
-      structuredFields: {},
-      text: `stop ${index}`,
-      title: `stop ${index}`,
-    }),
-  };
+  );
   return { closed, history };
 }
 
@@ -83,10 +56,7 @@ function setup(dbStatus: "idle" | "ready" = "ready") {
   const runtimeSpy = spyOn(Runtime, "useTearleadsRuntime").mockImplementation(
     () => runtime as unknown as Runtime.RuntimeSnapshot,
   );
-  restorers.push(
-    () => sdkSpy.mockRestore(),
-    () => runtimeSpy.mockRestore(),
-  );
+  restorers.push(sdkSpy, runtimeSpy);
   return {
     opens,
     runtime,

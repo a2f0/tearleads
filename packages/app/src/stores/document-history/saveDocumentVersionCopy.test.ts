@@ -50,10 +50,14 @@ const SUMMARY: DocumentSummary = {
   updatedAt: "2030-01-01T12:00:00.000Z",
 };
 
+interface StoreOptions {
+  readonly initialized?: boolean;
+  readonly ready?: boolean;
+  readonly throws?: boolean;
+}
+
 /** A store that records how it was opened and what was asked of it. */
-function harness(
-  options: { initialized?: boolean; ready?: boolean; throws?: boolean } = {},
-) {
+function harness(options: StoreOptions = {}) {
   const opened: OpenInput[] = [];
   const events: string[] = [];
   const openDocument: CopyInput["openDocument"] = (input) => {
@@ -75,22 +79,37 @@ function harness(
       },
     };
   };
-  return { events, openDocument, opened };
+  /** Saves `content` to the folder as `copy-1`. */
+  const save = (
+    content: DocumentVersionCopyContent,
+    loadDocumentSummary: CopyInput["loadDocumentSummary"] = async () => SUMMARY,
+  ) =>
+    saveDocumentVersionCopy({
+      containerId: "folder-1",
+      content,
+      createLocalId: () => "copy-1",
+      loadDocumentSummary,
+      openDocument,
+    });
+  /** A summary read that is recorded with the store's events. */
+  const recordedSummary = async (localId: string) => {
+    events.push(`summary:${localId}`);
+    return SUMMARY;
+  };
+  return { events, opened, recordedSummary, save };
 }
+
+const NO_SUMMARY = [
+  async () => null,
+  async () => {
+    throw new Error("the summary query failed");
+  },
+];
 
 test("a copy is born in the folder with the version's content", async () => {
   const store = harness();
 
-  const copy = await saveDocumentVersionCopy({
-    containerId: "folder-1",
-    content: NOTE,
-    createLocalId: () => "copy-1",
-    loadDocumentSummary: async (localId) => {
-      store.events.push(`summary:${localId}`);
-      return SUMMARY;
-    },
-    openDocument: store.openDocument,
-  });
+  const copy = await store.save(NOTE, store.recordedSummary);
 
   expect(store.opened).toEqual([
     {
@@ -110,13 +129,7 @@ test("a copy is born in the folder with the version's content", async () => {
 test("rows keep their order and cells but not their ids or stamps", async () => {
   const store = harness();
 
-  await saveDocumentVersionCopy({
-    containerId: "folder-1",
-    content: CONTACT,
-    createLocalId: () => "copy-1",
-    loadDocumentSummary: async () => SUMMARY,
-    openDocument: store.openDocument,
-  });
+  await store.save(CONTACT);
 
   expect(store.opened[0]?.initialDocumentKind).toBe("contact");
   expect(store.opened[0]?.initialStructuredFields).toEqual({
@@ -131,18 +144,12 @@ test("rows keep their order and cells but not their ids or stamps", async () => 
 test("a copy does not name an avatar photo it does not hold", async () => {
   const store = harness();
 
-  await saveDocumentVersionCopy({
-    containerId: "folder-1",
-    content: {
-      ...CONTACT,
-      structuredFields: {
-        ...CONTACT.structuredFields,
-        [AVATAR_PHOTO_FIELD]: "contact-photos-1",
-      },
+  await store.save({
+    ...CONTACT,
+    structuredFields: {
+      ...CONTACT.structuredFields,
+      [AVATAR_PHOTO_FIELD]: "contact-photos-1",
     },
-    createLocalId: () => "copy-1",
-    loadDocumentSummary: async () => SUMMARY,
-    openDocument: store.openDocument,
   });
 
   // Attachments are not copied, so neither is the field that points at one.
@@ -160,48 +167,29 @@ test("a contact's copy is not bound to the account the original names", async ()
     userId: "user-ada",
   };
 
-  await saveDocumentVersionCopy({
-    containerId: "folder-1",
-    content: { ...CONTACT, structuredFields: bound },
-    createLocalId: () => "copy-1",
-    loadDocumentSummary: async () => SUMMARY,
-    openDocument: store.openDocument,
-  });
+  await store.save({ ...CONTACT, structuredFields: bound });
   // Contacts finds a person's contact by user id: the copy must not answer.
   expect(store.opened[0]?.initialStructuredFields).toEqual({
     firstName: "Ada",
   });
 
   // The names mean nothing on another kind, whose fields are its own.
-  await saveDocumentVersionCopy({
-    containerId: "folder-1",
-    content: {
-      ...CONTACT,
-      documentKind: ENV_FILE_DOCUMENT_KIND,
-      structuredFields: bound,
-    },
-    createLocalId: () => "copy-2",
-    loadDocumentSummary: async () => SUMMARY,
-    openDocument: store.openDocument,
+  await store.save({
+    ...CONTACT,
+    documentKind: ENV_FILE_DOCUMENT_KIND,
+    structuredFields: bound,
   });
   expect(store.opened[1]?.initialStructuredFields).toEqual(bound);
 });
 
 test("a note is never opened with structured fields or rows", async () => {
   const store = harness();
-
-  await saveDocumentVersionCopy({
-    containerId: "folder-1",
-    // Whatever a note version projects, a store refuses to open a note
-    // with fields, and a note has no rows to hold.
-    content: {
-      ...NOTE,
-      rows: CONTACT.rows,
-      structuredFields: { firstName: "Ada" },
-    },
-    createLocalId: () => "copy-1",
-    loadDocumentSummary: async () => SUMMARY,
-    openDocument: store.openDocument,
+  // Whatever a note version projects, a store refuses to open a note
+  // with fields, and a note has no rows to hold.
+  await store.save({
+    ...NOTE,
+    rows: CONTACT.rows,
+    structuredFields: { firstName: "Ada" },
   });
 
   expect(store.opened[0]?.initialStructuredFields).toEqual({});
@@ -212,21 +200,10 @@ const NOT_READY = [{ initialized: false }, { ready: false }, { throws: true }];
 
 test("a copy that could not be created is null and asks for no sync", async () => {
   for (const options of NOT_READY) {
-    for (const loadDocumentSummary of [
-      async () => null,
-      async () => {
-        throw new Error("the summary query failed");
-      },
-    ]) {
+    for (const loadDocumentSummary of NO_SUMMARY) {
       const store = harness(options);
 
-      const copy = await saveDocumentVersionCopy({
-        containerId: "folder-1",
-        content: NOTE,
-        createLocalId: () => "copy-1",
-        loadDocumentSummary,
-        openDocument: store.openDocument,
-      });
+      const copy = await store.save(NOTE, loadDocumentSummary);
 
       expect(copy).toBeNull();
       expect(store.events).toEqual(["initialized"]);
@@ -238,17 +215,8 @@ test("a copy left behind by a store that did not become ready is reported", asyn
   for (const options of NOT_READY) {
     const store = harness(options);
 
-    const copy = await saveDocumentVersionCopy({
-      containerId: "folder-1",
-      content: NOTE,
-      createLocalId: () => "copy-1",
-      // Opening committed the record before it failed.
-      loadDocumentSummary: async (localId) => {
-        store.events.push(`summary:${localId}`);
-        return SUMMARY;
-      },
-      openDocument: store.openDocument,
-    });
+    // Opening committed the record before it failed.
+    const copy = await store.save(NOTE, store.recordedSummary);
 
     // Reported, so it is listed and not saved a second time, and synced.
     expect(copy).toBe(SUMMARY);
@@ -257,21 +225,10 @@ test("a copy left behind by a store that did not become ready is reported", asyn
 });
 
 test("a created copy is reported even when its summary cannot be read", async () => {
-  for (const loadDocumentSummary of [
-    async () => null,
-    async () => {
-      throw new Error("the summary query failed");
-    },
-  ]) {
+  for (const loadDocumentSummary of NO_SUMMARY) {
     const store = harness();
 
-    const copy = await saveDocumentVersionCopy({
-      containerId: "folder-1",
-      content: NOTE,
-      createLocalId: () => "copy-1",
-      loadDocumentSummary,
-      openDocument: store.openDocument,
-    });
+    const copy = await store.save(NOTE, loadDocumentSummary);
 
     expect(copy).toMatchObject({
       containerId: "folder-1",

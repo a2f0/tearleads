@@ -106,11 +106,11 @@ pub use self::ancestor_repair::{
     carries_direct_grant, projection_with_current_ancestors, repair_document_ancestors_standalone,
 };
 pub use self::author::{
-    AccessEventSignInput, ContainerDirectGrantInput, ContainerMutationAuthor,
+    AccessEventSignInput, AccessEventSigner, ContainerDirectGrantInput, ContainerMutationAuthor,
     DerivedAccessManifestResult, GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead,
     SignedAccessEventResult, UserEncryptionTarget, build_container_key_epoch_json,
     derive_container_manifest_from_state, derive_document_link_set_manifest_from_state,
-    sign_access_event,
+    sign_access_event, sign_access_event_as,
 };
 pub use self::carried_rekey_stages::{
     CARRIED_REKEY_STAGE_CHUNK_MAX_BYTES, CARRIED_REKEY_STAGE_INLINE_MAX_BYTES,

@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { showExplorerSidebar } from "../../screenshots/appShell";
 import { expect, test } from "../appTest";
 import { SIGNED_IN_API_URL, SIGNED_IN_APP_URL } from "../signedInServer";
-import { openWindowedDesktop } from "../windowedDesktop";
+import { openExplorerWindow } from "../windowedDesktop";
 
 /*
  * A note in the Trash is read-only. A fresh signed-out device has no verified
@@ -27,13 +27,7 @@ async function createExplorerNote(page: Page): Promise<Locator> {
     },
     { timeout: 60_000 },
   );
-  await openWindowedDesktop(page);
-  await page.locator(".pane-footer-menu-button").first().click();
-  await page
-    .locator(".menu")
-    .getByRole("button", { name: "Explorer", exact: true })
-    .click();
-  const window = page.locator(".window").first();
+  const window = await openExplorerWindow(page);
   // The name prompt holds the Explorer until appTest answers it; naming the
   // identity is what registers it, so the login lands after this.
   const newDocument = window.getByRole("button", { name: "New Document" });

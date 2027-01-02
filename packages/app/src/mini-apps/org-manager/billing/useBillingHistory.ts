@@ -1,16 +1,24 @@
 import type { OrganizationBillingHistoryEntry } from "@tearleads/client-sdk";
 import { loadEngineBillingHistory } from "@tearleads/client-sdk/engine-workflows";
-import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
-import { useLog } from "../../../providers/logging/LogProvider";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { ORG_MANAGER_LABELS } from "../labels";
-import { useScopedOrganizationLoad } from "./useScopedOrganizationLoad";
+import { useBackgroundBillingRead } from "./useBackgroundBillingRead";
 
 interface BillingHistorySnapshot {
   readonly entries: ReadonlyArray<OrganizationBillingHistoryEntry> | null;
   readonly loading: boolean;
   readonly error: string | null;
 }
+
+const NO_HISTORY: BillingHistorySnapshot = {
+  entries: null,
+  error: null,
+  loading: false,
+};
+
+const FAILED_HISTORY: BillingHistorySnapshot = {
+  ...NO_HISTORY,
+  error: ORG_MANAGER_LABELS.failedLoadBillingHistory,
+};
 
 /**
  * Loads the active organization's billing lifecycle history through the SDK
@@ -29,48 +37,29 @@ export function useBillingHistory(
   enabled: boolean,
   reloadToken?: unknown,
 ): BillingHistorySnapshot {
-  const tearleads = useTearleads();
-  const engineClient = useIdentityEngineClient();
-  const { logError } = useLog();
-  const snapshot = useScopedOrganizationLoad<BillingHistorySnapshot>({
+  const snapshot = useBackgroundBillingRead<BillingHistorySnapshot>({
     enabled,
-    load: async () => {
-      try {
-        const history = engineClient
-          ? await loadEngineBillingHistory(engineClient, organizationId)
-          : await tearleads.organizations.loadBillingHistory(organizationId);
-        const scoped =
-          history?.organizationId === organizationId ? history : null;
-        return {
-          entries: scoped?.entries ?? null,
-          error: scoped ? null : ORG_MANAGER_LABELS.failedLoadBillingHistory,
-          loading: false,
-        };
-      } catch (loadError) {
-        // A background read: offline, the fetch failure is expected, not a
-        // defect worth a diagnostics event.
-        if (tearleads.network.online) {
-          logError("Failed to load billing history", loadError);
-        }
-        return {
-          entries: null,
-          error: ORG_MANAGER_LABELS.failedLoadBillingHistory,
-          loading: false,
-        };
-      }
+    failed: FAILED_HISTORY,
+    failureMessage: "Failed to load billing history",
+    read: async (tearleads, engineClient) => {
+      const history = engineClient
+        ? await loadEngineBillingHistory(engineClient, organizationId)
+        : await tearleads.organizations.loadBillingHistory(organizationId);
+      return history?.organizationId === organizationId
+        ? { ...NO_HISTORY, entries: history.entries }
+        : FAILED_HISTORY;
     },
     // Preserve already-loaded rows across a background reload (a billing
     // refresh bumps reloadToken) so the list does not flicker; only the first
     // load for an organization shows the loading state.
     onBegin: (previousValue) =>
       previousValue && previousValue.entries !== null
-        ? { entries: previousValue.entries, error: null, loading: false }
-        : { entries: null, error: null, loading: true },
+        ? { ...NO_HISTORY, entries: previousValue.entries }
+        : { ...NO_HISTORY, loading: true },
     organizationId,
     reloadToken,
-    source: engineClient ?? tearleads,
-    whenDisabled: { entries: null, error: null, loading: false },
+    whenDisabled: NO_HISTORY,
   });
 
-  return snapshot ?? { entries: null, error: null, loading: enabled };
+  return snapshot ?? { ...NO_HISTORY, loading: enabled };
 }

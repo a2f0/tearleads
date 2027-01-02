@@ -15,7 +15,6 @@ use crate::sync::documents::served_organization_link_tests::Link;
 use crate::sync::held_people_fixtures::{Person, two_danas};
 use crate::sync::mutations::ContainerCreatePlan;
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::steps::attach::step_attach_stage::attachment_event_signer;
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_at,
 };
@@ -252,7 +251,7 @@ fn listing_with_extra(
         extra_pk.as_slice(),
     )];
     let listed = AttachmentPlace {
-        signer: attachment_event_signer(author),
+        signer: author.into(),
         organization_id: HOME,
         container_id: folder.id,
         container_key_epoch_id: &folder.plan.container_key_epoch_id,

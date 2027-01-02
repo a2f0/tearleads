@@ -2,8 +2,8 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   BACKUP_AGREEMENT_LABEL,
   createFirstIdentity,
+  nameFirstIdentity,
 } from "../createFirstIdentity";
-import { agreeToLegalTerms, legalTermsAgreement } from "../legalTermsAgreement";
 import { switchToWindowedDesktop } from "../windowedDesktop";
 
 /*
@@ -193,16 +193,7 @@ test("the stacked new-identity backup prompt centers the menu at the form's widt
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/app/identity-manager/recovery-key");
-  await page
-    .getByRole("button", { name: "Create new identity", exact: true })
-    .first()
-    .click();
-  await agreeToLegalTerms(legalTermsAgreement(page));
-  const prompt = page
-    .getByRole("textbox", { name: "What should we call you?" })
-    .first();
-  await prompt.fill("Bob");
-  await prompt.press("Enter");
+  await nameFirstIdentity(page);
   await expect(page.getByLabel(BACKUP_AGREEMENT_LABEL).first()).toBeVisible({
     timeout: 30_000,
   });

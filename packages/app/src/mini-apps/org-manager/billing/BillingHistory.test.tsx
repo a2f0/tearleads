@@ -73,6 +73,15 @@ function renderHistory(
   );
 }
 
+function expectVisibleTexts(
+  view: ReturnType<typeof renderHistory>,
+  texts: ReadonlyArray<string>,
+): void {
+  for (const text of texts) {
+    expect(view.getByText(text)).toBeDefined();
+  }
+}
+
 function openEventsTab(view: ReturnType<typeof renderHistory>): void {
   fireEvent.click(
     view.getByRole("tab", {
@@ -95,11 +104,11 @@ test("renders both tabs with the activity tab selected", () => {
 
 test("the activity tab shows friendly labels for applied events only", () => {
   const view = renderHistory(ENTRIES);
-  expect(view.getByText("Renewed")).toBeDefined();
-  expect(view.getByText("Subscription started")).toBeDefined();
-  expect(
-    view.getByText(formatMiniAppDateTime("2026-07-10T12:00:00.000Z")),
-  ).toBeDefined();
+  expectVisibleTexts(view, [
+    "Renewed",
+    "Subscription started",
+    formatMiniAppDateTime("2026-07-10T12:00:00.000Z"),
+  ]);
   // The ignored cancellation changed nothing, so it is not activity.
   expect(view.queryByText("Cancellation scheduled")).toBeNull();
   // Raw event types belong to the events tab.
@@ -115,9 +124,7 @@ test("switching to the events tab shows every raw event and its outcome", () => 
       .getByRole("tab", { name: ORG_MANAGER_LABELS.billingHistoryEventsTab })
       .getAttribute("aria-selected"),
   ).toBe("true");
-  expect(view.getByText("RENEWAL")).toBeDefined();
-  expect(view.getByText("CANCELLATION")).toBeDefined();
-  expect(view.getByText("INITIAL_PURCHASE")).toBeDefined();
+  expectVisibleTexts(view, ["RENEWAL", "CANCELLATION", "INITIAL_PURCHASE"]);
   expect(view.getAllByText("Outcome: applied")).toHaveLength(2);
   expect(view.getAllByText("Outcome: ignored")).toHaveLength(1);
   expect(view.getAllByText("Provider: RevenueCat")).toHaveLength(3);
@@ -141,15 +148,6 @@ test("an unknown event type falls back to a title-cased label", () => {
   const view = renderHistory([entry({ eventType: "BILLING_ISSUE" })]);
   expect(view.getByText("Billing issue")).toBeDefined();
 });
-
-function expectVisibleTexts(
-  view: ReturnType<typeof renderHistory>,
-  texts: ReadonlyArray<string>,
-): void {
-  for (const text of texts) {
-    expect(view.getByText(text)).toBeDefined();
-  }
-}
 
 test("activity reports licensed seats, rate, and the exact provider-paid total", () => {
   const view = renderHistory([
@@ -192,9 +190,11 @@ test("activity reports licensed seat changes without assignment counts", () => {
     }),
   ]);
 
-  expect(view.getByText("Licensed seats increased")).toBeDefined();
-  expect(view.getByText("3 licensed seats")).toBeDefined();
-  expect(view.getByText("Licensed seat change: +2")).toBeDefined();
+  expectVisibleTexts(view, [
+    "Licensed seats increased",
+    "3 licensed seats",
+    "Licensed seat change: +2",
+  ]);
   expect(view.queryByText(/active seat assignment/)).toBeNull();
   expect(view.getByText("Cost unavailable for this seat event")).toBeDefined();
 });
@@ -202,8 +202,10 @@ test("activity reports licensed seat changes without assignment counts", () => {
 test("a lifecycle seat snapshot names unavailable cost data", () => {
   const view = renderHistory([entry({ id: "renewal-seats", seatCount: 4 })]);
 
-  expect(view.getByText("4 licensed seats")).toBeDefined();
-  expect(view.getByText("Plan price unavailable for this event")).toBeDefined();
+  expectVisibleTexts(view, [
+    "4 licensed seats",
+    "Plan price unavailable for this event",
+  ]);
 });
 
 test("free-trial lifecycle activity explains capacity, cost, and expiration", () => {
@@ -233,18 +235,16 @@ test("free-trial lifecycle activity explains capacity, cost, and expiration", ()
     }),
   ]);
 
-  expect(view.getByText("Free trial started")).toBeDefined();
-  expect(view.getByText("Free trial expired")).toBeDefined();
-  expect(view.getByText("10 licensed seats")).toBeDefined();
-  expect(view.getByText("0 licensed seats")).toBeDefined();
-  expect(view.getByText("Licensed seat change: +10")).toBeDefined();
-  expect(view.getByText("Licensed seat change: -10")).toBeDefined();
-  expect(
-    view.getByText("Free trial access granted at no charge"),
-  ).toBeDefined();
-  expect(
-    view.getByText("Free trial ended and sync was disabled"),
-  ).toBeDefined();
+  expectVisibleTexts(view, [
+    "Free trial started",
+    "Free trial expired",
+    "10 licensed seats",
+    "0 licensed seats",
+    "Licensed seat change: +10",
+    "Licensed seat change: -10",
+    "Free trial access granted at no charge",
+    "Free trial ended and sync was disabled",
+  ]);
   expect(
     view.getAllByText(
       `Trial period: ${formatMiniAppDate(periodStartsAt)} – ${formatMiniAppDate(periodEndsAt)}`,
@@ -266,8 +266,10 @@ test("a native lifecycle event shows its fixed tier capacity and price", () => {
     }),
   ]);
 
-  expect(view.getByText("10 licensed seats")).toBeDefined();
-  expect(view.getByText("USD list price: $20.00/month")).toBeDefined();
+  expectVisibleTexts(view, [
+    "10 licensed seats",
+    "USD list price: $20.00/month",
+  ]);
   expect(view.queryByText("Paid total unavailable")).toBeNull();
 });
 
@@ -314,8 +316,10 @@ test("invoice activity names unavailable financial facts", () => {
   const view = renderHistory([invoiceEntry({ id: "partial-invoice" })]);
 
   expect(view.queryByText("Paid total unavailable")).toBeNull();
-  expect(view.getByText("Licensed seat count unavailable")).toBeDefined();
-  expect(view.getByText("Plan price unavailable")).toBeDefined();
+  expectVisibleTexts(view, [
+    "Licensed seat count unavailable",
+    "Plan price unavailable",
+  ]);
 });
 
 test("a proration-only invoice keeps its exact total without inventing seat facts", () => {
@@ -329,9 +333,11 @@ test("a proration-only invoice keeps its exact total without inventing seat fact
     }),
   ]);
 
-  expect(view.getByText("Paid: $3.17")).toBeDefined();
-  expect(view.getByText("Licensed seat count unavailable")).toBeDefined();
-  expect(view.getByText("Plan price unavailable")).toBeDefined();
+  expectVisibleTexts(view, [
+    "Paid: $3.17",
+    "Licensed seat count unavailable",
+    "Plan price unavailable",
+  ]);
 });
 
 test("entries with unavailable billing facts omit empty detail rows", () => {

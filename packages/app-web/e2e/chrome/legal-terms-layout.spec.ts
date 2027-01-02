@@ -1,6 +1,8 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { DEMO_APP_URL } from "../demoServer";
+import { boxOf, overflowOf, waitForFonts } from "../domMeasure";
+import { openIdentityManagerWindow } from "../windowedDesktop";
 
 /*
  * The legal terms a new identity agrees to, laid out by the shape of the pane
@@ -19,21 +21,6 @@ import { DEMO_APP_URL } from "../demoServer";
 
 const BORDER_ALLOWANCE = 2;
 
-async function boxOf(locator: Locator) {
-  const box = await locator.boundingBox();
-  if (!box) {
-    throw new Error("Expected a rendered box.");
-  }
-  return {
-    bottom: box.y + box.height,
-    height: box.height,
-    left: box.x,
-    right: box.x + box.width,
-    top: box.y,
-    width: box.width,
-  };
-}
-
 /**
  * The agreement's parts, found inside its own panel within `scope`: a windowed
  * desktop can show one agreement in each window, so a windowed spec passes the
@@ -45,8 +32,7 @@ async function findAgreement(page: Page, scope: Locator | Page = page) {
     name: "I agree to the Terms of Service and Privacy Policy",
   });
   await expect(checkbox).toBeVisible();
-  // Measure the settled layout: a late web font would rewrap the copy.
-  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await waitForFonts(page);
   const frame = panel.locator(".legal-terms-agreement-documents");
   return {
     checkbox,
@@ -71,11 +57,6 @@ async function openAgreement(page: Page): Promise<Agreement> {
     .first()
     .click();
   return findAgreement(page);
-}
-
-/** How far a box's content reaches past its scrollport, in px. */
-function overflowOf(locator: Locator): Promise<number> {
-  return locator.evaluate((node) => node.scrollHeight - node.clientHeight);
 }
 
 /** The strip spans the frame's inside, and every tab shows within it. */
@@ -179,15 +160,7 @@ test.describe("desktop window", () => {
   // A window is narrower and shorter than the screen it sits on: the layout
   // follows the window, not the screen.
   test("sets the agreement beside the documents", async ({ page }) => {
-    await page.goto("/app/identity-manager/recovery-key");
-    await page
-      .getByRole("button", { name: "Switch to windowed layout" })
-      .first()
-      .click();
-    const window = page.getByRole("region", {
-      exact: true,
-      name: "Identity Manager",
-    });
+    const window = await openIdentityManagerWindow(page);
     await window
       .getByRole("button", { name: "Create new identity", exact: true })
       .click();

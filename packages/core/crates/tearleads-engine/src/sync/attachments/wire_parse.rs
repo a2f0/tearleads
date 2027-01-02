@@ -2,7 +2,7 @@
 //! attachment summary (with `writeAuthorization.targets` refill), and download
 //! descriptor responses.
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use tearleads_core::canonical::StringSet;
 
 use super::super::document_sync_wire::{DocumentWriteAuthorizationEvidence, WriterKeyIdentity};
@@ -13,70 +13,71 @@ use super::wire_types::{
     BlobKekTargetsWire, BlobWrappedKeyTarget, DocumentManifestAnchor, MultipartPartUploadGrantWire,
     MultipartStageStatusWire, MultipartUploadedPartWire, RecoverableBlobAttachmentSummaryWire,
 };
+use crate::sync::transport::fields_parse::{
+    opt_string, req_array, req_epoch, req_number, req_str, req_strings, req_value,
+};
+
+/// What a refusal calls an answer about attachments.
+const ATTACHMENT: &str = "attachment wire payload";
 
 pub(super) fn parse_attachment_summary(
     entry: &Value,
 ) -> Result<BlobAttachmentSummaryWire, SyncError> {
-    let obj = entry
-        .as_object()
-        .ok_or_else(|| SyncError::protocol("attachment summary must be object"))?;
-    let blob_kek_targets = req_val(obj, "blobKekTargets")?;
-    let mut write_auth = req_val(obj, "writeAuthorization")?;
-    refill_write_authorization_targets(&mut write_auth, &blob_kek_targets)?;
-    let ckb = req_val(obj, "contentKeyBundle")?;
-    let ep_u64 = ckb
-        .get("contentKeyEpoch")
-        .and_then(Value::as_u64)
-        .filter(|&e| e >= 1)
-        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing contentKeyEpoch"))?;
+    let text = |field| req_str(entry, field, ATTACHMENT).map(str::to_owned);
+    let value = |field| req_value(entry, field, ATTACHMENT).cloned();
+    let blob_kek_targets = value("blobKekTargets")?;
+    let mut write_authorization = value("writeAuthorization")?;
+    refill_write_authorization_targets(&mut write_authorization, &blob_kek_targets)?;
+    let content_key_bundle = value("contentKeyBundle")?;
     Ok(BlobAttachmentSummaryWire {
-        binding_id: req_str(obj, "bindingId")?.to_owned(),
-        blob_id: req_str(obj, "blobId")?.to_owned(),
-        slot_id: req_str(obj, "slotId")?.to_owned(),
-        previous_binding_id: obj
-            .get("previousBindingId")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        document_manifest_hash: req_str(obj, "documentManifestHash")?.to_owned(),
-        binding_event: req_val(obj, "bindingEvent")?,
-        write_header: req_val(obj, "writeHeader")?,
+        binding_id: text("bindingId")?,
+        blob_id: text("blobId")?,
+        slot_id: text("slotId")?,
+        previous_binding_id: opt_string(entry, "previousBindingId"),
+        document_manifest_hash: text("documentManifestHash")?,
+        binding_event: value("bindingEvent")?,
+        write_header: value("writeHeader")?,
         blob_kek_targets,
-        write_authorization: write_auth,
-        content_key_bundle: ckb,
-        content_key_epoch: u32::try_from(ep_u64)
-            .map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))?,
-        bytes_missing: obj
-            .get("bytesMissing")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
+        write_authorization,
+        content_key_epoch: req_epoch(&content_key_bundle, "contentKeyEpoch", "contentKeyBundle")?,
+        content_key_bundle,
+        bytes_missing: entry.get("bytesMissing").and_then(Value::as_bool) == Some(true),
     })
+}
+
+/// The bindings that a document has, at most one for each slot.
+pub(crate) fn parse_document_attachments_list(
+    resp: &Value,
+) -> Result<Vec<BlobAttachmentSummaryWire>, SyncError> {
+    let entries = req_array(resp, "attachments", "document attachments response")?;
+    let mut seen_slots = StringSet::new();
+    let mut listed = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let binding = parse_attachment_summary(entry)?;
+        if !seen_slots.insert(binding.slot_id.clone()) {
+            return Err(SyncError::Protocol(format!(
+                "duplicate slotId '{}' in document attachments response",
+                binding.slot_id
+            )));
+        }
+        listed.push(binding);
+    }
+    Ok(listed)
 }
 
 pub(crate) fn parse_recoverable_document_attachments_list(
     resp: &Value,
 ) -> Result<Vec<RecoverableBlobAttachmentSummaryWire>, SyncError> {
-    let arr = resp
-        .as_object()
-        .and_then(|obj| obj.get("attachments"))
-        .and_then(Value::as_array)
-        .ok_or_else(|| {
-            SyncError::protocol(
-                "recoverable document attachments response must be object with attachments array",
-            )
-        })?;
-    let mut out = Vec::with_capacity(arr.len());
-    for entry in arr {
-        let obj = entry
-            .as_object()
-            .ok_or_else(|| SyncError::protocol("recoverable attachment summary must be object"))?;
-        let detached_at = req_str(obj, "detachedAt")?.to_owned();
-        let summary = parse_attachment_summary(entry)?;
-        out.push(RecoverableBlobAttachmentSummaryWire {
-            summary,
-            detached_at,
-        });
-    }
-    Ok(out)
+    let label = "recoverable document attachments response";
+    let entries = req_array(resp, "attachments", label)?.iter();
+    entries
+        .map(|entry| {
+            Ok(RecoverableBlobAttachmentSummaryWire {
+                detached_at: req_str(entry, "detachedAt", ATTACHMENT)?.to_owned(),
+                summary: parse_attachment_summary(entry)?,
+            })
+        })
+        .collect()
 }
 
 fn refill_write_authorization_targets(
@@ -106,116 +107,88 @@ fn refill_write_authorization_targets(
     }
 }
 
-pub(crate) fn parse_multipart_stage(
-    val: &Value,
+/// A SHA-256 of a file, as lowercase hex.
+fn req_sha256(val: &Value, label: &str) -> Result<String, SyncError> {
+    let sha256 = req_str(val, "sha256", label)?;
+    if !is_sha256_hex(sha256) {
+        return Err(SyncError::Protocol(format!("{label} sha256 invalid")));
+    }
+    Ok(sha256.to_owned())
+}
+
+pub(super) fn parse_multipart_stage(
+    stage: &Value,
     require_completed: bool,
 ) -> Result<MultipartStageStatusWire, SyncError> {
-    let obj = val
-        .as_object()
-        .ok_or_else(|| SyncError::protocol("multipart stage response must be object"))?;
-    let sha256 = req_str(obj, "sha256")?.to_owned();
-    if !is_sha256_hex(&sha256) {
-        return Err(SyncError::protocol("multipart stage sha256 invalid"));
+    let text = |field| req_str(stage, field, ATTACHMENT).map(str::to_owned);
+    let completed = stage.get("completed").and_then(Value::as_bool);
+    if completed.is_none() && require_completed {
+        return Err(SyncError::protocol(
+            "multipart stage status missing completed",
+        ));
     }
-    let completed = match obj.get("completed").and_then(Value::as_bool) {
-        Some(b) => b,
-        None if !require_completed => false,
-        None => {
-            return Err(SyncError::protocol(
-                "multipart stage status missing completed",
-            ));
-        }
-    };
-    let mut uploaded_parts = Vec::new();
-    if let Some(arr) = obj.get("uploadedParts").and_then(Value::as_array) {
-        for p in arr {
-            let po = p
-                .as_object()
-                .ok_or_else(|| SyncError::protocol("uploadedPart must be object"))?;
-            uploaded_parts.push(MultipartUploadedPartWire {
-                part_number: u32::try_from(req_u64(po, "partNumber")?)
-                    .map_err(|_| SyncError::protocol("partNumber overflow"))?,
-                byte_length: usize::try_from(req_u64(po, "byteLength")?)
-                    .map_err(|_| SyncError::protocol("byteLength overflow"))?,
-                etag: req_str(po, "etag")?.to_owned(),
-            });
-        }
-    }
-    let mut initial_part_grants = Vec::new();
-    if let Some(arr) = obj.get("partUploads").and_then(Value::as_array) {
-        for g in arr {
-            let grant = parse_part_grant(g)?;
-            if let Some(slot) = initial_part_grants.iter_mut().find(
-                |existing: &&mut MultipartPartUploadGrantWire| {
-                    existing.part_number == grant.part_number
-                },
-            ) {
-                *slot = grant;
-            } else {
-                initial_part_grants.push(grant);
-            }
+    let parts = |field| stage.get(field).and_then(Value::as_array);
+    let mut initial_part_grants: Vec<MultipartPartUploadGrantWire> = Vec::new();
+    for grant in parts("partUploads").into_iter().flatten() {
+        let grant = parse_part_grant(grant)?;
+        let mut known = initial_part_grants.iter_mut();
+        match known.find(|known| known.part_number == grant.part_number) {
+            Some(known) => *known = grant,
+            None => initial_part_grants.push(grant),
         }
     }
     Ok(MultipartStageStatusWire {
-        stage_id: req_str(obj, "stageId")?.to_owned(),
-        upload_id: req_str(obj, "uploadId")?.to_owned(),
-        organization_id: req_str(obj, "organizationId")?.to_owned(),
-        byte_length: req_u64(obj, "byteLength")?,
-        sha256,
-        completed,
-        expires_at: req_str(obj, "expiresAt")?.to_owned(),
-        uploaded_parts,
+        stage_id: text("stageId")?,
+        upload_id: text("uploadId")?,
+        organization_id: text("organizationId")?,
+        byte_length: req_number(stage, "byteLength", ATTACHMENT)?,
+        sha256: req_sha256(stage, "multipart stage")?,
+        completed: completed == Some(true),
+        expires_at: text("expiresAt")?,
+        uploaded_parts: parts("uploadedParts")
+            .into_iter()
+            .flatten()
+            .map(|part| {
+                Ok(MultipartUploadedPartWire {
+                    part_number: req_number(part, "partNumber", ATTACHMENT)?,
+                    byte_length: req_number(part, "byteLength", ATTACHMENT)?,
+                    etag: req_str(part, "etag", ATTACHMENT)?.to_owned(),
+                })
+            })
+            .collect::<Result<_, SyncError>>()?,
         initial_part_grants,
     })
 }
 
-pub(crate) fn parse_part_grant(val: &Value) -> Result<MultipartPartUploadGrantWire, SyncError> {
-    let obj = val
-        .as_object()
-        .ok_or_else(|| SyncError::protocol("part upload grant must be object"))?;
-    let src = obj
-        .get("source")
-        .and_then(Value::as_object)
-        .ok_or_else(|| SyncError::protocol("part upload grant missing source"))?;
-    if req_str(src, "kind")? != "signed-url" {
+pub(super) fn parse_part_grant(grant: &Value) -> Result<MultipartPartUploadGrantWire, SyncError> {
+    let source = req_value(grant, "source", "part upload grant")?;
+    if req_str(source, "kind", ATTACHMENT)? != "signed-url" {
         return Err(SyncError::protocol(
             "part upload source kind must be signed-url",
         ));
     }
     Ok(MultipartPartUploadGrantWire {
-        part_number: u32::try_from(req_u64(obj, "partNumber")?)
-            .map_err(|_| SyncError::protocol("partNumber overflow"))?,
-        byte_length: usize::try_from(req_u64(obj, "byteLength")?)
-            .map_err(|_| SyncError::protocol("byteLength overflow"))?,
-        content_md5: req_str(obj, "contentMd5")?.to_owned(),
-        signed_url: req_str(src, "url")?.to_owned(),
-        expires_at: req_str(src, "expiresAt")?.to_owned(),
+        part_number: req_number(grant, "partNumber", ATTACHMENT)?,
+        byte_length: req_number(grant, "byteLength", ATTACHMENT)?,
+        content_md5: req_str(grant, "contentMd5", ATTACHMENT)?.to_owned(),
+        signed_url: req_str(source, "url", ATTACHMENT)?.to_owned(),
+        expires_at: req_str(source, "expiresAt", ATTACHMENT)?.to_owned(),
     })
 }
 
 pub(crate) fn parse_download_descriptor(
-    val: &Value,
+    descriptor: &Value,
     expected_blob_id: &str,
 ) -> Result<BlobDownloadDescriptorWire, SyncError> {
-    let obj = val
-        .as_object()
-        .ok_or_else(|| SyncError::protocol("download descriptor must be object"))?;
-    let blob_id = req_str(obj, "blobId")?;
+    let blob_id = req_str(descriptor, "blobId", ATTACHMENT)?;
     if blob_id != expected_blob_id {
         return Err(SyncError::protocol("download descriptor blobId mismatch"));
     }
-    let sha256 = req_str(obj, "sha256")?.to_owned();
-    if !is_sha256_hex(&sha256) {
-        return Err(SyncError::protocol("download descriptor sha256 invalid"));
-    }
-    let src = obj
-        .get("source")
-        .and_then(Value::as_object)
-        .ok_or_else(|| SyncError::protocol("download descriptor missing source"))?;
-    let source = match req_str(src, "kind")? {
+    let source = req_value(descriptor, "source", "download descriptor")?;
+    let source = match req_str(source, "kind", ATTACHMENT)? {
         "signed-url" => BlobDownloadSourceWire::SignedUrl {
-            url: req_str(src, "url")?.to_owned(),
-            expires_at: req_str(src, "expiresAt")?.to_owned(),
+            url: req_str(source, "url", ATTACHMENT)?.to_owned(),
+            expires_at: req_str(source, "expiresAt", ATTACHMENT)?.to_owned(),
         },
         "api" => BlobDownloadSourceWire::Api,
         other => {
@@ -226,92 +199,44 @@ pub(crate) fn parse_download_descriptor(
     };
     Ok(BlobDownloadDescriptorWire {
         blob_id: blob_id.to_owned(),
-        byte_length: req_u64(obj, "byteLength")?,
-        sha256,
+        byte_length: req_number(descriptor, "byteLength", ATTACHMENT)?,
+        sha256: req_sha256(descriptor, "download descriptor")?,
         source,
     })
 }
 
-#[inline(never)]
-pub(super) fn req_val(obj: &Map<String, Value>, key: &str) -> Result<Value, SyncError> {
-    obj.get(key)
-        .cloned()
-        .ok_or_else(|| SyncError::Protocol(format!("attachment wire payload missing {key}")))
+/// What the keys of a file are sealed for is evidence. If it can't be read, it
+/// counts as evidence that fails the check.
+fn failed_check(err: SyncError) -> SyncError {
+    match err {
+        SyncError::Protocol(message) => SyncError::Crypto(message),
+        other => other,
+    }
 }
 
-#[inline(never)]
-pub(super) fn req_str<'a>(obj: &'a Map<String, Value>, key: &str) -> Result<&'a str, SyncError> {
-    obj.get(key)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol(format!("attachment wire payload missing {key}")))
-}
-
-#[inline(never)]
-fn req_u64(obj: &Map<String, Value>, key: &str) -> Result<u64, SyncError> {
-    obj.get(key)
-        .and_then(Value::as_u64)
-        .ok_or_else(|| SyncError::Protocol(format!("attachment wire payload missing u64 {key}")))
-}
-
-#[inline(never)]
-fn req_crypto_str<'a>(obj: &'a Map<String, Value>, key: &str) -> Result<&'a str, SyncError> {
-    obj.get(key)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Crypto(format!("attachment payload missing {key}")))
-}
-
-#[inline(never)]
-fn req_crypto_str_vec(obj: &Map<String, Value>, key: &str) -> Result<Vec<String>, SyncError> {
-    let arr = obj
-        .get(key)
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::Crypto(format!("attachment payload missing array {key}")))?;
-    arr.iter()
-        .map(|v| {
-            v.as_str()
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .ok_or_else(|| {
-                    SyncError::Crypto(format!("attachment {key} must be non-empty strings"))
-                })
-        })
-        .collect()
-}
-
-/// Parses a slice of `BlobContentKeyTarget` wire JSON objects strictly for
-/// target-hash verification.
+/// Reads the list `targets` of `owner` strictly, to compute its hash.
 ///
 /// # Errors
 /// Returns [`SyncError::Crypto`] if any entry is malformed or missing a field.
 pub(super) fn parse_blob_target_refs(
-    raw_targets: &[Value],
-    context: &str,
+    owner: &Value,
+    label: &str,
 ) -> Result<Vec<BlobContentKeyTargetRef>, SyncError> {
-    let mut targets = Vec::with_capacity(raw_targets.len());
-    for entry in raw_targets {
-        let t = entry
-            .as_object()
-            .ok_or_else(|| SyncError::Crypto(format!("{context} target must be object")))?;
-        let ep_u64 = t
-            .get("containerKeyEpoch")
-            .and_then(Value::as_u64)
-            .filter(|&e| e >= 1)
-            .ok_or_else(|| {
-                SyncError::Crypto(format!("{context} target invalid containerKeyEpoch"))
-            })?;
-        targets.push(BlobContentKeyTargetRef {
-            binding_id: req_crypto_str(t, "bindingId")?.to_owned(),
-            document_id: req_crypto_str(t, "documentId")?.to_owned(),
-            container_id: req_crypto_str(t, "containerId")?.to_owned(),
-            container_manifest_hash: req_crypto_str(t, "containerManifestHash")?.to_owned(),
-            container_key_epoch_id: req_crypto_str(t, "containerKeyEpochId")?.to_owned(),
-            container_key_epoch: u32::try_from(ep_u64)
-                .map_err(|_| SyncError::crypto("containerKeyEpoch exceeds u32"))?,
-        });
-    }
-    Ok(targets)
+    let read = |target: &Value| {
+        let text = |field| req_str(target, field, label).map(str::to_owned);
+        Ok(BlobContentKeyTargetRef {
+            binding_id: text("bindingId")?,
+            document_id: text("documentId")?,
+            container_id: text("containerId")?,
+            container_manifest_hash: text("containerManifestHash")?,
+            container_key_epoch_id: text("containerKeyEpochId")?,
+            container_key_epoch: req_epoch(target, "containerKeyEpoch", label)?,
+        })
+    };
+    let targets = req_array(owner, "targets", label);
+    targets
+        .and_then(|targets| targets.iter().map(read).collect())
+        .map_err(failed_check)
 }
 
 /// Parses a raw `blobKekTargets` / `writeAuthorization` JSON projection into
@@ -322,23 +247,25 @@ pub(super) fn parse_blob_target_refs(
 pub(super) fn parse_blob_kek_targets_wire(
     projection: &Value,
 ) -> Result<BlobKekTargetsWire, SyncError> {
-    let obj = projection
-        .as_object()
-        .ok_or_else(|| SyncError::crypto("blobKekTargets must be JSON object"))?;
-    let raw_targets = obj
-        .get("targets")
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::crypto("blobKekTargets missing targets array"))?;
+    let label = "blobKekTargets";
+    let text = |field| {
+        let text = req_str(projection, field, label).map_err(failed_check)?;
+        Ok::<_, SyncError>(text.to_owned())
+    };
+    let texts = |field| {
+        let texts = req_strings(projection, field, label).map_err(failed_check)?;
+        Ok::<_, SyncError>(texts.into_iter().map(str::to_owned).collect())
+    };
     Ok(BlobKekTargetsWire {
-        blob_id: req_crypto_str(obj, "blobId")?.to_owned(),
-        organization_id: req_crypto_str(obj, "organizationId")?.to_owned(),
-        active_binding_ids: req_crypto_str_vec(obj, "activeBindingIds")?,
-        document_manifest_hashes: req_crypto_str_vec(obj, "documentManifestHashes")?,
-        linked_container_manifest_hashes: req_crypto_str_vec(obj, "linkedContainerManifestHashes")?,
-        linked_container_key_epoch_ids: req_crypto_str_vec(obj, "linkedContainerKeyEpochIds")?,
-        claimed_target_hash: req_crypto_str(obj, "blobKeyTargetHash")?.to_owned(),
-        claimed_manifest_hash: req_crypto_str(obj, "blobAccessManifestHash")?.to_owned(),
-        targets: parse_blob_target_refs(raw_targets, "blob KEK")?,
+        blob_id: text("blobId")?,
+        organization_id: text("organizationId")?,
+        active_binding_ids: texts("activeBindingIds")?,
+        document_manifest_hashes: texts("documentManifestHashes")?,
+        linked_container_manifest_hashes: texts("linkedContainerManifestHashes")?,
+        linked_container_key_epoch_ids: texts("linkedContainerKeyEpochIds")?,
+        blob_key_target_hash: text("blobKeyTargetHash")?,
+        blob_access_manifest_hash: text("blobAccessManifestHash")?,
+        targets: parse_blob_target_refs(projection, label)?,
     })
 }
 
@@ -349,35 +276,21 @@ pub(crate) fn parse_blob_wrapped_key_targets(targets: &[Value]) -> Vec<BlobWrapp
     let mut parsed = Vec::with_capacity(targets.len());
     for entry in targets {
         let (Some(binding_id), Some(document_id)) = (
-            entry.get("bindingId").and_then(Value::as_str),
-            entry.get("documentId").and_then(Value::as_str),
+            opt_string(entry, "bindingId"),
+            opt_string(entry, "documentId"),
         ) else {
             continue;
         };
-        let meta = entry.get("wrappingMetadata").and_then(Value::as_object);
+        let metadata = entry.get("wrappingMetadata");
+        let metadata = |field| metadata.and_then(|metadata| opt_string(metadata, field));
         parsed.push(BlobWrappedKeyTarget {
-            binding_id: binding_id.to_owned(),
-            document_id: document_id.to_owned(),
-            container_id: entry
-                .get("containerId")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            container_key_epoch_id: entry
-                .get("containerKeyEpochId")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            wrapped_key: entry
-                .get("wrappedKey")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            suite: meta
-                .and_then(|m| m.get("suite"))
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            kem_ciphertext: meta
-                .and_then(|m| m.get("kemCipherText"))
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            binding_id,
+            document_id,
+            container_id: opt_string(entry, "containerId"),
+            container_key_epoch_id: opt_string(entry, "containerKeyEpochId"),
+            wrapped_key: opt_string(entry, "wrappedKey"),
+            suite: metadata("suite"),
+            kem_ciphertext: metadata("kemCipherText"),
         });
     }
     parsed
@@ -392,19 +305,15 @@ pub(in crate::sync) fn parse_signer_identity_from_json(
     obj: &Value,
     fields: (&str, &str, &str),
 ) -> Result<WriterKeyIdentity, SyncError> {
-    let uid = obj
-        .get(fields.0)
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::Crypto(format!("attachment artifact missing {}", fields.0)))?;
-    let did = obj
-        .get(fields.1)
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::Crypto(format!("attachment artifact missing {}", fields.1)))?;
-    let fp = obj
-        .get(fields.2)
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::Crypto(format!("attachment artifact missing {}", fields.2)))?;
-    Ok(WriterKeyIdentity::new(uid, did, fp))
+    let text = |field| {
+        let text = obj.get(field).and_then(Value::as_str);
+        text.ok_or_else(|| SyncError::Crypto(format!("attachment artifact missing {field}")))
+    };
+    Ok(WriterKeyIdentity::new(
+        text(fields.0)?,
+        text(fields.1)?,
+        text(fields.2)?,
+    ))
 }
 
 /// Extracts the document manifest hash and linked container IDs from
@@ -412,11 +321,7 @@ pub(in crate::sync) fn parse_signer_identity_from_json(
 pub(super) fn parse_document_manifest_anchor(
     doc_auth: &DocumentWriteAuthorizationEvidence,
 ) -> DocumentManifestAnchor {
-    let manifest_hash = doc_auth
-        .document_manifest
-        .get("manifestHash")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let manifest_hash = opt_string(&doc_auth.document_manifest, "manifestHash");
     let linked_container_ids = doc_auth
         .document_manifest
         .get("state")
@@ -467,19 +372,8 @@ pub(super) fn parse_container_manifest_chains(doc_auth_json: &Value) -> Vec<Vec<
 /// Parses `dependencyManifestHashes` strictly from a `WriteHeader` JSON object,
 /// rejecting missing/non-array fields and non-string or empty entries.
 pub(super) fn parse_write_header_dependency_hashes(header: &Value) -> Result<Vec<&str>, SyncError> {
-    header
-        .get("dependencyManifestHashes")
-        .and_then(Value::as_array)
-        .ok_or_else(|| {
-            SyncError::crypto("attachment blob writeHeader missing dependencyManifestHashes")
-        })?
-        .iter()
-        .map(|entry| {
-            entry.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
-                SyncError::crypto("attachment blob writeHeader has invalid dependency hash")
-            })
-        })
-        .collect()
+    let label = "attachment blob writeHeader";
+    req_strings(header, "dependencyManifestHashes", label).map_err(failed_check)
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
 import { measureAttached } from "./domMeasure";
+import { openCreateFolder } from "./newDocument";
 import { switchToWindowedDesktop } from "./windowedDesktop";
 
 /*
@@ -98,18 +99,6 @@ async function openResetDevice(page: Page): Promise<Locator> {
   await expect(reset).toBeVisible({ timeout: 30_000 });
   await reset.click();
   const dialog = page.getByRole("dialog", { name: "Reset this device" });
-  await expect(dialog).toBeVisible();
-  return dialog;
-}
-
-async function openCreateFolder(page: Page): Promise<Locator> {
-  const create = page.getByRole("button", {
-    name: "Create Child Folder",
-    exact: true,
-  });
-  await expect(create).toBeEnabled({ timeout: 30_000 });
-  await create.click();
-  const dialog = page.getByRole("dialog", { name: "Create Child Folder" });
   await expect(dialog).toBeVisible();
   return dialog;
 }

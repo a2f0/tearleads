@@ -1,14 +1,17 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type {
-  DocumentHistory,
-  DocumentHistoryChange,
-  DocumentHistoryView,
   DocumentSnapshot,
   DocumentStore,
   DocumentSummary,
 } from "@tearleads/client-sdk";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { useEffect } from "react";
+import {
+  NO_HISTORY_CHANGE,
+  noteHistory,
+  pastNote,
+} from "../../../../../test/helpers/documentHistoryFixture";
+import { undoAfterEach } from "../../../../../test/helpers/undoAfterEach";
 import * as Registry from "../../../../document-types/registry";
 import * as History from "../../../../stores/document-history/useDocumentHistory";
 import * as Verification from "../../../../stores/document-history/useDocumentHistoryVerification";
@@ -18,28 +21,8 @@ import { formatMiniAppDateTimeSeconds } from "../../../../utils/formatMiniAppDat
 import { EXPLORER_LABELS } from "../../labels";
 import { ExplorerDocumentHistoryPanel } from "./ExplorerDocumentHistoryPanel";
 
-const restorers: Array<() => void> = [];
-afterEach(() => {
-  cleanup();
-  for (const restore of restorers.splice(0)) restore();
-});
-
-const VIEW: DocumentHistoryView = {
-  attachments: [],
-  documentKind: "note",
-  fieldValidationIssues: [],
-  rows: [],
-  structuredFields: {},
-  text: "a past version",
-  title: "a past version",
-};
-const NO_CHANGE: DocumentHistoryChange = {
-  attachments: { added: [], removed: [], replaced: [] },
-  fields: [],
-  kindChanged: false,
-  rows: { added: [], changed: [], removed: [] },
-  text: null,
-};
+const restorers = undoAfterEach();
+const VIEW = pastNote();
 const SUMMARY: DocumentSummary = {
   containerId: "folder",
   documentId: "remote-1",
@@ -111,28 +94,23 @@ function mountChange(input: {
   pending?: boolean;
   storedAt: string | null;
 }) {
-  const history: DocumentHistory = {
-    changeAt: () => NO_CHANGE,
-    close: () => undefined,
-    stops: [
+  const history = noteHistory(
+    [
       {
         committedAt: input.committedAt,
         endCounter: 5,
-        index: 0,
         peerId: "7",
-        startCounter: 0,
       },
     ],
-    versionAt: () => [],
-    viewAt: () => VIEW,
-  };
+    { viewAt: () => VIEW },
+  );
   const ready: ReturnType<typeof History.useDocumentHistory>["state"] = {
     history,
     newerAvailable: false,
     playing: false,
     run: 1,
     selectedIndex: 0,
-    shown: { change: NO_CHANGE, index: 0, view: VIEW },
+    shown: { change: NO_HISTORY_CHANGE, index: 0, view: VIEW },
     source: "local",
     status: "ready",
   };
@@ -175,7 +153,7 @@ function mountChange(input: {
       App: () => <div data-testid="document-at-stop" />,
     } as unknown as ReturnType<typeof Registry.getDocumentTypeDefinition>),
   ];
-  restorers.push(...spies.map((spy) => () => spy.mockRestore()));
+  restorers.push(...spies);
   const versionCopy = {
     canSave: () => input.copyable === true,
     open: () => undefined,

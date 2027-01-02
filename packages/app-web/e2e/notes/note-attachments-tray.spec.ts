@@ -1,6 +1,7 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { expect, test } from "../appTest";
-import { openWindowedDesktop } from "../windowedDesktop";
+import { createNote, createNoteInPhoneNotes, noteEditor } from "../newDocument";
+import { openExplorerWindow } from "../windowedDesktop";
 
 /*
  * A note fills its pane: the editor runs edge to edge and meets whatever bounds
@@ -48,34 +49,16 @@ const SURFACES = {
 
 type SurfaceName = keyof typeof SURFACES;
 
-function noteEditor(page: Page): Locator {
-  return page.getByRole("textbox", { name: "Notes editor" });
-}
-
 async function openNewNote(page: Page, surface: SurfaceName): Promise<void> {
   if (surface === "an Explorer window") {
-    await openWindowedDesktop(page);
-    await page.locator(".pane-footer-menu-button").first().click();
-    await page
-      .locator(".menu")
-      .getByRole("button", { name: "Explorer", exact: true })
-      .click();
-    const window = page.locator(".window").first();
-    await window.getByRole("button", { name: "New Document" }).click();
-    await window.getByRole("button", { name: "Note", exact: true }).click();
+    await createNote(await openExplorerWindow(page));
   } else if (surface === "the routed Explorer") {
     await page.setViewportSize({ width: 1280, height: 844 });
     await page.goto("/app/explorer");
-    await page.getByRole("button", { name: "New Document" }).first().click();
-    await page.getByRole("button", { name: "Note", exact: true }).click();
+    await createNote(page);
   } else {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/app/notes");
-    await page
-      .getByRole("button", { name: "No notes. Create one", exact: true })
-      .click({ timeout: 30_000 });
+    await createNoteInPhoneNotes(page);
   }
-  await expect(noteEditor(page)).toBeEditable({ timeout: 30_000 });
 }
 
 function measureTray(page: Page, surfaceSelector: string): Promise<TrayFit> {

@@ -1,6 +1,5 @@
-import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../appTest";
-import { openWindowedDesktop } from "../windowedDesktop";
+import { openExplorerWindow } from "../windowedDesktop";
 
 /*
  * Explorer's Outgoing tab lists the write queue and this session's uploads in
@@ -13,18 +12,6 @@ const FILE_NAME = "outgoing-once.txt";
 // A text file imports as a note titled by its first line, which is the name
 // its write-queue entry carries; the joined row takes the file's name.
 const NOTE_TITLE = "Leaves this device once";
-
-async function openExplorerWindow(page: Page): Promise<Locator> {
-  await openWindowedDesktop(page);
-  await page.locator(".pane-footer-menu-button").first().click();
-  await page
-    .locator(".menu")
-    .getByRole("button", { name: "Explorer", exact: true })
-    .click();
-  const window = page.locator(".window").first();
-  await expect(window).toBeVisible({ timeout: 30_000 });
-  return window;
-}
 
 test("a file uploaded in Explorer is one Outgoing row with its queued writes", async ({
   page,

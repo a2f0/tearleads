@@ -1,15 +1,16 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, test } from "bun:test";
 import {
   type ContainerItemRow,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import { createRef } from "react";
+import { createRef, type ReactElement } from "react";
 import { DEFAULT_HIDDEN_SHARED_ITEM_COLUMNS } from "../../shared/explorer-items/itemColumnIds";
 import { FavoritesContextMenu } from "../context-menu/FavoritesContextMenu";
 import { FAVORITES_LABELS } from "../labels";
 import { FavoritesItemGrid } from "./FavoritesItemGrid";
 import { FavoritesItemTable } from "./FavoritesItemTable";
+import type { FavoritesListProps } from "./favoritesListProps";
 
 afterEach(() => {
   cleanup();
@@ -39,40 +40,54 @@ const NOTE_ROW: ContainerItemRow = {
   updatedAt: "2026-02-02T00:00:00.000Z",
 };
 
+/** A list of `rows` that records what the user does with it. */
+function favoritesList(rows: ReadonlyArray<ContainerItemRow>) {
+  const opened: ContainerItemRow[] = [];
+  const menuOpened: ContainerItemRow[] = [];
+  const sorted: string[] = [];
+  const onOpenExplorer = mock();
+  const props: FavoritesListProps = {
+    avatarUrlByLocalId: {},
+    contextRowKey: null,
+    currentSelfContactLocalId: null,
+    currentSigningFingerprint: null,
+    currentUserId: null,
+    error: null,
+    frame: null,
+    frameRef: createRef(),
+    isLoading: false,
+    onItemContextMenu: (_event, row) => menuOpened.push(row),
+    onOpenExplorer,
+    onOpenItem: (row) => opened.push(row),
+    onSort: (key) => sorted.push(key),
+    resetKey: "name:asc",
+    rowHeight: 36,
+    rowOffset: 0,
+    rows,
+    sort: { direction: "asc", key: "name" },
+    totalCount: rows.length,
+  };
+  return { menuOpened, onOpenExplorer, opened, props, sorted };
+}
+
 describe("Favorites item views", () => {
   test("FavoritesItemTable renders rows and large-rows views with Explorer columns and activation", () => {
-    const opened: ContainerItemRow[] = [];
-    const menuOpened: ContainerItemRow[] = [];
-    const sorted: string[] = [];
-
-    const view = render(
+    const list = favoritesList([FOLDER_ROW, NOTE_ROW]);
+    const table = (
+      view: "large-rows" | "rows",
+      rowHeight: number,
+    ): ReactElement => (
       <FavoritesItemTable
-        avatarUrlByLocalId={{}}
+        {...list.props}
         compact={false}
-        contextRowKey={null}
-        currentSelfContactLocalId={null}
-        currentSigningFingerprint={null}
-        currentUserId={null}
-        error={null}
-        frame={null}
-        frameRef={createRef()}
         hiddenColumns={new Set(DEFAULT_HIDDEN_SHARED_ITEM_COLUMNS)}
-        isLoading={false}
-        onItemContextMenu={(_event, row) => menuOpened.push(row)}
-        onOpenExplorer={() => undefined}
-        onOpenItem={(row) => opened.push(row)}
-        onSort={(key) => sorted.push(key)}
         online
-        resetKey="name:asc:rows"
-        rowHeight={36}
-        rowOffset={0}
-        rows={[FOLDER_ROW, NOTE_ROW]}
-        sort={{ direction: "asc", key: "name" }}
+        rowHeight={rowHeight}
         toggleColumn={() => undefined}
-        totalCount={2}
-        view="rows"
-      />,
+        view={view}
+      />
     );
+    const view = render(table("rows", 36));
 
     const frame = view.container.querySelector(".favorites-item-table-wrap");
     expect(frame?.getAttribute("data-item-view")).toBe("rows");
@@ -81,42 +96,15 @@ describe("Favorites item views", () => {
 
     fireEvent.click(view.getByRole("button", { name: "Work" }));
     fireEvent.click(view.getByRole("button", { name: "Q4 Plan" }));
-    expect(opened).toEqual([FOLDER_ROW, NOTE_ROW]);
+    expect(list.opened).toEqual([FOLDER_ROW, NOTE_ROW]);
 
     fireEvent.click(view.getByRole("button", { name: "Actions for Work" }));
-    expect(menuOpened).toEqual([FOLDER_ROW]);
+    expect(list.menuOpened).toEqual([FOLDER_ROW]);
 
     fireEvent.click(view.getByRole("button", { name: "Type" }));
-    expect(sorted).toEqual(["type"]);
+    expect(list.sorted).toEqual(["type"]);
 
-    view.rerender(
-      <FavoritesItemTable
-        avatarUrlByLocalId={{}}
-        compact={false}
-        contextRowKey={null}
-        currentSelfContactLocalId={null}
-        currentSigningFingerprint={null}
-        currentUserId={null}
-        error={null}
-        frame={null}
-        frameRef={createRef()}
-        hiddenColumns={new Set(DEFAULT_HIDDEN_SHARED_ITEM_COLUMNS)}
-        isLoading={false}
-        onItemContextMenu={(_event, row) => menuOpened.push(row)}
-        onOpenExplorer={() => undefined}
-        onOpenItem={(row) => opened.push(row)}
-        onSort={(key) => sorted.push(key)}
-        online
-        resetKey="name:asc:rows"
-        rowHeight={96}
-        rowOffset={0}
-        rows={[FOLDER_ROW, NOTE_ROW]}
-        sort={{ direction: "asc", key: "name" }}
-        toggleColumn={() => undefined}
-        totalCount={2}
-        view="large-rows"
-      />,
-    );
+    view.rerender(table("large-rows", 96));
 
     expect(
       view.container
@@ -129,32 +117,9 @@ describe("Favorites item views", () => {
   });
 
   test("FavoritesItemGrid renders square tiles with compact sort header and opens items on click", () => {
-    const opened: ContainerItemRow[] = [];
-    const menuOpened: ContainerItemRow[] = [];
-
+    const list = favoritesList([FOLDER_ROW, NOTE_ROW]);
     const view = render(
-      <FavoritesItemGrid
-        avatarUrlByLocalId={{}}
-        columns={3}
-        contextRowKey={null}
-        currentSelfContactLocalId={null}
-        currentSigningFingerprint={null}
-        currentUserId={null}
-        error={null}
-        frame={null}
-        frameRef={createRef()}
-        isLoading={false}
-        onItemContextMenu={(_event, row) => menuOpened.push(row)}
-        onOpenExplorer={() => undefined}
-        onOpenItem={(row) => opened.push(row)}
-        onSort={() => undefined}
-        resetKey="name:asc:grid"
-        rowHeight={136}
-        rowOffset={0}
-        rows={[FOLDER_ROW, NOTE_ROW]}
-        sort={{ direction: "asc", key: "name" }}
-        totalCount={2}
-      />,
+      <FavoritesItemGrid {...list.props} columns={3} rowHeight={136} />,
     );
 
     const frame = view.container.querySelector(".favorites-item-grid-frame");
@@ -162,38 +127,45 @@ describe("Favorites item views", () => {
 
     fireEvent.click(view.getByRole("button", { name: "Work" }));
     fireEvent.contextMenu(view.getByRole("button", { name: "Q4 Plan" }));
-    expect(opened).toEqual([FOLDER_ROW]);
-    expect(menuOpened).toEqual([NOTE_ROW]);
+    expect(list.opened).toEqual([FOLDER_ROW]);
+    expect(list.menuOpened).toEqual([NOTE_ROW]);
+  });
+
+  test("Enter on a tile opens its item", () => {
+    const list = favoritesList([FOLDER_ROW, NOTE_ROW]);
+    const view = render(
+      <FavoritesItemGrid {...list.props} columns={3} rowHeight={136} />,
+    );
+
+    fireEvent.keyDown(view.getByRole("button", { name: "Q4 Plan" }), {
+      key: "Enter",
+    });
+    expect(list.opened).toEqual([NOTE_ROW]);
+  });
+
+  test.each<[string, Partial<FavoritesListProps>]>([
+    [FAVORITES_LABELS.loadingLabel, { error: "Failed", isLoading: true }],
+    ["Failed", { error: "Failed" }],
+  ])("a list with nothing to show says %j", (status, props) => {
+    const list = favoritesList([]);
+    const view = render(
+      <FavoritesItemGrid
+        {...list.props}
+        {...props}
+        columns={3}
+        rowHeight={136}
+      />,
+    );
+
+    expect(
+      view.container.querySelector(".mini-app-item-grid-status")?.textContent,
+    ).toBe(status);
   });
 
   test("FavoritesItemGrid links an empty list to Explorer", () => {
-    let explorerOpens = 0;
-
+    const list = favoritesList([]);
     const view = render(
-      <FavoritesItemGrid
-        avatarUrlByLocalId={{}}
-        columns={3}
-        contextRowKey={null}
-        currentSelfContactLocalId={null}
-        currentSigningFingerprint={null}
-        currentUserId={null}
-        error={null}
-        frame={null}
-        frameRef={createRef()}
-        isLoading={false}
-        onItemContextMenu={() => undefined}
-        onOpenExplorer={() => {
-          explorerOpens += 1;
-        }}
-        onOpenItem={() => undefined}
-        onSort={() => undefined}
-        resetKey="name:asc:grid"
-        rowHeight={136}
-        rowOffset={0}
-        rows={[]}
-        sort={{ direction: "asc", key: "name" }}
-        totalCount={0}
-      />,
+      <FavoritesItemGrid {...list.props} columns={3} rowHeight={136} />,
     );
 
     const link = view.getByRole("button", {
@@ -203,27 +175,26 @@ describe("Favorites item views", () => {
       `${FAVORITES_LABELS.emptyListBeforeLink}${FAVORITES_LABELS.emptyListLink}${FAVORITES_LABELS.emptyListAfterLink}`,
     );
     fireEvent.click(link);
-    expect(explorerOpens).toBe(1);
+    expect(list.onOpenExplorer).toHaveBeenCalledTimes(1);
   });
 
   test("FavoritesContextMenu shows Open containing folder only for documents and removes favorites", () => {
-    const opened: ContainerItemRow[] = [];
     const foldersOpened: string[] = [];
     const removed: ContainerItemRow[] = [];
-    let closedCount = 0;
+    const onClose = mock();
+    const openMenu = (row: ContainerItemRow) =>
+      render(
+        <FavoritesContextMenu
+          onClose={onClose}
+          onOpenContainingFolder={(id) => foldersOpened.push(id)}
+          onOpenItem={() => undefined}
+          onRemoveFavorite={(removedRow) => removed.push(removedRow)}
+          position={{ x: 10, y: 20 }}
+          row={row}
+        />,
+      );
 
-    const docView = render(
-      <FavoritesContextMenu
-        onClose={() => {
-          closedCount += 1;
-        }}
-        onOpenContainingFolder={(id) => foldersOpened.push(id)}
-        onOpenItem={(row) => opened.push(row)}
-        onRemoveFavorite={(row) => removed.push(row)}
-        position={{ x: 10, y: 20 }}
-        row={NOTE_ROW}
-      />,
-    );
+    const docView = openMenu(NOTE_ROW);
 
     expect(
       docView.getAllByRole("button").map((button) => button.textContent),
@@ -239,21 +210,10 @@ describe("Favorites item views", () => {
       }),
     );
     expect(foldersOpened).toEqual(["folder-work"]);
-    expect(closedCount).toBe(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
     docView.unmount();
 
-    const folderView = render(
-      <FavoritesContextMenu
-        onClose={() => {
-          closedCount += 1;
-        }}
-        onOpenContainingFolder={(id) => foldersOpened.push(id)}
-        onOpenItem={(row) => opened.push(row)}
-        onRemoveFavorite={(row) => removed.push(row)}
-        position={{ x: 10, y: 20 }}
-        row={FOLDER_ROW}
-      />,
-    );
+    const folderView = openMenu(FOLDER_ROW);
 
     expect(
       folderView.getAllByRole("button").map((button) => button.textContent),
@@ -268,6 +228,6 @@ describe("Favorites item views", () => {
       }),
     );
     expect(removed).toEqual([FOLDER_ROW]);
-    expect(closedCount).toBe(2);
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 });

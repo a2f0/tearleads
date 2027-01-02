@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../appTest";
+import { startNewDocument } from "../newDocument";
 import { expectLinkedBesideSidebar } from "../routedSidebar";
 import { switchToWindowedDesktop } from "../windowedDesktop";
 
@@ -16,10 +17,7 @@ const EXPIRES = /expires/iu;
 /** Adds a passport that expires today, as the browser's own clock has it. */
 async function addExpiringPassport(page: Page): Promise<void> {
   await page.goto("/app/explorer");
-  await page
-    .getByRole("button", { name: "New Document" })
-    .click({ timeout: 60_000 });
-  await page.getByRole("button", { exact: true, name: "Passport" }).click();
+  await startNewDocument(page, "Passport");
   const today = await page.evaluate(() => {
     const now = new Date();
     const pad = (part: number) => String(part).padStart(2, "0");

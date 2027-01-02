@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { WindowStateProvider } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
-import type { MiniAppDefinition, MiniAppId } from "../../types";
+import { createMiniApps } from "../../../../test/helpers/miniAppBusFixtures";
+import { openPageAt } from "../../../../test/helpers/pageAddress";
 import {
   type CalendarDisplayPreferences,
   DEFAULT_CALENDAR_PREFERENCES,
@@ -11,51 +12,12 @@ import {
 } from "../model/calendarPreferences";
 import { useCalendarPreferences } from "./useCalendarPreferences";
 
-function EmptyMiniApp() {
-  return null;
-}
-
-const TEST_MINI_APPS = {
-  "backup-restore": {
-    createComponent: () => EmptyMiniApp,
-    title: "Backup / Restore",
-  },
-  calendar: { createComponent: () => EmptyMiniApp, title: "Calendar" },
-  contacts: { createComponent: () => EmptyMiniApp, title: "Contacts" },
-  "display-properties": {
-    createComponent: () => EmptyMiniApp,
-    title: "Display",
-  },
-  explorer: { createComponent: () => EmptyMiniApp, title: "Explorer" },
-  favorites: { createComponent: () => EmptyMiniApp, title: "Favorites" },
-  "identity-manager": {
-    createComponent: () => EmptyMiniApp,
-    title: "Identity Manager",
-  },
-  notes: { createComponent: () => EmptyMiniApp, title: "Notes" },
-  "org-manager": { createComponent: () => EmptyMiniApp, title: "Org Manager" },
-  root: { createComponent: () => () => null, title: "Root" },
-  search: { createComponent: () => EmptyMiniApp, title: "Search" },
-  "shared-with-me": { createComponent: () => EmptyMiniApp, title: "Shared" },
-  "system-monitor": {
-    createComponent: () => EmptyMiniApp,
-    title: "System Monitor",
-  },
-} satisfies Readonly<Record<MiniAppId, MiniAppDefinition>>;
+const TEST_MINI_APPS = createMiniApps();
 
 afterEach(() => {
   cleanup();
   globalThis.localStorage.clear();
-  window.history.replaceState(null, "", "/");
 });
-
-function setRoutedUrl(path: string) {
-  const happyDomWindow = window as typeof window & {
-    happyDOM: { setURL: (url: string) => void };
-  };
-  happyDomWindow.happyDOM.setURL(`http://localhost${path}`);
-  window.history.replaceState(null, "", path);
-}
 
 describe("useCalendarPreferences", () => {
   test("switches identities with stable references and isolates stored preferences", () => {
@@ -96,7 +58,7 @@ describe("useCalendarPreferences", () => {
       );
     }
 
-    setRoutedUrl("/app/calendar");
+    openPageAt("/app/calendar");
     const view = render(
       <WindowStateProvider>
         <AppNavigationTestProvider
@@ -163,7 +125,7 @@ describe("useCalendarPreferences", () => {
       );
     }
 
-    setRoutedUrl("/app/calendar/calendars/cal-hidden");
+    openPageAt("/app/calendar/calendars/cal-hidden");
     const view = render(
       <WindowStateProvider>
         <AppNavigationTestProvider

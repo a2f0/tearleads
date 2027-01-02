@@ -25,6 +25,7 @@ import {
   type FakeDocumentIndexes,
 } from "../engine/fakeDocumentIndexes";
 import { createMiniApps } from "../miniAppBusFixtures";
+import { openPageAt } from "../pageAddress";
 
 export interface Deferred<T> {
   readonly promise: Promise<T>;
@@ -196,13 +197,8 @@ export function renderWithSearchProviders(
     readonly withStatusBar?: boolean;
   },
 ): RenderResult {
-  const initialPath = options?.initialPath ?? "/app/search";
-  const happyDomWindow = window as typeof window & {
-    happyDOM?: { setURL: (url: string) => void };
-  };
-  happyDomWindow.happyDOM?.setURL(`http://localhost${initialPath}`);
-  window.history.replaceState(null, "", initialPath);
-  const miniApps = createMiniApps(() => null);
+  openPageAt(options?.initialPath ?? "/app/search");
+  const miniApps = createMiniApps();
   const body = options?.withStatusBar ? (
     <WindowStatusBarProvider>
       {ui}

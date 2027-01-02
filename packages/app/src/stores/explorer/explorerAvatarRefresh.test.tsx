@@ -122,7 +122,7 @@ function setupDocumentInfoHarness(
     UseIdentityEngineClient,
     "useIdentityEngineClient",
   ).mockReturnValue(client);
-  restorers.push(() => clientSpy.mockRestore());
+  restorers.push(clientSpy);
   const view = renderHook(() =>
     useExplorerDocumentInfo({ load, localId: "loc-1" }),
   );
@@ -339,10 +339,7 @@ test("useExplorerDocumentSummaryState coalesces workspace-wide refreshes across 
       documents: { subscribe: () => () => undefined },
     } as unknown as Tearleads,
   );
-  restorers.push(
-    () => clientSpy.mockRestore(),
-    () => tearleadsSpy.mockRestore(),
-  );
+  restorers.push(clientSpy, tearleadsSpy);
 
   const domainScope = createDomainScope();
   const documentQueries = {} as ContainerDocumentQueries;

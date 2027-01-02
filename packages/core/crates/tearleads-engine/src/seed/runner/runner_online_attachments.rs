@@ -344,12 +344,7 @@ where
             document_id,
             expected_binding_id: None,
             initial_access: state.access.clone(),
-            signer: AttachmentEventSigner {
-                signer_user_id: &exec.input.mutation_ctx.author.signer_user_id,
-                signer_device_id: &exec.input.mutation_ctx.author.signer_device_id,
-                signer_public_key: &exec.input.mutation_ctx.author.signer_public_key,
-                signer_secret_key: &exec.input.mutation_ctx.author.signer_secret_key,
-            },
+            signer: AttachmentEventSigner::from(exec.input.mutation_ctx.author),
             carried_document_sync: None,
             now_iso: exec.timestamp_iso,
         },

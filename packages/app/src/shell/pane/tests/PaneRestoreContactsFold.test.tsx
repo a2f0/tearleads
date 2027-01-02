@@ -12,11 +12,9 @@ import {
   restorePaneRecoveryKey,
 } from "../../../../test/helpers/dual-pane/dualPaneRecoveryKit";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
+import { holdTestApiRequests } from "../../../../test/helpers/msw/heldRequests";
 import { listProxiedApiRequests } from "../../../../test/helpers/msw/proxiedApi";
-import {
-  MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
-} from "../../../../test/helpers/msw/server";
+import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { requestPath } from "../../../../test/helpers/pane/dualPaneRequestSummary";
 import {
   CREATE_WITH_METADATA_PATH,
@@ -60,28 +58,15 @@ test(
     // While set, every listing of the account root's children waits, as a
     // reload right after the restore boot's root fold leaves that listing.
     let heldParentId: string | null = null;
-    const heldListings = Promise.withResolvers<void>();
-    releaseHeldListings = () => {
-      heldParentId = null;
-      heldListings.resolve();
-    };
-    useTestApiAppHandlers({
-      holdRequest: (request) => {
-        const parentId = heldParentId;
-        if (
-          parentId === null ||
-          new URL(request.url).pathname !== PARENT_LANES_PATH
-        ) {
-          return undefined;
-        }
-        return request
-          .clone()
-          .text()
-          .then((body) =>
-            listsChildrenOf(body, parentId) ? heldListings.promise : undefined,
-          );
-      },
+    const listings = holdTestApiRequests(async (request, path) => {
+      const parentId = heldParentId;
+      return (
+        parentId !== null &&
+        path === PARENT_LANES_PATH &&
+        listsChildrenOf(await request.clone().text(), parentId)
+      );
     });
+    releaseHeldListings = listings.release;
 
     const account = renderLifecyclePane(
       createTestHostConfig({
@@ -137,6 +122,11 @@ test(
       CONTACTS_FOLD_TIMEOUT_MS,
     );
     await waitForPersistedPaneLocalIdentity(namespace);
+    await waitForCondition(
+      () => listings.heldCount() > 0,
+      "The restore boot did not list the account root's children.",
+      CONTACTS_FOLD_TIMEOUT_MS,
+    );
     // Signed in, the device makes no Contacts of its own before that listing
     // can show the account's.
     const restoredEngine = restoring.engineClient();

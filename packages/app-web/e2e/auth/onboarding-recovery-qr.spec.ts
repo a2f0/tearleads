@@ -1,11 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { createFirstIdentity } from "../createFirstIdentity";
 import {
   hasNoHorizontalScroll,
   installRecoveryQrCamera,
   pointCameraAtRecoveryQr,
   revealRecoveryPassphrase,
-  showRecoveryQr,
+  withSecondPhone,
 } from "./recoveryQrCamera";
 
 test("a new phone restores its identity at onboarding from the recovery QR", async ({
@@ -14,21 +13,8 @@ test("a new phone restores its identity at onboarding from the recovery QR", asy
   baseURL,
 }) => {
   test.setTimeout(60_000);
-  if (!baseURL)
-    throw new Error("The browser test requires a configured base URL.");
-  await page.setViewportSize({ width: 900, height: 900 });
-  await page.goto("/app/identity-manager/recovery-key");
-  await createFirstIdentity(page);
-  const source = await showRecoveryQr(page);
-  const phrase = await revealRecoveryPassphrase(page);
-
-  const phone = await browser.newContext({
-    baseURL,
-    viewport: { width: 390, height: 844 },
-  });
-  try {
-    const phonePage = await phone.newPage();
-    await phonePage.goto("/app/identity-manager/recovery-key");
+  await withSecondPhone({ baseURL, browser, page }, async (phone) => {
+    const { page: phonePage, phrase, source } = phone;
     await phonePage
       .getByRole("button", { name: "Restore identity", exact: true })
       .first()
@@ -56,7 +42,5 @@ test("a new phone restores its identity at onboarding from the recovery QR", asy
     );
     expect(await revealRecoveryPassphrase(phonePage)).toBe(phrase);
     expect(await hasNoHorizontalScroll(phonePage)).toBe(true);
-  } finally {
-    await phone.close();
-  }
+  });
 });

@@ -24,7 +24,6 @@ use crate::sync::keys::content_key_signer_fixture::{
 use crate::sync::mutations::{ContainerCreatePlan, ContainerMutationAuthor};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_http::run_step_machine_blocking;
-use crate::sync::steps::attach::step_attach_stage::attachment_event_signer;
 use crate::sync::tests::sync_container_query_helpers::{
     encode_document_query_response, share_container_at,
 };
@@ -55,7 +54,7 @@ fn make_signed_binding(
     let (aes, source) = (&PureRustBulkCrypto, &SliceBlobSource(BYTES));
     let plan = prepare_blob_encryption(aes, HOME, BLOB_ID, 1, &KEY, &[7; 12], source).unwrap();
     let place = AttachmentPlace {
-        signer: attachment_event_signer(author),
+        signer: author.into(),
         organization_id: HOME,
         container_id: FOLDER,
         container_key_epoch_id: &folder.container_key_epoch_id,

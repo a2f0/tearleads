@@ -23,11 +23,12 @@ import {
   settleDualPaneSync,
 } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
 import {
+  changeMemberOrganization,
   chooseRowAction,
   memberOrganizationRow,
+  openRowMenu,
   openSharedWithMe,
   sharedWithMeShowsFolder,
-  waitForMemberOrganizationStatus,
 } from "../../../../test/helpers/dual-pane/dualPaneSharedWithMeKit";
 import {
   openOrgManager,
@@ -150,14 +151,11 @@ test(
       SYNC_TIMEOUT_MS,
     );
 
-    await chooseRowAction(
-      memberOrganizationRow(peerPane),
-      SHARED_WITH_ME_LABELS.pauseSync,
-    );
-    await waitForMemberOrganizationStatus(
+    await openRowMenu(memberOrganizationRow(peerPane));
+    await changeMemberOrganization(
       peerPane,
+      SHARED_WITH_ME_LABELS.pauseSync,
       SHARED_WITH_ME_LABELS.syncPausedStatus,
-      "The shared folder's organization did not show as paused.",
       SYNC_TIMEOUT_MS,
     );
 
