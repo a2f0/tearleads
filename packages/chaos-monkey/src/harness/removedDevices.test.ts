@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { expectStaysRemoved } from "@tearleads/bob-and-alice/harness/deviceRemoval";
+import {
+  expectStaysRemoved,
+  userKeys,
+} from "@tearleads/bob-and-alice/harness/deviceRemoval";
 import { localDocumentText } from "@tearleads/bob-and-alice/harness/documentReads";
 import { applyOperation } from "./applyOperation";
 import type { ChaosOperation } from "./chaosOperations";
@@ -90,6 +93,10 @@ test("the first device can go too, and one can remove itself", async () => {
       edit(PHONE, "from the phone\n"),
       VERIFY,
       ADD_PHONE,
+    );
+    const { devices } = namedUser(state, "bob");
+    const before = devices.flatMap(userKeys);
+    await apply(
       { by: "bob-device-3", device: "bob-device-3", kind: "removeDevice" },
       edit("alice", "after both\n"),
       // This is for Bob by name, so the one that is left needs his newest key.
@@ -103,9 +110,11 @@ test("the first device can go too, and one can remove itself", async () => {
       },
       VERIFY,
     );
-    expect(namedUser(state, "bob").devices.map(({ label }) => label)).toEqual([
-      PHONE,
-    ]);
+    expect(devices.map(({ label }) => label)).toEqual([PHONE]);
+    const newKeys = devices
+      .flatMap(userKeys)
+      .filter((key) => !before.includes(key));
+    expect(newKeys).toHaveLength(1);
   });
 }, 120_000);
 
@@ -118,11 +127,11 @@ test("a device that is still signed in does not count as removed", async () => {
     const textsBefore = world.model.allTextsVisibleWithoutAccess(bob.userId);
     const removed = { device: phone, textsBefore };
     const check = () => expectStaysRemoved(world, [note], removed);
-    await expect(check()).rejects.toThrow("signsIn");
+    await expect(check()).rejects.toThrow(/"isSignedOut": false/u);
 
     // Nor one that is signed out, but that the server would let in again.
     await phone.sdk.session.logout();
-    await expect(check()).rejects.toThrow("signsIn");
+    await expect(check()).rejects.toThrow(/"signsIn": true/u);
   });
 }, 120_000);
 

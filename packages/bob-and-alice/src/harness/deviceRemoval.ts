@@ -18,7 +18,7 @@ function enrolledDeviceId(device: Device): string {
 }
 
 /** The keys of its user that `device` holds, newest first. */
-function userKeys(device: Device): readonly string[] {
+export function userKeys(device: Device): readonly string[] {
   return device.heldSecrets().userEncryptionSecretKeys.map(bytesToBase64);
 }
 
