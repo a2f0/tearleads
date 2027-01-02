@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  type DocumentSummary,
   deriveStableDocumentId,
   getRosterProfileDocumentLocalId,
 } from "@tearleads/client-sdk";
@@ -8,6 +9,7 @@ import { getSelectedDocumentMutationState } from "../hooks/selectedDocumentMutat
 import {
   canMoveDocumentToContainerByRules,
   createExplorerContainerRulesContext,
+  type ExplorerContainerRulesContext,
   isPinnedSelfContact,
 } from "./containerRules";
 import {
@@ -28,6 +30,45 @@ const editableRuntime = {
   infra: { dbStatus: "ready" },
   state: { online: true },
 } satisfies Parameters<typeof getSelectedDocumentMutationState>[0]["appData"];
+
+/** Reads afresh what a viewer may do with a document, here or in the Trash. */
+function createGateReader(
+  rulesContext: ExplorerContainerRulesContext,
+  document: DocumentSummary,
+) {
+  const moveTargets = getDocumentMoveTargetOptions(
+    selfIdentityNodes,
+    document.id,
+    createExplorerTargetLookups(selfIdentityNodes, [document]),
+    rulesContext,
+    new Map(),
+  );
+  const mutationState = (selectedDocument: DocumentSummary) =>
+    getSelectedDocumentMutationState({
+      appData: editableRuntime,
+      canResolveTrashContainer: true,
+      nodes: selfIdentityNodes,
+      rulesContext,
+      selectedDocument,
+      selectedDocumentLinkedContainerIds: ["linked-folder"],
+      selectedDocumentLinkTargetOptions: [],
+      selectedDocumentMoveTargetOptions: moveTargets,
+      trashContainerId: "trash",
+      trashSystemSlot: "trash-slot",
+    });
+  return {
+    gates: () => {
+      const state = mutationState(document);
+      return {
+        delete: state.canDeleteSelectedDocument,
+        move: state.canMoveSelectedDocument,
+        purge: mutationState({ ...document, containerId: "trash" })
+          .canPurgeSelectedDocument,
+      };
+    },
+    moveTargets,
+  };
+}
 
 test("canonical Me stays pinned before the Contacts slot is available", async () => {
   const identity = await createReadySelfIdentity();
@@ -144,46 +185,12 @@ test("expired identity revokes destructive menu gates even with retained move ta
   const identity = await createReadySelfIdentity(() => current);
   const rulesContext = createSelfIdentityRules(identity);
   const document = identityDocument();
-  const moveTargets = getDocumentMoveTargetOptions(
-    selfIdentityNodes,
-    document.id,
-    createExplorerTargetLookups(selfIdentityNodes, [document]),
-    rulesContext,
-    new Map(),
-  );
+  const { gates, moveTargets } = createGateReader(rulesContext, document);
   expect(moveTargets.map(({ id }) => id)).toContain("destination");
-  const input = {
-    appData: editableRuntime,
-    canResolveTrashContainer: true,
-    nodes: selfIdentityNodes,
-    rulesContext,
-    selectedDocument: document,
-    selectedDocumentLinkedContainerIds: ["linked-folder"],
-    selectedDocumentLinkTargetOptions: [],
-    selectedDocumentMoveTargetOptions: moveTargets,
-    trashContainerId: "trash",
-    trashSystemSlot: "trash-slot",
-  };
-  const before = getSelectedDocumentMutationState(input);
-  expect(before.canMoveSelectedDocument).toBe(true);
-  expect(before.canDeleteSelectedDocument).toBe(true);
-  expect(
-    getSelectedDocumentMutationState({
-      ...input,
-      selectedDocument: { ...document, containerId: "trash" },
-    }).canPurgeSelectedDocument,
-  ).toBe(true);
+  expect(gates()).toEqual({ delete: true, move: true, purge: true });
 
   current = false;
-  const after = getSelectedDocumentMutationState(input);
-  expect({
-    move: after.canMoveSelectedDocument,
-    delete: after.canDeleteSelectedDocument,
-    purge: getSelectedDocumentMutationState({
-      ...input,
-      selectedDocument: { ...document, containerId: "trash" },
-    }).canPurgeSelectedDocument,
-  }).toEqual({ move: false, delete: false, purge: false });
+  expect(gates()).toEqual({ delete: false, move: false, purge: false });
 });
 
 for (const documentKind of ["note", "contact"] as const) {
@@ -196,56 +203,20 @@ for (const documentKind of ["note", "contact"] as const) {
     const sourceContainer = selfIdentityNodes.find(
       ({ id }) => id === document.containerId,
     );
-    const input = {
-      appData: editableRuntime,
-      canResolveTrashContainer: true,
-      nodes: selfIdentityNodes,
-      rulesContext,
-      selectedDocument: document,
-      selectedDocumentLinkedContainerIds: ["linked-folder"],
-      selectedDocumentLinkTargetOptions: [],
-      selectedDocumentMoveTargetOptions: getDocumentMoveTargetOptions(
-        selfIdentityNodes,
-        document.id,
-        createExplorerTargetLookups(selfIdentityNodes, [document]),
+    const { gates } = createGateReader(rulesContext, document);
+    const rules = () => ({
+      canMove: canMoveDocumentToContainerByRules(
         rulesContext,
-        new Map(),
+        sourceContainer,
+        destination,
+        document,
       ),
-      trashContainerId: "trash",
-      trashSystemSlot: "trash-slot",
-    };
-    const gates = () => {
-      const state = getSelectedDocumentMutationState(input);
-      return {
-        pinned: isPinnedSelfContact(rulesContext, document),
-        canMove: canMoveDocumentToContainerByRules(
-          rulesContext,
-          sourceContainer,
-          destination,
-          document,
-        ),
-        move: state.canMoveSelectedDocument,
-        delete: state.canDeleteSelectedDocument,
-        purge: getSelectedDocumentMutationState({
-          ...input,
-          selectedDocument: { ...document, containerId: "trash" },
-        }).canPurgeSelectedDocument,
-      };
-    };
-    expect(gates()).toEqual({
-      pinned: false,
-      canMove: true,
-      move: true,
-      delete: true,
-      purge: true,
+      pinned: isPinnedSelfContact(rulesContext, document),
     });
+    expect(gates()).toEqual({ delete: true, move: true, purge: true });
+    expect(rules()).toEqual({ canMove: true, pinned: false });
     current = false;
-    expect(gates()).toEqual({
-      pinned: false,
-      canMove: false,
-      move: false,
-      delete: false,
-      purge: false,
-    });
+    expect(gates()).toEqual({ delete: false, move: false, purge: false });
+    expect(rules()).toEqual({ canMove: false, pinned: false });
   });
 }

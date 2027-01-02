@@ -128,6 +128,19 @@ test("container context menu hides Delete Forever for non-purgeable folders", ()
   expectHiddenButtons(view, [EXPLORER_LABELS.documentPurgeAction]);
 });
 
+test("container context menu offers Empty Trash only where it is allowed", () => {
+  const view = render(
+    <ExplorerContextMenuLayerHarness canMoveToTrashContextMenuNode />,
+  );
+  expectHiddenButtons(view, [EXPLORER_LABELS.containerEmptyTrashAction]);
+  view.unmount();
+
+  const trash = render(
+    <ExplorerContextMenuLayerHarness canEmptyTrashContextMenuNode />,
+  );
+  clickAndExpectClosed(trash, EXPLORER_LABELS.containerEmptyTrashAction);
+});
+
 test("container context menu purges a folder under trash via Delete Forever", () => {
   runContainerMenuClick(EXPLORER_LABELS.documentPurgeAction, (record) =>
     render(

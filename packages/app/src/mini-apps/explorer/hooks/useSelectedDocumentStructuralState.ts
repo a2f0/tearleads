@@ -1,8 +1,4 @@
-import type {
-  ContainerDocumentLinks,
-  ContainerNode,
-  DocumentSummary,
-} from "@tearleads/client-sdk";
+import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
 import { useCallback, useMemo, useRef } from "react";
 import { isIgnorableDatabaseWorkerError } from "../../../stores/explorer/documentRuntime";
 import { isExplorerDocumentContainerSelection } from "../../../stores/explorer/orphanedDocuments";
@@ -13,7 +9,10 @@ import {
   getDocumentLinkTargetOptions,
   getDocumentMoveTargetOptions,
 } from "../model/targetOptions";
-import { useSelectedDocumentActions } from "./useSelectedDocumentActions";
+import {
+  type SelectedDocumentActionParams,
+  useSelectedDocumentActions,
+} from "./useSelectedDocumentActions";
 
 // The linked-container set and link/move target options for one document — the
 // selection or a right-clicked row — derived from shared memoized lookups.
@@ -73,78 +72,26 @@ export function useDocumentTargetOptions(params: {
   return { linkTargetOptions, linkedContainerIds, moveTargetOptions };
 }
 
-export function useSelectedDocumentStructuralState(params: {
-  appData: ContainerDocumentLinks;
-  documentSummaries: ReadonlyArray<DocumentSummary>;
-  expandNode: (nodeId: string) => void;
-  linkedContainerIdsByDocumentId: ReadonlyMap<string, ReadonlyArray<string>>;
-  loadDocumentSummary: (
-    localId: string,
-    sourceContainerId?: string,
-  ) => Promise<DocumentSummary | null>;
-  loadOrphanedDocumentSummary: (
-    localId: string,
-  ) => Promise<DocumentSummary | null>;
-  mergeDocumentSummary: (nextDocument: DocumentSummary) => void;
-  nodes: ReadonlyArray<ContainerNode>;
-  onDocumentLinksChanged: (changedContainerIds: Iterable<string>) => void;
-  rulesContext: ExplorerContainerRulesContext;
+export function useSelectedDocumentStructuralState({
+  selectedDocument,
+  ...params
+}: SelectedDocumentActionParams & {
   selectedDocument: DocumentSummary | undefined;
-  setLinkedContainerIdsForDocument: (
-    documentId: string,
-    linkedContainerIds: ReadonlyArray<string>,
-  ) => void;
 }) {
-  const {
-    appData,
-    documentSummaries,
-    expandNode,
-    linkedContainerIdsByDocumentId,
-    loadDocumentSummary,
-    loadOrphanedDocumentSummary,
-    mergeDocumentSummary,
-    nodes,
-    onDocumentLinksChanged,
-    rulesContext,
-    selectedDocument,
-    setLinkedContainerIdsForDocument,
-  } = params;
-  const {
-    activateLinkedDocument,
-    linkDocument,
-    moveDocument,
-    purgeDocument,
-    unlinkDocument,
-  } = useSelectedDocumentActions({
-    appData,
-    documentSummaries,
-    expandNode,
-    linkedContainerIdsByDocumentId,
-    loadDocumentSummary,
-    loadOrphanedDocumentSummary,
-    mergeDocumentSummary,
-    nodes,
-    onDocumentLinksChanged,
-    rulesContext,
-    setLinkedContainerIdsForDocument,
-  });
+  const actions = useSelectedDocumentActions(params);
   const { linkTargetOptions, linkedContainerIds, moveTargetOptions } =
     useDocumentTargetOptions({
       document: selectedDocument,
-      linkedContainerIdsByDocumentId,
-      nodes,
-      rulesContext,
+      linkedContainerIdsByDocumentId: params.linkedContainerIdsByDocumentId,
+      nodes: params.nodes,
+      rulesContext: params.rulesContext,
     });
 
   return {
-    activateLinkedDocument,
-    linkDocument,
-    moveDocument,
-    purgeDocument,
+    ...actions,
     selectedDocumentLinkedContainerIds: linkedContainerIds,
     selectedDocumentLinkTargetOptions: linkTargetOptions,
     selectedDocumentMoveTargetOptions: moveTargetOptions,
-    unlinkDocument,
   };
 }
 
