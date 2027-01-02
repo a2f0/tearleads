@@ -9,12 +9,12 @@
 
 use std::ffi::CString;
 use std::fs;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 
 use crate::guard::tearleads_sqlite_path_guard;
-use crate::{NativeSqliteConnection, NativeSqliteError, RowMode};
+use crate::test_support::TempDb;
+use crate::{NativeSqliteError, RowMode};
 
 const WASM_SQLITE3MC_261_PAGE_1_B64: &str = include_str!("fixtures/wasm261-page1.b64");
 const WASM_SQLITE3MC_261_PAGE_2_B64: &str = include_str!("fixtures/wasm261-page2.b64");
@@ -72,28 +72,19 @@ fn native_sqlite3mc_opens_and_appends_database_written_by_native_271() {
 }
 
 fn assert_opens_and_appends(name: &str, pages: [&str; 2], written: &str) {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let dir = std::env::temp_dir().join(format!(
-        "tearleads-sqlite-compat-{name}-{}-{nanos}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&dir).unwrap();
-    let db_path = dir.join("store.db");
+    let db = TempDb::new(name);
     let raw = pages.map(decode_base64).concat();
     assert_eq!(raw.len(), 16_384);
-    fs::write(&db_path, &raw).unwrap();
+    fs::write(&db.path, &raw).unwrap();
 
     let key = [0x2a_u8; 32];
     let wrong_key = [0x2b_u8; 32];
-    let path_str = db_path.to_str().unwrap();
 
-    let err = NativeSqliteConnection::open_persistent(path_str, &wrong_key).unwrap_err();
+    let err = db.open_refused(&wrong_key);
     assert!(matches!(err, NativeSqliteError::NotADatabase { .. }));
 
     {
-        let mut conn = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
+        let mut conn = db.open(&key);
         assert_eq!(
             conn.exec_json("PRAGMA page_size", None, RowMode::Array)
                 .unwrap(),
@@ -142,7 +133,7 @@ fn assert_opens_and_appends(name: &str, pages: [&str; 2], written: &str) {
     }
 
     {
-        let mut reopened = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
+        let mut reopened = db.open(&key);
         assert_eq!(
             reopened
                 .exec_json(
@@ -163,8 +154,6 @@ fn assert_opens_and_appends(name: &str, pages: [&str; 2], written: &str) {
             vec![json!({ "integrity_check": "ok" })]
         );
     }
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

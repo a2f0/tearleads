@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { createFakeIndexedDb } from "@tearleads/test-utils";
 import { useScreensaver } from "@tearleads/windowing";
 import {
   act,
@@ -9,7 +10,6 @@ import {
 } from "@testing-library/react";
 import { useState } from "react";
 import { createTestAppHostConfig } from "../../../test/helpers/appTestHostConfig";
-import { createFakeIndexedDb } from "../../../test/helpers/fakeIndexedDb";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import { cleanupPaneTestEnvironment } from "../../../test/helpers/pane/paneTestUtils";
 import { LocalKeyringUnlockGate } from "../../mini-apps/shared/gates/LocalKeyringUnlockGate";

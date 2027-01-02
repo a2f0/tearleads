@@ -5,7 +5,7 @@ use std::fs;
 use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 
-use crate::test_support::{query, temp_dir};
+use crate::test_support::{TempDb, query};
 use crate::{NativeSqliteConnection, NativeSqliteError, RowMode};
 
 #[path = "thread_tests.rs"]
@@ -118,13 +118,11 @@ fn persistent_connection_rejects_duplicate_open_and_preserves_journal_sync_order
         }
     }
 
-    let dir = temp_dir("dup-and-sync");
-    let db_path = dir.join("state.db");
-    let path_str = db_path.to_str().unwrap();
+    let db = TempDb::new("dup-and-sync");
     let key = [13_u8; 32];
 
-    let mut first = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
-    let dup_err = NativeSqliteConnection::open_persistent(path_str, &key).unwrap_err();
+    let mut first = db.open(&key);
+    let dup_err = db.open_refused(&key);
     assert!(
         matches!(dup_err, NativeSqliteError::InvalidInput(ref msg) if msg.contains("already open in this process"))
     );
@@ -154,9 +152,6 @@ fn persistent_connection_rejects_duplicate_open_and_preserves_journal_sync_order
         matches!((journal_pos, db_pos), (Some(j), Some(d)) if j < d),
         "expected rollback journal sync before database sync, got: {recorded:?}"
     );
-
-    drop(first);
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -164,9 +159,7 @@ fn write_guard_aborts_mid_statement_and_returns_lock_lost() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    let dir = temp_dir("guard");
-    let db_path = dir.join("state.db");
-    let path_str = db_path.to_str().unwrap();
+    let db = TempDb::new("guard");
     let key = [11_u8; 32];
 
     let allow_until = Arc::new(AtomicUsize::new(usize::MAX));
@@ -182,9 +175,9 @@ fn write_guard_aborts_mid_statement_and_returns_lock_lost() {
             Ok(())
         }
     });
+    let path = db.path.to_str().unwrap();
     let mut conn =
-        NativeSqliteConnection::open_persistent_with_guard(path_str, &key, Some(&write_guard))
-            .unwrap();
+        NativeSqliteConnection::open_persistent_with_guard(path, &key, Some(&write_guard)).unwrap();
 
     array_rows(&mut conn, "CREATE TABLE notes (body TEXT NOT NULL)");
     array_rows(&mut conn, "INSERT INTO notes (body) VALUES ('kept')");
@@ -215,22 +208,17 @@ fn write_guard_aborts_mid_statement_and_returns_lock_lost() {
         .exec_json("SELECT body FROM notes", None, RowMode::Object)
         .unwrap();
     assert_eq!(rows, vec![json!({ "body": "kept" })]);
-
-    drop(conn);
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn persistent_connection_encrypts_with_chacha20_page_size_8192_and_refuses_wrong_key() {
-    let dir = temp_dir("persist");
-    let db_path = dir.join("state.db");
-    let path_str = db_path.to_str().unwrap();
+    let db = TempDb::new("persist");
     let key = [1_u8; 32];
     let wrong_key = [2_u8; 32];
     let secret = "the quick brown fox keeps a secret";
 
     {
-        let mut conn = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
+        let mut conn = db.open(&key);
         let page_size = array_rows(&mut conn, "PRAGMA page_size");
         assert_eq!(page_size, vec![json!([8192])]);
 
@@ -243,7 +231,7 @@ fn persistent_connection_encrypts_with_chacha20_page_size_8192_and_refuses_wrong
         .unwrap();
     }
 
-    let raw = fs::read(&db_path).unwrap();
+    let raw = fs::read(&db.path).unwrap();
     assert!(
         !raw.windows(secret.len()).any(|w| w == secret.as_bytes()),
         "plaintext secret leaked to encrypted database file"
@@ -252,34 +240,30 @@ fn persistent_connection_encrypts_with_chacha20_page_size_8192_and_refuses_wrong
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(&db_path).unwrap().permissions().mode() & 0o777;
+        let mode = fs::metadata(&db.path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
     }
 
-    let err = NativeSqliteConnection::open_persistent(path_str, &wrong_key).unwrap_err();
+    let err = db.open_refused(&wrong_key);
     assert!(matches!(err, NativeSqliteError::NotADatabase { .. }));
-    assert_eq!(fs::read(&db_path).unwrap(), raw);
+    assert_eq!(fs::read(&db.path).unwrap(), raw);
 
     {
-        let mut reopened = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
+        let mut reopened = db.open(&key);
         let rows = reopened
             .exec_json("SELECT body FROM notes", None, RowMode::Object)
             .unwrap();
         assert_eq!(rows, vec![json!({ "body": secret })]);
     }
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn persistent_connection_handles_large_schema_rebuild_in_transaction() {
-    let dir = temp_dir("schema-rebuild");
-    let db_path = dir.join("state.db");
-    let path_str = db_path.to_str().unwrap();
+    let db = TempDb::new("schema-rebuild");
     let key = [9_u8; 32];
 
     {
-        let mut conn = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
+        let mut conn = db.open(&key);
         let auto_vacuum = array_rows(&mut conn, "PRAGMA auto_vacuum");
         assert_eq!(auto_vacuum, vec![json!([0])]);
         array_rows(&mut conn, "CREATE TABLE init_t (id INTEGER PRIMARY KEY)");
@@ -301,32 +285,26 @@ fn persistent_connection_handles_large_schema_rebuild_in_transaction() {
             .unwrap();
         assert_eq!(integrity, vec![json!({ "integrity_check": "ok" })]);
     }
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn persistent_connection_refuses_temp_files_and_symlinks() {
-    let dir = temp_dir("guards");
-    let db_path = dir.join("state.db");
-    let path_str = db_path.to_str().unwrap();
+    let db = TempDb::new("guards");
     let key = [7_u8; 32];
 
     {
-        let mut conn = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
+        let mut conn = db.open(&key);
         assert_refuses_temp_files(&mut conn);
     }
 
     #[cfg(unix)]
     {
-        let target = dir.join("elsewhere.db");
-        let link = dir.join("link.db");
+        let target = db.dir.join("elsewhere.db");
+        let link = db.dir.join("link.db");
         std::os::unix::fs::symlink(&target, &link).unwrap();
         let err =
             NativeSqliteConnection::open_persistent(link.to_str().unwrap(), &key).unwrap_err();
         assert!(matches!(err, NativeSqliteError::SymlinkRefused { .. }));
         assert!(!target.exists());
     }
-
-    let _ = fs::remove_dir_all(&dir);
 }

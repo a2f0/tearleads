@@ -151,15 +151,16 @@ fn attribution_repo_roundtrips_transparency_coords_and_upgrades_local() {
     seed_doc(&mut db, "loc-1", "doc-1");
 
     let local = IncomingAttributionUpdate {
-        update_id: "q-local-1".to_owned(),
-        writer_user_id: "alice".to_owned(),
-        writer_device_id: "dev-a".to_owned(),
-        writer_key_fingerprint: "fp-alice-dev-a".to_owned(),
         authority_kind: AttributionAuthorityKind::LocalUncommitted,
         signed_at: String::new(),
         server_created_at: String::new(),
-        transparency: TransparencyProofCoords::default(),
-        spans: vec![IncomingAttributionSpan::plain("100".to_owned(), 0, 10)],
+        ..direct(
+            "q-local-1",
+            "alice",
+            "dev-a",
+            vec![("100", 0, 10)],
+            TransparencyProofCoords::default(),
+        )
     };
     assert_eq!(
         record_document_verified_attribution(&mut db, "documents", "loc-1", &[local]).unwrap(),

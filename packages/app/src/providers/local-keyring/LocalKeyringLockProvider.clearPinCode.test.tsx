@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
+import { createFakeIndexedDb } from "@tearleads/test-utils";
 import { act, cleanup, waitFor } from "@testing-library/react";
-import { createFakeIndexedDb } from "../../../test/helpers/fakeIndexedDb";
 import {
   BLOB_STORE_SCOPE,
   mountLocalKeyringLockWithPin,

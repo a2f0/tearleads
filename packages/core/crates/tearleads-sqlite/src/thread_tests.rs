@@ -6,7 +6,7 @@ use std::thread;
 use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 
-use crate::test_support::temp_dir;
+use crate::test_support::TempDb;
 use crate::{NativeSqliteConnection, RowMode, ffi};
 
 /// Whether SQLite holds a mutex for `conn`, which it must not.
@@ -22,10 +22,8 @@ fn both_open_paths_open_without_a_connection_mutex() {
     let memory = NativeSqliteConnection::open_memory().unwrap();
     assert!(!has_sqlite_mutex(&memory));
 
-    let dir = temp_dir("nomutex");
-    let path = dir.join("store.sqlite3");
-    let mut persistent =
-        NativeSqliteConnection::open_persistent(path.to_str().unwrap(), &[3_u8; 32]).unwrap();
+    let db = TempDb::new("nomutex");
+    let mut persistent = db.open(&[3_u8; 32]);
     assert!(!has_sqlite_mutex(&persistent));
 
     // An encrypted on-disk connection moves between threads as well.
@@ -44,8 +42,6 @@ fn both_open_paths_open_without_a_connection_mutex() {
         .exec_json("SELECT count(*) FROM t", None, RowMode::Array)
         .unwrap();
     assert_eq!(rows, vec![json!([2])]);
-    drop(persistent);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

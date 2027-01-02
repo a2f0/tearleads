@@ -1,18 +1,20 @@
+import { formatMs, formatSpeedup, tableRow } from "./reportFormat";
 import type { RustCoreOperationBenchmark, RustCoreRunEntry } from "./schema";
 
-function formatMs(value: number): string {
-  return value >= 0.01 ? value.toFixed(4) : value.toFixed(6);
-}
-
 function operationRow(op: RustCoreOperationBenchmark): string {
-  const rust = op.rustWasmMs === null ? "-" : formatMs(op.rustWasmMs);
-  const speedup = op.speedup === null ? "-" : `${op.speedup.toFixed(2)}x`;
-  return `| ${op.label} | ${formatMs(op.jsBaselineMs)} | ${rust} | ${formatMs(op.activeCryptoMs)} | ${speedup} | ${op.activeBackend} |`;
+  return tableRow(
+    op.label,
+    formatMs(op.jsBaselineMs),
+    op.rustWasmMs === null ? "-" : formatMs(op.rustWasmMs),
+    formatMs(op.activeCryptoMs),
+    op.speedup === null ? "-" : formatSpeedup(op.speedup),
+    op.activeBackend,
+  );
 }
 
 /** A geometric mean over no operations is not a speedup of one. */
 function geoMean(value: number, operationCount: number): string {
-  return operationCount === 0 ? "n/a" : `${value.toFixed(2)}x`;
+  return operationCount === 0 ? "n/a" : formatSpeedup(value);
 }
 
 /** The run as plain text: a summary, then one table per suite. */
