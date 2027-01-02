@@ -4,11 +4,13 @@
 //! with `O_CREAT | O_EXCL | O_NOFOLLOW`.
 
 use std::collections::BTreeMap;
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs::{self, DirBuilder};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 use unicode_normalization::UnicodeNormalization;
+
+use tearleads_host::disk_paths::create_private_file;
 
 use crate::error::CliError;
 use crate::secrets::MatrixSecretsOutputFolder;
@@ -197,14 +199,7 @@ fn create_dir_exclusive_private(dir: &Path) -> Result<(), CliError> {
 }
 
 fn write_file_exclusive_private(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-    }
-    let mut file = opts.open(path)?;
+    let mut file = create_private_file(path)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     Ok(())

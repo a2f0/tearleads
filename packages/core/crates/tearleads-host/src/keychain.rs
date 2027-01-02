@@ -3,7 +3,7 @@
 //! for deterministic tests.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use zeroize::Zeroizing;
 
@@ -106,6 +106,21 @@ impl MemoryKeychain {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// The stored entries, and the key of `account` at `service` in them.
+    fn entry(
+        &self,
+        service: &str,
+        account: &str,
+    ) -> Result<(MutexGuard<'_, MemoryKeychainMap>, (String, String)), HostError> {
+        validate_label(service, "service")?;
+        validate_label(account, "account")?;
+        let entries = self.entries.lock().map_err(|_| HostError::Keychain {
+            kind: "unavailable",
+            message: "memory keychain lock poisoned".to_owned(),
+        })?;
+        Ok((entries, (service.to_owned(), account.to_owned())))
+    }
 }
 
 impl KeychainBackend for MemoryKeychain {
@@ -114,41 +129,19 @@ impl KeychainBackend for MemoryKeychain {
     }
 
     fn get(&self, service: &str, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, HostError> {
-        validate_label(service, "service")?;
-        validate_label(account, "account")?;
-        let map = self.entries.lock().map_err(|_| HostError::Keychain {
-            kind: "unavailable",
-            message: "memory keychain lock poisoned".to_owned(),
-        })?;
-        Ok(map
-            .get(&(service.to_owned(), account.to_owned()))
-            .map(|v| Zeroizing::new(v.to_vec())))
+        let (map, entry) = self.entry(service, account)?;
+        Ok(map.get(&entry).map(|v| Zeroizing::new(v.to_vec())))
     }
 
     fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), HostError> {
-        validate_label(service, "service")?;
-        validate_label(account, "account")?;
-        let mut map = self.entries.lock().map_err(|_| HostError::Keychain {
-            kind: "unavailable",
-            message: "memory keychain lock poisoned".to_owned(),
-        })?;
-        map.insert(
-            (service.to_owned(), account.to_owned()),
-            Zeroizing::new(secret.to_vec()),
-        );
+        let (mut map, entry) = self.entry(service, account)?;
+        map.insert(entry, Zeroizing::new(secret.to_vec()));
         Ok(())
     }
 
     fn delete(&self, service: &str, account: &str) -> Result<bool, HostError> {
-        validate_label(service, "service")?;
-        validate_label(account, "account")?;
-        let mut map = self.entries.lock().map_err(|_| HostError::Keychain {
-            kind: "unavailable",
-            message: "memory keychain lock poisoned".to_owned(),
-        })?;
-        Ok(map
-            .remove(&(service.to_owned(), account.to_owned()))
-            .is_some())
+        let (mut map, entry) = self.entry(service, account)?;
+        Ok(map.remove(&entry).is_some())
     }
 }
 

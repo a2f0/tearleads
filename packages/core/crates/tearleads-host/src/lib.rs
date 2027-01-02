@@ -54,6 +54,8 @@ mod host_tests;
 #[cfg(test)]
 mod store_lock_tests;
 #[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod transport_tests;
 #[cfg(test)]
 mod vfs_tests;

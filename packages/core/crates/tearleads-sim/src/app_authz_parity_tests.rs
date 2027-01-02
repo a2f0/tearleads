@@ -12,10 +12,9 @@ use tearleads_engine::sync::mutations::{
 };
 
 use crate::AppWorld;
-use crate::app_mutation_tests::{BOB_LAPTOP, send_json_request, send_post_json};
+use crate::app_mutation_tests::{BOB_LAPTOP, probe_http, send_json_request, send_post_json};
 use crate::app_scenario_fixture::LAPTOP;
 use crate::error::SimError;
-use crate::rng::SimClock;
 use crate::server_http::SimHttpPort;
 
 pub(crate) fn sign_test_event(
@@ -222,11 +221,7 @@ fn non_founder_device_removal_advances_org_cursor_and_hints_comembers() -> Resul
     world.start_all()?;
 
     let alice_tok = world.device(LAPTOP)?.initial_session_token().to_owned();
-    let mut http = SimHttpPort::new(
-        "probe".to_owned(),
-        std::sync::Arc::clone(&world.server),
-        SimClock::new_root(610),
-    );
+    let mut http = probe_http(&world, 610);
     let rm_path = format!("/organizations/{org_id}/read-model");
     let (st0, snap0) = send_json_request(&mut http, HttpMethod::Get, &rm_path, &alice_tok, None);
     assert_eq!(st0, 200);
@@ -342,11 +337,7 @@ fn sync_bundle_epoch_mismatch_and_revoked_blob_access_are_rejected() -> Result<(
         .next()
         .expect("held /sync body");
     let alice_tok = world.device(LAPTOP)?.initial_session_token().to_owned();
-    let mut http = SimHttpPort::new(
-        "probe".to_owned(),
-        std::sync::Arc::clone(&world.server),
-        SimClock::new_root(620),
-    );
+    let mut http = probe_http(&world, 620);
     let sync_path = format!("/documents/{doc_id}/sync");
     assert_eq!(
         send_post_json(

@@ -46,8 +46,7 @@ pub fn assert_all_invariants(
     devices: &mut [SimDevice],
     exp: &InvariantExpectations,
 ) -> Result<(), SimError> {
-    assert_r2_zero_bearer_leaks(server)?;
-    assert_paused_org_zero_http(server)?;
+    assert_clean_audit(server)?;
     for dev in devices.iter_mut() {
         assert_session_actor_isolation(dev)?;
         assert_terminal_purge_irreversibility(dev, exp)?;
@@ -82,22 +81,22 @@ pub fn assert_cluster_converged(
             }
             let queued = list_queued_history_updates(&mut dev.db, "notes", doc_id)?;
             if !queued.is_empty() {
-                return Err(SimError::InvariantViolation {
-                    invariant: "quiesced_queue_empty",
-                    detail: format!(
+                return violated(
+                    "quiesced_queue_empty",
+                    format!(
                         "device {} still has {} queued updates on {doc_id}",
                         dev.device_id,
                         queued.len()
                     ),
-                });
+                );
             }
             let text = dev.read_reconstructed_text(doc_id)?;
             if let Some(tokens) = exp.accepted_tokens_by_doc.get(doc_id) {
                 for tok in tokens {
                     if !text.contains(tok.as_str()) {
-                        return Err(SimError::InvariantViolation {
-                            invariant: "no_lost_accepted_edits",
-                            detail: format!(
+                        return violated(
+                            "no_lost_accepted_edits",
+                            format!(
                                 "device {} missing accepted token {tok:?} in {doc_id}: {text:?} (srv_updates={}, syncs={}, attn={:?}, last_err={:?}, voids={:?})",
                                 dev.device_id,
                                 server.documents.get(doc_id).map_or(0, |d| d.updates.len()),
@@ -106,20 +105,20 @@ pub fn assert_cluster_converged(
                                 dev.executor.last_lane_error,
                                 dev.executor.observed_voided_ids,
                             ),
-                        });
+                        );
                     }
                 }
             }
             match &expected_text {
                 None => expected_text = Some((dev.device_id.clone(), text)),
                 Some((ref_dev, ref_text)) if ref_text != &text => {
-                    return Err(SimError::InvariantViolation {
-                        invariant: "crdt_convergence",
-                        detail: format!(
+                    return violated(
+                        "crdt_convergence",
+                        format!(
                             "doc {doc_id} diverged: {ref_dev}={ref_text:?} vs {}={text:?}",
                             dev.device_id
                         ),
-                    });
+                    );
                 }
                 Some(_) => {}
             }
@@ -128,49 +127,49 @@ pub fn assert_cluster_converged(
     Ok(())
 }
 
-fn assert_r2_zero_bearer_leaks(server: &SimServer) -> Result<(), SimError> {
-    if server.audit.r2_bearer_leaks > 0 {
-        return Err(SimError::InvariantViolation {
-            invariant: "r2_zero_bearer_leaks",
-            detail: format!(
-                "observed {} Authorization headers leaked to R2 presigned URLs",
-                server.audit.r2_bearer_leaks
-            ),
-        });
-    }
-    Ok(())
+/// Reports that the state breaks `invariant`.
+fn violated(invariant: &'static str, detail: String) -> Result<(), SimError> {
+    Err(SimError::InvariantViolation { invariant, detail })
 }
 
-fn assert_paused_org_zero_http(server: &SimServer) -> Result<(), SimError> {
-    if server.audit.paused_org_http_violations > 0 {
-        return Err(SimError::InvariantViolation {
-            invariant: "paused_org_fail_closed",
-            detail: format!(
-                "observed {} HTTP requests to paused/unreadable organizations",
-                server.audit.paused_org_http_violations
-            ),
-        });
+/// Nothing that the server counts as a violation has happened.
+fn assert_clean_audit(server: &SimServer) -> Result<(), SimError> {
+    for (invariant, count, what) in [
+        (
+            "r2_zero_bearer_leaks",
+            server.audit.r2_bearer_leaks,
+            "Authorization headers leaked to R2 presigned URLs",
+        ),
+        (
+            "paused_org_fail_closed",
+            server.audit.paused_org_http_violations,
+            "HTTP requests to paused/unreadable organizations",
+        ),
+    ] {
+        if count > 0 {
+            return violated(invariant, format!("observed {count} {what}"));
+        }
     }
     Ok(())
 }
 
 fn assert_session_actor_isolation(dev: &SimDevice) -> Result<(), SimError> {
     if dev.engine.lifecycle() == SyncEngineLifecycle::LoggedOut && dev.engine.session().is_some() {
-        return Err(SimError::InvariantViolation {
-            invariant: "session_actor_isolation",
-            detail: format!("device {} is LoggedOut but retains session", dev.device_id),
-        });
+        return violated(
+            "session_actor_isolation",
+            format!("device {} is LoggedOut but retains session", dev.device_id),
+        );
     }
     if let Some(sess) = dev.engine.session()
         && (sess.user_id != dev.user_id || sess.user_id != dev.engine.config().user_id)
     {
-        return Err(SimError::InvariantViolation {
-            invariant: "session_actor_isolation",
-            detail: format!(
+        return violated(
+            "session_actor_isolation",
+            format!(
                 "device {} session user {:?} != pinned {:?}",
                 dev.device_id, sess.user_id, dev.user_id
             ),
-        });
+        );
     }
     Ok(())
 }
@@ -184,10 +183,10 @@ fn assert_terminal_purge_irreversibility(
     };
     for doc_id in purged {
         if get_document_purge_checkpoint(&mut dev.db, doc_id)?.is_none() {
-            return Err(SimError::InvariantViolation {
-                invariant: "terminal_purge_irreversibility",
-                detail: format!("device {} lost purge tombstone for {doc_id}", dev.device_id),
-            });
+            return violated(
+                "terminal_purge_irreversibility",
+                format!("device {} lost purge tombstone for {doc_id}", dev.device_id),
+            );
         }
         if let Some(doc_row) = get_document(&mut dev.db, "notes", doc_id)?
             && !matches!(
@@ -195,23 +194,23 @@ fn assert_terminal_purge_irreversibility(
                 DocumentSyncFailure::RemotelyPurged { .. }
             )
         {
-            return Err(SimError::InvariantViolation {
-                invariant: "terminal_purge_irreversibility",
-                detail: format!(
+            return violated(
+                "terminal_purge_irreversibility",
+                format!(
                     "device {} resurrected purged document {doc_id} (sync_failure={:?})",
                     dev.device_id, doc_row.sync_failure
                 ),
-            });
+            );
         }
         let links = list_document_container_links(&mut dev.db, doc_id)?;
         if !links.is_empty() {
-            return Err(SimError::InvariantViolation {
-                invariant: "terminal_purge_irreversibility",
-                detail: format!(
+            return violated(
+                "terminal_purge_irreversibility",
+                format!(
                     "device {} retained/resurrected container links for purged document {doc_id}",
                     dev.device_id
                 ),
-            });
+            );
         }
     }
     Ok(())
@@ -226,19 +225,19 @@ fn assert_container_quarantine_fence(
     };
     for cid in quarantined {
         if get_container_tombstone(&mut dev.db, cid)?.is_none() {
-            return Err(SimError::InvariantViolation {
-                invariant: "container_quarantine_fence",
-                detail: format!("device {} dropped tombstone for {cid}", dev.device_id),
-            });
+            return violated(
+                "container_quarantine_fence",
+                format!("device {} dropped tombstone for {cid}", dev.device_id),
+            );
         }
         if get_container(&mut dev.db, cid)?.is_some() {
-            return Err(SimError::InvariantViolation {
-                invariant: "container_quarantine_fence",
-                detail: format!(
+            return violated(
+                "container_quarantine_fence",
+                format!(
                     "device {} resurrected quarantined container {cid}",
                     dev.device_id
                 ),
-            });
+            );
         }
     }
     Ok(())
@@ -258,13 +257,13 @@ fn assert_attachment_content_identity(
             {
                 let actual_sha = hex_lower(&sha256_bytes(&bytes));
                 if actual_sha != row.content_sha256 {
-                    return Err(SimError::InvariantViolation {
-                        invariant: "attachment_content_identity",
-                        detail: format!(
+                    return violated(
+                        "attachment_content_identity",
+                        format!(
                             "device {} slot {} sha mismatch: blob={actual_sha} row={}",
                             dev.device_id, row.slot_id, row.content_sha256
                         ),
-                    });
+                    );
                 }
                 if let Some(intent) = dev
                     .executor
@@ -273,13 +272,13 @@ fn assert_attachment_content_identity(
                     .and_then(|slots| slots.iter().find(|s| s.slot_id == row.slot_id))
                     && intent.content_sha256 != actual_sha
                 {
-                    return Err(SimError::InvariantViolation {
-                        invariant: "attachment_content_identity",
-                        detail: format!(
+                    return violated(
+                        "attachment_content_identity",
+                        format!(
                             "device {} slot {} disagrees with declared intent sha",
                             dev.device_id, row.slot_id
                         ),
-                    });
+                    );
                 }
             }
         }
@@ -299,10 +298,10 @@ fn assert_realtime_frame_invariants(
     let mut declared: BTreeSet<String> = BTreeSet::new();
     for raw in &ws.observed_client_frames {
         let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) else {
-            return Err(SimError::InvariantViolation {
-                invariant: "realtime_valid_json",
-                detail: format!("device {} emitted invalid WS JSON frame", dev.device_id),
-            });
+            return violated(
+                "realtime_valid_json",
+                format!("device {} emitted invalid WS JSON frame", dev.device_id),
+            );
         };
         let frame_type = val.get("type").and_then(serde_json::Value::as_str);
         let is_container_decl = matches!(
@@ -310,13 +309,13 @@ fn assert_realtime_frame_invariants(
             Some("known_containers" | "known_containers.add" | "known_containers.remove")
         );
         if is_container_decl && exp.unhydrated_devices.contains(&dev.device_id) {
-            return Err(SimError::InvariantViolation {
-                invariant: "realtime_awaiting_tree_barrier",
-                detail: format!(
+            return violated(
+                "realtime_awaiting_tree_barrier",
+                format!(
                     "device {} emitted {frame_type:?} before local tree hydration",
                     dev.device_id
                 ),
-            });
+            );
         }
         if !is_container_decl {
             continue;
@@ -328,13 +327,13 @@ fn assert_realtime_frame_invariants(
             .unwrap_or_default();
         let unique: BTreeSet<&str> = ids.iter().copied().collect();
         if unique.len() != ids.len() {
-            return Err(SimError::InvariantViolation {
-                invariant: "realtime_unique_container_ids",
-                detail: format!(
+            return violated(
+                "realtime_unique_container_ids",
+                format!(
                     "device {} emitted duplicate containerIds in {frame_type:?}",
                     dev.device_id
                 ),
-            });
+            );
         }
         match frame_type {
             Some("known_containers") => {
@@ -343,25 +342,25 @@ fn assert_realtime_frame_invariants(
             }
             Some("known_containers.add") => {
                 if !saw_initial_decl {
-                    return Err(SimError::InvariantViolation {
-                        invariant: "realtime_initial_declaration_first",
-                        detail: format!(
+                    return violated(
+                        "realtime_initial_declaration_first",
+                        format!(
                             "device {} sent known_containers.add before known_containers",
                             dev.device_id
                         ),
-                    });
+                    );
                 }
                 declared.extend(unique.into_iter().map(str::to_owned));
             }
             Some("known_containers.remove") => {
                 if !saw_initial_decl {
-                    return Err(SimError::InvariantViolation {
-                        invariant: "realtime_initial_declaration_first",
-                        detail: format!(
+                    return violated(
+                        "realtime_initial_declaration_first",
+                        format!(
                             "device {} sent known_containers.remove before known_containers",
                             dev.device_id
                         ),
-                    });
+                    );
                 }
                 for id in unique {
                     declared.remove(id);
@@ -370,14 +369,14 @@ fn assert_realtime_frame_invariants(
             _ => {}
         }
         if declared.len() > MAX_WS_KNOWN_CONTAINERS {
-            return Err(SimError::InvariantViolation {
-                invariant: "realtime_remove_before_add",
-                detail: format!(
+            return violated(
+                "realtime_remove_before_add",
+                format!(
                     "device {} exceeded MAX_WS_KNOWN_CONTAINERS ({} > {MAX_WS_KNOWN_CONTAINERS})",
                     dev.device_id,
                     declared.len()
                 ),
-            });
+            );
         }
     }
     Ok(())

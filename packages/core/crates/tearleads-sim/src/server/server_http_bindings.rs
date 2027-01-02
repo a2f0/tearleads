@@ -191,17 +191,6 @@ fn build_projection_targets(
         .filter_map(|t| t.get("containerKeyEpochId").and_then(Value::as_str))
         .map(str::to_owned)
         .collect();
-    let kek_targets = json!({
-        "blobId": blob_id,
-        "organizationId": org_id,
-        "activeBindingIds": [binding_id],
-        "documentManifestHashes": [doc_mh],
-        "linkedContainerManifestHashes": linked_cm,
-        "linkedContainerKeyEpochIds": linked_ke,
-        "targets": target_entries,
-        "blobKeyTargetHash": target_hash,
-        "blobAccessManifestHash": blob_mh,
-    });
     let write_auth = json!({
         "blobId": blob_id,
         "organizationId": org_id,
@@ -212,6 +201,10 @@ fn build_projection_targets(
         "blobKeyTargetHash": target_hash,
         "blobAccessManifestHash": blob_mh,
     });
+    let mut kek_targets = write_auth.clone();
+    if let Some(fields) = kek_targets.as_object_mut() {
+        fields.insert("targets".to_owned(), json!(target_entries));
+    }
     (kek_targets, write_auth)
 }
 

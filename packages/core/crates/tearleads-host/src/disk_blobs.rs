@@ -3,16 +3,15 @@
 //! atomic writes, and direct composition with
 //! `tearleads_engine::blobs::EncryptedBlobStore`.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use tearleads_client::ports::RngPort;
 use tearleads_core::hash::hmac_sha256;
-use tearleads_engine::blobs::envelope::ENCRYPTED_BLOB_CHUNK_SIZE;
 use tearleads_engine::blobs::{
     BlobByteSource, BlobError, BlobStorePort, EncryptedBlobKey, EncryptedBlobStore,
-    PureRustBulkCrypto, SliceBlobSource, read_all_blob_source,
+    PureRustBulkCrypto, SliceBlobSource, for_each_blob_chunk, read_all_blob_source,
 };
 use tearleads_engine::sync::hex_lower;
 use tearleads_sqlite::WriteGuard;
@@ -21,6 +20,7 @@ use zeroize::Zeroizing;
 use crate::clock_rng::NativeRng;
 use crate::disk_blobs_source::DiskBlobSource;
 pub use crate::disk_blobs_source::FileBlobSource;
+use crate::disk_paths::create_private_file;
 use crate::error::HostError;
 
 /// Suffix for finalized blob files on disk (matching `fileBlobStore.ts`).
@@ -195,26 +195,10 @@ impl BlobStorePort for DiskBlobStore {
         ));
 
         let write_result = (|| -> Result<(), BlobError> {
-            let mut file = create_private_new_file(&temp_path).map_err(BlobError::from)?;
-            let total = source.byte_length();
-            if total == 0 {
-                let _ = source.read_range(0, 0)?;
-            } else {
-                let chunk_cap = u64::try_from(ENCRYPTED_BLOB_CHUNK_SIZE).unwrap_or(1);
-                let mut offset = 0_u64;
-                while offset < total {
-                    let remaining = total - offset;
-                    let chunk_len = usize::try_from(remaining.min(chunk_cap)).unwrap_or(0);
-                    let chunk = source.read_range(offset, chunk_len)?;
-                    if chunk.len() != chunk_len {
-                        return Err(BlobError::Io(
-                            "blob byte source returned fewer bytes than requested".to_owned(),
-                        ));
-                    }
-                    file.write_all(&chunk).map_err(BlobError::from)?;
-                    offset = offset.saturating_add(u64::try_from(chunk_len).unwrap_or(0));
-                }
-            }
+            let mut file = create_private_file(&temp_path).map_err(BlobError::from)?;
+            for_each_blob_chunk(source, |chunk| {
+                file.write_all(chunk).map_err(BlobError::from)
+            })?;
             file.sync_all().map_err(BlobError::from)?;
             drop(file);
             self.assert_writable()?;
@@ -287,17 +271,6 @@ fn cleanup_unfinished_temp_files(directory: &Path, guard: &WriteGuard) -> Result
         }
     }
     Ok(())
-}
-
-fn create_private_new_file(path: &Path) -> Result<File, std::io::Error> {
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    opts.open(path)
 }
 
 fn sync_directory_best_effort(directory: &Path) {

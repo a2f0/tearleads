@@ -8,10 +8,10 @@ use serde_json::{Value, json};
 use tearleads_client::ports::HttpMethod;
 
 use crate::AppWorld;
-use crate::app_mutation_tests::{BOB_LAPTOP, send_json_request, send_post_json};
+use crate::app_metadata_root_fixture::MetadataRootFixture;
+use crate::app_mutation_tests::{BOB_LAPTOP, probe_http, send_json_request, send_post_json};
 use crate::app_scenario_fixture::LAPTOP;
 use crate::error::SimError;
-use crate::rng::SimClock;
 use crate::server_http::SimHttpPort;
 
 pub(crate) fn setup_alpha_beta_with_bob(
@@ -84,11 +84,7 @@ fn atomic_rollback_on_stale_carried_rekey_and_policy_conflict() -> Result<(), Si
     let beta_before = container_snapshot(&world, &beta)?;
     {
         let alice_tok = world.device(LAPTOP)?.initial_session_token().to_owned();
-        let mut http = SimHttpPort::new(
-            "probe".to_owned(),
-            std::sync::Arc::clone(&world.server),
-            SimClock::new_root(490),
-        );
+        let mut http = probe_http(&world, 490);
         let mut outside = held_move.clone();
         let mut bogus_rekey = rekey_a.clone();
         bogus_rekey["event"]["objectId"] = json!(beta);
@@ -160,11 +156,7 @@ fn assert_policy_commit_auth_and_atomicity(
     let (valid_v3_group, valid_v3_org) = world.draft_add_member_policy_commit()?;
     let alice_tok = world.device(LAPTOP)?.initial_session_token().to_owned();
     let bob_tok = world.device(BOB_LAPTOP)?.initial_session_token().to_owned();
-    let mut http = SimHttpPort::new(
-        "probe".to_owned(),
-        std::sync::Arc::clone(&world.server),
-        SimClock::new_root(300),
-    );
+    let mut http = probe_http(world, 300);
     let commit_path = format!("/organizations/{org_id}/groups/{member_gid}/policy-commit");
     let put_commit = |http: &mut SimHttpPort,
                       bearer: &str,
@@ -287,11 +279,7 @@ fn unlink_without_content_key_rotation_is_rejected() -> Result<(), SimError> {
     );
 
     let alice_tok = world.device(LAPTOP)?.initial_session_token().to_owned();
-    let mut http = SimHttpPort::new(
-        "probe".to_owned(),
-        std::sync::Arc::clone(&world.server),
-        SimClock::new_root(500),
-    );
+    let mut http = probe_http(&world, 500);
     let unlink_path = format!("/documents/{doc_id}/unlink");
 
     // 1. Unlink carrying the old contentKeyEpoch (no rotation) -> 409, state unchanged.
@@ -400,26 +388,15 @@ fn assert_dek_log_scoping(
 }
 
 pub(crate) fn assert_metadata_root_discovery_and_rekey(
-    world: &mut AppWorld,
-    http: &mut SimHttpPort,
-    author: &tearleads_engine::sync::mutations::ContainerMutationAuthor,
-    users: (&str, &str, &str, &str),
-    ids: (&str, &str),
+    f: &mut MetadataRootFixture,
+    cid: &str,
+    derived_slot: &str,
 ) -> Result<(), SimError> {
-    let (alice_uid, alice_tok, bob_uid, bob_tok) = users;
-    let (cid, derived_slot) = ids;
-    {
-        let srv = world.server()?;
-        assert_eq!(
-            srv.effective_container_access(cid, alice_uid),
-            Some("admin")
-        );
-        assert_eq!(srv.effective_container_access(cid, bob_uid), Some("read"));
-    }
+    f.assert_reserved_access(cid)?;
     let (st_q, q_resp) = send_post_json(
-        http,
+        &mut f.http,
         "/containers/parent-lanes/query",
-        alice_tok,
+        &f.alice_tok,
         &json!({ "lanes": [
             { "parentId": Value::Null, "idsOnly": false },
             { "parentId": Value::Null, "idsOnly": true },
@@ -439,7 +416,7 @@ pub(crate) fn assert_metadata_root_discovery_and_rekey(
         assert_eq!(found["systemSlot"], derived_slot);
     }
 
-    let mh = world.server()?.containers[cid].manifest_hash.clone();
+    let mh = f.world.server()?.containers[cid].manifest_hash.clone();
     let kek_pk2 = tearleads_core::keying::base64::encode_canonical_base64(
         &tearleads_engine::sync::crypto::derive_user_encryption_key_pair(&[9_u8; 32])
             .unwrap()
@@ -452,8 +429,8 @@ pub(crate) fn assert_metadata_root_discovery_and_rekey(
         "containerKeyPublicKey": kek_pk2,
     });
     let (rk_ev, rk_ev_hash) = crate::app_authz_parity_tests::sign_test_event(
-        &mut world.rng,
-        author,
+        &mut f.world.rng,
+        &f.author,
         (
             "container",
             cid,
@@ -476,23 +453,25 @@ pub(crate) fn assert_metadata_root_discovery_and_rekey(
     });
     assert_eq!(
         send_post_json(
-            http,
+            &mut f.http,
             &format!("/containers/{cid}/rekey"),
-            bob_tok,
+            &f.bob_tok,
             &rk_payload
         )
         .0,
         403
     );
     let (st_rk, resp_rk) = send_post_json(
-        http,
+        &mut f.http,
         &format!("/containers/{cid}/rekey"),
-        alice_tok,
+        &f.alice_tok,
         &rk_payload,
     );
     assert_eq!(st_rk, 200, "admin rekey on metadata root failed: {resp_rk}");
     assert_eq!(
-        world.server()?.effective_container_access(cid, alice_uid),
+        f.world
+            .server()?
+            .effective_container_access(cid, &f.alice_uid),
         Some("admin")
     );
     Ok(())
