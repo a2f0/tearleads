@@ -54,7 +54,7 @@ pub fn run_staged_carried_rekeys_exceeding_inline_cap_scenario(provision: &Provi
         .verify_container_projection(&provision.alice.root_container_id)
         .projection;
     let target_created = alice.create_child_container(root_proj);
-    let target_id = target_created.ack.container.container_id.clone();
+    let target_id = target_created.ack.container.head.container_id.clone();
 
     // Share `target` with Bob first so Bob can verify `target` directly and every
     // descendant chain below builds on `target`'s epoch-2 projection.
@@ -78,13 +78,13 @@ pub fn run_staged_carried_rekeys_exceeding_inline_cap_scenario(provision: &Provi
         let mut last_intermediate_id = String::new();
         for _ in 0..intermediate_count {
             let created = alice.create_child_container(parent_proj);
-            let cid = created.ack.container.container_id.clone();
+            let cid = created.ack.container.head.container_id.clone();
             let _ = expected_carried_ids.insert(cid.clone());
             last_intermediate_id = cid;
             parent_proj = created.writer_projection;
         }
         let leaf = alice.create_child_container(parent_proj);
-        let leaf_id = leaf.ack.container.container_id.clone();
+        let leaf_id = leaf.ack.container.head.container_id.clone();
         alice.share_container_with_user(
             &leaf_id,
             leaf.writer_projection,
@@ -145,14 +145,14 @@ pub fn run_staged_carried_rekeys_exceeding_inline_cap_scenario(provision: &Provi
         .ack
         .carried_rekeys
         .iter()
-        .map(|ack| ack.container_id.clone())
+        .map(|ack| ack.head.container_id.clone())
         .collect();
     assert_eq!(
         acked_ids, expected_carried_ids,
         "every carried intermediate must be acknowledged in the promoted rotation"
     );
     for ack in &rotated.ack.carried_rekeys {
-        assert_eq!(ack.manifest_epoch, 2);
+        assert_eq!(ack.head.manifest_epoch, 2);
         assert_eq!(ack.container_kek.container_key_epoch, 2);
     }
 
@@ -183,8 +183,9 @@ pub fn run_staged_carried_rekeys_exceeding_inline_cap_scenario(provision: &Provi
         .ack
         .carried_rekeys
         .iter()
-        .find(|ack| ack.container_id == sample_deepest_carried_id)
+        .find(|ack| ack.head.container_id == sample_deepest_carried_id)
         .expect("deepest carried intermediate ack")
+        .head
         .manifest_hash
         .as_str();
     let leaf_path = bob_leaf.projection["path"]

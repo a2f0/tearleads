@@ -6,13 +6,12 @@ use super::doc_parse::{
 };
 use super::{
     BundleMapWire, ContainerProjectionWire, DeletionProjectionWire, DocumentProjectionWire,
-    KekLevelWire, ManifestBundleSliceWire, ManifestBundleWire, ProjectionVerifyTrust,
-    SignedArtifactWire,
+    KekLevelWire, ManifestBundleSliceWire, ManifestBundleWire, SignedArtifactWire,
 };
 use crate::sync::crypto_kek_wrap::compute_container_key_epoch_hash;
 use crate::sync::mutations::projection_replay::{VerificationMemo, VerifiedContainerNode};
 use crate::sync::mutations::projection_verify::{
-    is_missing_projection_signer, verify_kek_level_against_bundle,
+    ProjectionVerifyTrust, is_missing_projection_signer, verify_kek_level_against_bundle,
     verify_signed_access_bundle_event,
 };
 use crate::sync::mutations::projection_verify_doc::verify_linked_container_public_path;
@@ -292,10 +291,7 @@ fn duplicate_public_path_container_id_precedes_malformed_epoch_or_path() {
     let bundles = BundleMapWire::new();
     let keys = WriterKeyMap::new();
     let groups = StringMap::new();
-    let trust = ProjectionVerifyTrust {
-        signer_public_keys: &keys,
-        group_policies: &groups,
-    };
+    let trust = ProjectionVerifyTrust::new(&keys, &groups);
     let mut memo = VerificationMemo::new();
     let err = verify_linked_container_public_path(
         PublicPathEntryWire::from_wire(&dup),

@@ -21,8 +21,8 @@ use super::ack_verify::expected_targets_json;
 pub use super::codec::ack_parse::MetadataDocumentBundleWire;
 use super::plan_helpers::sort_container_wraps_canonically;
 use super::wire_types::{
-    ContainerCreateWithMetadataAck, ContainerMutationAck, ContainerMutationPlanHead,
-    ContainerReciteAck,
+    ContainerCreateWithMetadataAck, ContainerHeadAck, ContainerMutationAck,
+    ContainerMutationPlanHead,
 };
 use crate::sync::crawl::places::places_parse::parse_state_direct_grants;
 use crate::sync::crawl::signed_places::encode_readers_json;
@@ -50,7 +50,7 @@ pub fn persist_acknowledged_container_mutations_atomically<S: StoragePort + ?Siz
     for &(plan, ack) in entries {
         prepared_bundles.push(build_verified_manifest_bundle_row(
             plan,
-            &ack.bundle_digest,
+            &ack.head.bundle_digest,
             now_iso,
         )?);
         if let Some(kek_row) = build_verified_kek_level_row(plan, ack, now_iso)? {
@@ -106,7 +106,7 @@ pub fn persist_acknowledged_container_create_atomically<S: StoragePort + ?Sized>
 ) -> Result<(), SyncError> {
     let mut bundles = vec![build_verified_manifest_bundle_row(
         container_plan,
-        &ack.container.bundle_digest,
+        &ack.container.head.bundle_digest,
         now_iso,
     )?];
     if let Some(kek_row) = build_verified_kek_level_row(container_plan, &ack.container, now_iso)? {
@@ -178,7 +178,7 @@ pub fn persist_acknowledged_container_create_atomically<S: StoragePort + ?Sized>
 pub fn persist_acknowledged_container_recite_atomically<S: StoragePort + ?Sized>(
     storage: &mut S,
     plan: &ContainerMutationPlanHead,
-    ack: &ContainerReciteAck,
+    ack: &ContainerHeadAck,
     expected_path_pins: &[(&str, &str, u64, &str)],
     now_iso: &str,
 ) -> Result<bool, SyncError> {
@@ -248,8 +248,8 @@ fn acknowledged_folder(
         local_created_at: existing
             .map_or_else(|| now_iso.to_owned(), |c| c.local_created_at.clone()),
         local_updated_at: now_iso.to_owned(),
-        server_created_at: Some(ack.created_at.clone()),
-        server_updated_at: Some(ack.updated_at.clone()),
+        server_created_at: Some(ack.head.created_at.clone()),
+        server_updated_at: Some(ack.head.updated_at.clone()),
     }
 }
 

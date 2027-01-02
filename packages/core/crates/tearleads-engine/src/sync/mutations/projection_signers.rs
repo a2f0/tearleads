@@ -17,9 +17,11 @@ use super::projection_verify::parse::doc_parse::{
 };
 use super::projection_verify::parse::{
     ContainerProjectionWire, DeletionProjectionWire, DocumentProjectionWire,
-    ManifestBundleSliceWire, ManifestBundleWire, ProjectionVerifyTrust,
+    ManifestBundleSliceWire, ManifestBundleWire,
 };
-use super::projection_verify::verify_container_writer_projection_with_memo;
+use super::projection_verify::{
+    ProjectionVerifyTrust, verify_container_writer_projection_with_memo,
+};
 use super::projection_verify_deletion::verify_container_deletion;
 use super::projection_verify_doc::verify_document_writer_projection_with_memo;
 use super::projection_verify_doc_key::cited_folder_hashes;
@@ -61,10 +63,7 @@ impl Signatures {
         group_policies: &StringMap<GroupPrincipalPolicyRef>,
     ) -> Result<Self, SyncError> {
         let mut folders = VerificationMemo::new();
-        let trust = ProjectionVerifyTrust {
-            signer_public_keys,
-            group_policies,
-        };
+        let trust = ProjectionVerifyTrust::new(signer_public_keys, group_policies);
         verify_container_writer_projection_with_memo(
             projection,
             ManifestBundleSliceWire::empty(),
@@ -88,10 +87,7 @@ impl Signatures {
         group_policies: &StringMap<GroupPrincipalPolicyRef>,
     ) -> Result<Self, SyncError> {
         let mut folders = VerificationMemo::new();
-        let trust = ProjectionVerifyTrust {
-            signer_public_keys,
-            group_policies,
-        };
+        let trust = ProjectionVerifyTrust::new(signer_public_keys, group_policies);
         let signer = verify_container_deletion(projection, trust, &mut folders)?;
         Ok(Self {
             folders,
@@ -110,10 +106,7 @@ impl Signatures {
         signer_public_keys: &WriterKeyMap,
         group_policies: &StringMap<GroupPrincipalPolicyRef>,
     ) -> Result<Self, SyncError> {
-        let trust = ProjectionVerifyTrust {
-            signer_public_keys,
-            group_policies,
-        };
+        let trust = ProjectionVerifyTrust::new(signer_public_keys, group_policies);
         let (verified, mut memo) = verify_document_writer_projection_with_memo(projection, trust)?;
         let manifest = projection.require_document_manifest()?;
         let bundle = projection.require_content_key_bundle()?;

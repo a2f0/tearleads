@@ -149,6 +149,31 @@ pub(super) struct RotationWrapSpec<'a> {
     pub(super) checkpoints: &'a RecipientCheckpoints,
 }
 
+/// Wraps the key `kek` of a folder for `parent`, whose own key has to be in `held_keks`.
+/// `(key_epoch_id, manifest_hash)` say which key it is.
+pub(super) fn wrap_for_parent<R: RngPort + ?Sized>(
+    rng: &mut R,
+    parent: &ParentTarget<'_>,
+    (key_epoch_id, manifest_hash): (&str, &str),
+    kek: &[u8; 32],
+    held_keks: &StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<Value, SyncError> {
+    let target = ParentContainerWrapTarget {
+        container_id: parent.container_id()?,
+        key_epoch_id: parent.key_epoch_id()?,
+        key_epoch_hash: parent.key_epoch_hash()?,
+        public_key_b64: parent.public_key.for_wrapping()?,
+    };
+    assert_parent_public_key_matches_held_kek(
+        target.container_id,
+        target.key_epoch_id,
+        target.public_key_b64,
+        held_keks,
+    )?;
+    let (wrap, _) = build_container_parent_wrap(rng, key_epoch_id, manifest_hash, &target, kek)?;
+    Ok(wrap)
+}
+
 pub(super) fn build_rotation_wraps<R: RngPort + ?Sized>(
     rng: &mut R,
     spec: &RotationWrapSpec<'_>,
@@ -158,28 +183,8 @@ pub(super) fn build_rotation_wraps<R: RngPort + ?Sized>(
     let mut parent_kek_ref = None;
 
     if let Some(target) = spec.parent_target {
-        let parent_id = target.container_id()?;
-        let parent_ep_id = target.key_epoch_id()?;
-        let parent_ep_hash = target.key_epoch_hash()?;
-        let parent_pk = target.public_key.for_wrapping()?;
-        assert_parent_public_key_matches_held_kek(
-            parent_id,
-            parent_ep_id,
-            parent_pk,
-            spec.unwrapped_keks,
-        )?;
-        let (wrap, _) = build_container_parent_wrap(
-            rng,
-            spec.container_key_epoch_id,
-            spec.manifest_hash,
-            &ParentContainerWrapTarget {
-                container_id: parent_id,
-                key_epoch_id: parent_ep_id,
-                key_epoch_hash: parent_ep_hash,
-                public_key_b64: parent_pk,
-            },
-            spec.next_kek,
-        )?;
+        let key = (spec.container_key_epoch_id, spec.manifest_hash);
+        let wrap = wrap_for_parent(rng, target, key, spec.next_kek, spec.unwrapped_keks)?;
         wraps.push(wrap);
         parent_kek_ref = Some(target.kek_ref()?);
     }
@@ -242,29 +247,6 @@ pub(super) fn build_rotation_wraps<R: RngPort + ?Sized>(
         user_recipient_keys,
         parent_kek_ref,
     })
-}
-
-pub(super) fn refresh_principal_heads(
-    leaf: &ProjectionLeaf<'_>,
-    direct_grants: DirectGrantsWire<'_>,
-    group_policies: &StringMap<GroupPrincipalPolicyRef>,
-) -> Vec<Value> {
-    leaf.merged_principal_heads(direct_grants, group_policies)
-}
-
-/// Convenience wrapper around [`refresh_user_device_heads`] for a [`ContainerRotationPlanInput`].
-pub(super) fn refresh_user_device_heads_for_input(
-    leaf: &ProjectionLeaf<'_>,
-    direct_grants: DirectGrantsWire<'_>,
-    input: &super::plan_rekey::ContainerRotationPlanInput<'_>,
-) -> Result<Vec<Value>, SyncError> {
-    refresh_user_device_heads(
-        leaf,
-        direct_grants,
-        &input.author.signer_user_id,
-        input.user_targets,
-        input.checkpoints,
-    )
 }
 
 /// The device states to cite for the people in `direct_grants` of the verified folder

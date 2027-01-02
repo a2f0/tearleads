@@ -65,7 +65,7 @@ fn multi_level_parent_first_ancestor_repair_and_inaccessible_refusal() {
         )
         .unwrap()
     };
-    assert_eq!(share_ack.container_id, "ctr-leaf");
+    assert_eq!(share_ack.head.container_id, "ctr-leaf");
     assert_eq!(
         state.borrow().2,
         ["rekey:ctr-mid", "rekey:ctr-leaf", "share:ctr-leaf"]

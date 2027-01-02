@@ -45,16 +45,18 @@ fn ack_for(plan: &ContainerMutationPlanHead) -> ContainerMutationAck {
     let served = served_bundle_from_plan_head(plan).unwrap();
     let digest = compute_access_manifest_bundle_digest(&served).unwrap();
     ContainerMutationAck {
-        bundle_digest: digest,
-        container_id: plan.container_id.clone(),
-        organization_id: plan.organization_id.clone(),
-        parent_id: plan.parent_id.clone(),
-        system_slot: None,
-        manifest_epoch: plan.epoch,
-        manifest_hash: plan.manifest_hash.clone(),
-        event_hash: plan.event_hash.clone(),
-        created_at: "2026-04-08T00:00:00.000Z".to_owned(),
-        updated_at: "2026-04-08T00:00:00.000Z".to_owned(),
+        head: ContainerHeadAck {
+            bundle_digest: digest,
+            container_id: plan.container_id.clone(),
+            organization_id: plan.organization_id.clone(),
+            parent_id: plan.parent_id.clone(),
+            system_slot: None,
+            manifest_epoch: plan.epoch,
+            manifest_hash: plan.manifest_hash.clone(),
+            event_hash: plan.event_hash.clone(),
+            created_at: "2026-04-08T00:00:00.000Z".to_owned(),
+            updated_at: "2026-04-08T00:00:00.000Z".to_owned(),
+        },
         container_kek: ContainerMutationKekAck {
             container_key_epoch: 1,
             container_key_epoch_id: "ke-1".to_owned(),

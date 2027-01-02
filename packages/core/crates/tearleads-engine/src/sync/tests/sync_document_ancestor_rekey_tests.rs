@@ -22,7 +22,7 @@ use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::document_push::DocumentPushOutcome;
 use crate::sync::mutations::{
-    ChildContainerCreateInput, ContainerRotationPlanInput, MetadataDocumentCreatePlan,
+    ChildContainerCreateInput, ContainerRotationPlanInput, DocumentCreatePlan,
     build_child_container_create_plan, build_container_rekey_plan,
     build_metadata_document_create_plan, derive_container_manifest_from_state,
 };
@@ -39,7 +39,7 @@ struct DocPlanSnapshot {
 }
 
 impl DocPlanSnapshot {
-    fn from_plan(plan: &MetadataDocumentCreatePlan) -> Self {
+    fn from_plan(plan: &DocumentCreatePlan) -> Self {
         Self {
             document_id: plan.document_id.clone(),
             manifest_hash: plan.manifest_hash.clone(),

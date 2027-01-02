@@ -64,6 +64,14 @@ pub(super) fn without_group_head(mut heads: Vec<Value>, group_id: &str) -> Vec<V
     heads
 }
 
+/// The object `base` with the fields of the object `more`.
+pub(super) fn with_fields(mut base: Value, more: Value) -> Value {
+    if let (Value::Object(base), Value::Object(more)) = (&mut base, more) {
+        base.extend(more);
+    }
+    base
+}
+
 pub(super) fn mint_epoch_one_kek<R: RngPort + ?Sized>(
     rng: &mut R,
     container_id: &str,

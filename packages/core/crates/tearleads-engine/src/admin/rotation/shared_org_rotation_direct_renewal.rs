@@ -13,8 +13,8 @@ use super::shared_org_rotation_members::{Progress, admit_recipients};
 use super::shared_org_rotation_refusals::refuse_folder;
 use super::shared_org_rotation_served_folder::VerifiedFolderProjection;
 use crate::sync::mutations::{
-    SyncLanePorts, UserEncryptionTarget, is_missing_projection_signer, missing_projection_signer,
-    recite_held_pinned_descendants, rekey_container,
+    PinnedReciteScope, SyncLanePorts, UserEncryptionTarget, is_missing_projection_signer,
+    missing_projection_signer, recite_held_pinned_descendants, rekey_container,
 };
 use crate::sync::projections::query_container_writer_projections;
 use crate::sync::projections_wire::{
@@ -170,7 +170,7 @@ where
         self.note_new_keys(above, renewed);
         let rekeyed = rekeyed?;
         let carried = rekeyed.ack.carried_rekeys.into_iter();
-        let mut new: Vec<String> = carried.map(|ack| ack.container_id).collect();
+        let mut new: Vec<String> = carried.map(|ack| ack.head.container_id).collect();
         new.push(folder_id.to_owned());
         self.note_new_keys(new.clone(), renewed);
         Ok(new)
@@ -200,8 +200,7 @@ where
             self.storage,
             self.client,
             self.rng,
-            self.run.organization_id,
-            &self.look.to_recite,
+            &PinnedReciteScope::below(self.run.organization_id, &self.look.to_recite),
             &groups.context(self.trust, &targets, self.run, &sink),
         );
         self.effects.signed_access.merge(sink.into_inner());

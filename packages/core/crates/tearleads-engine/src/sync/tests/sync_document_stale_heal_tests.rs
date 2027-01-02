@@ -129,7 +129,7 @@ fn before_the_rekey(
 }
 
 pub(crate) fn make_stale_doc_projection(
-    doc_plan: &crate::sync::mutations::MetadataDocumentCreatePlan,
+    doc_plan: &crate::sync::mutations::DocumentCreatePlan,
     root_plan: &crate::sync::mutations::ContainerRotationPlan,
     key_epoch: i64,
     content_key_bundle: &Value,
@@ -180,7 +180,7 @@ fn healed_dek(
 
 fn verify_healed_epoch2_bundle(
     alice: &UserActor,
-    doc_plan: &crate::sync::mutations::MetadataDocumentCreatePlan,
+    doc_plan: &crate::sync::mutations::DocumentCreatePlan,
     root_v2: &crate::sync::mutations::ContainerRotationPlan,
     healed2: &CapturedHealedBundle,
 ) -> zeroize::Zeroizing<[u8; 32]> {
@@ -229,7 +229,7 @@ fn verify_dek_log_fallback_epoch3(
     clock: &FixedClock,
     alice: &UserActor,
     (doc_plan, root_v2): (
-        &crate::sync::mutations::MetadataDocumentCreatePlan,
+        &crate::sync::mutations::DocumentCreatePlan,
         &crate::sync::mutations::ContainerRotationPlan,
     ),
     (healed2, healed2_dek): (&CapturedHealedBundle, &zeroize::Zeroizing<[u8; 32]>),
@@ -297,7 +297,7 @@ fn verify_dek_log_fallback_epoch3(
 
 fn push_again_after_409(
     env: ContainerTestEnv<'_, SplitMixRng>,
-    doc_plan: &crate::sync::mutations::MetadataDocumentCreatePlan,
+    doc_plan: &crate::sync::mutations::DocumentCreatePlan,
     stale_doc_proj: &Value,
     (refreshed, v2_target_hash): (&Value, &str),
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,

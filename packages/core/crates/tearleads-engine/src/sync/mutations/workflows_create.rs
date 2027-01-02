@@ -13,7 +13,6 @@ use super::super::document_push::{
     InitialSeedUpdateInput, build_initial_seed_update_for_local_doc,
     settle_committed_initial_seed_update,
 };
-use super::super::document_write::DocumentCreatePlanExpectation;
 use super::super::projections_wire::HeldProjectionCitations;
 use super::ack_persist::{
     MetadataDocumentBundleWire, persist_acknowledged_container_create_atomically,
@@ -25,8 +24,8 @@ use super::author::GroupPrincipalPolicyRef;
 use super::plan_create::{
     ChildContainerCreateInput, ContainerCreatePlan, build_child_container_create_plan,
 };
+use super::plan_document::{DocumentCreatePlan, build_metadata_document_create_plan};
 use super::plan_helpers::read_projection_leaf_wire;
-use super::plan_metadata_doc::{MetadataDocumentCreatePlan, build_metadata_document_create_plan};
 use super::projection_verify::ContainerProjectionWire;
 use super::wire_types::{ContainerCreateWithMetadataAck, classify_container_mutation_http_error};
 use super::workflows::ContainerMutationContext;
@@ -34,7 +33,6 @@ use crate::sync::documents::document_push_seed::{
     CommittedSeedSettlement, PreparedInitialSeedUpdate,
 };
 use crate::sync::ids::DocumentId;
-use crate::sync::proj::projections_citations::to_served_access_manifest_bundle;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::transport::lane_ports::SyncLanePorts;
 
@@ -53,7 +51,7 @@ pub struct CreatedContainerResult {
 }
 
 tearleads_core::debug_fields! { |it| CreatedContainerResult {
-    container_id = it.ack.container.container_id,
+    container_id = it.ack.container.head.container_id,
     metadata_document_id = it.ack.metadata_document.id, container_key_epoch_id,
     container_kek: "[REDACTED]", metadata_document_dek: "[REDACTED]", ..
 } }
@@ -95,8 +93,8 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let parent = ctx
-        .accept_held_on_lane(ports, Cow::Owned(parent_projection))?
+    let parent = ports
+        .accept_held(Cow::Owned(parent_projection), ctx)?
         .into_owned();
     let renewed = projection_for_wrapping(
         ports,
@@ -123,7 +121,7 @@ where
             signed_at: ctx.now_iso,
         },
     )?;
-    let meta_plan =
+    let mut meta_plan =
         build_metadata_document_create_plan(ports.rng, &ctr_plan, ctx.author, ctx.now_iso)?;
     let meta_seed = build_optional_metadata_seed(
         ports.storage,
@@ -134,6 +132,9 @@ where
         &meta_plan,
         ctx,
     )?;
+    // The folder's request carries the first update, not that of its document, but the
+    // answer has to name it all the same (`expectation`).
+    meta_plan.seed_update_id = meta_seed.as_ref().map(|seed| seed.update_id.clone());
     let payload =
         build_create_container_payload(&ctr_plan, &meta_plan, spec.system_slot, meta_seed.as_ref());
     let resp = ports
@@ -147,15 +148,7 @@ where
         .map_err(classify_container_mutation_http_error)?;
     let ack = parse_and_verify_container_create_ack(
         &ctr_plan.head,
-        &DocumentCreatePlanExpectation {
-            expected_document_id: &meta_plan.document_id,
-            expected_content_key_epoch: 1,
-            expected_bundle_digest: &meta_plan.bundle_digest,
-            expected_event_hash: &meta_plan.event_hash,
-            expected_manifest_hash: &meta_plan.manifest_hash,
-            expected_target_hash: &meta_plan.target_hash,
-            expected_seed_update_id: meta_seed.as_ref().map(|s| s.update_id.as_str()),
-        },
+        &meta_plan.expectation(),
         ContainerMutationAckWire::from_wire(&resp),
     )?;
     persist_acknowledged_container_create_atomically(
@@ -197,7 +190,7 @@ fn build_optional_metadata_seed<S, C, R>(
     rng: &mut R,
     container_id: Option<&str>,
     ctr_plan: &ContainerCreatePlan,
-    meta_plan: &MetadataDocumentCreatePlan,
+    meta_plan: &DocumentCreatePlan,
     ctx: &ContainerMutationContext<'_>,
 ) -> Result<Option<PreparedInitialSeedUpdate>, SyncError>
 where
@@ -238,7 +231,7 @@ where
 
 fn build_create_container_payload(
     ctr_plan: &ContainerCreatePlan,
-    meta_plan: &MetadataDocumentCreatePlan,
+    meta_plan: &DocumentCreatePlan,
     system_slot: Option<&str>,
     meta_seed: Option<&PreparedInitialSeedUpdate>,
 ) -> Value {
@@ -290,7 +283,7 @@ fn cache_created_container_artifacts(
     held: &mut HeldProjectionCitations,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     ctr_plan: &ContainerCreatePlan,
-    meta_plan: &MetadataDocumentCreatePlan,
+    meta_plan: &DocumentCreatePlan,
 ) {
     let _ = known_keks.insert(
         ctr_plan.container_key_epoch_id.clone(),
@@ -299,7 +292,5 @@ fn cache_created_container_artifacts(
     if let Ok(served) = served_bundle_from_plan_head(&ctr_plan.head) {
         held.insert_served_bundle(served);
     }
-    if let Ok(served) = to_served_access_manifest_bundle(&meta_plan.manifest_bundle) {
-        held.insert_served_bundle(served);
-    }
+    held.insert_served_bundle(meta_plan.served_bundle.clone());
 }

@@ -31,7 +31,7 @@ use crate::sync::WriterKeyMap;
 use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::document_write::DocumentCreateAck;
 use crate::sync::mutations::{
-    ContainerCreatePlan, ContainerCreateWithMetadataAck, ContainerMutationAck,
+    ContainerCreatePlan, ContainerCreateWithMetadataAck, ContainerHeadAck, ContainerMutationAck,
     ContainerMutationKekAck, CreatedContainerResult, build_metadata_document_create_plan,
     rebase_container_writer_projection,
 };
@@ -443,16 +443,18 @@ fn make_created_notes_container(
     let created = CreatedContainerResult {
         ack: ContainerCreateWithMetadataAck {
             container: ContainerMutationAck {
-                bundle_digest: "b".repeat(64),
-                container_id: "ctr-notes".to_owned(),
-                organization_id: "org-1".to_owned(),
-                parent_id: Some("ctr-root".to_owned()),
-                system_slot: Some(NOTES_SLOT.to_owned()),
-                manifest_epoch: 1,
-                manifest_hash: child_plan.head.manifest_hash.clone(),
-                event_hash: child_plan.head.event_hash.clone(),
-                created_at: NOW.to_owned(),
-                updated_at: NOW.to_owned(),
+                head: ContainerHeadAck {
+                    bundle_digest: "b".repeat(64),
+                    container_id: "ctr-notes".to_owned(),
+                    organization_id: "org-1".to_owned(),
+                    parent_id: Some("ctr-root".to_owned()),
+                    system_slot: Some(NOTES_SLOT.to_owned()),
+                    manifest_epoch: 1,
+                    manifest_hash: child_plan.head.manifest_hash.clone(),
+                    event_hash: child_plan.head.event_hash.clone(),
+                    created_at: NOW.to_owned(),
+                    updated_at: NOW.to_owned(),
+                },
                 container_kek: ContainerMutationKekAck {
                     container_key_epoch: 1,
                     container_key_epoch_id: child_plan.container_key_epoch_id.clone(),

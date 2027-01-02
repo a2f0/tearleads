@@ -230,14 +230,27 @@ fn opening_folders<'a>(
             ));
         }
     }
-    let linked = linked_folders(document)?;
-    if linked.len() != opened.len() || !linked.iter().all(|id| opened.contains_key(id)) {
-        return Err(refusal(
-            KeyingVerificationCode::ObjectMismatch,
-            "opening container manifests do not match the opening link set",
-        ));
-    }
+    assert_linked_folders(
+        document,
+        opened.len(),
+        &|id| opened.contains_key(id),
+        "opening container manifests do not match the opening link set",
+    )?;
     Ok(opened)
+}
+
+/// Refuses with `message` unless `document` is linked to `count` folders, all `named`.
+fn assert_linked_folders(
+    document: ManifestBundleWire<'_>,
+    count: usize,
+    named: &dyn Fn(&str) -> bool,
+    message: &str,
+) -> Result<(), SyncError> {
+    let linked = linked_folders(document)?;
+    if linked.len() == count && linked.iter().all(|id| named(id)) {
+        return Ok(());
+    }
+    Err(refusal(KeyingVerificationCode::ObjectMismatch, message))
 }
 
 pub(super) fn linked_folders(document: ManifestBundleWire<'_>) -> Result<Vec<&str>, SyncError> {
@@ -301,13 +314,12 @@ fn assert_targets_match(
             ));
         }
     }
-    let linked = linked_folders(current)?;
-    if linked.len() != by_folder.len() || !linked.iter().all(|id| by_folder.contains_key(id)) {
-        return Err(refusal(
-            KeyingVerificationCode::ObjectMismatch,
-            "targets do not match its link set",
-        ));
-    }
+    assert_linked_folders(
+        current,
+        by_folder.len(),
+        &|id| by_folder.contains_key(id),
+        "targets do not match its link set",
+    )?;
     for (folder, target) in by_folder {
         let mismatch = |what: &str| {
             refusal(

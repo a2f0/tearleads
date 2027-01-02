@@ -217,9 +217,9 @@ fn interleaved_ack_matching_verifies_and_rejects_duplicates() {
         "interleaved test",
     )
     .unwrap();
-    assert_eq!(matched[0].container_id, "ctr-top");
-    assert_eq!(matched[1].container_id, "ctr-grandchild");
-    assert_eq!(matched[2].container_id, "ctr-mid");
+    assert_eq!(matched[0].head.container_id, "ctr-top");
+    assert_eq!(matched[1].head.container_id, "ctr-grandchild");
+    assert_eq!(matched[2].head.container_id, "ctr-mid");
 
     let dup_err = match_acknowledged_mutations_by_container_id(
         &heads,

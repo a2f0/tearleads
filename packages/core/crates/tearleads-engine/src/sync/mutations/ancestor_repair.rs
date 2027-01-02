@@ -15,7 +15,6 @@ use super::stale_document_folders::StaleDocumentFolders;
 use super::stale_levels::{StaleLevels, report_older_group_keys};
 use super::wire_types::{MAX_CONTAINER_PATH_LENGTH, is_forbidden_error};
 use super::workflows::{ContainerMutationContext, rekey_container};
-pub(crate) use super::workflows_context::fetch_single_container_projection;
 use super::workflows_move_recite::{finish_repaired_ancestors, rotation_changed_ids};
 use crate::sync::transport::lane_ports::SyncLanePorts;
 
@@ -51,8 +50,8 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let projection = ctx
-        .accept_held_on_lane(ports, Cow::Owned(initial_projection))?
+    let projection = ports
+        .accept_held(Cow::Owned(initial_projection), ctx)?
         .into_owned();
     repair_held_projection(
         ports,
@@ -172,13 +171,7 @@ where
         if leaf != RotationLeaf::ReportIfBehind || stale.newer_group_keys.is_empty() {
             return Ok(projection);
         }
-        let live = fetch_single_container_projection(
-            ports.storage,
-            ports.client,
-            ports.held_citations,
-            &cid,
-            ctx,
-        )?;
+        let live = ports.fetch_container(&cid, ctx)?;
         let live_wire = ContainerProjectionWire::from_wire(&live);
         let api = ports.client.api_origin();
         report_older_group_keys(
@@ -214,7 +207,7 @@ pub(crate) fn repair_held_projection<S, H, K, C, R>(
     mut projection: Value,
     purpose: RepairPurpose,
     ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Value, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -231,13 +224,7 @@ where
     .newer_group_keys;
     if !known.is_empty() {
         // It may be from before the group's key change.
-        projection = fetch_single_container_projection(
-            ports.storage,
-            ports.client,
-            ports.held_citations,
-            container_id,
-            ctx,
-        )?;
+        projection = ports.fetch_container(container_id, ctx)?;
         let api = ports.client.api_origin();
         report_older_group_keys(
             ports.storage,
@@ -304,13 +291,7 @@ where
             let stale_projection = if stale_level_id == container_id {
                 projection.clone()
             } else {
-                match fetch_single_container_projection(
-                    ports.storage,
-                    ports.client,
-                    ports.held_citations,
-                    &stale_level_id,
-                    ctx,
-                ) {
+                match ports.fetch_container(&stale_level_id, ctx) {
                     Ok(p) => p,
                     Err(err) if is_fetch_inaccessible_error(&err) => match inaccessible_policy {
                         InaccessiblePolicy::ServerDecides => return Ok(projection),
@@ -333,13 +314,7 @@ where
                 Ok(rotated) => {
                     repaired_order.push(stale_level_id);
                     extend_unique(&mut changed_ids, rotation_changed_ids(&rotated.ack));
-                    projection = fetch_single_container_projection(
-                        ports.storage,
-                        ports.client,
-                        ports.held_citations,
-                        container_id,
-                        ctx,
-                    )?;
+                    projection = ports.fetch_container(container_id, ctx)?;
                 }
                 Err(err) if is_rekey_inaccessible_error(&err) => match inaccessible_policy {
                     InaccessiblePolicy::ServerDecides => return Ok(projection),
@@ -409,13 +384,7 @@ where
         if !visited.insert(container_id.clone()) {
             continue;
         }
-        let proj = match fetch_single_container_projection(
-            ports.storage,
-            ports.client,
-            ports.held_citations,
-            &container_id,
-            ctx,
-        ) {
+        let proj = match ports.fetch_container(&container_id, ctx) {
             Ok(p) => p,
             Err(err) if is_fetch_inaccessible_error(&err) => {
                 return Err(SyncError::ContainerKekRepairInaccessible { container_id });

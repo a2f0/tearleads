@@ -6,13 +6,16 @@ use serde_json::{Value, json};
 
 use super::{
     StageStaleCitations, ancestor_projection, any_stale_manifest_head_changed,
-    carried_rekey_stage_stale_error_with_citations, check_served_descendant_placement,
-    extract_stage_stale_citations, path_container_ids, rebase_container_writer_projection,
+    carried_rekey_stage_stale_error_with_citations, check_resign_round,
+    check_served_descendant_placement, extract_stage_stale_citations, path_container_ids,
+    rebase_container_writer_projection,
 };
 use crate::sync::SyncError;
 use crate::sync::mutations::VerifiedWriterProjection;
 use crate::sync::mutations::author::build_container_key_epoch_json;
-use crate::sync::mutations::wire_types::ContainerMutationPlanHead;
+use crate::sync::mutations::wire_types::{
+    CODE_CARRIED_REKEY_STAGE_STALE, ContainerMutationPlanHead,
+};
 
 fn fake_projection(org_id: &str, ids: &[&str], hashes: &[&str]) -> Value {
     let path: Vec<Value> = ids
@@ -228,4 +231,21 @@ fn verified_projection_with_share_applied_preserves_kek_epoch_and_keyring_and_re
             Err(SyncError::Protocol(_))
         ));
     }
+}
+
+#[test]
+fn an_outdated_stage_is_signed_again_three_times_at_most() {
+    let stale = ["folder-a".to_owned()];
+    for round in 0..3 {
+        check_resign_round(round, &stale).unwrap();
+    }
+    let SyncError::HttpStatus(refusal) = check_resign_round(3, &stale).unwrap_err() else {
+        panic!("expected a conflict");
+    };
+    assert_eq!(refusal.status, 409);
+    assert_eq!(
+        refusal.code.as_deref(),
+        Some(CODE_CARRIED_REKEY_STAGE_STALE)
+    );
+    assert_eq!(refusal.body.unwrap()["staleContainerIds"], json!(stale));
 }
