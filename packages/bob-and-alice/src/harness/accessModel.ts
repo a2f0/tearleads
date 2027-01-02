@@ -231,10 +231,12 @@ export class AccessModel {
 
   /** Attaches a file. No other one that is attached has its name. */
   attachFile(documentId: string, file: AttachedFile): void {
+    const { files, purge } = this.requireDocument(documentId);
+    if (purge) throw new Error(`${documentId} is purged already`);
     if (this.attachedFiles(documentId).some(({ name }) => name === file.name)) {
       throw new Error(`${documentId} has ${file.name} already`);
     }
-    this.requireDocument(documentId).files.push({
+    files.push({
       file,
       isAttached: true,
       observers: new Set(),
@@ -243,7 +245,9 @@ export class AccessModel {
   }
 
   detachFile(documentId: string, name: string): void {
-    const attached = this.requireDocument(documentId).files.find(
+    const { files, purge } = this.requireDocument(documentId);
+    if (purge) throw new Error(`${documentId} is purged already`);
+    const attached = files.find(
       ({ file, isAttached }) => isAttached && file.name === name,
     );
     if (!attached) throw new Error(`${documentId} has no ${name}`);

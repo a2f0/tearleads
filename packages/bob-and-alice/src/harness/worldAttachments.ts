@@ -144,7 +144,8 @@ export async function expectFiles(
       return expectNoFileLeak(device, document, seen);
     }
     const store = await openPrepared(world, device, document);
-    let held: readonly HeldFile[] = [];
+    // Null until they could be read, which is not the same as none.
+    let held: readonly HeldFile[] | null = null;
     await pullUntil(
       store,
       async () => {
