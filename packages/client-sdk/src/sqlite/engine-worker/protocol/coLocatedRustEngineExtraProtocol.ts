@@ -99,7 +99,6 @@ interface OrgFields {
   readonly setOrgSyncPause: {
     readonly organizationId: string;
     readonly paused: boolean;
-    readonly resumeNonce?: string;
   };
   readonly listLocalIntents: EngineListLocalIntentsOptions;
   readonly listLocalSyncNotices: unknown;

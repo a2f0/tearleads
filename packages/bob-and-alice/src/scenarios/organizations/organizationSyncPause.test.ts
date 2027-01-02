@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import type { Device } from "../../harness/device";
 import { readDocument, readText } from "../../harness/documentReads";
 import { expectNoSecurityIncidents } from "../../harness/expectations";
 import { documentWrite, type ObservedRequest } from "../../harness/transport";
@@ -180,3 +181,62 @@ test("pausing sync for an organization holds its traffic across devices without 
   );
   expectNoSecurityIncidents(world);
 }, 240_000);
+
+/** Waits until the folder is in the device's tree, without asking for it. */
+async function hearsOf(device: Device, folderId: string): Promise<void> {
+  const tree = await device.tree();
+  await until(
+    async () => tree.getSnapshot().nodes.some((node) => node.id === folderId),
+    `${device.label} to hear of folder ${folderId}`,
+  );
+}
+
+// What peers do during a pause is still owed once it ends. The device hears of
+// it from its own crawl: nobody asks it to refresh.
+for (const restarts of [true, false]) {
+  const device = restarts ? "a device that restarts while paused" : "a device";
+
+  test(`${device} catches up on folders and notes made during the pause`, async () => {
+    world = await World.create();
+    const alice = await world.register("alice");
+    const bob = await world.register("bob", { persistent: restarts });
+    await world.addToOrganization(alice, bob);
+    const organizationId = alice.devices[0]?.organizationId;
+    if (!organizationId) throw new Error("Expected Alice's organization");
+    const shared = await world.createFolder(alice, world.root(alice), "Shared");
+    await world.shareWithUser(alice, shared, bob);
+    let bobDevice = bob.devices[0];
+    if (!bobDevice) throw new Error("Expected Bob's device");
+    await bobDevice.holdFolder(shared.id);
+    await bobDevice.idle();
+
+    const pause = (paused: boolean) =>
+      bobDevice?.sdk.organizations.memberships.setSyncPaused(
+        organizationId,
+        paused,
+      );
+    expect(await pause(true)).toMatchObject({ status: "updated" });
+
+    const below = await world.createFolder(alice, shared, "Below");
+    const noteBelow = await world.createDocument(alice, below, "below\n");
+    const noteBeside = await world.createDocument(alice, shared, "beside\n");
+    const late = await world.createFolder(alice, world.root(alice), "Late");
+    const noteLate = await world.createDocument(alice, late, "late\n");
+    await world.shareWithUser(alice, late, bob);
+    if (restarts) bobDevice = await world.restartDevice(bob);
+    await bobDevice.idle();
+
+    expect(await pause(false)).toMatchObject({ status: "updated" });
+    await hearsOf(bobDevice, below.id);
+    await hearsOf(bobDevice, late.id);
+    await bobDevice.idle();
+    for (const [note, text] of [
+      [noteBelow, "below\n"],
+      [noteBeside, "beside\n"],
+      [noteLate, "late\n"],
+    ] as const) {
+      expect(await readText(bobDevice, world.documentRef(note))).toBe(text);
+    }
+    expectNoSecurityIncidents(world);
+  }, 240_000);
+}

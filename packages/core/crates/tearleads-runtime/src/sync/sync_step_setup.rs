@@ -177,10 +177,7 @@ impl WasmSyncRuntime {
             self.checks.org_policy_warm.clear_org(old_org);
         }
         // Ensure sync pauses are loaded before declaring organization interest.
-        if !matches!(
-            self.engine.pause_read_state(),
-            tearleads_client::sync::pauses::OrganizationSyncPauseRead::Read
-        ) {
+        if !self.engine.has_read_organization_pauses() {
             crate::sync::sync_memberships::load_org_pauses_from_storage(storage, &mut self.engine);
         }
         self.reconcile_declared_organization(host, effects);

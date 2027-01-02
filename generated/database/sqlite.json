@@ -44,7 +44,8 @@
     "add_blob_and_container_verified_attribution",
     "drop_attribution_baseline_version",
     "drop_legacy_archive_and_projection_index",
-    "drop_document_discovery_evidence"
+    "drop_document_discovery_evidence",
+    "drop_organization_sync_resume_resets"
   ],
   "tables": [
     {
@@ -6949,42 +6950,6 @@
       "checks": [],
       "ddl": [
         "CREATE TABLE IF NOT EXISTS \"organization_sync_pauses\" (\n  \"organization_id\" TEXT NOT NULL PRIMARY KEY\n)"
-      ]
-    },
-    {
-      "name": "organization_sync_resume_resets",
-      "kind": "table",
-      "source": "packages/core/crates/tearleads-client/src/schema/tables/organizations.rs",
-      "description": "Organizations resumed from a local sync pause that still owe one completed\nfull-tree remote container crawl so watermarks advanced while paused cannot\nhide containers created or moved during the pause. Keyed by a per-resume\nnonce so a crawl that started before a newer pause/resume cycle cannot clear\nthe newer cycle's owed reset.",
-      "columns": [
-        {
-          "name": "organization_id",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "primaryKey": true,
-          "unique": false,
-          "enumValues": null,
-          "description": "Resumed organization that still owes the full-tree crawl."
-        },
-        {
-          "name": "resume_nonce",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "primaryKey": false,
-          "unique": false,
-          "enumValues": null,
-          "description": "Random UUID minted when sync resumed. A finished crawl deletes the\nrow only while this still matches the nonce it started under."
-        }
-      ],
-      "primaryKeys": [],
-      "uniqueConstraints": [],
-      "indexes": [],
-      "foreignKeys": [],
-      "checks": [],
-      "ddl": [
-        "CREATE TABLE IF NOT EXISTS \"organization_sync_resume_resets\" (\n  \"organization_id\" TEXT NOT NULL PRIMARY KEY,\n  \"resume_nonce\" TEXT NOT NULL\n)"
       ]
     },
     {

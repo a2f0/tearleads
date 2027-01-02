@@ -15,12 +15,11 @@ use tearleads_client::repos::intents::{
     LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, list_all_local_intents,
     list_local_intents_by_lane_status_bounded,
 };
-use tearleads_client::repos::org_ops::{read_org_sync_pause_state, write_org_sync_pause_change};
+use tearleads_client::repos::org_ops::{read_org_sync_pauses, write_org_sync_pauses};
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
 use tearleads_engine::seed::deterministic::derive_contacts_system_slot_v2;
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
-use tearleads_engine::sync::hex_lower;
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
@@ -51,49 +50,23 @@ pub(crate) fn set_org_sync_pause_core<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     org_id: &str,
     paused: bool,
-    resume_nonce: Option<&str>,
 ) -> Result<usize, (&'static str, String)> {
-    let nonce = if let Some(n) = resume_nonce {
-        n.to_owned()
-    } else {
-        let mut rand_bytes = [0_u8; 16];
-        host.fill_random(&mut rand_bytes)
-            .map_err(crate::cmd_errors::rng_err)?;
-        format!("resume-{}", hex_lower(&rand_bytes))
-    };
     let mut storage = HostStoragePort::new(host);
     let current = run_in_savepoint(&mut storage, "engine_org_sync_pause", |tx| {
-        let mut current = read_org_sync_pause_state(tx)?;
-        let was_paused = current.paused.contains(org_id);
-        let mut newly_paused = Vec::new();
-        let mut newly_resumed = Vec::new();
+        let mut current = read_org_sync_pauses(tx)?;
         if paused {
-            current.paused.insert(org_id.to_owned());
-            if !was_paused {
-                newly_paused.push(org_id.to_owned());
-            }
-            current.resume_resets = StringMap::from_pairs(
-                current
-                    .resume_resets
-                    .into_iter()
-                    .filter(|(k, _)| k != org_id),
-            );
+            current.insert(org_id.to_owned());
         } else {
-            current.paused.remove(org_id);
-            if was_paused {
-                newly_resumed.push((org_id.to_owned(), nonce.clone()));
-                current.resume_resets.insert(org_id.to_owned(), nonce);
-            }
+            current.remove(org_id);
         }
-        write_org_sync_pause_change(tx, &current.paused, &newly_paused, &newly_resumed)?;
+        write_org_sync_pauses(tx, &current)?;
         Ok(current)
     })
     .map_err(crate::cmd_errors::repo_err)?;
 
     if let Some(ref mut sync) = state.sync {
-        sync.engine
-            .load_organization_pauses(current.paused.clone(), current.resume_resets.clone());
-        let _ = sync.sync_shared_org_rotation_memberships(host.now_ms(), &current.paused);
+        sync.engine.load_organization_pauses(current.clone());
+        let _ = sync.sync_shared_org_rotation_memberships(host.now_ms(), &current);
         if paused {
             sync.org_read_model_syncs.clear_org(org_id);
             sync.checks.org_policy_warm.clear_org(org_id);
@@ -106,7 +79,7 @@ pub(crate) fn set_org_sync_pause_core<H: EngineHostCallbacks>(
             sync.schedule_active_org_policy_warm(org_id);
         }
     }
-    Ok(current.paused.len())
+    Ok(current.len())
 }
 
 pub(crate) fn list_local_intents_core<H: EngineHostCallbacks>(

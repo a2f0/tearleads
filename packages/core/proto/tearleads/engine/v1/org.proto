@@ -260,13 +260,11 @@ message ListOrgSyncPausesRequest {}
 
 message ListOrgSyncPausesResponse {
   repeated string paused_organization_ids = 1;
-  map<string, string> resume_resets = 2;
 }
 
 message SetOrgSyncPauseRequest {
   string organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   bool paused = 2;
-  optional string resume_nonce = 3 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message SetOrgSyncPauseResponse {

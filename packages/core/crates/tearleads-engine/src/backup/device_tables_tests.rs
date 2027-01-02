@@ -71,7 +71,6 @@ const TAKEN_FROM_THE_FILE: &[&str] = &[
     "document_listing_revalidations",
     "document_sync_progress",
     "organization_sync_pauses",
-    "organization_sync_resume_resets",
     "refuted_container_roles",
     // Made from the rows above.
     "container_search_content",
