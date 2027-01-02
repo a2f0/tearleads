@@ -45,6 +45,16 @@ async function advanceFakeSeconds(seconds: number) {
   }
 }
 
+/** Restores `content` and checks how many commands that took. */
+async function restoreWith(
+  { engine, store }: Awaited<ReturnType<typeof openNote>>,
+  commands: number,
+  content: Parameters<typeof store.restoreContent>[0] = OLDER,
+) {
+  expect(await store.restoreContent(content)).toBe(true);
+  expect(engine.steps).toEqual(Array(commands).fill("restoreDocumentContent"));
+}
+
 async function openNote(
   isRetained = true,
   initial?: Parameters<ReplaceableEngine["store"]>[1],
@@ -71,10 +81,7 @@ for (const [fate, commands] of [
         documentKind: "contact",
       });
       engine.nextSteps.push(fate);
-      expect(await store.restoreContent(OLDER)).toBe(true);
-      expect(engine.steps).toEqual(
-        Array(commands).fill("restoreDocumentContent"),
-      );
+      await restoreWith({ engine, store }, commands);
       expect(store.getSnapshot()).toMatchObject({
         structuredFields: { place: "Bern" },
         text: "As it was",
@@ -87,10 +94,7 @@ for (const [fate, commands] of [
     test("restores a note once even when payload carries structured fields", async () => {
       const { engine, store } = await openNote();
       engine.nextSteps.push(fate);
-      expect(await store.restoreContent(OLDER)).toBe(true);
-      expect(engine.steps).toEqual(
-        Array(commands).fill("restoreDocumentContent"),
-      );
+      await restoreWith({ engine, store }, commands);
       expect(store.getSnapshot()).toMatchObject({
         structuredFields: {},
         text: "As it was",
@@ -136,10 +140,7 @@ for (const [fate, commands] of [
         text: "As it was",
       });
       engine.nextSteps.push(fate);
-      expect(await store.restoreContent(OLDER)).toBe(true);
-      expect(engine.steps).toEqual(
-        Array(commands).fill("restoreDocumentContent"),
-      );
+      await restoreWith({ engine, store }, commands);
       expect(store.getSnapshot().rows).toHaveLength(1);
       expect(store.getSnapshot().rows[0]?.id).not.toBe("live-row-1");
       expect(store.getSnapshot().rows[0]?.fields).toEqual({ done: "no" });
@@ -232,16 +233,11 @@ for (const [fate, commands] of [
       engine.nextEdits.push("refused");
       await expect(store.setText(overlay)).rejects.toThrow("disk full");
       engine.nextSteps.push(fate);
-      expect(
-        await store.restoreContent({
-          rows: [],
-          structuredFields: {},
-          text: OLDER.text,
-        }),
-      ).toBe(true);
-      expect(engine.steps).toEqual(
-        Array(commands).fill("restoreDocumentContent"),
-      );
+      await restoreWith({ engine, store }, commands, {
+        rows: [],
+        structuredFields: {},
+        text: OLDER.text,
+      });
       expect(engine.text(NOTE)).toBe(OLDER.text);
     });
 
@@ -263,17 +259,12 @@ for (const [fate, commands] of [
         oldBytes,
       );
       engine.nextSteps.push(fate);
-      expect(
-        await store.restoreContent({
-          attachments: [oldAtt],
-          rows: [],
-          structuredFields: {},
-          text: "As it is",
-        }),
-      ).toBe(true);
-      expect(engine.steps).toEqual(
-        Array(commands).fill("restoreDocumentContent"),
-      );
+      await restoreWith({ engine, store }, commands, {
+        attachments: [oldAtt],
+        rows: [],
+        structuredFields: {},
+        text: "As it is",
+      });
       expect(
         store.getSnapshot().attachments.map((att) => ({
           contentSha256: att.contentSha256,
