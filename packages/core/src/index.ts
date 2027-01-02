@@ -8,13 +8,6 @@ export {
   createClientBackupServiceClient,
 } from "./generated/tearleads/client/v1/backup_client";
 export {
-  BackupCreateKind,
-  type BackupSqlRowMessage,
-  type BackupTableMessage,
-  type DocumentPurgeConflictInfo,
-  SecurityAnchorKind,
-} from "./generated/tearleads/client/v1/backup_pb";
-export {
   type ClientEngineServiceClient,
   createClientEngineServiceClient,
 } from "./generated/tearleads/client/v1/engine_client";
@@ -28,91 +21,16 @@ export {
   type ClientPersistenceServiceClient,
   createClientPersistenceServiceClient,
 } from "./generated/tearleads/client/v1/persistence_client";
-export {
-  DatabaseFailureKind as CoreDatabaseFailureKind,
-  LocalSchemaStatus,
-  SearchMatchField as CoreSearchMatchField,
-} from "./generated/tearleads/client/v1/persistence_pb";
-export {
-  type ClientStorageSessionServiceClient,
-  createClientStorageSessionServiceClient,
-} from "./generated/tearleads/client/v1/storage_session_client";
-export {
-  type CheckpointEntryMessage,
-  type CheckpointsSnapshotMessage,
-  type SqlBatchOutcomeMessage,
-  type SqlBatchRequestMessage,
-  type SqlBindRowMessage,
-  type SqlQueryMessage,
-  type SqlQueryResultMessage,
-  type SqlRowMessage,
-  type SqlValueMessage,
-  type StorageCommandMessage,
-  type StorageCommandStepMessage,
-  StorageStepStatus,
-} from "./generated/tearleads/client/v1/storage_session_pb";
-export {
-  type ClientSubsystemsServiceClient,
-  createClientSubsystemsServiceClient,
-} from "./generated/tearleads/client/v1/subsystems_client";
-export {
-  HeldHeadEventKind,
-  HeldHeadStatus as CoreHeldHeadStatus,
-  OrganizationCreationStatus as CoreOrganizationCreationStatus,
-  PairingSessionEventKind,
-  PairingSessionStatus,
-  UserEncryptionKeysEventKind,
-  UserEncryptionKeysStatus,
-} from "./generated/tearleads/client/v1/subsystems_identity_pb";
-export {
-  ConnectAttemptReleaseSource,
-  ConnectAttemptWaitEventKind,
-  ConnectAttemptWaitStatus,
-  HeldCopyCheckEventKind,
-  HeldCopyCheckStatus,
-  HeldCopyFinishResult,
-  LoroIsolationEventKind,
-  LoroIsolationStatus,
-  LoroOrphanVerdictKind,
-  LoroRuntimeHealthEventKind,
-  LoroRuntimeHealthStatus,
-  LoroWindowDrainEventKind,
-  LoroWindowDrainStatus,
-  LoroWindowKind as CoreLoroWindowKind,
-  OwedListingReadEventKind,
-  OwedListingReadStatus as CoreOwedListingReadStatus,
-  ReconnectRefreshEventKind,
-  ReconnectRefreshOutcome,
-  ReconnectRefreshStatus,
-  RemovedSlotDetachEventKind,
-  RemovedSlotDetachStatus,
-  TreeCatchUpEventKind,
-  TreeCatchUpStatus,
-} from "./generated/tearleads/client/v1/subsystems_pb";
+export { DatabaseFailureKind as CoreDatabaseFailureKind } from "./generated/tearleads/client/v1/persistence_pb";
 export {
   type ClientSyncServiceClient,
   createClientSyncServiceClient,
 } from "./generated/tearleads/client/v1/sync_client";
 export {
-  CatchUpEventKind,
-  CatchUpStatus,
-  OrgSyncPauseEntryStatus,
-  OrgSyncPauseMapEventKind,
-  OrgSyncPauseReadEventKind,
-  OrgSyncPauseReadStatus,
-  OwedDiscoveryResumeEventKind,
-  OwedDiscoveryResumeStatus,
-  PurgeReplacementDomain,
-  SharedRefreshEventKind,
-  SharedRefreshStatus,
-  SyncLanePhase as CoreSyncLanePhase,
   SyncLaneRequestEventKind,
   SyncLaneRequestStatus,
   SyncLaneRunEventKind,
   SyncLaneRunStatus,
-  UnacknowledgedCatchUpEffect as CoreUnacknowledgedCatchUpEffect,
-  UnacknowledgedCatchUpEventKind,
-  UnacknowledgedCatchUpStatus,
 } from "./generated/tearleads/client/v1/sync_pb";
 export {
   type CanonicalServiceClient,

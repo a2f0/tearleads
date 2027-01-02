@@ -1,264 +1,345 @@
-use tearleads_proto::client::v1::{
-    ConnectAttemptReleaseSource, ConnectAttemptWaitEventKind, ConnectAttemptWaitStatus,
-    EncryptionKeyScopeMessage, HeldCopyCheckEventKind, HeldCopyCheckStatus, HeldCopyFinishResult,
-    HeldHeadEventKind, HeldHeadStatus, JudgeLoroOrphanWindowRequest, JudgeLoroOrphanWindowResponse,
-    LoroIsolationEventKind, LoroIsolationStatus, LoroOrphanVerdictKind, LoroRuntimeHealthEventKind,
-    LoroRuntimeHealthStatus, LoroWindowDrainEventKind, LoroWindowDrainStatus, LoroWindowKind,
-    OrganizationCreationStatus, OwedListingReadEventKind, OwedListingReadStatus,
-    PairingSessionEventKind, PairingSessionStatus, ReconnectRefreshEventKind,
-    ReconnectRefreshOutcome, ReconnectRefreshStatus, RemovedSlotDetachEventKind,
-    RemovedSlotDetachStatus, RemovedSlotSightingWrite, TransitionConnectAttemptWaitRequest,
-    TransitionConnectAttemptWaitResponse, TransitionHeldCopyCheckRequest,
-    TransitionHeldCopyCheckResponse, TransitionHeldHeadRequest, TransitionHeldHeadResponse,
-    TransitionLoroIsolationRequest, TransitionLoroIsolationResponse,
-    TransitionLoroRuntimeHealthRequest, TransitionLoroRuntimeHealthResponse,
-    TransitionLoroWindowDrainRequest, TransitionLoroWindowDrainResponse,
-    TransitionOrganizationCreationRequest, TransitionOrganizationCreationResponse,
-    TransitionOwedListingReadRequest, TransitionOwedListingReadResponse,
-    TransitionPairingSessionRequest, TransitionPairingSessionResponse,
-    TransitionReconnectRefreshRequest, TransitionReconnectRefreshResponse,
-    TransitionRemovedSlotDetachRequest, TransitionRemovedSlotDetachResponse,
-    TransitionTreeCatchUpRequest, TransitionTreeCatchUpResponse,
-    TransitionUserEncryptionKeysRequest, TransitionUserEncryptionKeysResponse,
-    TreeCatchUpEventKind, TreeCatchUpStatus, UserEncryptionKeysEventKind, UserEncryptionKeysStatus,
+use super::containers::{
+    RECONNECT_MAX_RETRY_MS, ReconnectRefreshEvent as Event, ReconnectRefreshOutcome as Outcome,
+    ReconnectRefreshState as Refresh, TreeCatchUpStatus as Tree, transition_reconnect_refresh,
+    transition_tree_catch_up,
 };
-use tearleads_proto::v1::ErrorCode;
+use super::documents::{
+    RemovedSlotDetachEvent as SlotEvent, RemovedSlotDetachState as Slot,
+    RemovedSlotSightingWrite as Write, transition_removed_slot_detach,
+};
+use super::identity::{
+    ORGANIZATION_CREATION_PURGED_ERROR_CODE, OrganizationCreationOutcome,
+    OrganizationCreationStatus as Creation, USER_KEY_EPOCH_STALE_ERROR_CODE,
+    transition_organization_creation,
+};
+use super::loro::{
+    LoroIsolation, LoroWindowKind, OrphanClaimContext, OrphanVerdict, OrphanWindow,
+    judge_orphan_window, transition_loro_isolation,
+};
 
-use crate::test_rpc::{call_rpc, call_rpc_err};
+const fn pending(delay_ms: f64, refusals: u32) -> Refresh {
+    Refresh::Pending { delay_ms, refusals }
+}
+
+const fn crawling(delay_ms: f64, refusals: u32) -> Refresh {
+    Refresh::Crawling { delay_ms, refusals }
+}
+
+const fn backoff(delay_ms: f64, refusals: u32) -> Refresh {
+    Refresh::Backoff { delay_ms, refusals }
+}
+
+const fn finish(outcome: Outcome) -> Event {
+    Event::Finish {
+        same_crawl: true,
+        outcome,
+    }
+}
+
+const RETRY: Event = Event::Retry { same_crawl: true };
 
 #[test]
-fn loro_health_drain_orphan_and_isolation_round_trip() {
-    let failed: TransitionLoroRuntimeHealthResponse = call_rpc(
-        "tearleads.client.v1.ClientSubsystemsService/TransitionLoroRuntimeHealth",
-        &TransitionLoroRuntimeHealthRequest {
-            status: LoroRuntimeHealthStatus::Healthy.into(),
-            current_drain: 0.0,
-            event_kind: LoroRuntimeHealthEventKind::RuntimeFailed.into(),
-            event_drain: 0.0,
-        },
-    );
-    assert_eq!(
-        failed.status,
-        i32::from(LoroRuntimeHealthStatus::RestartRequired)
-    );
-    assert!(failed.changed);
-
-    let drain: TransitionLoroWindowDrainResponse = call_rpc(
-        "tearleads.client.v1.ClientSubsystemsService/TransitionLoroWindowDrain",
-        &TransitionLoroWindowDrainRequest {
-            status: LoroWindowDrainStatus::Open.into(),
-            current_drain: 0.0,
-            current_drained: false,
-            event_kind: LoroWindowDrainEventKind::DrainRequested.into(),
-            event_drain: 7.0,
-            open_windows: 2,
-        },
-    );
-    assert_eq!(drain.status, i32::from(LoroWindowDrainStatus::Draining));
-
-    let verdict: JudgeLoroOrphanWindowResponse = call_rpc(
-        "tearleads.client.v1.ClientSubsystemsService/JudgeLoroOrphanWindow",
-        &JudgeLoroOrphanWindowRequest {
-            window_counts: true,
-            window_document_id: "doc-1".to_owned(),
-            window_judge: "judge-a".to_owned(),
-            window_kind: LoroWindowKind::Read.into(),
-            window_update_ids: vec!["u1".to_owned()],
-            context_document_id: "doc-1".to_owned(),
-            context_ended_failed: false,
-            context_ended_hidden: false,
-            context_judge: "judge-a".to_owned(),
-        },
-    );
-    assert_eq!(
-        verdict.verdict_kind,
-        i32::from(LoroOrphanVerdictKind::Count)
-    );
-    assert_eq!(verdict.update_id, "u1");
-
-    let iso: TransitionLoroIsolationResponse = call_rpc(
-        "tearleads.client.v1.ClientSubsystemsService/TransitionLoroIsolation",
-        &TransitionLoroIsolationRequest {
-            status: LoroIsolationStatus::Free.into(),
-            current_document_id: String::new(),
-            current_suspects: Vec::new(),
-            event_kind: LoroIsolationEventKind::OrphanIsolated.into(),
-            event_document_id: "doc-1".to_owned(),
-            event_update_ids: vec!["u1".to_owned(), "u2".to_owned(), "u1".to_owned()],
-            pull_completed: false,
-        },
-    );
-    assert_eq!(iso.status, i32::from(LoroIsolationStatus::Isolating));
-    assert_eq!(iso.suspects, vec!["u1", "u2"]);
+fn a_refresh_waits_longer_each_time_and_gives_up_after_three_refusals() {
+    for (state, event, next) in [
+        (Refresh::Idle, Event::Acknowledged, pending(1_000.0, 0)),
+        (
+            Refresh::Deferred,
+            Event::RuntimeChanged,
+            pending(1_000.0, 0),
+        ),
+        (pending(2_000.0, 1), Event::Start, crawling(2_000.0, 1)),
+        (
+            crawling(2_000.0, 1),
+            finish(Outcome::Complete),
+            Refresh::Idle,
+        ),
+        (
+            crawling(2_000.0, 1),
+            finish(Outcome::Retry),
+            backoff(2_000.0, 0),
+        ),
+        (
+            crawling(2_000.0, 1),
+            finish(Outcome::Busy),
+            backoff(2_000.0, 1),
+        ),
+        (
+            crawling(2_000.0, 1),
+            finish(Outcome::Refused),
+            backoff(2_000.0, 2),
+        ),
+        (
+            crawling(2_000.0, 2),
+            finish(Outcome::Refused),
+            Refresh::Deferred,
+        ),
+        (
+            crawling(2_000.0, 1),
+            finish(Outcome::UnexpectedFailure),
+            Refresh::Deferred,
+        ),
+        (backoff(2_000.0, 1), RETRY, pending(4_000.0, 1)),
+        (
+            backoff(40_000.0, 1),
+            RETRY,
+            pending(RECONNECT_MAX_RETRY_MS, 1),
+        ),
+        (crawling(2_000.0, 1), Event::Disposed, Refresh::Disposed),
+    ] {
+        let transition = transition_reconnect_refresh(state, event);
+        assert_eq!(transition.next, next, "{state:?} {event:?}");
+        assert!(transition.changed, "{state:?} {event:?}");
+        assert_eq!(transition.use_event_crawl, event == Event::Start);
+    }
 }
 
 #[test]
-fn attachment_and_container_machines_enforce_guards() {
-    let check: TransitionHeldCopyCheckResponse = call_rpc(
-        "tearleads.client.v1.ClientSubsystemsService/TransitionHeldCopyCheck",
-        &TransitionHeldCopyCheckRequest {
-            status: HeldCopyCheckStatus::Checking.into(),
-            current_attempt: 1.0,
-            current_reason: HeldCopyFinishResult::Unspecified.into(),
-            event_kind: HeldCopyCheckEventKind::CheckFinished.into(),
-            event_attempt: 1.0,
-            same_copy: true,
-            finish_result: HeldCopyFinishResult::Damaged.into(),
-        },
-    );
-    assert_eq!(check.status, i32::from(HeldCopyCheckStatus::Unavailable));
-    assert_eq!(check.reason, i32::from(HeldCopyFinishResult::Damaged));
-
-    let owed: TransitionOwedListingReadResponse = call_rpc(
-        "tearleads.client.v1.ClientSubsystemsService/TransitionOwedListingRead",
-        &TransitionOwedListingReadRequest {
-            status: OwedListingReadStatus::Owed.into(),
-            current_revision: Some("rev-5".to_owned()),
-            event_kind: OwedListingReadEventKind::Paid.into(),
-            event_revision: Some("rev-5".to_owned()),
-            cursor_withheld: false,
-        },
-    );
-    assert_eq!(owed.status, i32::from(OwedListingReadStatus::None));
-
-    let detach: TransitionRemovedSlotDetachResponse = call_rpc(
-        "tearleads.client.v1.ClientSubsystemsService/TransitionRemovedSlotDetach",
-        &TransitionRemovedSlotDetachRequest {
-            status: RemovedSlotDetachStatus::None.into(),
-            current_binding_id: String::new(),
-            current_version_vector: String::new(),
-            event_kind: RemovedSlotDetachEventKind::Recorded.into(),
-            event_binding_id: String::new(),
-            event_version_vector: String::new(),
-        },
-    );
-    assert_eq!(detach.status, i32::from(RemovedSlotDetachStatus::Seen));
-    assert_eq!(
-        detach.sighting_write,
-        i32::from(RemovedSlotSightingWrite::Record)
-    );
-
-    let wait: TransitionConnectAttemptWaitResponse = call_rpc(
-        "tearleads.client.v1.ClientSubsystemsService/TransitionConnectAttemptWait",
-        &TransitionConnectAttemptWaitRequest {
-            status: ConnectAttemptWaitStatus::Waiting.into(),
-            current_attempt: 3.0,
-            event_kind: ConnectAttemptWaitEventKind::Observe.into(),
-            pending_connect_attempt: Some(4.0),
-            acknowledged: false,
-        },
-    );
-    assert_eq!(wait.status, i32::from(ConnectAttemptWaitStatus::None));
-    assert_eq!(
-        wait.release_source,
-        i32::from(ConnectAttemptReleaseSource::StateRequest)
-    );
-
-    let refresh: TransitionReconnectRefreshResponse = call_rpc(
-        "tearleads.client.v1.ClientSubsystemsService/TransitionReconnectRefresh",
-        &TransitionReconnectRefreshRequest {
-            status: ReconnectRefreshStatus::Crawling.into(),
-            delay_ms: 1000.0,
-            refusals: 2,
-            event_kind: ReconnectRefreshEventKind::Finish.into(),
-            same_crawl: true,
-            outcome: ReconnectRefreshOutcome::Refused.into(),
-        },
-    );
-    assert_eq!(refresh.status, i32::from(ReconnectRefreshStatus::Deferred));
-
-    let tree: TransitionTreeCatchUpResponse = call_rpc(
-        "tearleads.client.v1.ClientSubsystemsService/TransitionTreeCatchUp",
-        &TransitionTreeCatchUpRequest {
-            status: TreeCatchUpStatus::Owed.into(),
-            event_kind: TreeCatchUpEventKind::Settled.into(),
-            complete: true,
-        },
-    );
-    assert_eq!(tree.status, i32::from(TreeCatchUpStatus::Complete));
-}
-
-#[test]
-fn identity_org_pairing_and_keyring_machines_round_trip_and_reject_unspecified() {
-    let head: TransitionHeldHeadResponse = call_rpc(
-        "tearleads.client.v1.ClientSubsystemsService/TransitionHeldHead",
-        &TransitionHeldHeadRequest {
-            status: HeldHeadStatus::Eligible.into(),
-            event_kind: HeldHeadEventKind::HeldLoaded.into(),
-        },
-    );
-    assert_eq!(head.status, i32::from(HeldHeadStatus::HeldSent));
-
-    let org: TransitionOrganizationCreationResponse = call_rpc(
-        "tearleads.client.v1.ClientSubsystemsService/TransitionOrganizationCreation",
-        &TransitionOrganizationCreationRequest {
-            status: OrganizationCreationStatus::Pending.into(),
-            same_request: true,
-            has_result: true,
-            result_ok: false,
-            result_is_http: true,
-            http_status: 409,
-            error_code: "user_key_epoch_stale".to_owned(),
-            replaces_organization: false,
-            native_subscription_restore: false,
-        },
-    );
-    assert_eq!(
-        org.status,
-        i32::from(OrganizationCreationStatus::StaleUserKeyEpoch)
-    );
-
-    let pair: TransitionPairingSessionResponse = call_rpc(
-        "tearleads.client.v1.ClientSubsystemsService/TransitionPairingSession",
-        &TransitionPairingSessionRequest {
-            status: PairingSessionStatus::Pending.into(),
-            cancel_requested: false,
-            event_kind: PairingSessionEventKind::Approve.into(),
-        },
-    );
-    assert_eq!(pair.status, i32::from(PairingSessionStatus::Approved));
-    assert!(pair.use_event_approved);
-
-    let scope = EncryptionKeyScopeMessage {
-        database_id: Some("db-1".to_owned()),
-        root_fingerprint: Some("fp-1".to_owned()),
-        user_id: Some("u-1".to_owned()),
+fn a_refresh_ignores_an_earlier_crawl_and_everything_once_disposed() {
+    let earlier_crawl = Event::Finish {
+        same_crawl: false,
+        outcome: Outcome::Complete,
     };
-    let keys: TransitionUserEncryptionKeysResponse = call_rpc(
-        "tearleads.client.v1.ClientSubsystemsService/TransitionUserEncryptionKeys",
-        &TransitionUserEncryptionKeysRequest {
-            status: UserEncryptionKeysStatus::Unhydrated.into(),
-            current_scope: Some(scope.clone()),
-            current_key_count: 0,
-            event_kind: UserEncryptionKeysEventKind::AdoptEnrolled.into(),
-            event_scope: Some(scope),
-            event_key_count: 2,
-            keys_equal: false,
-        },
-    );
-    assert_eq!(keys.status, i32::from(UserEncryptionKeysStatus::Enrolled));
-    assert!(keys.use_event_keys);
-
-    let err = call_rpc_err(
-        "tearleads.client.v1.ClientSubsystemsService/TransitionHeldHead",
-        &TransitionHeldHeadRequest {
-            status: HeldHeadStatus::Unspecified.into(),
-            event_kind: HeldHeadEventKind::HeldLoaded.into(),
-        },
-    );
-    assert_eq!(err.code, i32::from(ErrorCode::InvalidArgument));
+    for (state, event) in [
+        (crawling(2_000.0, 1), earlier_crawl),
+        (backoff(2_000.0, 1), Event::Retry { same_crawl: false }),
+        (backoff(2_000.0, 1), finish(Outcome::Complete)),
+        (crawling(2_000.0, 1), RETRY),
+        (Refresh::Idle, Event::RuntimeChanged),
+        (Refresh::Idle, Event::Start),
+        (Refresh::Disposed, Event::Acknowledged),
+        (Refresh::Disposed, Event::RuntimeChanged),
+    ] {
+        let transition = transition_reconnect_refresh(state, event);
+        assert_eq!(transition.next, state, "{state:?} {event:?}");
+        assert!(!transition.changed, "{state:?} {event:?}");
+    }
 }
 
-#[cfg(not(feature = "billing"))]
 #[test]
-fn org_creation_rejects_native_subscription_restore_in_oss_build() {
-    let restore_err = call_rpc_err(
-        "tearleads.client.v1.ClientSubsystemsService/TransitionOrganizationCreation",
-        &TransitionOrganizationCreationRequest {
-            status: OrganizationCreationStatus::Pending.into(),
+fn only_a_complete_crawl_vouches_until_the_next_acknowledgement() {
+    for (state, complete, settled) in [
+        (Tree::None, true, Tree::None),
+        (Tree::Owed, true, Tree::Complete),
+        (Tree::Owed, false, Tree::Incomplete),
+        (Tree::Incomplete, true, Tree::Complete),
+        (Tree::Incomplete, false, Tree::Incomplete),
+        (Tree::Complete, false, Tree::Complete),
+    ] {
+        assert_eq!(
+            transition_tree_catch_up(state, false, complete),
+            (settled, settled != state),
+            "{state:?}"
+        );
+        assert_eq!(
+            transition_tree_catch_up(state, true, complete),
+            (Tree::Owed, true)
+        );
+    }
+}
+
+#[test]
+fn a_removed_slot_is_stored_once_and_forgotten_when_settled() {
+    let refused = |binding: &str| Slot::Refused {
+        binding_id: binding.to_owned(),
+        version_vector: "v1".to_owned(),
+    };
+    let refusal = SlotEvent::DetachRefused {
+        binding_id: "b2".to_owned(),
+        version_vector: "v1".to_owned(),
+    };
+    for (state, event, next, write) in [
+        (Slot::None, SlotEvent::Recorded, Slot::Seen, Write::Record),
+        (Slot::Seen, SlotEvent::Recorded, Slot::Seen, Write::Keep),
+        (refused("b1"), SlotEvent::Recorded, Slot::Seen, Write::Keep),
+        (Slot::None, SlotEvent::Restored, Slot::Seen, Write::Keep),
+        (
+            refused("b1"),
+            SlotEvent::Restored,
+            refused("b1"),
+            Write::Keep,
+        ),
+        (Slot::Seen, refusal.clone(), refused("b2"), Write::Keep),
+        (Slot::None, refusal, refused("b2"), Write::Record),
+        (Slot::Seen, SlotEvent::Settled, Slot::None, Write::Forget),
+        (Slot::None, SlotEvent::Settled, Slot::None, Write::Keep),
+    ] {
+        let label = format!("{state:?} {event:?}");
+        let changed = state != next;
+        assert_eq!(
+            transition_removed_slot_detach(state, event),
+            (next, write, changed),
+            "{label}"
+        );
+    }
+}
+
+/// An answer to the pending request, refused for `error_code`.
+const fn refusal(http_status: i32, error_code: &str) -> OrganizationCreationOutcome<'_> {
+    OrganizationCreationOutcome {
+        same_request: true,
+        has_result: true,
+        result_ok: false,
+        result_is_http: true,
+        http_status,
+        error_code,
+        replaces_organization: false,
+        #[cfg(feature = "billing")]
+        native_subscription_restore: false,
+    }
+}
+
+#[test]
+fn an_organization_creation_ends_only_on_an_answer_that_names_why() {
+    let stale = refusal(409, USER_KEY_EPOCH_STALE_ERROR_CODE);
+    let purged = refusal(410, ORGANIZATION_CREATION_PURGED_ERROR_CODE);
+    let received = OrganizationCreationOutcome {
+        result_ok: true,
+        ..refusal(200, "")
+    };
+    for (outcome, next) in [
+        (received, Creation::Received),
+        (stale, Creation::StaleUserKeyEpoch),
+        (purged, Creation::Refused),
+    ] {
+        assert_eq!(
+            transition_organization_creation(Creation::Pending, &outcome),
+            (next, true)
+        );
+        assert_eq!(
+            transition_organization_creation(Creation::Refused, &outcome),
+            (Creation::Refused, false)
+        );
+    }
+
+    let replacement = OrganizationCreationOutcome {
+        replaces_organization: true,
+        ..purged
+    };
+    let other_request = OrganizationCreationOutcome {
+        same_request: false,
+        ..received
+    };
+    for outcome in [
+        replacement,
+        other_request,
+        refusal(409, "conflict"),
+        refusal(410, "gone"),
+        refusal(500, USER_KEY_EPOCH_STALE_ERROR_CODE),
+        #[cfg(feature = "billing")]
+        OrganizationCreationOutcome {
             native_subscription_restore: true,
-            ..TransitionOrganizationCreationRequest::default()
+            ..purged
         },
+    ] {
+        assert_eq!(
+            transition_organization_creation(Creation::Pending, &outcome),
+            (Creation::Pending, false),
+            "{outcome:?}"
+        );
+    }
+}
+
+fn ids(names: &[&str]) -> Vec<String> {
+    names.iter().map(|&name| name.to_owned()).collect()
+}
+
+#[test]
+fn an_orphan_window_charges_its_only_update_and_isolates_several() {
+    let judge = |kind, counts, update_ids: &[&str], ended_failed| {
+        let window = OrphanWindow {
+            counts,
+            document_id: "doc",
+            judge: "judge",
+            kind,
+            update_ids: &ids(update_ids),
+        };
+        let context = OrphanClaimContext {
+            document_id: "doc",
+            ended_failed,
+            ended_hidden: false,
+            judge: "judge",
+        };
+        let verdict = judge_orphan_window(&window, &context);
+        for other in [
+            OrphanClaimContext {
+                document_id: "other",
+                ..context
+            },
+            OrphanClaimContext {
+                judge: "other",
+                ..context
+            },
+            OrphanClaimContext {
+                ended_hidden: true,
+                ..context
+            },
+        ] {
+            assert_eq!(judge_orphan_window(&window, &other), OrphanVerdict::Discard);
+        }
+        verdict
+    };
+    let isolate = |names| OrphanVerdict::Isolate {
+        suspects: ids(names),
+    };
+    let count = OrphanVerdict::Count {
+        update_id: "u1".to_owned(),
+    };
+
+    assert_eq!(judge(LoroWindowKind::Read, true, &["u1"], false), count);
+    assert_eq!(
+        judge(LoroWindowKind::Read, true, &["u1", "u2"], false),
+        isolate(&["u1", "u2"])
     );
-    assert_eq!(restore_err.code, i32::from(ErrorCode::InvalidArgument));
+    assert_eq!(
+        judge(LoroWindowKind::Read, true, &["u1"], true),
+        isolate(&["u1"])
+    );
+    assert_eq!(
+        judge(LoroWindowKind::Read, false, &["u1"], false),
+        isolate(&["u1"])
+    );
+    for (kind, updates) in [
+        (LoroWindowKind::History, &["u1"][..]),
+        (LoroWindowKind::Read, &[]),
+    ] {
+        assert_eq!(judge(kind, true, updates, false), OrphanVerdict::Discard);
+    }
+}
+
+#[test]
+fn an_isolation_lasts_until_its_suspects_pass_or_a_pull_completes() {
+    let isolating = |document: &str, names| LoroIsolation::Isolating {
+        document_id: document.to_owned(),
+        suspects: ids(names),
+    };
+    let add = |state, names| transition_loro_isolation(state, true, "doc", &ids(names), false);
+    let read = |state, names, completed| {
+        transition_loro_isolation(state, false, "doc", &ids(names), completed)
+    };
+
+    assert_eq!(add(LoroIsolation::Free, &[]), LoroIsolation::Free);
+    let first = add(LoroIsolation::Free, &["u1", "u2", "u1"]);
+    assert_eq!(first, isolating("doc", &["u1", "u2"]));
+    assert_eq!(
+        add(first.clone(), &["u3", "u2"]),
+        isolating("doc", &["u1", "u2", "u3"])
+    );
+    assert_eq!(
+        add(isolating("other", &["u9"]), &["u1"]),
+        isolating("doc", &["u1"])
+    );
+
+    assert_eq!(
+        read(first.clone(), &["u1"], false),
+        isolating("doc", &["u2"])
+    );
+    assert_eq!(
+        read(first.clone(), &["u1", "u2"], false),
+        LoroIsolation::Free
+    );
+    assert_eq!(read(first, &[], true), LoroIsolation::Free);
+    assert_eq!(
+        read(isolating("other", &["u9"]), &[], false),
+        LoroIsolation::Free
+    );
 }

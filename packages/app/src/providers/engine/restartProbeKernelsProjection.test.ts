@@ -1,9 +1,5 @@
 import { expect, test } from "bun:test";
 import {
-  ConnectAttemptReleaseSource,
-  ConnectAttemptWaitEventKind,
-  ConnectAttemptWaitStatus,
-  createClientSubsystemsServiceClient,
   createClientSyncServiceClient,
   SyncLaneRequestEventKind,
   SyncLaneRequestStatus,
@@ -24,11 +20,11 @@ import {
 } from "../../../test/helpers/restartProbeHost";
 
 /**
- * Projects runs of the Rust client sync lane / connect-attempt wait kernels
- * (`tearleads-client` via `@tearleads/core`) and live `WasmSyncRuntime`
- * durable-discovery deferral (`tearleads-engine-wasm`) onto the
- * RestartProbeConvergence model's action vocabulary. Replayed through TLC by
- * `scripts/protocol/checkRestartProbeProjection.ts`.
+ * Projects runs of the Rust client sync lane kernel (`tearleads-client` via
+ * `@tearleads/core`) and live `WasmSyncRuntime` durable-discovery deferral
+ * (`tearleads-engine-wasm`) onto the RestartProbeConvergence model's action
+ * vocabulary. `scripts/protocol/checkRestartProbeProjection.ts` replays them
+ * through TLC.
  */
 
 const CONTAINER_ID = RESTART_PROBE_CONTAINER_ID;
@@ -158,7 +154,7 @@ function recordTriggerAndFinishProbe(
   lane: LaneKernel,
   recorder: RestartProbeTraceRecorder,
   action: ProbeAction,
-  expectedActions: ReadonlyArray<ProbeAction>,
+  earlierActions: ReadonlyArray<ProbeAction>,
 ): void {
   lane.requestProbe();
   recorder.record({
@@ -166,7 +162,12 @@ function recordTriggerAndFinishProbe(
     observed: { probeRequested: lane.isRequested() },
   });
   expect(lane.isRequested()).toBe(true);
-  finishProbeAndPersistTrace(lane, recorder, expectedActions);
+  finishProbeAndPersistTrace(lane, recorder, [
+    ...earlierActions,
+    action,
+    "BeginProbe",
+    "FinishProbe",
+  ]);
 }
 
 async function withRestartProbeHost(
@@ -270,8 +271,6 @@ test("probe signal kernels replay onto the RestartProbeConvergence model", async
 });
 
 test("startup probe deferral replays onto the RestartProbeConvergence model", async () => {
-  const transport = await loadLocalWasmTransport();
-  const subsystems = createClientSubsystemsServiceClient(transport);
   await withRestartProbeHost(
     "startup-probe-deferral",
     ({ db, host, lane, nowMs, recorder }) => {
@@ -282,7 +281,7 @@ test("startup probe deferral replays onto the RestartProbeConvergence model", as
 
       // Credentials installed while online & unacknowledged: WasmSyncRuntime
       // sets pending_ack_discovery_recovery = true and defers the document probe
-      // behind the in-flight connect attempt, matching transitionConnectAttemptWait.
+      // behind the in-flight connect attempt.
       initRestartProbeSession(host, nowMs);
       const stepConnecting = host.syncStep();
       expect(
@@ -290,15 +289,6 @@ test("startup probe deferral replays onto the RestartProbeConvergence model", as
       ).toBe(true);
       expect(hasDocumentProjectionRequest(stepConnecting.effects)).toBe(false);
 
-      const held = subsystems.transitionConnectAttemptWait({
-        acknowledged: false,
-        currentAttempt: 0,
-        eventKind: ConnectAttemptWaitEventKind.HOLD,
-        pendingConnectAttempt: 3,
-        status: ConnectAttemptWaitStatus.NONE,
-      });
-      expect(held.status).toBe(ConnectAttemptWaitStatus.WAITING);
-      expect(held.releaseSource).toBe(ConnectAttemptReleaseSource.NONE);
       recorder.record({
         action: "InitializeOpenedPersistedDocument",
         observed: { probeRequested: lane.isRequested() },
@@ -310,27 +300,13 @@ test("startup probe deferral replays onto the RestartProbeConvergence model", as
       host.syncOnWsOpen();
       host.syncOnWsClose(1006);
 
-      // Abandoning the attempt releases WasmSyncRuntime's deferred discovery probe
-      // AND releases transitionConnectAttemptWait's held state request.
+      // Abandoning the attempt releases WasmSyncRuntime's deferred discovery probe.
       const releasedStep = host.syncStep();
       expect(hasDocumentProjectionRequest(releasedStep.effects)).toBe(true);
-      const abandoned = subsystems.transitionConnectAttemptWait({
-        acknowledged: false,
-        currentAttempt: held.attempt,
-        eventKind: ConnectAttemptWaitEventKind.OBSERVE,
-        status: held.status,
-      });
-      expect(abandoned.status).toBe(ConnectAttemptWaitStatus.NONE);
-      expect(abandoned.releaseSource).toBe(
-        ConnectAttemptReleaseSource.STATE_REQUEST,
-      );
       recordTriggerAndFinishProbe(lane, recorder, "AbandonEventsConnect", [
         "Restart",
         "InitializeOpenedPersistedDocument",
         "OpenEventsSocket",
-        "AbandonEventsConnect",
-        "BeginProbe",
-        "FinishProbe",
       ]);
     },
   );
@@ -366,12 +342,7 @@ test("a startup open joining an on-demand store replays onto the RestartProbeCon
         lane,
         recorder,
         "InitializeOpenedPersistedDocument",
-        [
-          "Restart",
-          "InitializeOpenedPersistedDocument",
-          "BeginProbe",
-          "FinishProbe",
-        ],
+        ["Restart"],
       );
     },
   );

@@ -3,12 +3,7 @@
 mod backup;
 mod engine;
 mod persistence;
-mod storage_session;
-mod subsystems;
-mod subsystems_containers;
-mod subsystems_identity;
 mod sync;
-mod sync_codec;
 
 use tearleads_proto::client::v1 as proto;
 use tearleads_proto::{DecodeError, UnknownVariant, dispatch_unary_rpc, require_rpc_method};
@@ -44,8 +39,6 @@ pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, ClientE
         dispatch_client_backup_service => backup::ClientBackupHandler,
         dispatch_client_engine_service => engine::ClientEngineHandler,
         dispatch_client_persistence_service => persistence::ClientPersistenceHandler,
-        dispatch_client_storage_session_service => storage_session::ClientStorageSessionHandler,
-        dispatch_client_subsystems_service => subsystems::ClientSubsystemsHandler,
         dispatch_client_sync_service => sync::ClientSyncHandler,
     );
 
