@@ -30,7 +30,7 @@ use crate::admin::tests::admin_roster_vouching_fixtures::{
     init_group,
 };
 use crate::sync::http::SyncHttpClient;
-use crate::sync::tests::served_folder::change_ack;
+use crate::sync::tests::fixtures::served_folder::change_ack;
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client,

@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpResponse;
 
-use super::served_folder::{accept_change, leaf_bundle};
+use super::fixtures::served_folder::{accept_change, leaf_bundle};
 use super::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan, signer_keys_for};
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;

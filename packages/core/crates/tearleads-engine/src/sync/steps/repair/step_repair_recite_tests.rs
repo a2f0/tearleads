@@ -18,7 +18,7 @@ use tearleads_core::canonical::StringSet;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::editing::move_container as queue_move_container;
-use crate::sync::tests::served_folder::leaf_bundle;
+use crate::sync::tests::fixtures::served_folder::leaf_bundle;
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, folder_in};
 use crate::sync::tests::sync_container_test_helpers::{

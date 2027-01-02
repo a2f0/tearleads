@@ -16,7 +16,7 @@ use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{ContainerCreatePlan, SyncLanePorts};
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::tests::served_folder::{accept_change, accept_move, accept_new_folder};
+use crate::sync::tests::fixtures::served_folder::{accept_change, accept_move, accept_new_folder};
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_test_helpers::{
     UserActor, make_ctx, make_root_plan, signer_keys_for, status_resp,

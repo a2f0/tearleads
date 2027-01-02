@@ -22,7 +22,7 @@ use crate::sync::hex_lower;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{SyncLanePorts, unwrap_container_kek_path_for_mutation};
 use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
-use crate::sync::tests::served_folder::{change_ack, leaf_kek};
+use crate::sync::tests::fixtures::served_folder::{change_ack, leaf_kek};
 use crate::sync::tests::sync_container_stale_projection_helpers::{World, folder_in, opened_with};
 use crate::sync::tests::sync_container_test_helpers::{
     RecordedRequest, SplitMixRng, make_ctx, signer_keys_for,

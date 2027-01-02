@@ -22,7 +22,7 @@ use crate::sync::step_recipient_refresh_fixtures::CLOCK;
 use crate::sync::steps::step_machine_repair_tests::{
     seed_queued_doc, seed_typed_places_from_projection,
 };
-use crate::sync::tests::served_folder::leaf_bundle;
+use crate::sync::tests::fixtures::served_folder::leaf_bundle;
 use crate::sync::tests::sync_container_query_helpers::{
     encode_document_query_response, share_container_to, sign_second_link,
 };

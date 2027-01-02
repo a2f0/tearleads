@@ -10,7 +10,7 @@ use crate::sync::mutations::{
     MoveMode, MovedContainerOutcome, SyncLanePorts, move_container,
     rebase_container_writer_projection,
 };
-use crate::sync::tests::served_folder::leaf_bundle;
+use crate::sync::tests::fixtures::served_folder::leaf_bundle;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, folder_in};
 use crate::sync::tests::sync_container_test_helpers::signer_keys_for;
 use crate::test_support::TestRng;

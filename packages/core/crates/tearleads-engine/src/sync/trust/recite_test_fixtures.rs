@@ -20,7 +20,7 @@ use tearleads_client::repos::verified_manifests::{
 use tearleads_core::keying::container::access::{AccessEvent, access_event_hash};
 use tearleads_core::keying::read_artifact;
 
-use crate::sync::tests::served_folder::{accept_change, leaf_bundle};
+use crate::sync::tests::fixtures::served_folder::{accept_change, leaf_bundle};
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
 use crate::sync::tests::sync_container_test_helpers::{DynamicMockHttp, status_resp};

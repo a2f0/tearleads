@@ -15,7 +15,7 @@ use crate::sync::documents::served_organization_link_tests::Link;
 use crate::sync::held_people_fixtures::{Person, two_danas};
 use crate::sync::mutations::ContainerCreatePlan;
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::tests::served_folder::leaf_bundle;
+use crate::sync::tests::fixtures::served_folder::leaf_bundle;
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_at,
 };

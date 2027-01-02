@@ -9,7 +9,7 @@ use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
-use super::served_folder::{leaf_bundle, take_changes_of};
+use super::fixtures::served_folder::{leaf_bundle, take_changes_of};
 use super::sync_container_query_helpers::{
     encode_container_query_response, share_container_at, share_container_with_writer,
 };

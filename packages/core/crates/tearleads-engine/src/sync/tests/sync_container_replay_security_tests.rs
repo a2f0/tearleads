@@ -7,7 +7,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_kem1024_keygen;
 use tearleads_core::verification::KeyingVerificationCode;
 
-use super::served_folder::forge_state;
+use super::fixtures::served_folder::forge_state;
 use super::sync_container_query_helpers::{LinkedDocPairFixture, build_single_root_doc_projection};
 use super::sync_container_stale_projection_helpers::rekeyed;
 use super::sync_container_test_helpers::{

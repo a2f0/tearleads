@@ -7,7 +7,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingRefusalKind;
 use tearleads_core::verification::KeyingVerificationCode;
 
-use super::served_folder::{accept_change, change_ack};
+use super::fixtures::served_folder::{accept_change, change_ack};
 use super::sync_container_query_helpers::{
     LinkedDocPairFixture, encode_container_query_response, share_container_at,
     sign_document_link_manifest,

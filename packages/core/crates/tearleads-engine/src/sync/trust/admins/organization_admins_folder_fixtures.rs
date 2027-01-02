@@ -21,7 +21,7 @@ use crate::admin::tests::admin_group_commit_fixtures::SIGNED_AT;
 use crate::admin::tests::admin_policy_tests::snapshot_from_output;
 use crate::admin::tests::admin_roster_vouching_fixtures::{NOW_ISO, ORG_ID, RosterUser};
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::tests::served_folder::{leaf_bundle, leaf_kek};
+use crate::sync::tests::fixtures::served_folder::{leaf_bundle, leaf_kek};
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };

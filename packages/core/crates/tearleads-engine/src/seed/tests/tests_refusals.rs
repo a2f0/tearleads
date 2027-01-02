@@ -16,7 +16,7 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::{create_document, decode_base64, import_updates};
 use crate::sync::mutations::SyncLanePorts;
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::tests::served_folder::{accept_new_folder, change_ack};
+use crate::sync::tests::fixtures::served_folder::{accept_new_folder, change_ack};
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, authed_mock_client, make_ctx, make_root_plan, signer_keys_for,
     status_resp,

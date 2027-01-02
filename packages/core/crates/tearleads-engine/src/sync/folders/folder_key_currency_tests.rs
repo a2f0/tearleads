@@ -13,7 +13,7 @@ use crate::sync::mutations::{
     MoveMode, SyncLanePorts, create_container, move_container, rebase_container_writer_projection,
     rekey_container, revoke_container,
 };
-use crate::sync::tests::served_folder::leaf_kek;
+use crate::sync::tests::fixtures::served_folder::leaf_kek;
 use crate::sync::tests::sync_container_query_helpers::share_container_with_writer;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, folder_in, opened_with};
 use crate::sync::tests::sync_container_test_helpers::{RecordedRequest, SplitMixRng};

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_core::canonical::StringMap;
 
-use super::served_folder::accept_change;
+use super::fixtures::served_folder::accept_change;
 use super::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };

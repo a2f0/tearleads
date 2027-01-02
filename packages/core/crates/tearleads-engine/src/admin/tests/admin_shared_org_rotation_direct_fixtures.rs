@@ -15,7 +15,7 @@ use super::admin_shared_org_rotation_folder_fixtures::actor;
 use crate::auth::tests::auth_device_enrollment_tests::StatefulDeviceChainHttp;
 use crate::sync::mutations::rebase_container_writer_projection;
 use crate::sync::persist_verified_container_path_checkpoints;
-use crate::sync::tests::served_folder::{accept_change, leaf_bundle};
+use crate::sync::tests::fixtures::served_folder::{accept_change, leaf_bundle};
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, share_container_at,
 };

@@ -21,7 +21,7 @@ use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::sync::tests::served_folder::{accept_change, leaf_bundle};
+use crate::sync::tests::fixtures::served_folder::{accept_change, leaf_bundle};
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, authed_mock_client, status_resp,
 };

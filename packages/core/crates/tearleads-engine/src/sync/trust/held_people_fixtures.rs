@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 use crate::admin::tests::admin_group_commit_fixtures::{ORG, SIGNED_AT};
 use crate::admin::tests::admin_roster_vouching_fixtures::ORIGIN;
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::tests::served_folder::leaf_bundle;
+use crate::sync::tests::fixtures::served_folder::leaf_bundle;
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_to,
 };

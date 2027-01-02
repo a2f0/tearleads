@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 
-use super::served_folder::change_ack;
+use super::fixtures::served_folder::change_ack;
 use super::sync_container_query_helpers::share_container_at;
 use super::sync_container_stale_projection_helpers::{
     Answer, NOW, Op, World, assert_refused, opened_by_bob, run,

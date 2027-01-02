@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpPort};
 use tearleads_core::canonical::StringMap;
 
-use super::served_folder::change_ack;
+use super::fixtures::served_folder::change_ack;
 use super::sync_container_query_helpers::encode_container_query_response;
 use super::sync_container_test_helpers::{
     ContainerCtxBundle, ContainerTestDb, DynamicMockHttp, SplitMixRng, alice_root,

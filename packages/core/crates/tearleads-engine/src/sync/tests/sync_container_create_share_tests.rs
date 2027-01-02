@@ -6,7 +6,7 @@ use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::verified_manifests::list_object_manifest_bundles;
 use tearleads_core::canonical::StringMap;
 
-use super::served_folder::{change_ack, leaf_bundle, take_changes_of};
+use super::fixtures::served_folder::{change_ack, leaf_bundle, take_changes_of};
 use super::sync_container_test_helpers::{
     ContainerCtxBundle, ContainerTestDb, ContainerTestEnv, DynamicMockHttp, UserActor, alice_root,
     authed_mock_client, build_doc_link_set_manifest_bundle, make_group_policy, make_rekey_plan,

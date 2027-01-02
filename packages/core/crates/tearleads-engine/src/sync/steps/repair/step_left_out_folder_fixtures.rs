@@ -11,7 +11,7 @@ use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::admin::tests::admin_group_commit_fixtures::{ORG, SIGNED_AT, TEAM};
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::tests::served_folder::{accept_change, leaf_kek};
+use crate::sync::tests::fixtures::served_folder::{accept_change, leaf_kek};
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_to,
 };

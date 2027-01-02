@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_core::canonical::StringMap;
 
-use super::served_folder::change_ack;
+use super::fixtures::served_folder::change_ack;
 use super::sync_container_query_helpers::{
     build_single_root_doc_projection, encode_container_query_response,
 };

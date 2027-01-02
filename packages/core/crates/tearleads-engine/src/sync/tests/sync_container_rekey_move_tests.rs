@@ -5,7 +5,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use zeroize::Zeroizing;
 
-use super::served_folder::take_changes_of;
+use super::fixtures::served_folder::take_changes_of;
 use super::sync_container_query_helpers::{encode_container_query_response, share_container_at};
 use super::sync_container_stale_projection_helpers::replay_move;
 use super::sync_container_test_helpers::{

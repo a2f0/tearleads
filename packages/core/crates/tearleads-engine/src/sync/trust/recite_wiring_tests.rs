@@ -27,7 +27,7 @@ use crate::sync::mutations::{
     ContainerMoveReplayOutcome, ContainerMutationContext, SyncLanePorts, VerifiedWriterProjection,
     projection_with_current_ancestors, rekey_container, replay_container_move_intent,
 };
-use crate::sync::tests::served_folder::{change_ack, leaf_bundle};
+use crate::sync::tests::fixtures::served_folder::{change_ack, leaf_bundle};
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
 use crate::sync::tests::sync_container_test_helpers::{

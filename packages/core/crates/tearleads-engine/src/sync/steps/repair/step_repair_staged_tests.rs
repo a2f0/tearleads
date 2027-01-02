@@ -11,7 +11,7 @@ use tearleads_client::ports::{HttpMethod, HttpPort, HttpResponse};
 use tearleads_core::canonical::StringSet;
 
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::tests::served_folder::{accept_change, change_ack};
+use crate::sync::tests::fixtures::served_folder::{accept_change, change_ack};
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
 use crate::sync::tests::sync_container_test_helpers::{

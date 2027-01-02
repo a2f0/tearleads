@@ -16,7 +16,7 @@ use crate::auth::device_enrollment::{
 use crate::auth::tests::auth_device_enrollment_tests::StatefulDeviceChainHttp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::tests::served_folder::change_ack;
+use crate::sync::tests::fixtures::served_folder::change_ack;
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_test_helpers::UserActor;
 use crate::sync::tests::sync_folder_deletion_helpers::encode_deletions;

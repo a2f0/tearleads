@@ -24,7 +24,7 @@ use crate::sync::keys::content_key_signer_fixture::{
 use crate::sync::mutations::{ContainerCreatePlan, ContainerMutationAuthor, SyncLanePorts};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_http::run_step_machine_blocking;
-use crate::sync::tests::served_folder::leaf_bundle;
+use crate::sync::tests::fixtures::served_folder::leaf_bundle;
 use crate::sync::tests::sync_container_query_helpers::{
     encode_document_query_response, share_container_at,
 };

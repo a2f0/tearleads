@@ -8,7 +8,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_core::pqc::ml_kem1024_keygen;
 
-use super::served_folder::accept_change;
+use super::fixtures::served_folder::accept_change;
 use super::sync_container_test_helpers::{
     SplitMixRng, UserActor, make_group_policy, make_root_plan, signer_keys_for,
 };

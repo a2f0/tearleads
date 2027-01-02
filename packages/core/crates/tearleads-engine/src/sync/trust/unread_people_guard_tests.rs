@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::HttpRequest;
 use tearleads_core::hash::sha256_bytes;
 
-use crate::sync::tests::served_folder::leaf_bundle;
+use crate::sync::tests::fixtures::served_folder::leaf_bundle;
 use crate::sync::tests::sync_container_stale_projection_helpers::folder_in;
 use crate::sync::tests::sync_container_test_helpers::SplitMixRng;
 use crate::sync::tests::sync_device_chain_tests::{

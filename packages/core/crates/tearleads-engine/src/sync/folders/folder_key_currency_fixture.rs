@@ -23,7 +23,7 @@ use crate::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
 };
 use crate::sync::mutations::{build_container_parent_wrap, rebase_container_writer_projection};
-use crate::sync::tests::served_folder::{leaf_bundle, leaf_kek};
+use crate::sync::tests::fixtures::served_folder::{leaf_bundle, leaf_kek};
 use crate::sync::tests::sync_container_query_helpers::share_container_at;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
 use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor, signer_keys_for};

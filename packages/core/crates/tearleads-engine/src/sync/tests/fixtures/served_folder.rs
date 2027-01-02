@@ -17,7 +17,7 @@ use crate::sync::projections_wire::{
 };
 use crate::test_support::json_resp;
 
-use super::sync_container_test_helpers::DynamicMockHttp;
+use super::super::sync_container_test_helpers::DynamicMockHttp;
 
 const NOW: &str = "2026-04-01T00:00:00.000Z";
 

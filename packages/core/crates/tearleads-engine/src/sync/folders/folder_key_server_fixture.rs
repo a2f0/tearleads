@@ -10,7 +10,7 @@ use tearleads_client::repos::attachments::upsert_pending_attachment;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
-use crate::sync::tests::served_folder::{accept_change, leaf_bundle, leaf_kek};
+use crate::sync::tests::fixtures::served_folder::{accept_change, leaf_bundle, leaf_kek};
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };

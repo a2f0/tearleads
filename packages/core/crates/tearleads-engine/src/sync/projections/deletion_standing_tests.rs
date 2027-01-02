@@ -23,7 +23,7 @@ use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::sync::proj::projections_citations::UsedHeldCitations;
 use crate::sync::projections::deletion::{FolderDeletions, GroupsNow, ProvenDeletions};
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::tests::served_folder::leaf_bundle;
+use crate::sync::tests::fixtures::served_folder::leaf_bundle;
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, make_ctx, signer_keys_for,
