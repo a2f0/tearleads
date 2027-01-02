@@ -5,7 +5,8 @@ use crate::ports::{SqlRow, SqlValue, StoragePort};
 use super::verdicts_types::{DocumentVoidStage, MAX_LORO_RUNTIME_ATTEMPTS};
 use super::{
     RepoError, RowReader, TableRow, binds, exec_changed, exec_sql, in_batches, opt_i64, opt_text,
-    query_all, req_text, row_exists, run_in_savepoint, run_sql, table_row, text_binds,
+    query_all, req_text, row_exists, run_in_savepoint, run_sql, table_row, text_binds, upsert,
+    upsert_sql,
 };
 
 tearleads_core::closed_names! {
@@ -98,39 +99,18 @@ pub fn write_loro_window<S: StoragePort + ?Sized>(
     storage: &mut S,
     window: &DocumentLoroWindow,
 ) -> Result<bool, RepoError> {
-    let sql = match window.kind {
-        LoroWindowKind::Read => {
-            r#"INSERT INTO "document_loro_windows"
-                 (app_kind, local_id, lifetime_id, window_id, document_id,
-                  update_ids, counts, judge, opened_at, kind)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-               ON CONFLICT (app_kind, local_id, lifetime_id) DO UPDATE SET
-                 window_id = excluded.window_id,
-                 document_id = excluded.document_id,
-                 update_ids = excluded.update_ids,
-                 counts = excluded.counts,
-                 judge = excluded.judge,
-                 opened_at = excluded.opened_at,
-                 kind = excluded.kind"#
-        }
-        LoroWindowKind::History => {
-            r#"INSERT INTO "document_loro_windows"
-                 (app_kind, local_id, lifetime_id, window_id, document_id,
-                  update_ids, counts, judge, opened_at, kind)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-               ON CONFLICT (app_kind, local_id, lifetime_id) DO UPDATE SET
-                 document_id = excluded.document_id,
-                 update_ids = excluded.update_ids,
-                 counts = excluded.counts,
-                 judge = excluded.judge,
-                 opened_at = excluded.opened_at,
-                 kind = excluded.kind
-               WHERE document_loro_windows.window_id = excluded.window_id"#
-        }
-    };
+    let mut sql = upsert_sql(
+        "document_loro_windows",
+        "app_kind, local_id, lifetime_id, window_id, document_id, update_ids, counts, judge, \
+         opened_at, kind",
+        "app_kind, local_id, lifetime_id",
+    );
+    if window.kind == LoroWindowKind::History {
+        sql.push_str(" WHERE document_loro_windows.window_id = excluded.window_id");
+    }
     exec_changed(
         storage,
-        sql,
+        &sql,
         binds![
             &window.app_kind,
             &window.local_id,
@@ -284,14 +264,11 @@ pub fn set_loro_isolation<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     match isolation {
         Some((document_id, suspects)) => {
-            run_sql(
+            upsert(
                 storage,
-                r#"INSERT INTO "document_loro_isolation"
-                     (app_kind, local_id, document_id, suspects)
-                   VALUES (?1, ?2, ?3, ?4)
-                   ON CONFLICT (app_kind, local_id) DO UPDATE SET
-                     document_id = excluded.document_id,
-                     suspects = excluded.suspects"#,
+                DocumentLoroIsolation::TABLE,
+                DocumentLoroIsolation::COLUMNS,
+                "app_kind, local_id",
                 text_binds(&[app_kind, local_id, document_id, suspects]),
             )?;
         }
@@ -417,19 +394,11 @@ pub fn record_loro_runtime_attempt<S: StoragePort + ?Sized>(
         bindings.push(SqlValue::Integer(next_attempts));
         bindings.push(SqlValue::Text(input.judge.to_owned()));
         bindings.push(SqlValue::Text(input.now_iso.to_owned()));
-        run_sql(
+        upsert(
             tx,
-            r#"INSERT INTO "document_void_updates" (
-                 app_kind, local_id, document_id, update_id, stage, message,
-                 attempts, judge, voided_at
-               ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-               ON CONFLICT (app_kind, local_id, update_id) DO UPDATE SET
-                 document_id = excluded.document_id,
-                 stage = excluded.stage,
-                 message = excluded.message,
-                 attempts = excluded.attempts,
-                 judge = excluded.judge,
-                 voided_at = excluded.voided_at"#,
+            "document_void_updates",
+            "app_kind, local_id, document_id, update_id, stage, message, attempts, judge, voided_at",
+            "app_kind, local_id, update_id",
             bindings,
         )?;
         Ok(Some(next_attempts))

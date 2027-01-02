@@ -6,7 +6,7 @@ use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
+    DocumentRecord, replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
@@ -230,23 +230,15 @@ fn persist_created_document<S: StoragePort + ?Sized>(
         let _ = upsert_document(
             tx,
             &DocumentRecord {
-                app_kind: input.app_kind.to_owned(),
-                local_id: input.local_id.to_owned(),
                 document_id: Some(input.document_id.to_owned()),
-                access_epoch: 1,
                 access_state_hash: Some(input.manifest_hash.to_owned()),
-                effective_access_level: input.effective_access_level.to_owned(),
-                last_commit_lsn: None,
-                pending_base_version: None,
-                pull_continuation: None,
-                peer_salt: None,
-                committed_version: None,
-                recovery_generation: 0,
-                recovery_document_id: None,
                 snapshot_end_version: input.prepared.initial_vv.clone(),
-                restored_from_backup: false,
-                sync_failure: DocumentSyncFailure::None,
-                updated_at: input.now_iso.to_owned(),
+                ..DocumentRecord::new(
+                    input.app_kind,
+                    input.local_id,
+                    input.effective_access_level,
+                    input.now_iso,
+                )
             },
         )?;
         replace_document_container_links(

@@ -31,7 +31,11 @@ test("a move takes the subtree's inherited access with it", () => {
   const model = tree();
   model.grant("a", { kind: "user", id: "bob" }, "read");
   model.grant("elsewhere", { kind: "user", id: "carol" }, "read");
+  expect(model.containerPath("b")).toEqual(["b", "a", "root"]);
+  expect(model.hasMoved("b")).toBe(false);
   model.moveContainer("b", "elsewhere");
+  expect(model.containerPath("b")).toEqual(["b", "elsewhere", "root"]);
+  expect(["a", "b"].filter((id) => model.hasMoved(id))).toEqual(["b"]);
   expect(model.containerLevel("bob", "b")).toBeNull();
   expect(model.containerLevel("carol", "b")).toBe("read");
 });

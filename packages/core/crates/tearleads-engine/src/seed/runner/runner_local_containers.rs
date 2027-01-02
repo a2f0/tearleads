@@ -83,19 +83,16 @@ fn create_or_upsert_system_container<S: StoragePort + ?Sized>(
     upsert_container(
         storage,
         &ContainerRecord {
-            id: spec.container_id.to_owned(),
-            organization_id: spec.organization_id.to_owned(),
             parent_id: Some(spec.root_id.to_owned()),
             system_slot: Some(spec.system_slot),
-            metadata_document_id: None,
-            effective_access_level: "admin".to_owned(),
             display_name: Some(spec.display_name.to_owned()),
             icon: Some(spec.icon.to_owned()),
-            root_lane_member: false,
-            local_created_at: spec.timestamp_iso.to_owned(),
-            local_updated_at: spec.timestamp_iso.to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
+            ..ContainerRecord::new(
+                spec.container_id,
+                spec.organization_id,
+                "admin",
+                spec.timestamp_iso,
+            )
         },
     )?;
     Ok(spec.container_id.to_owned())

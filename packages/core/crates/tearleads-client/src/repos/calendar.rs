@@ -30,6 +30,11 @@ pub struct DocumentCalendarIndexEntry {
     pub calendar_time_zone: Option<String>,
 }
 
+writable_row! { DocumentCalendarIndexEntry in "document_calendar_index" =>
+    local_id, index_version, snapshot_end_version, is_calendar_source, calendar_color,
+    calendar_description, calendar_time_zone
+}
+
 /// Normalized calendar item row in `document_calendar_items`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentCalendarItem {
@@ -272,29 +277,7 @@ pub fn replace_document_calendar<S: StoragePort + ?Sized>(
     let wanted = items.iter().map(WritableRow::bindings).collect();
     run_in_savepoint(storage, "replace_doc_calendar", |tx| {
         let missing = remove_stale_calendar_items(tx, &index.local_id, wanted)?;
-        run_sql(
-            tx,
-            r#"INSERT INTO "document_calendar_index"
-                 (local_id, index_version, snapshot_end_version, is_calendar_source,
-                  calendar_color, calendar_description, calendar_time_zone)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-               ON CONFLICT (local_id) DO UPDATE SET
-                 index_version = excluded.index_version,
-                 snapshot_end_version = excluded.snapshot_end_version,
-                 is_calendar_source = excluded.is_calendar_source,
-                 calendar_color = excluded.calendar_color,
-                 calendar_description = excluded.calendar_description,
-                 calendar_time_zone = excluded.calendar_time_zone"#,
-            binds![
-                &index.local_id,
-                index.index_version,
-                &index.snapshot_end_version,
-                index.is_calendar_source,
-                &index.calendar_color,
-                &index.calendar_description,
-                &index.calendar_time_zone
-            ],
-        )?;
+        index.upsert(tx, "local_id")?;
         insert_calendar_items_and_fts(tx, &missing)
     })
 }

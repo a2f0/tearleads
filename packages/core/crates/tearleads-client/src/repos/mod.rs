@@ -180,6 +180,7 @@ pub mod typed_places;
 mod typed_places_sql;
 /// The queue of attachment files on this device that nothing uses.
 pub mod unused_files;
+mod upserts;
 /// Document sync void verdicts, peer preemptions, and processed-cursor progress.
 pub mod verdicts;
 mod verdicts_types;
@@ -201,6 +202,7 @@ pub(crate) use self::sql::{
     binds, exec_changed, exec_sql, in_batches, query_all, query_first, row_exists, run_sql,
     text_binds,
 };
+pub(crate) use self::upserts::{insert_sql, overwrite_clause, upsert, upsert_sql};
 use crate::ports::{PortError, SqlQuery, SqlRow, SqlValue, StoragePort, StorageRef};
 
 #[inline(never)]
@@ -461,5 +463,7 @@ pub(crate) fn req_bool(
     }
 }
 
+#[cfg(test)]
+mod fresh_rows_tests;
 #[cfg(test)]
 mod savepoint_tests;

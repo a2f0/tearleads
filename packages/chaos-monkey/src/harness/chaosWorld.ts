@@ -12,7 +12,10 @@ export async function withChaosWorld<Result>(
   use: (world: World, cleanups: Cleanup[]) => Promise<Result>,
 ): Promise<Result> {
   const cleanups: Cleanup[] = [];
-  const world = await World.create({ persistent: true });
+  const world = await World.create({
+    agreesToMoves: true,
+    persistent: true,
+  });
   try {
     return await use(world, cleanups);
   } finally {

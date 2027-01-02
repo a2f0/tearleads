@@ -5,19 +5,10 @@ use super::verify_adoptable_self_authored_create;
 
 fn sample_container(system_slot: Option<&str>) -> ContainerRecord {
     ContainerRecord {
-        id: "ctr-child".to_owned(),
-        organization_id: "org-1".to_owned(),
         parent_id: Some("ctr-root".to_owned()),
         system_slot: system_slot.map(str::to_owned),
-        metadata_document_id: None,
         display_name: Some("Contacts".to_owned()),
-        icon: None,
-        effective_access_level: "admin".to_owned(),
-        root_lane_member: false,
-        server_created_at: None,
-        server_updated_at: None,
-        local_created_at: "2026-04-07T00:00:00.000Z".to_owned(),
-        local_updated_at: "2026-04-07T00:00:00.000Z".to_owned(),
+        ..ContainerRecord::new("ctr-child", "org-1", "admin", "2026-04-07T00:00:00.000Z")
     }
 }
 
@@ -276,8 +267,7 @@ pub(crate) fn seed_local_pending_create(
 ) {
     use tearleads_client::repos::containers::upsert_container;
     use tearleads_client::repos::intents::{
-        LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
-        upsert_local_intent,
+        LocalIntentLane, LocalIntentRecord, upsert_local_intent,
     };
     let mut rec = sample_container(None);
     rec.id = id.to_owned();
@@ -287,26 +277,14 @@ pub(crate) fn seed_local_pending_create(
     upsert_container(db, &rec).expect("seed local container");
     upsert_local_intent(
         db,
-        &LocalIntentRecord {
-            id: intent_id.to_owned(),
-            lane: LocalIntentLane::ContainerCreate,
-            subject_id: id.to_owned(),
-            intent_type: "container.create".to_owned(),
-            local_id: None,
-            target_container_id: parent_id.to_owned(),
-            source_container_id: None,
-            replace_linked_containers: false,
-            remote_container_id: None,
-            remote_metadata_document_id: None,
-            remote_metadata_access_state_hash: None,
-            sync_status: LocalIntentSyncStatus::Pending,
-            hold: LocalIntentHold::None,
-            failure_code: None,
-            last_error: None,
-            last_attempted_at: None,
-            created_at: now.to_owned(),
-            updated_at: now.to_owned(),
-        },
+        &LocalIntentRecord::new(
+            intent_id,
+            LocalIntentLane::ContainerCreate,
+            "container.create",
+            id,
+            parent_id,
+            now,
+        ),
     )
     .expect("seed pending create intent");
 }

@@ -2,7 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import { preparingAnswer } from "./preparingServer";
 import { until } from "./until";
 import { World } from "./world";
-import { createFoldersBatch, primary } from "./worldHelpers";
+import {
+  createFoldersBatch,
+  primary,
+  requireWriteReachedApi,
+} from "./worldHelpers";
 
 let world: World | null = null;
 afterEach(() => {
@@ -78,6 +82,12 @@ for (const { answers, arrives, atLeast, server } of [
     server: "is ready soon",
   },
   {
+    answers: [...Array.from({ length: 5 }, () => preparingAnswer), usual],
+    arrives: true,
+    atLeast: 6,
+    server: "is ready once the device shows that as a failure",
+  },
+  {
     answers: [preparingAnswer],
     arrives: false,
     atLeast: 3,
@@ -103,12 +113,18 @@ for (const { answers, arrives, atLeast, server } of [
       },
     );
 
-    const start = performance.now();
-    const moved = created.moveFolder(alice, from, to);
+    const device = primary(alice);
+    await (await device.tree()).moveContainer(from.id, to.id);
+    await device.idle();
+    const moved = requireWriteReachedApi(
+      created,
+      device,
+      from.id,
+      "move",
+      12_000,
+    );
     if (arrives) await moved;
     else await expect(moved).rejects.toThrow("move did not reach the API");
     expect(answered).toBeGreaterThanOrEqual(atLeast);
-    // Long before the time that such a change has at most.
-    expect(performance.now() - start).toBeLessThan(15_000);
   }, 60_000);
 }

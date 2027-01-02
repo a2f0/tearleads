@@ -168,19 +168,11 @@ pub(crate) fn container_batch_response(
 
 pub(crate) fn test_container_record(id: &str, meta_doc_id: &str) -> ContainerRecord {
     ContainerRecord {
-        id: id.to_owned(),
-        organization_id: ORG_PERSONAL.to_owned(),
-        parent_id: None,
-        system_slot: None,
         metadata_document_id: Some(meta_doc_id.to_owned()),
-        display_name: None,
-        icon: None,
-        effective_access_level: "admin".to_owned(),
         root_lane_member: true,
         server_created_at: Some(NOW.to_owned()),
         server_updated_at: Some(NOW.to_owned()),
-        local_created_at: NOW.to_owned(),
-        local_updated_at: NOW.to_owned(),
+        ..ContainerRecord::new(id, ORG_PERSONAL, "admin", NOW)
     }
 }
 

@@ -1,0 +1,23 @@
+{
+  "failure": "bob: create did not reach the API",
+  "operations": [
+    {
+      "actor": "alice",
+      "folder": "Shared",
+      "user": "carol",
+      "kind": "shareWithUser"
+    },
+    {
+      "actor": "alice",
+      "folder": "Shared",
+      "parent": "Aux",
+      "kind": "moveFolder"
+    },
+    {
+      "actor": "bob",
+      "folder": "Folder-3",
+      "kind": "createFolder",
+      "parent": "Shared"
+    }
+  ]
+}

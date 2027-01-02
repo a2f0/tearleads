@@ -262,23 +262,20 @@ pub fn create_child_container<S: StoragePort + ?Sized>(
     }
 
     let record = ContainerRecord {
-        id: container_id.clone(),
-        organization_id: parent.organization_id.clone(),
         parent_id: Some(parent.id.clone()),
         system_slot: input
             .system_slot
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned),
-        metadata_document_id: None,
         display_name: Some(trimmed_name.to_owned()),
         icon: normalized_icon.clone(),
-        effective_access_level: "admin".to_owned(),
-        root_lane_member: false,
-        server_created_at: None,
-        server_updated_at: None,
-        local_created_at: input.now_iso.to_owned(),
-        local_updated_at: input.now_iso.to_owned(),
+        ..ContainerRecord::new(
+            &container_id,
+            &parent.organization_id,
+            "admin",
+            input.now_iso,
+        )
     };
     // A row can be left of an earlier folder with this id, but not its history.
     let writer = new_record_writer(rng, &container_id, input.runtime_seed, input.user_id)?;
@@ -293,7 +290,7 @@ pub fn create_child_container<S: StoragePort + ?Sized>(
     let intent = (!input.defer_remote_sync)
         .then(|| {
             Ok::<_, EditingError>(build_create_intent(
-                random_uuid_v4(rng)?,
+                &random_uuid_v4(rng)?,
                 &container_id,
                 &parent.id,
                 input.await_parent_listing,
@@ -476,7 +473,7 @@ pub(super) fn find_or_create_system_container<S: StoragePort + ?Sized>(
         && get_local_intent(storage, LocalIntentLane::ContainerCreate, &found.id)?.is_none()
     {
         let intent = build_create_intent(
-            random_uuid_v4(rng)?,
+            &random_uuid_v4(rng)?,
             &found.id,
             input.parent_id,
             input.await_parent_listing,

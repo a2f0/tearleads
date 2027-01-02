@@ -6,8 +6,8 @@ use crate::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 
 use super::tombstone_holds::first_folder_sql;
 use super::{
-    RepoError, TableRow, WritableRow, binds, exec_sql, query_all, req_text, run_in_savepoint,
-    run_sql, text_binds, writable_row,
+    RepoError, TableRow, WritableRow, binds, exec_sql, overwrite_clause, query_all, req_text,
+    run_in_savepoint, run_sql, text_binds, upsert, writable_row,
 };
 
 /// Summary projection row in `document_projection`.
@@ -125,27 +125,18 @@ pub fn upsert_document_projection<S: StoragePort + ?Sized>(
         };
         if tx.exec(&write)?.rows_affected == 0 {
             write.sql = format!(
-                r#"INSERT INTO "document_projection"
-                 (local_id, document_id, container_id, organization_id, document_kind, icon, title, updated_at)
-               VALUES (?1, ?2, {folder}, ?4, ?5, ?6, ?7, ?8)
-               ON CONFLICT (local_id) DO UPDATE SET
-                 document_id = excluded.document_id,
-                 container_id = excluded.container_id,
-                 organization_id = excluded.organization_id,
-                 document_kind = excluded.document_kind,
-                 icon = excluded.icon,
-                 title = excluded.title,
-                 updated_at = excluded.updated_at"#
+                r#"INSERT INTO "document_projection" ({columns})
+                 VALUES (?1, ?2, {folder}, ?4, ?5, ?6, ?7, ?8) {overwrite}"#,
+                columns = DocumentProjectionRecord::COLUMNS,
+                overwrite = overwrite_clause(DocumentProjectionRecord::COLUMNS, "local_id", "")
             );
             let _ = tx.exec(&write)?;
         }
-        run_sql(
+        upsert(
             tx,
-            r#"INSERT INTO "document_projection_text" (local_id, text, attachment_names)
-               VALUES (?1, ?2, ?3)
-               ON CONFLICT (local_id) DO UPDATE SET
-                 text = excluded.text,
-                 attachment_names = excluded.attachment_names"#,
+            "document_projection_text",
+            "local_id, text, attachment_names",
+            "local_id",
             binds![&summary.local_id, plain_text, attachment_names_json],
         )
     })
@@ -225,21 +216,10 @@ pub fn upsert_contact_projection<S: StoragePort + ?Sized>(
     run_sql(
         storage,
         &format!(
-            r#"INSERT INTO "contact_projection" (
-             local_id, document_id, container_id, first_name, last_name,
-             nickname, birthday, user_id, encapsulation_public_key, is_self, updated_at
-           ) VALUES (?1, ?2, {folder}, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-           ON CONFLICT (local_id) DO UPDATE SET
-             document_id = excluded.document_id,
-             container_id = excluded.container_id,
-             first_name = excluded.first_name,
-             last_name = excluded.last_name,
-             nickname = excluded.nickname,
-             birthday = excluded.birthday,
-             user_id = excluded.user_id,
-             encapsulation_public_key = excluded.encapsulation_public_key,
-             is_self = excluded.is_self,
-             updated_at = excluded.updated_at"#
+            r#"INSERT INTO "contact_projection" ({columns})
+             VALUES (?1, ?2, {folder}, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) {overwrite}"#,
+            columns = ContactProjectionRecord::COLUMNS,
+            overwrite = overwrite_clause(ContactProjectionRecord::COLUMNS, "local_id", "")
         ),
         row.bindings(),
     )

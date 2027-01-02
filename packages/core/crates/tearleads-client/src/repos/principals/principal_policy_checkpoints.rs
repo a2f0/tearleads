@@ -9,8 +9,8 @@ use super::checkpoint_decisions::{
 };
 use super::restored_checkpoints::{ShownAt, VerifiedState, compare_with_restored_checkpoints};
 use super::{
-    RepoError, binds, opt_i64, opt_text, query_all, query_first, req_text, run_in_savepoint,
-    run_sql, text_binds,
+    RepoError, binds, insert_sql, opt_i64, opt_text, overwrite_clause, query_all, query_first,
+    req_text, run_in_savepoint, run_sql, text_binds,
 };
 
 /// Pin state for a managed principal in `principal_policy_checkpoints`.
@@ -63,6 +63,9 @@ impl PrincipalPolicyCheckpoint {
     }
 }
 
+const COLUMNS: &str =
+    "principal_type, principal_id, organization_id, version, state_hash, updated_at";
+
 /// Reads one `principal_policy_checkpoints` row.
 ///
 /// # Errors
@@ -74,9 +77,10 @@ pub fn get_principal_policy_checkpoint<S: StoragePort + ?Sized>(
 ) -> Result<Option<PrincipalPolicyCheckpoint>, RepoError> {
     query_first(
         storage,
-        r#"SELECT principal_type, principal_id, organization_id, version, state_hash, updated_at
-           FROM "principal_policy_checkpoints"
-           WHERE principal_type = ?1 AND principal_id = ?2"#,
+        &format!(
+            r#"SELECT {COLUMNS} FROM "principal_policy_checkpoints"
+               WHERE principal_type = ?1 AND principal_id = ?2"#
+        ),
         text_binds(&[principal_type, principal_id]),
         checkpoint_from_row,
     )
@@ -91,8 +95,7 @@ pub fn list_principal_policy_checkpoints<S: StoragePort + ?Sized>(
 ) -> Result<Vec<PrincipalPolicyCheckpoint>, RepoError> {
     query_all(
         storage,
-        r#"SELECT principal_type, principal_id, organization_id, version, state_hash, updated_at
-           FROM "principal_policy_checkpoints""#,
+        &format!(r#"SELECT {COLUMNS} FROM "principal_policy_checkpoints""#),
         Vec::new(),
         checkpoint_from_row,
     )
@@ -315,13 +318,12 @@ fn write_checkpoint<S: StoragePort + ?Sized>(
 ) -> Result<PrincipalPolicyCheckpoint, RepoError> {
     run_sql(
         storage,
-        r#"INSERT INTO "principal_policy_checkpoints"
-             (principal_type, principal_id, organization_id, version, state_hash, updated_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-           ON CONFLICT (principal_type, principal_id) DO UPDATE SET
-             version = excluded.version,
-             state_hash = excluded.state_hash,
-             updated_at = excluded.updated_at"#,
+        &insert_sql(
+            "INSERT",
+            "principal_policy_checkpoints",
+            COLUMNS,
+            &overwrite_clause(COLUMNS, "principal_type, principal_id", "organization_id"),
+        ),
         binds![
             verified.object_kind,
             verified.object_id,

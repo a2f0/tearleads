@@ -11,9 +11,7 @@ use tearleads_client::repos::container_reconcile::list_dormant_container_metadat
 use tearleads_client::repos::containers::{
     ContainerRecord, quarantine_containers_discovery, upsert_container,
 };
-use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
-};
+use tearleads_client::repos::documents::{DocumentRecord, get_document, upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
 };
@@ -134,25 +132,7 @@ fn seed_meta_updates(
 ) {
     let _ = upsert_document(
         storage,
-        &DocumentRecord {
-            app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
-            local_id: cid.to_owned(),
-            document_id: None,
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "admin".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: String::new(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: now.to_owned(),
-        },
+        &DocumentRecord::new(CONTAINER_METADATA_APP_KIND, cid, "admin", now),
     )
     .unwrap();
     let updates: Vec<DocumentHistoryUpdate> = (0..count)

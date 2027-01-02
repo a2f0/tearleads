@@ -381,7 +381,7 @@ fn expired_adoption_retry_yields_to_ready_sibling_create_and_move() {
     {
         let mut storage = HostStoragePort::new(&host);
         let mv = new_container_move_intent(
-            "im-other".to_owned(),
+            "im-other",
             "other-mv",
             "other-dst",
             OTHER_ROOT.to_owned(),

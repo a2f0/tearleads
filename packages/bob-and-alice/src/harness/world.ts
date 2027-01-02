@@ -11,6 +11,7 @@ import { RefusedEdits } from "./refusedEdits";
 import { readServedKeyEpoch } from "./servedFolder";
 import { trace } from "./trace";
 import {
+  asShown,
   createAdmitOnce,
   heldSummary,
   primary,
@@ -57,7 +58,7 @@ export class World {
 
   private constructor(
     private readonly origin: string,
-    private readonly options: WorldOptions,
+    readonly options: WorldOptions,
   ) {}
 
   static async create(options: WorldOptions = {}): Promise<World> {
@@ -212,7 +213,7 @@ export class World {
     const created = await (await device.tree()).createChild(parent.id, name);
     if (!created) throw device.failure(`could not create ${name}`);
     await device.idle();
-    await requireWriteReachedApi(device, created.id, "create");
+    await requireWriteReachedApi(this, device, created.id, "create");
     this.model.addContainer({ containerId: created.id, parentId: parent.id });
     return { id: created.id, name };
   }
@@ -226,7 +227,7 @@ export class World {
     );
     if (!moved) throw device.failure(`could not move ${folder.name}`);
     await device.idle();
-    await requireWriteReachedApi(device, folder.id, "move");
+    await requireWriteReachedApi(this, device, folder.id, "move");
     this.model.moveContainer(folder.id, parent.id);
   }
 
@@ -237,18 +238,17 @@ export class World {
   ): Promise<SharedDocument> {
     trace(`createDocument`);
     const device = primary(actor);
-    const store = device.sdk.documents.open({
-      containerId: folder.id,
-      localId: crypto.randomUUID(),
-    });
+    const localId = crypto.randomUUID();
+    const containerId = folder.id;
+    const store = device.sdk.documents.open({ containerId, localId });
     await store.setText(text);
     await device.idle();
-    const documentId = store.getSnapshot().documentId;
-    if (!documentId) throw new Error(`${actor.name}'s document has no id`);
     // A first write too large for one request leaves the document created
     // empty with its text still queued: that is not the document a scenario
     // asked for.
-    await requireWriteReachedApi(device, documentId, "create");
+    await requireWriteReachedApi(this, device, localId, "create");
+    const documentId = store.getSnapshot().documentId;
+    if (!documentId) throw new Error(`${actor.name}'s document has no id`);
     this.model.addDocument(documentId, folder.id, text);
     return { documentId, containerId: folder.id };
   }
@@ -288,7 +288,7 @@ export class World {
     if (store.getSnapshot().text !== text) {
       throw device.failure("edit was not applied locally");
     }
-    await requireWriteReachedApi(device, document.documentId, "edit");
+    await requireWriteReachedApi(this, device, document.documentId, "edit");
     this.refusedEdits.forget(device, document.documentId);
   }
 
@@ -318,7 +318,7 @@ export class World {
       });
     if (!linked) throw device.failure(`could not link into ${folder.name}`);
     await device.idle();
-    await requireWriteReachedApi(device, document.documentId, "link");
+    await requireWriteReachedApi(this, device, document.documentId, "link");
     this.model.linkDocument(document.documentId, folder.id);
   }
 
@@ -342,7 +342,7 @@ export class World {
     if (!unlinked) throw device.failure(`could not unlink ${folder.name}`);
     await options?.beforeSettle?.();
     await device.idle(options?.timeoutMs);
-    await requireWriteReachedApi(device, document.documentId, "unlink");
+    await requireWriteReachedApi(this, device, document.documentId, "unlink");
     this.model.unlinkDocument(document.documentId, folder.id);
   }
 
@@ -381,10 +381,10 @@ export class World {
     trace(`addToGroup`);
     const device = primary(actor);
     await this.admitOnce(device, member);
+    const targetUserId = member.userId;
     await device.sdk.organizations.addUserToGroup({
-      expectedGroupName: group.name,
-      groupId: group.id,
-      targetUserId: member.userId,
+      ...asShown(group),
+      targetUserId,
     });
     await settleOrganizationMutation(device);
     this.model.addGroupMember(group.id, member.userId);
@@ -397,11 +397,9 @@ export class World {
     device: Device = primary(actor),
   ) {
     trace(`removeFromGroup`);
-    await device.sdk.organizations.removeUserFromGroup({
-      expectedGroupName: group.name,
-      groupId: group.id,
-      removedUserId: member.userId,
-    });
+    const removedUserId = member.userId;
+    const removal = { ...asShown(group), removedUserId };
+    await device.sdk.organizations.removeUserFromGroup(removal);
     await settleOrganizationMutation(device);
     this.model.removeGroupMember(group.id, member.userId);
   }

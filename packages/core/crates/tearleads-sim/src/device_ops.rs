@@ -4,8 +4,7 @@
 use tearleads_client::repos::attachments::{PendingAttachmentRecord, upsert_pending_attachment};
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, replace_document_container_links,
-    upsert_document,
+    DocumentRecord, get_document, replace_document_container_links, upsert_document,
 };
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::blobs::BlobStorePort;
@@ -33,47 +32,24 @@ impl SimDevice {
         upsert_container(
             &mut self.db,
             &ContainerRecord {
-                id: ctr_id.clone(),
-                organization_id: self.executor.trust.organization_id.clone(),
-                parent_id: None,
                 metadata_document_id: Some(format!("meta-{ctr_id}")),
-                system_slot: None,
-                display_name: None,
-                icon: None,
-                effective_access_level: "admin".to_owned(),
                 root_lane_member: true,
                 local_created_at: "2026-04-01T00:00:00.000Z".to_owned(),
-                local_updated_at: now.clone(),
-                server_created_at: None,
-                server_updated_at: None,
+                ..ContainerRecord::new(ctr_id, &self.executor.trust.organization_id, "admin", &now)
             },
         )?;
         if get_document(&mut self.db, "notes", document_id)?.is_none() {
             let _ = upsert_document(
                 &mut self.db,
                 &DocumentRecord {
-                    app_kind: "notes".to_owned(),
-                    local_id: document_id.to_owned(),
                     document_id: Some(document_id.to_owned()),
-                    access_epoch: 1,
                     access_state_hash: self
                         .executor
                         .trust
                         .doc_manifest_hashes
                         .get(document_id)
                         .cloned(),
-                    effective_access_level: "write".to_owned(),
-                    last_commit_lsn: None,
-                    pending_base_version: None,
-                    pull_continuation: None,
-                    peer_salt: None,
-                    committed_version: None,
-                    recovery_generation: 0,
-                    recovery_document_id: None,
-                    snapshot_end_version: String::new(),
-                    restored_from_backup: false,
-                    sync_failure: DocumentSyncFailure::None,
-                    updated_at: now.clone(),
+                    ..DocumentRecord::new("notes", document_id, "write", &now)
                 },
             )?;
         }

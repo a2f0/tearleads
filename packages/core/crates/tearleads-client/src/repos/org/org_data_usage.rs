@@ -111,19 +111,7 @@ pub fn save_org_data_usage_snapshot<S: StoragePort + ?Sized>(
                  AND projection = 'usage'"#,
             text_binds(&[&snapshot.organization_id, &snapshot.requester_user_id]),
         )?;
-        snapshot.insert(
-            tx,
-            "ON CONFLICT (organization_id, requester_user_id) DO UPDATE SET
-                 projection_version = excluded.projection_version,
-                 blob_count = excluded.blob_count,
-                 blob_byte_length = excluded.blob_byte_length,
-                 document_byte_length = excluded.document_byte_length,
-                 document_count = excluded.document_count,
-                 document_update_count = excluded.document_update_count,
-                 total_byte_length = excluded.total_byte_length,
-                 category_breakdown_json = excluded.category_breakdown_json,
-                 refreshed_at = excluded.refreshed_at",
-        )
+        snapshot.upsert(tx, "organization_id, requester_user_id")
     })
 }
 

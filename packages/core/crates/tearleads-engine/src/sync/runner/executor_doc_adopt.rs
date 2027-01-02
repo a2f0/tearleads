@@ -397,7 +397,7 @@ pub(in crate::sync) fn resolve_discovered_doc_record<S: StoragePort + ?Sized>(
         Box::new(build_discovered_document_record(
             app_kind,
             item,
-            level,
+            &level,
             new_row_salt,
             now_iso,
         )),

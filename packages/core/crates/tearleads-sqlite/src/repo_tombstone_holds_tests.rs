@@ -167,7 +167,7 @@ fn a_tombstone_without_its_link_stays_while_something_waits_for_the_head() {
             let refused = LocalIntentRecord {
                 lane: LocalIntentLane::DocumentPlacement,
                 hold,
-                ..new_container_move_intent(id, DOC, "c-2", from, false, NOW.to_owned(), NOW)
+                ..new_container_move_intent(&id, DOC, "c-2", from, false, NOW.to_owned(), NOW)
             };
             upsert_local_intent(&mut conn, &refused).unwrap();
         }
