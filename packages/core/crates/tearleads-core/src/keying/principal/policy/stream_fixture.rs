@@ -114,6 +114,8 @@ pub(super) struct GroupSpec<'a> {
     /// Who gets the group's key.
     pub(super) envelopes: &'a [&'a str],
     pub(super) payload: &'a str,
+    /// Whom the membership root names, if not the members.
+    pub(super) users: Option<&'a [&'a str]>,
     /// What the state says the lists hold, if that is not so.
     pub(super) member_count: Option<usize>,
     pub(super) grant_count: Option<usize>,
@@ -130,6 +132,7 @@ pub(super) const FIRST_STATE: GroupSpec<'static> = GroupSpec {
     grants: &[("c-1", "read")],
     envelopes: &["alice"],
     payload: "cipher-1",
+    users: None,
     member_count: None,
     grant_count: None,
     external_authority: "null",
@@ -148,11 +151,17 @@ pub(super) struct GroupState {
 impl GroupSpec<'_> {
     pub(super) fn build(&self) -> GroupState {
         let (version, key_epoch, signer) = (self.version, self.key_epoch, self.signer);
-        let users = self.members.iter();
-        let members = users.clone().map(|(user, role, fp)| member(user, role, fp));
-        let members: Vec<String> = members.collect();
+        let members = self.members.iter();
+        let users: Vec<&str> = self.users.map_or_else(
+            || members.clone().map(|(user, ..)| *user).collect(),
+            <[&str]>::to_vec,
+        );
+        let users = users.iter();
         let users: Vec<String> = users
-            .map(|(user, ..)| format!(r#"{{"userId":"{user}"}}"#))
+            .map(|user| format!(r#"{{"userId":"{user}"}}"#))
+            .collect();
+        let members: Vec<String> = members
+            .map(|(user, role, fp)| member(user, role, fp))
             .collect();
         let grants = self.grants.iter();
         let grants: Vec<String> = grants

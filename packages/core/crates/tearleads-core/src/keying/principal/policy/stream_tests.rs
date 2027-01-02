@@ -228,6 +228,59 @@ fn detached_payload_envelope_and_count_mismatches_are_refused() {
 }
 
 #[test]
+fn streamed_lists_that_a_state_does_not_commit_to_are_refused() {
+    let state = FIRST_STATE.build();
+    let other = GroupSpec {
+        members: &[("alice", "member", FINGERPRINT)],
+        grants: &[("c-2", "read")],
+        ..FIRST_STATE
+    }
+    .build();
+    let of_bob = GroupSpec {
+        users: Some(&["bob"]),
+        ..FIRST_STATE
+    }
+    .build();
+    for (state, members_of, grants_of, why) in [
+        (&state, &other, &state, "projection root"),
+        (&state, &state, &other, "grant root"),
+        (&of_bob, &state, &state, "membership root"),
+    ] {
+        let (projection, grants) = (stream_projection(members_of), stream_grants(grants_of));
+        let refused = entry_err(&entry(&state.state, &projection, &grants, ""));
+        assert_code(&refused, KeyingVerificationCode::HashMismatch, why);
+    }
+}
+
+#[test]
+fn only_the_first_step_says_which_users_to_look_for() {
+    let state = GroupSpec {
+        members: &[
+            ("alice", "admin", FINGERPRINT),
+            ("bob", "member", FINGERPRINT),
+        ],
+        ..FIRST_STATE
+    }
+    .build();
+    let chunks = [
+        (&state.members[0], r#""bob""#),
+        (&state.members[1], r#""alice","bob""#),
+    ];
+    let projection = stream_steps(&chunks, |(item, asked), carry, more| {
+        format!(
+            r#"{{"kind":"projection","items":[{item}],"queryUserIds":[{asked}]{carry},"more":{more}}}"#
+        )
+    });
+    let entry = entry(&state.state, &projection, &stream_grants(&state), "");
+    read(&entry, |entry| {
+        let entry = PolicyChainEntryInput::of(entry).unwrap();
+        let entry = normalize_policy_chain_entry(entry).unwrap();
+        assert_eq!(entry.is_admin("bob"), Ok(false));
+        assert!(entry.is_admin("alice").is_err());
+    });
+}
+
+#[test]
 fn cross_chunk_duplicates_precedence_and_fail_closed_chain_walk() {
     let state = FIRST_STATE.build();
     let twice = |kind: &str, items: &[String]| stream_list(kind, &[&items[0], &items[0]], "");
@@ -256,6 +309,14 @@ fn cross_chunk_duplicates_precedence_and_fail_closed_chain_walk() {
     assert!(envelopes_twice("g-1").message.contains("duplicate"));
 
     let false_hash = state.state.replace(&state.hash, &"0".repeat(64));
+    let projection_twice = twice("projection", &state.members);
+    let refused = entry_err(&entry(
+        &state.state,
+        &projection_twice,
+        &stream_grants(&state),
+        "",
+    ));
+    assert!(refused.message.contains("duplicate"));
     let projection_twice = twice("projection", &state.members);
     let no_folder = [r#"{"containerId":"","accessLevel":"read"}"#];
     let no_folder = stream_list("grants", &no_folder, "");

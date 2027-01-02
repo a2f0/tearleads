@@ -174,6 +174,46 @@ fn multi_chunk_grants_diff_enforces_grant_removal_without_rotation() {
 }
 
 #[test]
+fn what_one_step_of_a_diff_finds_still_counts_after_the_next() {
+    let alice = ADMINS[0];
+    let first = GroupSpec {
+        members: &[("aaron", "member", FINGERPRINT), alice],
+        grants: GRANTS,
+        ..FIRST_STATE
+    }
+    .build();
+    let other_identity = "2".repeat(64);
+    let removed = GroupSpec {
+        members: &[alice],
+        ..after(&first)
+    };
+    let replaced = GroupSpec {
+        key_epoch: 2,
+        members: &[("aaron", "member", &other_identity), alice],
+        ..after(&first)
+    };
+    for (second, code) in [
+        (removed, KeyingVerificationCode::KeyEpochReuse),
+        (replaced, KeyingVerificationCode::HashMismatch),
+    ] {
+        let second = second.build();
+        let (alice, aaron) = second.members.split_last().unwrap();
+        let aaron = aaron.join(",");
+        let steps = [
+            (&*first.members[0], &*aaron),
+            (&*first.members[1], &**alice),
+        ];
+        let diff = stream_diff("projection_diff", &steps);
+        let diffs = Diffs {
+            projection: Some(&diff),
+            grants: None,
+        };
+        let refused = walk_alice(&first, &second, &diffs).unwrap_err();
+        assert_eq!(refused.verification_code(), Some(code));
+    }
+}
+
+#[test]
 fn forged_mismatched_missing_and_cross_kind_diffs_fail_closed() {
     let first = first_state();
     let second = GroupSpec {
@@ -185,6 +225,8 @@ fn forged_mismatched_missing_and_cross_kind_diffs_fail_closed() {
     let alice = first.members[0].as_str();
 
     let of_another = stream_diff("projection_diff", &[(alice, alice)]);
+    let both = first.members.join(",");
+    let to_another = stream_diff("projection_diff", &[(&both, &both)]);
     let of_grants = stream_diff("grants_diff", &[(&first.grants[0], &second.grants[0])]);
     let begun = step_ok(&format!(
         r#"{{"kind":"projection_diff","prev":[{alice}],"curr":[],"more":true}}"#
@@ -197,6 +239,7 @@ fn forged_mismatched_missing_and_cross_kind_diffs_fail_closed() {
     for (projection, why) in [
         (None, "requires diff handle"),
         (Some(of_another.as_str()), "roots do not match"),
+        (Some(to_another.as_str()), "roots do not match"),
         (Some(of_grants.as_str()), "unknown or consumed"),
         (Some(twice.as_str()), "duplicate"),
     ] {
@@ -270,6 +313,7 @@ fn detached_signer_keys_validate_and_enforce_mutual_exclusivity() {
         for ((user, fingerprint), key) in ["u1", "u2"].iter().zip(&fingerprints).zip(&keys) {
             assert_eq!(loaded.key_for(user, fingerprint), Some(key.as_slice()));
         }
+        assert_eq!(loaded.key_for("u2", &fingerprints[0]), None);
         let again = read(&[]).unwrap_err();
         assert!(again.message.contains("unknown or consumed"));
     });
