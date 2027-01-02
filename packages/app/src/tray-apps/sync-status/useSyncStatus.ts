@@ -18,7 +18,6 @@ import { useDomainDocumentQueries } from "../../providers/sdk/useDomainDocumentQ
 import { usePausedOrganizationIds } from "../../providers/sdk/usePausedOrganizationIds";
 import { useUnsavedDocuments } from "../../providers/sdk/useUnsavedDocuments";
 import { useRecoverySummary } from "../../stores/sync-queues/useRecoverySummary";
-import type { SyncLaneSummary } from "./syncActivityModel";
 import {
   type BillingBlockScope,
   describeSyncStatus,
@@ -28,42 +27,18 @@ import {
   type SyncUnavailableReason,
   selectBillingBlock,
 } from "./syncStatusModel";
+import type { SyncStatusCounts } from "./syncStatusPopoverModel";
 import { useOtherOrganizationBillingBlocked } from "./useOtherOrganizationBillingBlock";
 import { usePendingWriteCount } from "./usePendingWriteCount";
 import { useSyncLaneHolds } from "./useSyncLaneHolds";
 
-export interface SyncStatusResult {
+export interface SyncStatusResult extends SyncStatusCounts {
   readonly status: SyncStatus;
   readonly title: string;
-  /** Aggregate unflushed write-operation count; drives the "Open Outgoing" link. */
-  readonly pendingWriteCount: number;
-  /** Blocked write-queue items (amber holds). */
-  readonly blockedWriteCount?: number | undefined;
-  /** Write-queue items waiting for confirmation of a changed folder location. */
-  readonly heldPlaceCount?: number | undefined;
-  /** Terminally failed write-queue items (red errors). */
-  readonly failedWriteCount?: number | undefined;
-  /** Write-queue items waiting for two-factor authentication. */
-  readonly twoFactorRequiredCount?: number | undefined;
-  /** Items (orphans, retained folders, pending folder moves) in Recovery. */
-  readonly recoveryItemCount?: number | undefined;
-  /** Dismissible local sync notices waiting in Recovery. */
-  readonly recoveryNoticeCount?: number | undefined;
   /** The latest write-queue read failed; the queue view shows why. */
   readonly queueReadFailed: boolean;
-  /**
-   * The sync coordinator's lanes as the status reports them: none while
-   * offline, and without the failures carried back from being offline.
-   */
-  readonly lanes: SyncLaneSummary;
   /** Whose billing paused sync, if any organization's did. */
   readonly billingBlock: BillingBlockScope | null;
-  /** Organizations whose sync is paused on this device. */
-  readonly pausedOrganizationCount: number;
-  /** Quiet transient retries persisted past the reconnect grace window. */
-  readonly reconnecting?: boolean | undefined;
-  /** Why nothing on this device can sync until the user acts, if so. */
-  readonly unavailableReason: SyncUnavailableReason | null;
 }
 
 type RuntimeSnapshot = ReturnType<typeof useTearleadsRuntime>;
@@ -121,51 +96,33 @@ function deriveSyncStatusSummary(params: {
   unsavedDocuments: EngineUnsavedDocuments;
   writesPaused: boolean;
 }) {
-  const {
-    billingNeedsAttention,
-    billingStatus,
-    dbReady,
-    lanes,
-    online,
-    otherOrganizationBillingBlocked,
-    pausedOrganizationCount,
-    queue,
-    reconnecting,
-    syncActive,
-    unavailableReason,
-    unsavedDocuments,
-    writesPaused,
-  } = params;
-  const status = resolveSyncStatus({
-    unavailableReason,
-    unsavedDocuments,
-    billingNeedsAttention,
-    otherOrganizationBillingBlocked,
-    ready: dbReady && queue.loaded,
+  const { billingNeedsAttention, lanes, queue } = params;
+  const facts = {
+    unavailableReason: params.unavailableReason,
+    unsavedDocuments: params.unsavedDocuments,
     pendingWriteCount: queue.count,
     failedWriteCount: queue.failedCount,
     queueReadError: queue.readError,
     failedLaneCount: lanes.failed,
-    online,
-    reconnecting,
-    syncActive,
+    online: params.online,
+    syncActive: params.syncActive,
+  };
+  const status = resolveSyncStatus({
+    ...facts,
+    billingNeedsAttention,
+    otherOrganizationBillingBlocked: params.otherOrganizationBillingBlocked,
+    ready: params.dbReady && queue.loaded,
+    reconnecting: params.reconnecting,
   });
   const title = describeSyncStatus({
+    ...facts,
     status,
-    unavailableReason,
-    unsavedDocuments,
-    pendingWriteCount: queue.count,
-    failedWriteCount: queue.failedCount,
     firstWriteError: queue.firstError,
-    queueReadError: queue.readError,
-    failedLaneCount: lanes.failed,
     firstLaneError: lanes.firstError,
-    syncActive,
-    online,
-    syncPaused: pausedOrganizationCount > 0,
-    writesPaused,
+    syncPaused: params.pausedOrganizationCount > 0,
+    writesPaused: params.writesPaused,
     blockedWriteCount: queue.blockedCount,
-    billingStatus,
+    billingStatus: params.billingStatus,
     billingBlockScope: billingNeedsAttention ? "active" : "other",
   });
   return { status, title };

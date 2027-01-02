@@ -114,29 +114,15 @@ export function SyncStatusPopoverBody({
     ],
   );
   const title = describeSyncStatusPopoverTitle({
+    ...sync,
     canSync,
     downloads,
-    lanes: sync.lanes,
     online,
-    pausedOrganizationCount: sync.pausedOrganizationCount,
-    status: sync.status,
-    title: sync.title,
-    unavailableReason: sync.unavailableReason,
     uploadingFileCount,
   });
   const details = describeSyncStatusDetails({
-    blockedWriteCount: sync.blockedWriteCount,
+    ...sync,
     downloads,
-    failedWriteCount: sync.failedWriteCount,
-    heldPlaceCount: sync.heldPlaceCount,
-    lanes: sync.lanes,
-    pausedOrganizationCount: sync.pausedOrganizationCount,
-    pendingWriteCount: sync.pendingWriteCount,
-    reconnecting: sync.reconnecting,
-    recoveryItemCount: sync.recoveryItemCount,
-    recoveryNoticeCount: sync.recoveryNoticeCount,
-    twoFactorRequiredCount: sync.twoFactorRequiredCount,
-    unavailableReason: sync.unavailableReason,
     uploadingFileCount,
   });
   return (

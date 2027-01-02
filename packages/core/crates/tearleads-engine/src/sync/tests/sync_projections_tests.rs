@@ -209,6 +209,7 @@ fn citation_decode_refuses_unheld_omissions_and_query_retries_without_citations(
     let err = decode_container_writer_projections_batch(&cited_response, &expected_ctr, &held)
         .unwrap_err();
     assert!(matches!(err, SyncError::Protocol(_)));
+    assert_cited_level_has_no_other_fields(&cited_response, &held);
 
     let full_response = json!({
         "bundles": { &mhash: served },
@@ -267,6 +268,27 @@ fn assert_projection_batch_id_guards(full_response: &Value, held: &HeldProjectio
         ),
         Err(SyncError::Protocol(_))
     ));
+    let mut twice = full_response.clone();
+    let results = twice["results"].as_array_mut().unwrap();
+    results.push(results[0].clone());
+    let err = decode_container_writer_projections_batch(&twice, &["ctr-1".to_owned()], held);
+    let err = err.unwrap_err().to_string();
+    assert!(err.contains("duplicate containerId"), "{err}");
+}
+
+/// A level that the server cites comes from this device, so the server must not
+/// add to it.
+fn assert_cited_level_has_no_other_fields(cited: &Value, held: &HeldProjectionCitations) {
+    let decode = |resp: &Value| {
+        let ids = ["ctr-1".to_owned()];
+        decode_container_writer_projections_batch(resp, &ids, held).map_err(|err| err.to_string())
+    };
+    let mut cited = cited.clone();
+    cited["policyEvidenceByOrganization"]["org-1"]["organizationPayloads"] = json!([]);
+    decode(&cited).unwrap();
+    cited["results"][0]["projection"]["containerKeks"][0]["containerKeyEpochId"] = json!("other");
+    let err = decode(&cited).unwrap_err();
+    assert!(err.contains("must contain only levelDigest"), "{err}");
 }
 
 #[test]

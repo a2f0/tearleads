@@ -1,13 +1,17 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { NavigationMode } from "@tearleads/windowing";
 import {
-  cleanup,
   fireEvent,
+  type RenderResult,
   render,
   waitFor,
   within,
 } from "@testing-library/react";
 import { useEffect } from "react";
+import {
+  createEngineCountingHostConfig,
+  isolateAppShell,
+} from "../test/helpers/appShell";
 import {
   createTestAppHostConfig,
   pinWindowedSystemMonitors,
@@ -78,258 +82,173 @@ function PaneNavigationHarness({
   );
 }
 
-afterEach(() => {
-  cleanup();
-  globalThis.localStorage.clear();
-});
+isolateAppShell();
 
-test("renders App", async () => {
-  const originalWebSocket = globalThis.WebSocket;
+/**
+ * Generates a key pair from Explorer's home gate, which offers it once the
+ * persisted-identity restore settles.
+ */
+async function generateKeyPair(view: RenderResult): Promise<void> {
+  const buttons = await view.findAllByRole("button", {
+    name: "Generate Key Pair",
+  });
+  const last = buttons.at(-1);
+  if (!last) throw new Error("Expected Explorer's generate-key gate.");
+  fireEvent.click(last);
+}
 
-  class SilentWebSocket extends EventTarget {
-    constructor(_url: string | URL) {
-      super();
-    }
-
-    close() {}
-  }
-
-  try {
-    Reflect.set(globalThis, "WebSocket", SilentWebSocket);
-
-    pinWindowedSystemMonitors();
-    const view = render(<App hostConfig={createTestAppHostConfig()} />);
-
+async function expectWorkerReady(view: RenderResult): Promise<void> {
+  await waitFor(() => {
     expect(
       getAllPaneStatusTexts(view).some((text) =>
-        /sqlite worker:\s*idle/.test(text),
+        /sqlite worker:\s*ready/.test(text),
       ),
     ).toBe(true);
-    expect(
-      view.getAllByText(
-        /Generate a key pair from the pane menu to boot this pane\./,
-      ).length,
-    ).toBeGreaterThanOrEqual(1);
+  });
+}
 
-    const firstMenuButton = view.getAllByRole("button", { name: "Menu" })[0];
-    if (!firstMenuButton) {
-      throw new Error("Expected a pane menu button.");
-    }
+test("renders App", async () => {
+  pinWindowedSystemMonitors();
+  const view = render(<App hostConfig={createTestAppHostConfig()} />);
 
-    view.unmount();
-  } finally {
-    Reflect.set(globalThis, "WebSocket", originalWebSocket);
+  expect(
+    getAllPaneStatusTexts(view).some((text) =>
+      /sqlite worker:\s*idle/.test(text),
+    ),
+  ).toBe(true);
+  expect(
+    view.getAllByText(
+      /Generate a key pair from the pane menu to boot this pane\./,
+    ).length,
+  ).toBeGreaterThanOrEqual(1);
+
+  const firstMenuButton = view.getAllByRole("button", { name: "Menu" })[0];
+  if (!firstMenuButton) {
+    throw new Error("Expected a pane menu button.");
   }
+
+  view.unmount();
 });
 
 test("routed App boots from the Explorer home gate and navigates via the rail", async () => {
-  const originalWebSocket = globalThis.WebSocket;
+  const view = render(
+    <App
+      hostConfig={createTestAppHostConfig({
+        navigationMode: "routed",
+      })}
+    />,
+  );
 
-  class SilentWebSocket extends EventTarget {
-    constructor(_url: string | URL) {
-      super();
-    }
+  // The redesigned routed shell renders app navigation inline in the rail
+  // (tablet) or launcher sheet (mobile) instead of behind a "Pane" popover,
+  // so there is no "Pane" button.
+  expect(view.queryByRole("button", { name: "Pane" })).toBeNull();
+  // The bottom taskbar's centered logo is the routed shell's "Menu"
+  // affordance in both tiers (toggling the rail on tablet, the launcher
+  // sheet on mobile) — not the old windowed pane-menu popover.
+  expect(view.getByRole("button", { name: "Menu" })).toBeTruthy();
+  expect(view.queryByText(/SQLite Worker/i)).toBeNull();
 
-    close() {}
-  }
+  // The navigation rail now defaults to collapsed, so its links stay hidden
+  // behind the expand toggle until the user opens it.
+  expect(view.queryByRole("link", { name: "Home" })).toBeNull();
+  expect(
+    view.getByRole("button", { name: "Expand navigation rail" }),
+  ).toBeTruthy();
 
-  try {
-    Reflect.set(globalThis, "WebSocket", SilentWebSocket);
+  // Home is the Explorer app itself (like the mobile compact view), so with
+  // no key yet it shows Explorer's setup gate, whose "Generate Key Pair"
+  // action boots the pane once the persisted-identity restore settles.
+  await generateKeyPair(view);
 
-    const view = render(
-      <App
-        hostConfig={createTestAppHostConfig({
-          navigationMode: "routed",
-        })}
-      />,
-    );
-
-    // The redesigned routed shell renders app navigation inline in the rail
-    // (tablet) or launcher sheet (mobile) instead of behind a "Pane" popover,
-    // so there is no "Pane" button.
-    expect(view.queryByRole("button", { name: "Pane" })).toBeNull();
-    // The bottom taskbar's centered logo is the routed shell's "Menu"
-    // affordance in both tiers (toggling the rail on tablet, the launcher
-    // sheet on mobile) — not the old windowed pane-menu popover.
-    expect(view.getByRole("button", { name: "Menu" })).toBeTruthy();
-    expect(view.queryByText(/SQLite Worker/i)).toBeNull();
-
-    // The navigation rail now defaults to collapsed, so its links stay hidden
-    // behind the expand toggle until the user opens it.
-    expect(view.queryByRole("link", { name: "Home" })).toBeNull();
+  // Once the key exists the gate clears and no generate action remains.
+  await waitFor(() => {
     expect(
-      view.getByRole("button", { name: "Expand navigation rail" }),
-    ).toBeTruthy();
+      view.queryByRole("button", { name: "Generate Key Pair" }),
+    ).toBeNull();
+  });
 
-    // Home is the Explorer app itself (like the mobile compact view), so with
-    // no key yet it shows Explorer's setup gate, whose "Generate Key Pair"
-    // action boots the pane once the persisted-identity restore settles.
-    await waitFor(() => {
-      expect(
-        view.getAllByRole("button", { name: "Generate Key Pair" }).length,
-      ).toBeGreaterThan(0);
-    });
-    const generateButtons = view.getAllByRole("button", {
-      name: "Generate Key Pair",
-    });
-    const generateKeyPairButton = generateButtons[generateButtons.length - 1];
-    if (!generateKeyPairButton) {
-      throw new Error("Expected Explorer's generate-key gate.");
-    }
-    fireEvent.click(generateKeyPairButton);
-
-    // Once the key exists the gate clears and no generate action remains.
-    await waitFor(() => {
-      expect(
-        view.queryByRole("button", { name: "Generate Key Pair" }),
-      ).toBeNull();
-    });
-
-    // Expand the rail to reach the app links; Explorer is the active home app.
-    fireEvent.click(
-      view.getByRole("button", { name: "Expand navigation rail" }),
-    );
-    await waitFor(() => {
-      expect(
-        view
-          .getByRole("link", { name: "Explorer" })
-          .getAttribute("aria-current"),
-      ).toBe("page");
-    });
-
-    expect(view.queryByRole("link", { name: "Notes" })).toBeNull();
-    expect(view.queryByRole("link", { name: "Contacts" })).toBeNull();
-    fireEvent.click(view.getByRole("link", { name: "Settings" }));
-    fireEvent.click(await view.findByRole("tab", { name: "Start menu" }));
-    const menu = within(await view.findByRole("group", { name: "Start menu" }));
-    expect(menu.queryByRole("switch", { name: "Root" })).toBeNull();
-    fireEvent.click(menu.getByRole("switch", { name: "Contacts" }));
-    fireEvent.click(view.getByRole("link", { name: "Contacts" }));
-
-    // The mini-app sidebar mounts when expanded and unmounts when hidden
-    // (conditional render), rather than toggling an inline display style.
-    await waitFor(() => {
-      expect(
-        view
-          .getByRole("link", { name: "Contacts" })
-          .getAttribute("aria-current"),
-      ).toBe("page");
-      expect(view.getByRole("button", { name: "Hide Sidebar" })).toBeTruthy();
-      const sidebar = view.container.querySelector<HTMLElement>(
-        ".routed-pane-sidebar",
-      );
-      if (!sidebar) {
-        throw new Error("Expected routed pane sidebar to be mounted.");
-      }
-      expect(within(sidebar).getByRole("button", { name: "You" })).toBeTruthy();
-    });
-
-    fireEvent.click(view.getByRole("button", { name: "Hide Sidebar" }));
-    expect(view.container.querySelector(".routed-pane-sidebar")).toBeNull();
+  // Expand the rail to reach the app links; Explorer is the active home app.
+  fireEvent.click(view.getByRole("button", { name: "Expand navigation rail" }));
+  await waitFor(() => {
     expect(
-      view
-        .getByRole("button", { name: "Show Sidebar" })
-        .getAttribute("aria-expanded"),
-    ).toBe("false");
+      view.getByRole("link", { name: "Explorer" }).getAttribute("aria-current"),
+    ).toBe("page");
+  });
 
-    fireEvent.click(view.getByRole("button", { name: "Show Sidebar" }));
-    expect(view.container.querySelector(".routed-pane-sidebar")).toBeTruthy();
+  expect(view.queryByRole("link", { name: "Notes" })).toBeNull();
+  expect(view.queryByRole("link", { name: "Contacts" })).toBeNull();
+  fireEvent.click(view.getByRole("link", { name: "Settings" }));
+  fireEvent.click(await view.findByRole("tab", { name: "Start menu" }));
+  const menu = within(await view.findByRole("group", { name: "Start menu" }));
+  expect(menu.queryByRole("switch", { name: "Root" })).toBeNull();
+  fireEvent.click(menu.getByRole("switch", { name: "Contacts" }));
+  fireEvent.click(view.getByRole("link", { name: "Contacts" }));
 
-    // Key destruction belongs to the Identity Manager app, never the shell.
-    expect(view.queryByRole("button", { name: "Destroy Key Pair" })).toBeNull();
+  // The mini-app sidebar mounts when expanded and unmounts when hidden
+  // (conditional render), rather than toggling an inline display style.
+  await waitFor(() => {
+    expect(
+      view.getByRole("link", { name: "Contacts" }).getAttribute("aria-current"),
+    ).toBe("page");
+    expect(view.getByRole("button", { name: "Hide Sidebar" })).toBeTruthy();
+    const sidebar = view.container.querySelector<HTMLElement>(
+      ".routed-pane-sidebar",
+    );
+    if (!sidebar) {
+      throw new Error("Expected routed pane sidebar to be mounted.");
+    }
+    expect(within(sidebar).getByRole("button", { name: "You" })).toBeTruthy();
+  });
 
-    view.unmount();
-  } finally {
-    Reflect.set(globalThis, "WebSocket", originalWebSocket);
-  }
+  fireEvent.click(view.getByRole("button", { name: "Hide Sidebar" }));
+  expect(view.container.querySelector(".routed-pane-sidebar")).toBeNull();
+  expect(
+    view
+      .getByRole("button", { name: "Show Sidebar" })
+      .getAttribute("aria-expanded"),
+  ).toBe("false");
+
+  fireEvent.click(view.getByRole("button", { name: "Show Sidebar" }));
+  expect(view.container.querySelector(".routed-pane-sidebar")).toBeTruthy();
+
+  // Key destruction belongs to the Identity Manager app, never the shell.
+  expect(view.queryByRole("button", { name: "Destroy Key Pair" })).toBeNull();
+
+  view.unmount();
 });
 
 test("switching navigation mode reuses the booted pane database instead of rebooting it", async () => {
-  const originalWebSocket = globalThis.WebSocket;
-
-  class SilentWebSocket extends EventTarget {
-    constructor(_url: string | URL) {
-      super();
-    }
-
-    close() {}
-  }
-
   // Count engine runtime creations: a windowed<->routed toggle that tore the
   // pane's provider subtree down and rebuilt it (the regressed behaviour) would
   // create a second runtime. The fix keeps the PaneProvider mounted across the
   // toggle, so exactly one runtime is ever created for the active pane.
-  let runtimeCreations = 0;
+  pinWindowedSystemMonitors();
+  const { createdEngines, hostConfig } = createEngineCountingHostConfig();
+  const view = render(<App hostConfig={hostConfig} />);
 
-  try {
-    Reflect.set(globalThis, "WebSocket", SilentWebSocket);
+  // Drive into routed mode from the preserved lower-right footer switch and
+  // boot the single visible pane's database from the routed rail.
+  fireEvent.click(
+    view.getByRole("button", { name: "Switch to iPad / mobile layout" }),
+  );
+  // In routed mode the generate action lives in Explorer's home gate, which
+  // only offers it once the persisted-identity restore settles.
+  await generateKeyPair(view);
 
-    pinWindowedSystemMonitors();
-    const baseHostConfig = createTestAppHostConfig();
-    const baseCreateEngineClient = baseHostConfig.createEngineClient;
-    if (!baseCreateEngineClient) {
-      throw new Error("Expected default test createEngineClient.");
-    }
-    const view = render(
-      <App
-        hostConfig={baseHostConfig.withOverrides({
-          createEngineClient: (options) => {
-            runtimeCreations += 1;
-            return baseCreateEngineClient(options);
-          },
-        })}
-      />,
-    );
+  await expectWorkerReady(view);
+  expect(createdEngines()).toBe(1);
 
-    // Drive into routed mode from the preserved lower-right footer switch and
-    // boot the single visible pane's database from the routed rail.
-    fireEvent.click(
-      view.getByRole("button", { name: "Switch to iPad / mobile layout" }),
-    );
-    // In routed mode the generate action lives in Explorer's home gate, which
-    // only offers it once the persisted-identity restore settles.
-    await waitFor(() => {
-      expect(
-        view.getAllByRole("button", { name: "Generate Key Pair" }).length,
-      ).toBeGreaterThan(0);
-    });
-    const generateButtons = view.getAllByRole("button", {
-      name: "Generate Key Pair",
-    });
-    const generate = generateButtons[generateButtons.length - 1];
-    if (!generate) {
-      throw new Error("Expected a routed generate-key action.");
-    }
-    fireEvent.click(generate);
+  // Cross back through the lower-right taskbar switch. The active pane's
+  // worker must be the same one, not a reboot.
+  fireEvent.click(
+    view.getByRole("button", { name: "Switch to windowed layout" }),
+  );
 
-    await waitFor(() => {
-      expect(
-        getAllPaneStatusTexts(view).some((text) =>
-          /sqlite worker:\s*ready/.test(text),
-        ),
-      ).toBe(true);
-    });
-    expect(runtimeCreations).toBe(1);
+  await expectWorkerReady(view);
+  expect(createdEngines()).toBe(1);
 
-    // Cross back through the lower-right taskbar switch. The active pane's
-    // worker must be the same one, not a reboot.
-    fireEvent.click(
-      view.getByRole("button", { name: "Switch to windowed layout" }),
-    );
-
-    await waitFor(() => {
-      expect(
-        getAllPaneStatusTexts(view).some((text) =>
-          /sqlite worker:\s*ready/.test(text),
-        ),
-      ).toBe(true);
-    });
-    expect(runtimeCreations).toBe(1);
-
-    view.unmount();
-  } finally {
-    Reflect.set(globalThis, "WebSocket", originalWebSocket);
-  }
+  view.unmount();
 });
 
 test("device-first sync binding survives windowed and routed layout switches", async () => {
@@ -342,14 +261,15 @@ test("device-first sync binding survives windowed and routed layout switches", a
   const captureUnmount = () => {
     unmounts += 1;
   };
-  const view = render(
+  const harness = (navigationMode: NavigationMode) => (
     <PaneNavigationHarness
       hostConfig={hostConfig}
-      navigationMode="windowed"
+      navigationMode={navigationMode}
       onDeviceFirstSnapshot={captureSnapshot}
       onDeviceFirstUnmount={captureUnmount}
-    />,
+    />
   );
+  const view = render(harness("windowed"));
 
   await waitFor(() => {
     expect(snapshots.length).toBeGreaterThan(0);
@@ -359,33 +279,14 @@ test("device-first sync binding survives windowed and routed layout switches", a
     throw new Error("Expected the device-first binding to mount.");
   }
 
-  view.rerender(
-    <PaneNavigationHarness
-      hostConfig={hostConfig}
-      navigationMode="routed"
-      onDeviceFirstSnapshot={captureSnapshot}
-      onDeviceFirstUnmount={captureUnmount}
-    />,
-  );
-  await waitFor(() => {
-    expect(snapshots.at(-1)?.view).toBe(firstSnapshot.view);
-    expect(snapshots.at(-1)?.reconciler).toBe(firstSnapshot.reconciler);
-  });
-  expect(unmounts).toBe(0);
-
-  view.rerender(
-    <PaneNavigationHarness
-      hostConfig={hostConfig}
-      navigationMode="windowed"
-      onDeviceFirstSnapshot={captureSnapshot}
-      onDeviceFirstUnmount={captureUnmount}
-    />,
-  );
-  await waitFor(() => {
-    expect(snapshots.at(-1)?.view).toBe(firstSnapshot.view);
-    expect(snapshots.at(-1)?.reconciler).toBe(firstSnapshot.reconciler);
-  });
-  expect(unmounts).toBe(0);
+  for (const mode of ["routed", "windowed"] as const) {
+    view.rerender(harness(mode));
+    await waitFor(() => {
+      expect(snapshots.at(-1)?.view).toBe(firstSnapshot.view);
+      expect(snapshots.at(-1)?.reconciler).toBe(firstSnapshot.reconciler);
+    });
+    expect(unmounts).toBe(0);
+  }
 
   view.unmount();
   expect(unmounts).toBe(1);

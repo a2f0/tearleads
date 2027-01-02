@@ -9,7 +9,7 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
-use super::super::crypto_kek_seal::ContainerKekKeyringEntryInput;
+use super::super::epoch_keys::KeyringEntry;
 use super::super::http::SyncHttpClient;
 use super::super::projections::query_container_writer_projections;
 use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
@@ -61,7 +61,7 @@ impl ContainerMutationContext<'_> {
     pub fn rotation_input<'b>(
         &'b self,
         projection: ContainerProjectionWire<'b>,
-        keyring_entries_override: Option<&'b [ContainerKekKeyringEntryInput]>,
+        keyring_entries_override: Option<&'b [KeyringEntry]>,
         checkpoints: &'b RecipientCheckpoints,
         known_keks: &'b StringMap<Zeroizing<[u8; 32]>>,
     ) -> ContainerRotationPlanInput<'b> {

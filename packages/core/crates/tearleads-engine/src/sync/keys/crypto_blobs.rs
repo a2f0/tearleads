@@ -7,7 +7,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use zeroize::Zeroizing;
 
 use crate::sync::keys::crypto::{canonical_domain_bytes, canonical_obj, canonical_u64, hkdf_32};
-use crate::sync::keys::crypto_records::CONTENT_RECORD_ENCRYPTION_SUITE;
+use crate::sync::keys::crypto_records::content_record_entries;
 use crate::sync::{SyncError, is_sha256_hex};
 
 /// Blob encrypted bytes format tag.
@@ -147,21 +147,14 @@ pub fn derive_blob_content_record_key(
     content_key_epoch: u32,
     content_record_id: &str,
 ) -> Result<Zeroizing<[u8; 32]>, SyncError> {
-    let payload = canonical_obj(vec![
-        ("version", canonical_u64(2)?),
-        ("organizationId", CanonicalJson::from(organization_id)),
-        ("objectKind", CanonicalJson::from("blob")),
-        ("objectId", CanonicalJson::from(blob_id)),
-        (
-            "contentKeyEpoch",
-            canonical_u64(u64::from(content_key_epoch))?,
-        ),
-        (
-            "encryptionSuite",
-            CanonicalJson::from(CONTENT_RECORD_ENCRYPTION_SUITE),
-        ),
-        ("contentRecordId", CanonicalJson::from(content_record_id)),
-    ])?;
+    let payload = canonical_obj(content_record_entries(
+        2,
+        organization_id,
+        "blob",
+        blob_id,
+        content_key_epoch,
+        content_record_id,
+    )?)?;
     let info = canonical_domain_bytes("tearleads.blob.content-record-key-info", payload)?;
     hkdf_32(blob_dek, BLOB_CONTENT_RECORD_HKDF_SALT, &info)
 }
@@ -201,23 +194,15 @@ pub struct BlobChunkAadInput<'a> {
 pub fn blob_content_record_chunk_aad(input: &BlobChunkAadInput<'_>) -> Result<Vec<u8>, SyncError> {
     let chunk_size_u64 =
         u64::try_from(input.chunk_size).map_err(|_| SyncError::crypto("chunkSize exceeds u64"))?;
-    let payload = canonical_obj(vec![
-        ("version", canonical_u64(2)?),
-        ("organizationId", CanonicalJson::from(input.organization_id)),
-        ("objectKind", CanonicalJson::from("blob")),
-        ("objectId", CanonicalJson::from(input.blob_id)),
-        (
-            "contentKeyEpoch",
-            canonical_u64(u64::from(input.content_key_epoch))?,
-        ),
-        (
-            "encryptionSuite",
-            CanonicalJson::from(CONTENT_RECORD_ENCRYPTION_SUITE),
-        ),
-        (
-            "contentRecordId",
-            CanonicalJson::from(input.content_record_id),
-        ),
+    let mut entries = content_record_entries(
+        2,
+        input.organization_id,
+        "blob",
+        input.blob_id,
+        input.content_key_epoch,
+        input.content_record_id,
+    )?;
+    entries.extend([
         (
             "blobFormat",
             CanonicalJson::from(BLOB_ENCRYPTED_BYTES_FORMAT),
@@ -239,8 +224,8 @@ pub fn blob_content_record_chunk_aad(input: &BlobChunkAadInput<'_>) -> Result<Ve
             "plaintextByteLength",
             canonical_u64(input.plaintext_byte_length)?,
         ),
-    ])?;
-    canonical_domain_bytes("tearleads.blob.content-record-aad", payload)
+    ]);
+    canonical_domain_bytes("tearleads.blob.content-record-aad", canonical_obj(entries)?)
 }
 
 const MD5_SHIFTS: [u32; 64] = [

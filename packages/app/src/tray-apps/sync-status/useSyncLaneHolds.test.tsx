@@ -1,19 +1,15 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   createDomainScope,
   type EngineWasmSyncStatus,
 } from "@tearleads/client-sdk";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { createMockEngineClient } from "../../../test/helpers/engine/mockEngineClient";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import { useSyncLaneHolds } from "./useSyncLaneHolds";
 
-const spies: Array<{ mockRestore: () => void }> = [];
-
-afterEach(() => {
-  cleanup();
-  for (const spy of spies.splice(0)) spy.mockRestore();
-});
+const spies = undoAfterEach();
 
 const NO_PAUSES: ReadonlySet<string> = new Set();
 

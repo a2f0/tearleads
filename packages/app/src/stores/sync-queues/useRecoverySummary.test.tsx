@@ -1,24 +1,20 @@
-import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
 import {
   type ContainerDocumentQueries,
   createDomainScope,
   type RecoverySummary,
 } from "@tearleads/client-sdk";
 import * as EngineDocumentQueries from "@tearleads/client-sdk/engine-workflows";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { createMockEngineClient } from "../../../test/helpers/engine/mockEngineClient";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import {
   EMPTY_RECOVERY_SUMMARY,
   useRecoverySummary,
 } from "./useRecoverySummary";
 
-const spies: Array<{ mockRestore: () => void }> = [];
-
-afterEach(() => {
-  cleanup();
-  for (const spy of spies.splice(0)) spy.mockRestore();
-});
+const spies = undoAfterEach();
 
 function summary(overrides: Partial<RecoverySummary> = {}): RecoverySummary {
   return {

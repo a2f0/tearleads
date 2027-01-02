@@ -5,6 +5,7 @@ import {
   SystemTrayProvider,
 } from "@tearleads/windowing";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { SyncStatusPopover } from "./SyncStatusPopover";
 import {
   SyncStatusIndicatorView,
@@ -16,76 +17,59 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-const noop = () => {};
-
-test("renders a green synced dot with the status as the button label", () => {
-  const { getByRole, container } = render(
+/** The collapsed tray button, and a lookup in what it draws. */
+function renderIndicator(
+  status: ComponentProps<typeof SyncStatusIndicatorView>["status"],
+  title: string,
+) {
+  const { container, getByRole } = render(
     <SyncStatusIndicatorView
       expanded={false}
-      onToggle={noop}
-      status="synced"
-      title="All changes synced"
+      onToggle={() => {}}
+      status={status}
+      title={title}
     />,
   );
+  return {
+    button: getByRole("button"),
+    drawn: (selector: string) => container.querySelector(selector),
+  };
+}
 
-  const button = getByRole("button");
+test("renders a green synced dot with the status as the button label", () => {
+  const { button, drawn } = renderIndicator("synced", "All changes synced");
+
   expect(button.getAttribute("aria-label")).toBe("All changes synced");
   expect(button.getAttribute("aria-expanded")).toBe("false");
-  expect(
-    container.querySelector(".sync-glyph--dot.sync-glyph--synced"),
-  ).not.toBeNull();
-  expect(container.querySelector("svg")).toBeNull();
+  expect(drawn(".sync-glyph--dot.sync-glyph--synced")).not.toBeNull();
+  expect(drawn("svg")).toBeNull();
 });
 
 test("renders a syncing ring, not an alarm, while content is still arriving", () => {
-  const { container } = render(
-    <SyncStatusIndicatorView
-      expanded={false}
-      onToggle={noop}
-      status="syncing"
-      title="Syncing updates…"
-    />,
-  );
+  const { drawn } = renderIndicator("syncing", "Syncing updates…");
 
-  expect(
-    container.querySelector(".sync-glyph--dot.sync-glyph--syncing"),
-  ).not.toBeNull();
-  expect(container.querySelector("svg")).toBeNull();
+  expect(drawn(".sync-glyph--dot.sync-glyph--syncing")).not.toBeNull();
+  expect(drawn("svg")).toBeNull();
 });
 
 test("renders a muted ring, not the checking dot, when nothing can sync yet", () => {
-  const { getByRole, container } = render(
-    <SyncStatusIndicatorView
-      expanded={false}
-      onToggle={noop}
-      status="inactive"
-      title="Not syncing — this device has no identity yet"
-    />,
-  );
-
-  expect(getByRole("button").getAttribute("aria-label")).toBe(
+  const { button, drawn } = renderIndicator(
+    "inactive",
     "Not syncing — this device has no identity yet",
   );
-  expect(
-    container.querySelector(".sync-glyph--dot.sync-glyph--inactive"),
-  ).not.toBeNull();
-  expect(container.querySelector(".sync-glyph--loading")).toBeNull();
+
+  expect(button.getAttribute("aria-label")).toBe(
+    "Not syncing — this device has no identity yet",
+  );
+  expect(drawn(".sync-glyph--dot.sync-glyph--inactive")).not.toBeNull();
+  expect(drawn(".sync-glyph--loading")).toBeNull();
 });
 
 test("renders a calm pending dot for unflushed data", () => {
-  const { container } = render(
-    <SyncStatusIndicatorView
-      expanded={false}
-      onToggle={noop}
-      status="pending"
-      title="3 changes not yet synced"
-    />,
-  );
+  const { drawn } = renderIndicator("pending", "3 changes not yet synced");
 
-  expect(
-    container.querySelector(".sync-glyph--dot.sync-glyph--pending"),
-  ).not.toBeNull();
-  expect(container.querySelector("svg")).toBeNull();
+  expect(drawn(".sync-glyph--dot.sync-glyph--pending")).not.toBeNull();
+  expect(drawn("svg")).toBeNull();
 });
 
 test("renders offline and reconnecting states calmly without danger styling", () => {
@@ -104,51 +88,34 @@ test("renders offline and reconnecting states calmly without danger styling", ()
     },
   ];
   for (const entry of cases) {
-    const { getByRole, container } = render(
-      <SyncStatusIndicatorView
-        expanded={false}
-        onToggle={noop}
-        status={entry.status}
-        title={entry.title}
-      />,
-    );
-    expect(getByRole("button").getAttribute("aria-label")).toBe(entry.title);
-    expect(container.querySelector(entry.selector)).not.toBeNull();
-    expect(container.querySelector(entry.withoutSelector)).toBeNull();
+    const { button, drawn } = renderIndicator(entry.status, entry.title);
+    expect(button.getAttribute("aria-label")).toBe(entry.title);
+    expect(drawn(entry.selector)).not.toBeNull();
+    expect(drawn(entry.withoutSelector)).toBeNull();
     cleanup();
   }
 });
 
 test("renders a warning glyph (not a dot) when billing blocks sync", () => {
-  const { getByRole, container } = render(
-    <SyncStatusIndicatorView
-      expanded={false}
-      onToggle={noop}
-      status="billing"
-      title="Free trial ended — sync paused. Update billing to resume."
-    />,
+  const { button, drawn } = renderIndicator(
+    "billing",
+    "Free trial ended — sync paused. Update billing to resume.",
   );
 
-  const button = getByRole("button");
   expect(button.getAttribute("aria-label")).toContain("Free trial ended");
-  expect(container.querySelector("svg.sync-glyph--billing")).not.toBeNull();
-  expect(container.querySelector(".sync-glyph--dot")).toBeNull();
+  expect(drawn("svg.sync-glyph--billing")).not.toBeNull();
+  expect(drawn(".sync-glyph--dot")).toBeNull();
 });
 
 test("renders a danger warning glyph for terminal write failures", () => {
-  const { getByRole, container } = render(
-    <SyncStatusIndicatorView
-      expanded={false}
-      onToggle={noop}
-      status="error"
-      title="1 change failed to sync — Write access denied by the server (403)"
-    />,
+  const { button, drawn } = renderIndicator(
+    "error",
+    "1 change failed to sync — Write access denied by the server (403)",
   );
 
-  const button = getByRole("button");
   expect(button.getAttribute("aria-label")).toContain("failed to sync");
-  expect(container.querySelector("svg.sync-glyph--error")).not.toBeNull();
-  expect(container.querySelector(".sync-glyph--dot")).toBeNull();
+  expect(drawn("svg.sync-glyph--error")).not.toBeNull();
+  expect(drawn(".sync-glyph--dot")).toBeNull();
 });
 
 test("reflects the expanded state and calls onToggle when clicked", () => {

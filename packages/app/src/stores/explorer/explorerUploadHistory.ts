@@ -1,8 +1,8 @@
 import type {
   ContainerDocumentQueries,
-  DomainScope,
   EngineClient,
 } from "@tearleads/client-sdk";
+import { perDomainScope } from "../../utils/perDomainScope";
 import {
   type ExplorerUploadItem,
   type ExplorerUploadItemEvent,
@@ -247,14 +247,6 @@ function createExplorerUploadHistory(): ExplorerUploadHistory {
   };
 }
 
-const historiesByScope = new WeakMap<DomainScope, ExplorerUploadHistory>();
-
-export function getOrCreateExplorerUploadHistory(
-  domainScope: DomainScope,
-): ExplorerUploadHistory {
-  const existing = historiesByScope.get(domainScope);
-  if (existing) return existing;
-  const created = createExplorerUploadHistory();
-  historiesByScope.set(domainScope, created);
-  return created;
-}
+export const getOrCreateExplorerUploadHistory = perDomainScope(
+  createExplorerUploadHistory,
+);

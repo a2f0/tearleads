@@ -103,6 +103,21 @@ fn assert_auth_context(
     Ok(())
 }
 
+fn challenge_bytes(
+    domain: &str,
+    api_origin: &str,
+    challenge_hex: &str,
+    fingerprint: &str,
+) -> Result<Vec<u8>, SyncError> {
+    assert_auth_context(api_origin, challenge_hex, fingerprint)?;
+    let payload = canonical_obj(vec![
+        ("apiOrigin", CanonicalJson::from(api_origin)),
+        ("challenge", CanonicalJson::from(challenge_hex)),
+        ("fingerprint", CanonicalJson::from(fingerprint)),
+    ])?;
+    canonical_domain_bytes(domain, payload)
+}
+
 /// Builds the domain-separated UTF-8 signing bytes for `POST /auth/verify`
 /// (`tearleads.auth.challenge.v2`), matching `authChallengeSigningBytes`.
 ///
@@ -114,13 +129,12 @@ pub fn auth_challenge_signing_bytes(
     challenge_hex: &str,
     fingerprint: &str,
 ) -> Result<Vec<u8>, SyncError> {
-    assert_auth_context(api_origin, challenge_hex, fingerprint)?;
-    let payload = canonical_obj(vec![
-        ("apiOrigin", CanonicalJson::from(api_origin)),
-        ("challenge", CanonicalJson::from(challenge_hex)),
-        ("fingerprint", CanonicalJson::from(fingerprint)),
-    ])?;
-    canonical_domain_bytes("tearleads.auth.challenge.v2", payload)
+    challenge_bytes(
+        "tearleads.auth.challenge.v2",
+        api_origin,
+        challenge_hex,
+        fingerprint,
+    )
 }
 
 /// Builds the domain-separated UTF-8 signing bytes for 2FA setup (`tearleads.auth.two-factor-setup.v1`).
@@ -132,13 +146,12 @@ pub fn two_factor_setup_signing_bytes(
     challenge_hex: &str,
     fingerprint: &str,
 ) -> Result<Vec<u8>, SyncError> {
-    assert_auth_context(api_origin, challenge_hex, fingerprint)?;
-    let payload = canonical_obj(vec![
-        ("apiOrigin", CanonicalJson::from(api_origin)),
-        ("challenge", CanonicalJson::from(challenge_hex)),
-        ("fingerprint", CanonicalJson::from(fingerprint)),
-    ])?;
-    canonical_domain_bytes("tearleads.auth.two-factor-setup.v1", payload)
+    challenge_bytes(
+        "tearleads.auth.two-factor-setup.v1",
+        api_origin,
+        challenge_hex,
+        fingerprint,
+    )
 }
 
 /// Builds the domain-separated UTF-8 signing bytes for 2FA enable (`tearleads.auth.two-factor-enable.v1`).

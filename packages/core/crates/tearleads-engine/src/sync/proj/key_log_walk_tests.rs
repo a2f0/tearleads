@@ -3,10 +3,9 @@
 
 use zeroize::Zeroizing;
 
-use super::{
-    EpochKey, KeyLogRefusals, KeyringKey, LoggedEpoch, LoggedKeys, TaggedKey, recover_logged_keys,
-};
+use super::{EpochKey, KeyLogRefusals, LoggedEpoch, LoggedKeys, RecoveredKey, recover_logged_keys};
 use crate::sync::SyncError;
+use crate::sync::keys::epoch_keys::KeyringEntry;
 use crate::sync::proj::projections_logs_parse::KeyLogBridgeWire;
 
 fn tag(epoch: u32, byte: u8) -> String {
@@ -14,12 +13,12 @@ fn tag(epoch: u32, byte: u8) -> String {
 }
 
 /// A log entry. `opens_to` is what a retained wrap of the epoch opens to, and
-/// `bridge` is the tag that its bridge names and the key that it opens to.
+/// `bridge` is the tag that its bridge names and the key that it opens to, if it opens.
 struct Entry {
     epoch: u32,
     tag: Option<String>,
     opens_to: Option<u8>,
-    bridge: Option<(KeyLogBridgeWire, u8)>,
+    bridge: Option<(KeyLogBridgeWire, Option<u8>)>,
 }
 
 fn entry(epoch: u32, byte: u8) -> Entry {
@@ -38,7 +37,7 @@ fn bridged(epoch: u32, byte: u8, to: u8) -> Entry {
         wrapped_key_b64: String::new(),
     };
     Entry {
-        bridge: Some((wire, to)),
+        bridge: Some((wire, Some(to))),
         ..entry(epoch, byte)
     }
 }
@@ -75,12 +74,12 @@ impl LoggedKeys for Log {
         Ok(tag(epoch, key[0]))
     }
 
-    fn open_keyring(&self) -> Vec<KeyringKey> {
+    fn open_keyring(&self) -> Vec<KeyringEntry> {
         let entries = self.keyring.iter();
         entries
-            .map(|(epoch, tag, byte)| KeyringKey {
+            .map(|(epoch, name, byte)| KeyringEntry {
                 epoch: *epoch,
-                tag: tag.clone(),
+                name: name.clone(),
                 key: Zeroizing::new([*byte; 32]),
             })
             .collect()
@@ -91,7 +90,7 @@ impl LoggedKeys for Log {
         position: usize,
         epoch: u32,
         _tag: &str,
-    ) -> Result<Option<EpochKey>, SyncError> {
+    ) -> Result<Option<RecoveredKey>, SyncError> {
         let entry = &self.entries[position];
         assert_eq!(entry.epoch, epoch);
         Ok(entry.opens_to.map(|byte| Zeroizing::new([byte; 32])))
@@ -100,8 +99,8 @@ impl LoggedKeys for Log {
     fn open_bridge(
         &self,
         bridge: &KeyLogBridgeWire,
-        _successor: &TaggedKey<'_>,
-    ) -> Result<EpochKey, SyncError> {
+        _successor: &EpochKey<'_>,
+    ) -> Result<RecoveredKey, SyncError> {
         let bridges = self
             .entries
             .iter()
@@ -110,15 +109,16 @@ impl LoggedKeys for Log {
             .into_iter()
             .find(|(wire, _)| wire == bridge)
             .unwrap();
-        Ok(Zeroizing::new([*byte; 32]))
+        let byte = byte.ok_or_else(|| SyncError::crypto("bridge does not open"))?;
+        Ok(Zeroizing::new([byte; 32]))
     }
 }
 
 /// Recovers from `log` with the key `byte` of epoch 3, and the tag of key 3.
 fn recover_with(log: &Log, byte: u8) -> Result<Vec<(u32, u8)>, String> {
-    let current = TaggedKey {
+    let current = EpochKey {
         epoch: 3,
-        tag: &tag(3, 3),
+        name: &tag(3, 3),
         key: &[byte; 32],
     };
     recover_logged_keys(log, &current)
@@ -141,6 +141,18 @@ fn log(entries: Vec<Entry>) -> Log {
 fn bridges_and_retained_wraps_lead_back_to_the_first_epoch() {
     let mut entries = vec![entry(1, 1), entry(2, 2), bridged(3, 3, 2)];
     entries[0].opens_to = Some(1);
+    assert_eq!(recover(&log(entries)).unwrap(), [(1, 1), (2, 2), (3, 3)]);
+}
+
+#[test]
+fn a_retained_wrap_helps_when_a_bridge_does_not_open() {
+    let mut entries = vec![entry(1, 1), bridged(2, 2, 1), bridged(3, 3, 2)];
+    entries[2].bridge.as_mut().unwrap().1 = None;
+    assert_eq!(recover(&log(entries)).unwrap(), [(3, 3)]);
+
+    let mut entries = vec![entry(1, 1), bridged(2, 2, 1), bridged(3, 3, 2)];
+    entries[2].bridge.as_mut().unwrap().1 = None;
+    entries[1].opens_to = Some(2);
     assert_eq!(recover(&log(entries)).unwrap(), [(1, 1), (2, 2), (3, 3)]);
 }
 

@@ -1,25 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
-import { cleanup, fireEvent, render, within } from "@testing-library/react";
+import { fireEvent, render, within } from "@testing-library/react";
+import { isolateAppShell, windowTitles } from "../test/helpers/appShell";
 import { createTestAppHostConfig } from "../test/helpers/appTestHostConfig";
+import { setHappyDomUrl } from "../test/helpers/pane/happyDomUrlGuard";
 import { App } from "./App";
 
-const browser = window as typeof window & {
-  happyDOM: { setURL: (url: string) => void };
-};
+isolateAppShell();
 
 afterEach(() => {
-  cleanup();
-  globalThis.localStorage.clear();
   delete window.Capacitor;
 });
-
-function windowTitles(pane: Element | null): Array<string | null> {
-  return [...(pane?.querySelectorAll(".window") ?? [])].map(
-    (windowElement) =>
-      windowElement.querySelector(".window-titlebar-title")?.textContent ??
-      null,
-  );
-}
 
 function checkedLayout(container: HTMLElement): string[] {
   return within(within(container).getByRole("group", { name: "Layout" }))
@@ -30,7 +20,7 @@ function checkedLayout(container: HTMLElement): string[] {
 
 function renderSettings() {
   // The desktop host defaults to the tablet shell; start it on Settings.
-  browser.happyDOM.setURL("http://localhost/app/display-properties");
+  setHappyDomUrl("http://localhost/app/display-properties");
   return render(
     <App hostConfig={createTestAppHostConfig({ navigationMode: undefined })} />,
   );

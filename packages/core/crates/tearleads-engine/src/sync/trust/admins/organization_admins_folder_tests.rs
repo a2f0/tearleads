@@ -76,7 +76,7 @@ fn refuses_a_folder_signed_by_eve(group: &'static str) {
         )
         .unwrap()
         .iter()
-        .any(|entry| *entry.key_material == *document.document_dek)
+        .any(|entry| *entry.key == *document.document_dek)
     });
 
     assert_eq!(
