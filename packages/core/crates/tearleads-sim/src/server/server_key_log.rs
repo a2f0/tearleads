@@ -68,10 +68,9 @@ pub(crate) fn handle_key_log_route(
         let missing = json!({ "error": "Container not found" });
         return Some(json_response(404, &missing));
     };
-    if srv.has_tracked_container_grants()
-        && srv
-            .effective_container_access(container_id, user_id)
-            .is_none()
+    if srv
+        .effective_container_access(container_id, user_id)
+        .is_none()
     {
         return Some(json_response(403, &json!({ "error": "Forbidden" })));
     }

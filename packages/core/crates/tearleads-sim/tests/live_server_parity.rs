@@ -82,6 +82,11 @@ fn a_script_gives_the_same_run_twice() -> Result<(), SimError> {
     let (first, second) = (run()?, run()?);
     assert_eq!(first.len(), steps.len() + 1);
     assert_eq!(differences(&first, &second), Vec::<String>::new());
+    let file = "file file-3.txt: Some(\"file-3.txt\")";
+    for device in DEVICES {
+        let screen = &first.last().unwrap().devices[device].screen;
+        assert!(screen.iter().any(|line| line.ends_with(file)), "{screen:?}");
+    }
 
     // The comparison sees a code, a missing answer, a refusal, a screen, and an
     // error.

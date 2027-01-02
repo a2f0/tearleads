@@ -192,8 +192,10 @@ devices against `SimServer` and against the real API, and compares after every
 action:
 
 - each request with its status, and its code if it was refused,
-- the folders and notes that each change listing names,
-- what both devices show, and what they could not sync.
+- the folders and notes that each change listing names, and the lanes that it
+  refuses,
+- what both devices show, with the contents of files, and what they could not
+  sync.
 
 `bun run test:rust-live-api` runs it. `AppWorld::register` makes such a world,
 with `AppApi::simulated()` or `AppApi::at(origin, …)`. Its devices have no

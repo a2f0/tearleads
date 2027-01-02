@@ -3,17 +3,26 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
+use tearleads_client::ports::{HttpMethod, HttpRequest, PortError};
 use tearleads_proto::engine::v1 as pb;
 
 use crate::app_register::AppApi;
 use crate::app_world::AppWorld;
 use crate::error::SimError;
 use crate::request_log::{RequestMark, SimRequestOutcome};
+use crate::rng::SimClock;
 use crate::server_attachment_keys::{attachment_json, check_blob_rewraps};
+use crate::server_http::{SIM_API_ORIGIN, SimHttpPort};
+use crate::server_key_log::handle_key_log_route;
+use crate::server_mutations_container_create::handle_create_container_with_metadata;
+use crate::server_register::handle_register;
+use crate::server_types::SimServer;
 
 const START_MS: u64 = 1_775_000_000_000;
+const NOW: &str = "2026-04-01T00:00:00.000Z";
 
 /// A user with a laptop and a phone, their root folder, and new folders in it.
 fn registered<const N: usize>(
@@ -90,6 +99,10 @@ fn a_file_opens_after_its_folder_got_a_new_key() -> Result<(), SimError> {
     ] {
         assert!(sent.iter().any(|request| request.route == route), "{route}");
     }
+    let phone = world.device("phone")?;
+    let shown = phone.slice(explorer(&plans))?.state;
+    let copy = &shown.documents[0].local_id;
+    assert_eq!(phone.read_file(copy, "list.txt")?.unwrap(), b"milk");
     assert_all_answered(&world)
 }
 
@@ -158,6 +171,130 @@ fn a_moved_folder_is_listed_with_its_contents() -> Result<(), SimError> {
     Ok(())
 }
 
+/// The body that the laptop last sent to `route`.
+fn sent_body(world: &AppWorld, route: &str) -> Result<Value, SimError> {
+    let server = world.server()?;
+    let mut sent = server.requests.since(RequestMark::default(), "laptop");
+    sent.retain(|request| request.route == route);
+    Ok(serde_json::from_slice(&sent.pop().expect("a request").body).unwrap())
+}
+
+/// A registration is stored as a whole or not at all, and never takes over an
+/// organization.
+#[test]
+fn a_refused_registration_leaves_nothing_behind() -> Result<(), SimError> {
+    let (world, _, []) = registered(0x56, [])?;
+    let body = sent_body(&world, "POST /auth/register")?;
+    let mut broken = body.clone();
+    let folders = broken["initialSystemContainers"].as_array_mut().unwrap();
+    folders.last_mut().unwrap()["container"]["event"] = Value::Null;
+
+    let mut server = SimServer::default();
+    let refused = handle_register(&mut server, "laptop", &broken, NOW);
+    assert!(refused.status >= 400);
+    assert!(server.accounts.is_empty() && server.user_by_fingerprint.is_empty());
+    assert!(server.org_read_models.is_empty() && server.containers.is_empty());
+    assert!(server.documents.is_empty() && server.projections.documents.is_empty());
+    assert!(server.projections.container_key_logs.is_empty());
+
+    let organization = body["organizationId"].as_str().unwrap();
+    let taken = world.server()?.org_read_models[organization].clone();
+    let mut models = BTreeMap::from([(organization.to_owned(), taken)]);
+    std::mem::swap(&mut server.org_read_models, &mut models);
+    for body in [&body, &broken] {
+        assert_eq!(
+            handle_register(&mut server, "laptop", body, NOW).status,
+            500
+        );
+        assert!(server.org_read_models.contains_key(organization));
+        assert!(server.accounts.is_empty());
+    }
+
+    server.org_read_models.clear();
+    for status in [200, 409] {
+        let answer = handle_register(&mut server, "laptop", &body, NOW);
+        assert_eq!(answer.status, status);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_refused_folder_leaves_no_key_in_the_log() -> Result<(), SimError> {
+    let (mut world, _, [plans]) = registered(0x57, ["Plans"])?;
+    world.settle()?;
+    let registration = sent_body(&world, "POST /auth/register")?;
+    let folder = sent_body(&world, "POST /containers/with-metadata-document")?;
+    let user = registration["userId"].as_str().unwrap();
+    let mut broken = folder.clone();
+    broken["metadataDocument"]["event"] = Value::Null;
+
+    let mut server = SimServer::default();
+    handle_register(&mut server, "laptop", &registration, NOW);
+    for (body, answered, logged) in [(&broken, false, 0), (&folder, true, 1)] {
+        let answer = handle_create_container_with_metadata(&mut server, "laptop", user, body, NOW);
+        assert_eq!(answer.status == 200, answered);
+        let log = server.projections.container_key_logs.get(&plans);
+        assert_eq!(log.map_or(0, Vec::len), logged);
+    }
+    server.containers.get_mut(&plans).unwrap().revoked = true;
+    let path = format!("/containers/{plans}/kek-log");
+    for tracked in [true, false] {
+        if !tracked {
+            server.container_write_grants.clear();
+            server.container_access_levels.clear();
+            server.container_group_grants.clear();
+        }
+        assert_eq!(server.has_tracked_container_grants(), tracked);
+        let answer = handle_key_log_route(&server, user, &path).unwrap();
+        assert_eq!(answer.status, 403);
+    }
+    Ok(())
+}
+
+/// Another API is logged like the simulated one, and out of reach for a device
+/// that is offline.
+#[test]
+fn another_api_is_logged_and_lost_offline() -> Result<(), SimError> {
+    let other = Arc::new(Mutex::new(SimServer::default()));
+    let (server, clock) = (Arc::clone(&other), SimClock::new_root(START_MS));
+    let api = AppApi::at(&format!("{SIM_API_ORIGIN}/"), move || {
+        let port = SimHttpPort::new("any".to_owned(), Arc::clone(&server), clock.clone());
+        Ok(Box::new(port))
+    });
+    let mut world = AppWorld::register(0x58, &["laptop", "phone"], START_MS, &api)?;
+    world.start_all()?;
+    sent_body(&world, "POST /auth/register")?;
+
+    let phone = world.device("phone")?;
+    phone.go_offline()?;
+    let reached = other.lock().unwrap().requests.mark();
+    let request = HttpRequest {
+        method: HttpMethod::Get,
+        url: format!("{SIM_API_ORIGIN}/auth/device-state"),
+        headers: Vec::new(),
+        body: Vec::new(),
+    };
+    let lost = phone.network.http().send(&request);
+    assert!(matches!(lost, Err(PortError::Network(_))));
+    let arrived = other.lock().unwrap().requests.since(reached, "any");
+    assert_eq!(arrived.len(), 0);
+    let sent = world
+        .server()?
+        .requests
+        .since(RequestMark::default(), "phone");
+    assert_eq!(sent.last().unwrap().outcome, SimRequestOutcome::Unreachable);
+    Ok(())
+}
+
+fn explorer(folder: &str) -> pb::ExplorerSliceParams {
+    pb::ExplorerSliceParams {
+        organization_id: None,
+        container_id: Some(folder.to_owned()),
+        search_query: None,
+        limit: None,
+    }
+}
+
 fn sync_both(world: &mut AppWorld) -> Result<(), SimError> {
     world.settle()?;
     for device in ["laptop", "phone"] {
@@ -168,13 +305,7 @@ fn sync_both(world: &mut AppWorld) -> Result<(), SimError> {
 }
 
 fn titles(world: &mut AppWorld, device: &str, folder: &str) -> Result<Vec<String>, SimError> {
-    let explorer = pb::ExplorerSliceParams {
-        organization_id: None,
-        container_id: Some(folder.to_owned()),
-        search_query: None,
-        limit: None,
-    };
-    let shown = world.device(device)?.slice(explorer)?.state;
+    let shown = world.device(device)?.slice(explorer(folder))?.state;
     let notes = shown.documents.iter();
     Ok(notes.map(|note| note.title.clone()).collect())
 }

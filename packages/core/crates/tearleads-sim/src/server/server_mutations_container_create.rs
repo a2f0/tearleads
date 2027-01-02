@@ -250,6 +250,7 @@ pub(crate) fn create_container_with_metadata(
         Err(resp) => {
             srv.containers.remove(&cid);
             srv.projections.containers.remove(&cid);
+            srv.projections.container_key_logs.remove(&cid);
             srv.container_access_levels.remove(&cid);
             srv.container_group_grants.remove(&cid);
             srv.container_write_grants.remove(&cid);

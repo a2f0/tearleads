@@ -55,7 +55,7 @@ impl AppApi {
         open_port: impl Fn() -> Result<Box<dyn HttpPort>, SimError> + 'static,
     ) -> Self {
         Self {
-            origin: origin.to_owned(),
+            origin: origin.trim_end_matches('/').to_owned(),
             open_port: Some(Box::new(open_port)),
         }
     }
@@ -86,13 +86,19 @@ struct LoggedPort {
 
 impl HttpPort for LoggedPort {
     fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, PortError> {
-        let answer = self.port.send(request);
+        let poisoned = |_| PortError::Io("request log lock poisoned".to_owned());
+        let offline = {
+            let log = self.log.lock().map_err(poisoned)?;
+            log.faults.partitioned_devices.contains(&self.device)
+        };
+        let answer = if offline {
+            Err(PortError::Network("simulated network partition".to_owned()))
+        } else {
+            self.port.send(request)
+        };
         let path = logged_path(&self.origin, &request.url);
-        self.log
-            .lock()
-            .map_err(|_| PortError::Io("request log lock poisoned".to_owned()))?
-            .requests
-            .record(&self.device, request, &path, &answer);
+        let mut log = self.log.lock().map_err(poisoned)?;
+        log.requests.record(&self.device, request, &path, &answer);
         answer
     }
 }

@@ -238,8 +238,9 @@ fn refusal_code(response: &HttpResponse) -> Option<String> {
     body.get("code")?.as_str().map(str::to_owned)
 }
 
-/// What the lanes of `POST /containers/…/query` name, as `<lane> items <id>`.
-fn listed_items(response: &HttpResponse) -> Vec<String> {
+/// What the lanes of `POST /containers/…/query` name, as `<lane> items <id>`, and
+/// the lanes that were refused, as `<lane> failure <status>`.
+pub(crate) fn listed_items(response: &HttpResponse) -> Vec<String> {
     let Ok(body) = serde_json::from_slice::<Value>(&response.body) else {
         return Vec::new();
     };
@@ -252,10 +253,16 @@ fn listed_items(response: &HttpResponse) -> Vec<String> {
         .flatten()
     {
         let lane_id = text(lane, "laneId").unwrap_or_default();
-        for kind in ["items", "heads", "tombstones"] {
-            let named = lane
-                .pointer(&format!("/page/{kind}"))
-                .and_then(Value::as_array);
+        if let Some(status) = lane.pointer("/failure/status") {
+            listed.push(format!("{lane_id} failure {status}"));
+        }
+        for (kind, list) in [
+            ("items", "/page/items"),
+            ("heads", "/page/heads"),
+            ("tombstones", "/page/tombstones"),
+            ("ids", "/idsPage/items"),
+        ] {
+            let named = lane.pointer(list).and_then(Value::as_array);
             for item in named.into_iter().flatten() {
                 let mut id_fields = ["id", "documentId", "containerId"].into_iter();
                 if let Some(id) = id_fields.find_map(|field| text(item, field)) {

@@ -346,8 +346,14 @@ fn show_folder(
     let shown = explorer(device, id)?;
     let mut lines = Vec::new();
     for note in &shown.documents {
-        let text = text_of(device, &note.local_id)?;
-        lines.push(format!("{path}/{} {text:?}", note.title));
+        let opened = document(device, &note.local_id)?;
+        let (title, text) = (&note.title, &opened.text);
+        lines.push(format!("{path}/{title} {text:?}"));
+        for file in &opened.attachments {
+            let bytes = device.read_file(&note.local_id, &file.name)?;
+            let content = bytes.as_deref().map(String::from_utf8_lossy);
+            lines.push(format!("{path}/{title} file {}: {content:?}", file.name));
+        }
     }
     lines.sort();
     screen.append(&mut lines);

@@ -41,6 +41,7 @@ pub(crate) fn handle_register(
     now_iso: &str,
 ) -> HttpResponse {
     let snapshot = srv.snapshot_mutation_state();
+    let documents = srv.documents.clone();
     match register(srv, device_id, body, now_iso) {
         Ok(answer) => json_response(200, &answer),
         Err((refused, stored)) => {
@@ -50,6 +51,7 @@ pub(crate) fn handle_register(
             }) = stored
             {
                 srv.restore_mutation_state(snapshot);
+                srv.documents = documents;
                 srv.accounts.remove(&user_id);
                 srv.org_read_models.remove(&organization_id);
                 let owned = |owner: &String| *owner == user_id;
@@ -95,6 +97,10 @@ fn register(
     let organization_id = text(body, "/organizationId").map_err(early)?;
     if srv.user_by_fingerprint.contains_key(&fingerprint) || srv.accounts.contains_key(user_id) {
         return Err(early(refusal(409, "Key already exists, try logging in")));
+    }
+    if srv.org_read_models.contains_key(organization_id) {
+        // The real API has no answer for this: its insert fails.
+        return Err(early(refusal(500, "Internal Server Error")));
     }
 
     let stored = |refused: HttpResponse| {
