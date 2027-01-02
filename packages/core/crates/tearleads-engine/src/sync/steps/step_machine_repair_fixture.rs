@@ -67,13 +67,14 @@ impl TestActor {
         }
     }
 
-    /// This device's lane. It trusts the device's own signing key.
+    /// This device's lane. It trusts the signing key as the one of `target`, whoever the
+    /// author writes as.
     pub(in crate::sync) fn lane(&self, app_kind: &str) -> DefaultSyncLaneExecutor {
         let keys = self.caller_keys.clone();
         let mut lane = DefaultSyncLaneExecutor::new(self.author.clone(), keys, app_kind, 77);
         lane.register_trusted_signer_key(
             WriterKeyIdentity::new(
-                &self.author.signer_user_id,
+                &self.target.user_id,
                 &self.author.signer_device_id,
                 &self.signer_fp,
             ),
