@@ -1,6 +1,10 @@
 import { expect } from "bun:test";
 import type { Device } from "./device";
-import { readPreparedDocument, readText } from "./documentReads";
+import {
+  localDocumentText,
+  readPreparedDocument,
+  readText,
+} from "./documentReads";
 import { reportOldText } from "./oldTextReport";
 import { addsOnly } from "./refusedEdits";
 import { trace } from "./trace";
@@ -94,25 +98,32 @@ async function expectLatestText(
  * sees nothing written after they lost access. A non-writer may also show
  * the lines of its own refused edits of this document: a reader between those of
  * the latest text, and anyone else also alone. Restored writers must converge.
- * A device that `isAway` names need not be up to date, whoever has it: it may
- * show what its user could read at any time, and its own edits.
+ * A device that `isAway` names is not asked to sync and need not be up to date,
+ * whoever has it: it may hold what its user could read at any time, and its own
+ * edits.
  */
 export async function expectAccess(
   world: World,
   document: SharedDocument,
   isAway: (device: Device) => boolean = () => false,
 ): Promise<void> {
+  const { documentId } = document;
   const checks: Array<Promise<void>> = [];
   for (const user of world.allUsers) {
-    const canRead = world.model.canRead(user.userId, document.documentId);
+    const canRead = world.model.canRead(user.userId, documentId);
     for (const device of user.devices) {
+      if (canRead && !isAway(device)) {
+        checks.push(expectLatestText(world, document, device));
+        continue;
+      }
+      const read = isAway(device)
+        ? localDocumentText(device, documentId)
+        : readText(device, world.documentRef(document));
       checks.push(
-        canRead && !isAway(device)
-          ? expectLatestText(world, document, device)
-          : readText(device, world.documentRef(document)).then((text) => {
-              trace(`${device.label} canRead=${canRead} read=${text}`);
-              assertNoLeak(world, document, device, text);
-            }),
+        read.then((text) => {
+          trace(`${device.label} canRead=${canRead} read=${text}`);
+          assertNoLeak(world, document, device, text);
+        }),
       );
     }
   }

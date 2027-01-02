@@ -66,16 +66,23 @@ const usual = () => null;
 
 // The device goes on by itself after a 202, so the change is on its way. It is
 // not if the server never gets further, or answers something else after all.
-for (const { answers, arrives, server } of [
+for (const { answers, arrives, atLeast, server } of [
   {
     answers: [preparingAnswer, preparingAnswer, usual],
     arrives: true,
+    atLeast: 3,
     server: "is ready soon",
   },
-  { answers: [preparingAnswer], arrives: false, server: "never gets ready" },
+  {
+    answers: [preparingAnswer],
+    arrives: false,
+    atLeast: 3,
+    server: "never gets ready",
+  },
   {
     answers: [preparingAnswer, unavailable],
     arrives: false,
+    atLeast: 2,
     server: "fails then",
   },
 ]) {
@@ -96,7 +103,7 @@ for (const { answers, arrives, server } of [
     const moved = created.moveFolder(alice, from, to);
     if (arrives) await moved;
     else await expect(moved).rejects.toThrow("move did not reach the API");
-    expect(answered).toBeGreaterThanOrEqual(answers.length);
+    expect(answered).toBeGreaterThanOrEqual(atLeast);
     // Long before the time that such a change has at most.
     expect(performance.now() - start).toBeLessThan(15_000);
   }, 60_000);

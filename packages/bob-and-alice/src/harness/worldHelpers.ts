@@ -136,7 +136,8 @@ export async function settleOrganizationMutation(
  * `objectId` is its local id too.
  *
  * A change that waits only because the server is still preparing is on its way,
- * so it gets until the device counts it as refused, or else `timeoutMs`.
+ * so it gets until the device counts it as refused or goes offline, or else
+ * `timeoutMs`.
  */
 export async function requireWriteReachedApi(
   device: Device,
@@ -156,14 +157,19 @@ export async function requireWriteReachedApi(
     const changes = queued.flatMap(({ operations }) => operations);
     const tries = changes.flatMap(({ lastTryError }) => lastTryError ?? []);
     const isPreparing =
-      changes.every(({ lastError }) => lastError === null) &&
+      device.sdk.network.online &&
+      changes.every(
+        ({ lastError, refusalCode, status }) =>
+          lastError === null && !refusalCode && status !== "blocked",
+      ) &&
       tries.length > 0 &&
       tries.every((error) => error.includes(PREPARING_ERROR));
-    if (!isPreparing || performance.now() > deadline) {
+    const left = deadline - performance.now();
+    if (!isPreparing || left <= 0) {
       throw device.failure(`${write} did not reach the API`);
     }
     await Bun.sleep(PREPARING_WAIT_MS);
-    await device.idle();
+    await device.idle(left);
   }
 }
 

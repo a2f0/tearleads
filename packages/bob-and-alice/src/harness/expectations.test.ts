@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "./device";
-import { openAsHeld, readDocument, readText } from "./documentReads";
+import { openAsHeld, readText } from "./documentReads";
 import { expectAccess } from "./expectations";
 import { preparingAnswer } from "./preparingServer";
 import { primary, type SharedDocument, World } from "./world";
@@ -145,17 +145,27 @@ test("a reader comes back while the server prepares, but not for ever", async ()
 }, 90_000);
 
 test("a device that is away may be behind, but shows nothing it never had", async () => {
-  const { alice, bobDevice, note, world } = await sharedNote();
+  const { alice, bobDevice, folder, note, world } = await sharedNote();
   const isAway = (device: Device) => device === bobDevice;
   bobDevice.setOnline(false);
   await world.editDocument(alice, note, "newer\n");
+  const unseen = await world.createDocument(alice, folder, "unseen\n");
+  const sent = bobDevice.transport.history.length;
+  const start = performance.now();
   await expectAccess(world, note, isAway);
+  await expectAccess(world, unseen, isAway);
+  // It is looked at as it is, and does not try to find the note it misses.
+  expect(performance.now() - start).toBeLessThan(10_000);
+  expect(bobDevice.transport.history).toHaveLength(sent);
   // Nobody else may be behind, and it may not either once it is back.
   await expect(
     expectAccess(world, note, (device) => device !== bobDevice),
   ).rejects.toThrow("bob");
 
-  const store = await readDocument(bobDevice, world.documentRef(note));
-  await store?.setText("seed\nunknown\n");
+  const store = await openAsHeld(bobDevice, {
+    containerId: folder.id,
+    documentId: note.documentId,
+  });
+  await store.setText("seed\nunknown\n");
   await expect(expectAccess(world, note, isAway)).rejects.toThrow("bob");
 }, 60_000);

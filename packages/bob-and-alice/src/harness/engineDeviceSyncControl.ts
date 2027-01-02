@@ -136,7 +136,7 @@ async function applyLiveSyncCredentials(
   origin: string,
 ): Promise<void> {
   const session = shell.session.snapshot;
-  const online = shell.network.online && shell.session.syncEnabled;
+  const online = isSyncOnline(shell);
   if (!session.isAuthenticated || !session.userId || !session.authToken) {
     installedSyncStateByClient.delete(engine);
     await engine
@@ -219,15 +219,7 @@ export function syncLiveEngineCredentials(
   );
 }
 
-/**
- * Whether the engine has nothing left to do. Without a network it has nothing
- * that it can do: what it has queued waits until the device is back.
- */
-function isSyncStatusQuiet(
-  status: EngineWasmSyncStatus,
-  isOffline: boolean,
-): boolean {
-  if (isOffline) return !status.activeHttpRequestIds?.length;
+function isSyncStatusQuiet(status: EngineWasmSyncStatus): boolean {
   return (
     status.pendingHttpRequestId === null &&
     status.sessionStanding !== "renewing" &&
@@ -237,9 +229,15 @@ function isSyncStatusQuiet(
   );
 }
 
+function isSyncOnline({ network, session }: Tearleads): boolean {
+  return network.online && session.syncEnabled;
+}
+
 /**
  * Waits for two polls in a row that find the engine quiet. False means the
- * time ran out; an engine that no longer reports has nothing to wait for.
+ * time ran out; an engine that no longer reports has nothing to wait for. One
+ * without a network only has to end its requests: what it has queued waits until
+ * the device is back.
  */
 async function waitForQuietPolls(
   engine: EngineClient,
@@ -258,7 +256,14 @@ async function waitForQuietPolls(
     if (res?.kind !== "syncStatus") {
       return true;
     }
-    consecutiveQuiet = isQuiet(res.status) ? consecutiveQuiet + 1 : 0;
+    const { status } = res;
+    const shell = shellByClient.get(engine);
+    const hasEnded =
+      shell && !isSyncOnline(shell)
+        ? status.pendingHttpRequestId === null &&
+          !status.activeHttpRequestIds?.length
+        : isQuiet(status);
+    consecutiveQuiet = hasEnded ? consecutiveQuiet + 1 : 0;
     if (consecutiveQuiet >= 2) {
       return true;
     }
@@ -285,14 +290,7 @@ export function waitForEngineIdle(
   engine: EngineClient,
   timeoutMs = 20_000,
 ): Promise<boolean> {
-  return waitForQuietPolls(
-    engine,
-    timeoutMs,
-    (status) =>
-      isSyncStatusQuiet(
-        status,
-        shellByClient.get(engine)?.network.online === false,
-      ),
-    () => flushEngineSyncControl(engine),
+  return waitForQuietPolls(engine, timeoutMs, isSyncStatusQuiet, () =>
+    flushEngineSyncControl(engine),
   );
 }
