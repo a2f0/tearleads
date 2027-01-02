@@ -4,9 +4,9 @@
 use serde_json::Value;
 
 use crate::sync::SyncError;
-use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::proj::projections_logs_parse::ContainerKekLogEpochWire;
 use crate::sync::projections::parse_container_kek_log_epochs;
+use crate::sync::transport::fields_parse::{req_epoch, req_str};
 
 /// Borrowed slice of raw container KEK log epoch JSON entries ready for typed parsing.
 #[derive(Debug, Clone, Copy)]
@@ -90,17 +90,9 @@ impl<'a> VerifiedContainerPathRef<'a> {
         let leaf = keks
             .last()
             .ok_or_else(|| SyncError::protocol("container projection missing leaf KEK"))?;
-        let container_id = req_field(leaf, "containerId", "leaf containerKek")?;
-        let epoch_id = req_field(leaf, "containerKeyEpochId", "leaf containerKek")?;
-        let epoch = u32::try_from(
-            leaf.get("containerKeyEpoch")
-                .and_then(Value::as_u64)
-                .filter(|&e| e >= 1)
-                .ok_or_else(|| {
-                    SyncError::protocol("leaf containerKek missing containerKeyEpoch")
-                })?,
-        )
-        .map_err(|_| SyncError::protocol("containerKeyEpoch exceeds u32"))?;
+        let container_id = req_str(leaf, "containerId", "leaf containerKek")?;
+        let epoch_id = req_str(leaf, "containerKeyEpochId", "leaf containerKek")?;
+        let epoch = req_epoch(leaf, "containerKeyEpoch", "leaf containerKek")?;
         Ok(LeafKekLevelMeta {
             container_id,
             epoch_id,

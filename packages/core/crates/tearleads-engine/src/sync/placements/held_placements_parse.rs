@@ -5,8 +5,8 @@ use serde_json::Value;
 use tearleads_client::repos::tombstone_holds::ContainerDocumentTombstoneHold;
 
 use crate::sync::SyncError;
-use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::manifest_epoch::ManifestEpoch;
+use crate::sync::transport::fields_parse::req_str;
 
 /// Where a verified head has the holds that it answers. Only this device fills it: the
 /// decoder drops what a server sends under this name.
@@ -107,7 +107,7 @@ impl<'a> VerifiedDocumentHeadRef<'a> {
             .0
             .get("documentManifest")
             .ok_or_else(|| SyncError::protocol("document projection missing documentManifest"))?;
-        req_field(manifest, "manifestHash", "documentManifest")
+        req_str(manifest, "manifestHash", "documentManifest")
     }
 
     /// Parses the verified [`ManifestEpoch`] from this document projection.

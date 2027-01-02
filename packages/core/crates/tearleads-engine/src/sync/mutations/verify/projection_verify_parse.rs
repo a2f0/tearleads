@@ -4,7 +4,6 @@
 use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet, canonicalize_json};
 
-use crate::sync::mutations::ack_verify::req_str;
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 use crate::sync::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use crate::sync::{SyncError, WriterKeyMap};
@@ -59,6 +58,7 @@ pub(in crate::sync::mutations) use self::event_parse::{
     AccessEventBodyWire, KekLevelWire, KekLevelsWire, KekWrapWire, ManifestStateWire,
     RawManifestWire,
 };
+use crate::sync::transport::fields_parse::req_str;
 
 #[cfg(test)]
 #[path = "projection_verify_parse_tests.rs"]

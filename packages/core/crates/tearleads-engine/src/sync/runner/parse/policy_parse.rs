@@ -5,10 +5,11 @@
 
 use serde_json::Value;
 
-use super::trust_parse::{SignerTripletRef, non_empty_str};
+use super::trust_parse::SignerTripletRef;
 use crate::sync::SyncError;
 use crate::sync::mutations::author::{GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead};
 use crate::sync::steps::policy::step_policy_warmup::parse::MemberEnvelopesWire;
+use crate::sync::transport::fields_parse::req_str;
 use crate::sync::trust::parse::principal_policy_parse::{
     PolicyBundleWire, VerifiedPolicyBundleRef,
 };
@@ -82,20 +83,13 @@ fn req_state_version(state: &Value) -> Result<u64, SyncError> {
         .ok_or_else(|| SyncError::protocol("policy state missing positive version"))
 }
 
-fn req_state_str<'a>(state: &'a Value, field: &str) -> Result<&'a str, SyncError> {
-    state
-        .get(field)
-        .and_then(non_empty_str)
-        .ok_or_else(|| SyncError::Protocol(format!("policy state missing {field}")))
-}
-
 fn parse_policy_state_entry(state: &Value) -> Result<(u64, SignerTripletRef<'_>), SyncError> {
     Ok((
         req_state_version(state)?,
         SignerTripletRef {
-            user_id: req_state_str(state, "signerUserId")?,
-            device_id: req_state_str(state, "signerDeviceId")?,
-            key_fingerprint: req_state_str(state, "signerUserKeyFingerprint")?,
+            user_id: req_str(state, "signerUserId", "policy state")?,
+            device_id: req_str(state, "signerDeviceId", "policy state")?,
+            key_fingerprint: req_str(state, "signerUserKeyFingerprint", "policy state")?,
         },
     ))
 }

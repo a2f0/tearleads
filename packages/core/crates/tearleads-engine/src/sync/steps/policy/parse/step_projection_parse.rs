@@ -7,8 +7,8 @@ use tearleads_core::canonical::StringMap;
 
 use crate::sync::SyncError;
 use crate::sync::crawl::containers::container_roles::signed_metadata_document_id;
-use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::mutations::projection_signers::Signatures;
+use crate::sync::transport::fields_parse::req_str;
 use crate::sync::trust::served_organization::ServedProjectionRef;
 
 /// Borrowed wire-JSON view over an HTTP response from
@@ -230,7 +230,7 @@ pub(in crate::sync) fn parse_container_path_checkpoint_entry<'a>(
     bundle: &'a Value,
     only_folders: Option<&Signatures>,
 ) -> Result<Option<ParsedManifestCheckpointEntry<'a>>, SyncError> {
-    let mh = req_field(bundle, "manifestHash", "container path bundle")?;
+    let mh = req_str(bundle, "manifestHash", "container path bundle")?;
     if only_folders.is_some_and(|sigs| !sigs.contains_folder(mh)) {
         return Ok(None);
     }
@@ -265,8 +265,8 @@ fn parse_bundle_entry<'a>(
     let state = bundle
         .get("state")
         .ok_or_else(|| SyncError::protocol(labels.missing_state))?;
-    let object_id = req_field(state, id_field, labels.state_label)?;
-    let organization_id = req_field(state, "organizationId", labels.state_label)?;
+    let object_id = req_str(state, id_field, labels.state_label)?;
+    let organization_id = req_str(state, "organizationId", labels.state_label)?;
     let epoch = state
         .get("epoch")
         .and_then(Value::as_i64)
@@ -293,7 +293,7 @@ pub(in crate::sync) fn parse_document_checkpoint_wire(
     let manifest = raw
         .get("documentManifest")
         .ok_or_else(|| SyncError::protocol("document projection missing documentManifest"))?;
-    let mh = req_field(manifest, "manifestHash", "documentManifest")?;
+    let mh = req_str(manifest, "manifestHash", "documentManifest")?;
     let doc_entry = parse_bundle_entry(manifest, mh, "documentId", DOCUMENT_BUNDLE_LABELS)?;
     let mut doc_links = StringMap::new();
     collect_manifest_links(std::slice::from_ref(manifest), &mut doc_links);
@@ -349,8 +349,8 @@ fn parse_manifest_currency_ref<'a>(
     let Some(state) = bundle.get("state") else {
         return Ok(None);
     };
-    let organization_id = req_field(state, "organizationId", "manifest state")?;
-    let object_id = req_field(state, id_field, "manifest state")?;
+    let organization_id = req_str(state, "organizationId", "manifest state")?;
+    let object_id = req_str(state, id_field, "manifest state")?;
     let epoch = state.get("epoch").and_then(Value::as_i64);
     Ok(Some(ParsedManifestCurrencyRef {
         object_kind,

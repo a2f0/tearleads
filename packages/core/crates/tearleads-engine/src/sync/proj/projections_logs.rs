@@ -32,18 +32,6 @@ use crate::sync::proj::projections_logs_parse::{
 };
 use crate::sync::trust::device_keys::EpochSecretMap;
 
-/// Recovered historical container KEKs indexed by positive epoch number.
-/// Redacts every secret byte in [`fmt::Debug`].
-#[derive(Clone, Default)]
-pub struct RecoveredContainerKeks {
-    /// Epoch -> 32-byte zeroizing container KEK.
-    pub by_epoch: EpochSecretMap,
-}
-
-tearleads_core::debug_fields! { |it| RecoveredContainerKeks {
-    epochs = it.by_epoch.keys().collect::<Vec<_>>(), keks: "[REDACTED]"
-} }
-
 /// Recovered historical document DEKs indexed by positive epoch number.
 /// Redacts every secret byte in [`fmt::Debug`].
 #[derive(Clone, Default)]
@@ -116,14 +104,13 @@ tearleads_core::debug_fields! { |it| DocumentDekRecoveryInput<'_> {
 pub(crate) fn recover_container_kek_epochs<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
     input: &ContainerKekRecoveryInput<'_>,
-) -> Result<RecoveredContainerKeks, SyncError> {
+) -> Result<EpochSecretMap, SyncError> {
     let current = TaggedKey {
         epoch: input.current_epoch,
         tag: input.current_epoch_id,
         key: input.current_kek,
     };
-    let by_epoch = recover_logged_keys(&ContainerKekLog { crypto, input }, &current)?;
-    Ok(RecoveredContainerKeks { by_epoch })
+    recover_logged_keys(&ContainerKekLog { crypto, input }, &current)
 }
 
 /// Recovers historical document DEKs via (1) current sealed keyring, (2) backward

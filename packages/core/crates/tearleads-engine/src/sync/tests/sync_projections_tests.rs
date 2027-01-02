@@ -320,9 +320,9 @@ fn container_kek_log_recovers_via_bridge_and_wrap_backstop() {
     );
     let parsed_kek_epochs = parse_container_kek_log_epochs(&kek_epochs).unwrap();
     let container_keks = recover_kek_ep3(&eid3, &k3, &parsed_kek_epochs, &parent_map).unwrap();
-    assert_eq!(container_keks.by_epoch.get(&1).unwrap().as_slice(), &k1);
-    assert_eq!(container_keks.by_epoch.get(&2).unwrap().as_slice(), &k2);
-    assert_eq!(container_keks.by_epoch.get(&3).unwrap().as_slice(), &k3);
+    assert_eq!(container_keks.get(&1).unwrap().as_slice(), &k1);
+    assert_eq!(container_keks.get(&2).unwrap().as_slice(), &k2);
+    assert_eq!(container_keks.get(&3).unwrap().as_slice(), &k3);
 
     // Bridge predecessorContainerKeyEpochId disagreeing with epoch 1 log entry MUST fail!
     let mut forged_kek_epochs = parsed_kek_epochs;
@@ -428,7 +428,7 @@ fn recover_kek_ep3(
     k3: &[u8; 32],
     epochs: &[crate::sync::proj::projections_logs_parse::ContainerKekLogEpochWire],
     parents: &StringMap<(String, Zeroizing<[u8; 32]>)>,
-) -> Result<crate::sync::projections::RecoveredContainerKeks, SyncError> {
+) -> Result<crate::sync::device_chain::EpochSecretMap, SyncError> {
     let input = ContainerKekRecoveryInput {
         container_id: ContainerId::new("ctr-kat-1"),
         current_epoch: 3,

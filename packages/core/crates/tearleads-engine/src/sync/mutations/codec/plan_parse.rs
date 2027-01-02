@@ -6,12 +6,12 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet};
 
-use super::ack_parse::req_str;
 use crate::sync::SyncError;
 use crate::sync::crypto_kek::ContainerKekKeyringWire;
 use crate::sync::folder_key_currency::FolderPublicKey;
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 use crate::sync::mutations::projection_verify::ContainerProjectionWire;
+use crate::sync::transport::fields_parse::{req_epoch, req_str};
 use crate::sync::trust::parse::trust_projection_parse::FolderStateRef;
 
 /// Parsed leaf fields and borrowed wire views from a verified container projection.
@@ -257,13 +257,7 @@ pub(crate) fn read_projection_leaf(projection: &Value) -> Result<ProjectionLeaf<
         .ok_or_else(|| SyncError::protocol("leaf state missing positive epoch"))?;
     let parent_id = state.get("parentContainerId").and_then(Value::as_str);
     let system_slot = state.get("systemSlot").and_then(Value::as_str);
-    let key_epoch_u64 = kek
-        .get("containerKeyEpoch")
-        .and_then(Value::as_u64)
-        .filter(|&e| e >= 1)
-        .ok_or_else(|| SyncError::protocol("leaf KEK missing positive containerKeyEpoch"))?;
-    let key_epoch = u32::try_from(key_epoch_u64)
-        .map_err(|_| SyncError::protocol("leaf containerKeyEpoch exceeds u32"))?;
+    let key_epoch = req_epoch(kek, "containerKeyEpoch", "leaf KEK")?;
     let key_epoch_id = req_str(kek, "containerKeyEpochId", "leaf KEK")?;
     let (parent_manifest_bundle, parent_kek) = if path.len() >= 2 {
         (path.get(path.len() - 2), keks.get(keks.len() - 2))

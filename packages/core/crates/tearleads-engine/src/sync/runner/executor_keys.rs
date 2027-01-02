@@ -172,7 +172,7 @@ where
                 parent_keks_by_epoch_id: &parent_keks,
             },
         )?;
-        for (ep, kek) in recovered.by_epoch {
+        for (ep, kek) in recovered {
             let ep_id = compute_container_kek_material_id(cid, ep, &kek)?;
             let _ = known_keks.insert(ep_id, kek);
         }

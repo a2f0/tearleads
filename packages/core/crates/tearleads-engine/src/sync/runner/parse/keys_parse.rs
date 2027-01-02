@@ -12,7 +12,7 @@ use crate::sync::documents::document_stale_heal_seal::{
     build_authorizing_path_refs, collect_authorizing_manifest_hashes, extract_doc_org_id,
 };
 use crate::sync::documents::document_stale_heal_support::{
-    req_field, resolve_verified_wrap_targets, verified_link_set_manifest_hash,
+    resolve_verified_wrap_targets, verified_link_set_manifest_hash,
 };
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::keys::crypto_kek::ContainerKekKeyringWire;
@@ -23,6 +23,7 @@ use crate::sync::proj::projections_citations::{
 use crate::sync::projections::parse_optional_container_kek_keyring;
 use crate::sync::steps::doc::step_doc_parse::ContentKeyBundleWire;
 use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
+use crate::sync::transport::fields_parse::{req_epoch, req_str};
 
 /// Parsed leaf and ancestor KEK metadata from a verified `ContainerWriterProjection`.
 #[derive(Debug)]
@@ -61,8 +62,8 @@ pub(in crate::sync) fn parse_container_projection_leaf_meta(
         .and_then(Value::as_array)
         .and_then(|a| a.last())
         .ok_or_else(|| SyncError::protocol("verified projection missing leaf KEK"))?;
-    let leaf_manifest_hash = req_field(leaf_m, "manifestHash", "leaf manifest")?.to_owned();
-    let leaf_key_epoch_id = req_field(leaf_k, "containerKeyEpochId", "leaf KEK")?.to_owned();
+    let leaf_manifest_hash = req_str(leaf_m, "manifestHash", "leaf manifest")?.to_owned();
+    let leaf_key_epoch_id = req_str(leaf_k, "containerKeyEpochId", "leaf KEK")?.to_owned();
     Ok((leaf_manifest_hash, leaf_key_epoch_id))
 }
 
@@ -80,15 +81,9 @@ pub(in crate::sync) fn parse_container_kek_levels(
     let leaf_kek_level = keks_arr
         .last()
         .ok_or_else(|| SyncError::protocol("container projection missing leaf KEK"))?;
-    let leaf_container_id = req_field(leaf_kek_level, "containerId", "leaf containerKek")?;
-    let leaf_epoch_id = req_field(leaf_kek_level, "containerKeyEpochId", "leaf containerKek")?;
-    let leaf_ep_u64 = leaf_kek_level
-        .get("containerKeyEpoch")
-        .and_then(Value::as_u64)
-        .filter(|&e| e >= 1)
-        .ok_or_else(|| SyncError::protocol("leaf containerKek missing containerKeyEpoch"))?;
-    let leaf_epoch = u32::try_from(leaf_ep_u64)
-        .map_err(|_| SyncError::protocol("containerKeyEpoch exceeds u32"))?;
+    let leaf_container_id = req_str(leaf_kek_level, "containerId", "leaf containerKek")?;
+    let leaf_epoch_id = req_str(leaf_kek_level, "containerKeyEpochId", "leaf containerKek")?;
+    let leaf_epoch = req_epoch(leaf_kek_level, "containerKeyEpoch", "leaf containerKek")?;
     let ancestors = keks_arr.split_last().map_or(&[][..], |(_, rest)| rest);
     let leaf_keyring = parse_optional_container_kek_keyring(leaf_kek_level.get("keyring"));
     Ok(ParsedContainerKekLevels {
@@ -138,12 +133,12 @@ pub(in crate::sync) fn parse_container_path_checkpoints(
     let mut checkpoints = Vec::with_capacity(path.len());
     let mut bundle_rows = Vec::with_capacity(path.len());
     for bundle in path {
-        let mh = req_field(bundle, "manifestHash", "container path bundle")?;
+        let mh = req_str(bundle, "manifestHash", "container path bundle")?;
         let state = bundle
             .get("state")
             .ok_or_else(|| SyncError::protocol("container path bundle missing state"))?;
-        let cid = req_field(state, "containerId", "container path bundle.state")?;
-        let org_id = req_field(state, "organizationId", "container path bundle.state")?;
+        let cid = req_str(state, "containerId", "container path bundle.state")?;
+        let org_id = req_str(state, "organizationId", "container path bundle.state")?;
         let epoch = state.get("epoch").and_then(Value::as_i64).ok_or_else(|| {
             SyncError::protocol("container path bundle.state missing integer epoch")
         })?;

@@ -15,6 +15,7 @@ pub use crate::sync::crawl::containers_types::{
     MAX_CONTAINER_READ_BATCH_LIMIT, MAX_CONTAINER_READ_LANES, SyncWatermarkWire,
 };
 use crate::sync::crawl::places::restore_parse::parse_watermark_opt;
+use crate::sync::transport::fields_parse::req_str;
 use crate::sync::transport::http::SyncHttpClient;
 
 /// Queries `POST /containers/parent-lanes/query`, enforcing lane count, batch
@@ -440,14 +441,6 @@ fn parse_document_page(
         has_more: req_bool(page, "hasMore", "document lane page")?,
         next_watermark: parse_watermark_opt(page.get("nextWatermark"), "doc lane page")?,
     })
-}
-
-#[inline(never)]
-fn req_str<'a>(val: &'a Value, field: &str, label: &str) -> Result<&'a str, SyncError> {
-    val.get(field)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol(format!("{label} missing {field}")))
 }
 
 #[inline(never)]

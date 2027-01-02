@@ -28,7 +28,7 @@ use crate::sync::keys::crypto_records::{
     CONTENT_RECORD_ENCRYPTION_SUITE, compute_document_content_record_ciphertext_hash,
     compute_document_content_record_metadata_hash,
 };
-use crate::sync::proj::projections_bundle_parse::req_non_empty_str as req_str;
+use crate::sync::transport::fields_parse::req_str;
 use crate::sync::{
     SyncError, artifact_from_json, artifact_undefined, hex_lower, verify_obligations,
 };

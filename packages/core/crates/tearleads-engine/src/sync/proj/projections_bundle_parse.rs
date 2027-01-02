@@ -7,6 +7,7 @@ use tearleads_core::canonical::StringSet;
 use crate::sync::SyncError;
 use crate::sync::ids::{DocumentId, ManifestHash};
 use crate::sync::proj::projections_citations::{ProjectionBatchFailure, UsedHeldCitations};
+use crate::sync::transport::fields_parse::{req_epoch, req_str, req_value};
 
 /// Parsed wire slices extracted from a completed container or document access-manifest
 /// bundle prior to `tearleads-core::keying` cryptographic verification.
@@ -51,28 +52,13 @@ pub(crate) fn parse_access_manifest_bundle_parts<'a>(
     bundle: &'a Value,
     label: &str,
 ) -> Result<AccessManifestBundleParts<'a>, SyncError> {
-    let event_bundle = bundle
-        .get("event")
-        .and_then(Value::as_object)
-        .ok_or_else(|| SyncError::Protocol(format!("{label} bundle missing event object")))?;
-    let raw_event = event_bundle
-        .get("event")
-        .ok_or_else(|| SyncError::Protocol(format!("{label} bundle missing event.event")))?;
-    let raw_body = event_bundle
-        .get("body")
-        .ok_or_else(|| SyncError::Protocol(format!("{label} bundle missing event.body")))?;
-    let raw_manifest = bundle
-        .get("manifest")
-        .ok_or_else(|| SyncError::Protocol(format!("{label} bundle missing manifest")))?;
-    let expected_hash = bundle
-        .get("manifestHash")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::Protocol(format!("{label} bundle missing manifestHash")))?;
+    let event = req_value(bundle, "event", label)?;
+    let event_label = "access event";
     Ok(AccessManifestBundleParts {
-        raw_event,
-        raw_body,
-        raw_manifest,
-        expected_manifest_hash: ManifestHash::new(expected_hash),
+        raw_event: req_value(event, "event", event_label)?,
+        raw_body: req_value(event, "body", event_label)?,
+        raw_manifest: req_value(bundle, "manifest", label)?,
+        expected_manifest_hash: ManifestHash::new(req_str(bundle, "manifestHash", label)?),
     })
 }
 
@@ -84,36 +70,16 @@ pub(crate) fn parse_access_manifest_bundle_parts<'a>(
 pub(crate) fn parse_document_content_key_bundle_wire(
     bundle_response: &Value,
 ) -> Result<DocumentContentKeyBundleWire<'_>, SyncError> {
-    let obj = bundle_response
-        .as_object()
-        .ok_or_else(|| SyncError::protocol("contentKeyBundle response must be a JSON object"))?;
-    let document_id = req_non_empty_str(bundle_response, "documentId", "contentKeyBundle")?;
-    let epoch_u64 = obj
-        .get("contentKeyEpoch")
-        .and_then(Value::as_u64)
-        .filter(|&e| e >= 1)
-        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing positive contentKeyEpoch"))?;
-    let content_key_epoch =
-        u32::try_from(epoch_u64).map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))?;
-    let content_key_commitment = obj
-        .get("contentKeyCommitment")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing contentKeyCommitment"))?;
-    let link_set_hash = obj
-        .get("linkSetManifestHash")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing linkSetManifestHash"))?;
-    let signed_bundle = obj
-        .get("signedBundle")
-        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing signedBundle"))?;
+    const BUNDLE: &str = "contentKeyBundle";
+    let text = |field: &str| req_str(bundle_response, field, BUNDLE);
     Ok(DocumentContentKeyBundleWire {
-        document_id: DocumentId::new(document_id),
-        content_key_epoch,
-        content_key_commitment,
-        link_set_manifest_hash: ManifestHash::new(link_set_hash),
-        signed_bundle,
-        predecessor_bridge: obj.get("predecessorBridge"),
-        sealed_keyring: obj.get("sealedKeyring"),
+        document_id: DocumentId::new(text("documentId")?),
+        content_key_epoch: req_epoch(bundle_response, "contentKeyEpoch", BUNDLE)?,
+        content_key_commitment: text("contentKeyCommitment")?,
+        link_set_manifest_hash: ManifestHash::new(text("linkSetManifestHash")?),
+        signed_bundle: req_value(bundle_response, "signedBundle", BUNDLE)?,
+        predecessor_bridge: bundle_response.get("predecessorBridge"),
+        sealed_keyring: bundle_response.get("sealedKeyring"),
     })
 }
 
@@ -126,41 +92,17 @@ pub(in crate::sync) fn parse_batch_failure(
     val: &Value,
     label: &str,
 ) -> Result<ProjectionBatchFailure, SyncError> {
-    let obj = val
-        .as_object()
-        .ok_or_else(|| SyncError::Protocol(format!("{label} failure must be an object")))?;
-    let status_u64 = obj
-        .get("status")
-        .and_then(Value::as_u64)
-        .filter(|s| matches!(s, 403 | 404 | 409))
-        .ok_or_else(|| SyncError::Protocol(format!("{label} failure has invalid status")))?;
-    let status = u16::try_from(status_u64)
-        .map_err(|_| SyncError::Protocol(format!("{label} failure status overflow")))?;
-    let error = obj
-        .get("error")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol(format!("{label} failure missing error")))?
-        .to_owned();
-    let code = obj.get("code").and_then(Value::as_str).map(str::to_owned);
+    let label = format!("{label} failure");
+    let status = val.get("status").and_then(Value::as_u64);
+    let status = status
+        .and_then(|status| u16::try_from(status).ok())
+        .filter(|status| matches!(status, 403 | 404 | 409))
+        .ok_or_else(|| SyncError::Protocol(format!("{label} has invalid status")))?;
     Ok(ProjectionBatchFailure {
         status,
-        code,
-        error,
+        code: val.get("code").and_then(Value::as_str).map(str::to_owned),
+        error: req_str(val, "error", &label)?.to_owned(),
     })
-}
-
-/// Extracts a required non-empty string field from a wire JSON object.
-#[inline(never)]
-pub(in crate::sync) fn req_non_empty_str<'a>(
-    val: &'a Value,
-    field: &str,
-    label: &str,
-) -> Result<&'a str, SyncError> {
-    val.get(field)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol(format!("{label} missing {field}")))
 }
 
 /// Extracts all held citation identifiers referenced by a projection batch

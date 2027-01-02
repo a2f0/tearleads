@@ -382,7 +382,7 @@ impl HydrateContainerKeksStep {
             });
         match recovered {
             Ok(recovered) => {
-                for (ep, kek) in recovered.by_epoch {
+                for (ep, kek) in recovered {
                     let ep_id = compute_container_kek_material_id(&rec.container_id, ep, &kek)?;
                     let _ = deps.exec.known_container_keks_mut().insert(ep_id, kek);
                 }

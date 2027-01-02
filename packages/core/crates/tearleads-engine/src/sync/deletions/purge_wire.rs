@@ -16,7 +16,6 @@ use crate::sync::deletions::purge::{
 use crate::sync::deletions::purge_path::PathStanding;
 use crate::sync::deletions::purge_standing::{PurgeGrounds, PurgeStanding, contradiction};
 use crate::sync::deletions::purge_types::{DocumentPurgeCommitContext, VerifiedContainerPath};
-use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::ids::{ContainerId, DocumentId, ManifestHash, OrganizationId};
 use crate::sync::mutations::author::derive_container_manifest_from_state;
 use crate::sync::runner::executor_peer_collect::collect_missing_projection_signer_users;
@@ -24,6 +23,7 @@ use crate::sync::runner::executor_principal_signers::{
     ReferencedGroupTarget, collect_projection_group_refs,
 };
 use crate::sync::steps::policy::step_projection_checkpoints::collect_manifest_links;
+use crate::sync::transport::fields_parse::req_str;
 use crate::sync::{SyncError, WriterKeyMap, is_sha256_hex};
 
 /// Borrowed manifest identity (`objectId`, `organizationId`, `manifestHash`, `epoch`).
@@ -81,10 +81,10 @@ pub(in crate::sync) fn parse_manifest_identity<'a>(
         .get("epoch")
         .and_then(Value::as_i64)
         .ok_or_else(|| SyncError::protocol("purge proof manifest missing integer epoch"))?;
-    let org = req_field(state, "organizationId", "purge proof state")?;
-    let hash = req_field(bundle, "manifestHash", "purge proof manifest")?;
+    let org = req_str(state, "organizationId", "purge proof state")?;
+    let hash = req_str(bundle, "manifestHash", "purge proof manifest")?;
     Ok(ManifestIdentity {
-        object_id: req_field(state, id_field, "purge proof state")?,
+        object_id: req_str(state, id_field, "purge proof state")?,
         organization_id: OrganizationId::new(org),
         manifest_hash: ManifestHash::new(hash),
         epoch,

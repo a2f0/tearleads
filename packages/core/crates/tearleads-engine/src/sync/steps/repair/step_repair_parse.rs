@@ -5,10 +5,10 @@
 use serde_json::Value;
 
 use crate::sync::SyncError;
-use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::mutations::ContainerProjectionWire;
 use crate::sync::mutations::stale_levels::{container_id, path_states};
 use crate::sync::runner::executor::projection_org_id;
+use crate::sync::transport::fields_parse::req_str;
 use crate::sync::trust::parse::trust_projection_parse::named_devices;
 use crate::sync::trust::principal_sync::ExpectedPrincipalHead;
 
@@ -112,7 +112,7 @@ impl<'a> VerifiedContainerProjectionRef<'a> {
             .ok_or_else(|| {
                 SyncError::protocol("stale container projection missing signed state")
             })?;
-        req_field(leaf_state, "organizationId", "stale container state")
+        req_str(leaf_state, "organizationId", "stale container state")
     }
 
     /// Yields container IDs along the verified projection path from root to leaf.

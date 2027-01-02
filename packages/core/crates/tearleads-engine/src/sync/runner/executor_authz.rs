@@ -7,7 +7,6 @@ use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 
 use crate::sync::SyncError;
-use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::documents::document_sync_types::{
     DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence,
 };
@@ -21,6 +20,7 @@ use crate::sync::runner::parse::authz_parse::{
     HistoricalContentKeyBundlesRef, IndexedContentKeyBundles, VerifiedProjectionManifestIndex,
     canonicalize_target_refs, parse_doc_authz_head, parse_document_id, parse_write_header_deps,
 };
+use crate::sync::transport::fields_parse::req_str;
 
 /// Builds `DocumentWriteAuthorizationEvidence` for the current verified
 /// `doc_projection` head (used for current-head updates).
@@ -105,12 +105,12 @@ pub(crate) fn build_document_write_authorizations_for_updates(
 ) -> Result<StringMap<DocumentWriteAuthorizationEvidence>, SyncError> {
     let mut map = StringMap::new();
     let current = build_current_document_authorization(doc_projection, group_policies)?;
-    let current_manifest_hash = req_field(
+    let current_manifest_hash = req_str(
         &current.document_manifest,
         "manifestHash",
         "documentManifest",
     )?;
-    let current_target_hash = req_field(
+    let current_target_hash = req_str(
         &current.document_kek_targets,
         "documentKeyTargetHash",
         "documentKekTargets",
@@ -132,8 +132,8 @@ pub(crate) fn build_document_write_authorizations_for_updates(
         principal_policies: principal_policies.as_ref(),
     };
     for update in updates {
-        let access_hash = req_field(&update.write_header, "accessManifestHash", "writeHeader")?;
-        let target_hash = req_field(&update.write_header, "targetHash", "writeHeader")?;
+        let access_hash = req_str(&update.write_header, "accessManifestHash", "writeHeader")?;
+        let target_hash = req_str(&update.write_header, "targetHash", "writeHeader")?;
         let key = format!("{access_hash}\0{target_hash}");
         if map.contains_key(&key) {
             if update.authorization_targets.is_some() {

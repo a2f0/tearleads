@@ -18,6 +18,7 @@ use crate::sync::proj::projections_citations::{
     compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
 };
 use crate::sync::provenance::access_records::extract_access_event_from_bundle;
+use crate::sync::transport::fields_parse::{req_epoch, req_str};
 use crate::sync::{SyncError, is_sha256_hex};
 
 /// Borrowed wire JSON view over a server container mutation / rotation / create /
@@ -79,13 +80,7 @@ impl<'a> MetadataDocAckWire<'a> {
             field("targetHash")?,
             field("createdAt")?,
         );
-        let content_key_epoch =
-            crate::sync::documents::document_stale_heal_parse::req_positive_u32(
-                self.0,
-                "contentKeyEpoch",
-                "metadata document ack missing contentKeyEpoch",
-                "metadata contentKeyEpoch exceeds u32",
-            )?;
+        let content_key_epoch = req_epoch(self.0, "contentKeyEpoch", "metadata document ack")?;
         Ok(ParsedMetadataDocAckWire {
             id,
             bundle_digest,
@@ -365,13 +360,7 @@ fn parse_manifest_mutation_base(
 }
 
 fn parse_kek_ack(val: &Value) -> Result<ContainerMutationKekAck, SyncError> {
-    let ep_u64 = val
-        .get("containerKeyEpoch")
-        .and_then(Value::as_u64)
-        .filter(|&e| e >= 1)
-        .ok_or_else(|| SyncError::protocol("containerKek missing positive containerKeyEpoch"))?;
-    let container_key_epoch = u32::try_from(ep_u64)
-        .map_err(|_| SyncError::protocol("containerKek containerKeyEpoch exceeds u32"))?;
+    let container_key_epoch = req_epoch(val, "containerKeyEpoch", "containerKek")?;
     let keyring_hash = match val.get("keyringHash") {
         Some(Value::Null) => None,
         Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
@@ -402,16 +391,4 @@ fn parse_kek_ack(val: &Value) -> Result<ContainerMutationKekAck, SyncError> {
         key_target_hash: field("keyTargetHash")?,
         parent_container_key_epoch_id,
     })
-}
-
-#[inline(never)]
-pub(in crate::sync::mutations) fn req_str<'a>(
-    val: &'a Value,
-    field: &str,
-    label: &str,
-) -> Result<&'a str, SyncError> {
-    match val.get(field).and_then(Value::as_str) {
-        Some(s) if !s.is_empty() => Ok(s),
-        _ => Err(SyncError::Protocol(format!("{label} missing {field}"))),
-    }
 }

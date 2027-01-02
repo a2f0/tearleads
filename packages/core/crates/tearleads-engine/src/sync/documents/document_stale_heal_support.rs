@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 use crate::sync::SyncError;
 pub(in crate::sync) use crate::sync::documents::document_stale_heal_parse::{
     BundleTargetKey, ParsedInlineDekHistory, ParsedStaleContentKeyBundle, VerifiedDocWrapTarget,
-    VerifiedHeadMap, VerifiedTargetEntry, collect_verified_container_heads, req_field,
+    VerifiedHeadMap, VerifiedTargetEntry, collect_verified_container_heads,
     resolve_verified_wrap_targets, verified_link_set_manifest_hash,
 };
 use crate::sync::documents::document_stale_heal_seal::StaleDekLogSpec;

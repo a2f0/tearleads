@@ -14,7 +14,6 @@ use crate::sync::deletions::purge_wire::{
     CanonicalContainerHead, parse_manifest_identity, parse_wire_container_path,
 };
 use crate::sync::documents::document_link_set_parse::parse_doc_link_state;
-use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::ids::{ContainerId, OrganizationId};
 use crate::sync::mutations::author::derive_container_manifest_from_state;
 use crate::sync::runner::executor_authz::extract_verified_container_path_json;
@@ -23,6 +22,7 @@ use crate::sync::runner::executor_principal_signers::{
 };
 use crate::sync::runner::parse::VerifiedPathProjectionRef;
 use crate::sync::steps::policy::step_projection_checkpoints::collect_container_projection_links;
+use crate::sync::transport::fields_parse::req_str;
 use crate::sync::{SyncError, is_sha256_hex};
 
 /// Typed container-path projection of a verified folder `{ path, containerKeks }`,
@@ -465,7 +465,7 @@ pub(in crate::sync) fn parse_purge_claim_signer(
     let event = proof
         .pointer("/purgeEvent/event")
         .ok_or_else(|| SyncError::protocol("purge proof missing purgeEvent.event"))?;
-    let field = |name| req_field(event, name, "purge event").map(str::to_owned);
+    let field = |name| req_str(event, name, "purge event").map(str::to_owned);
     Ok(PurgeClaimSignerFields {
         organization_id: field("organizationId")?,
         signer_user_id: field("signerUserId")?,
