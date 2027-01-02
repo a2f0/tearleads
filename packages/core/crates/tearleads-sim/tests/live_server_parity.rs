@@ -19,9 +19,10 @@ mod script;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use tearleads_client::ports::{HttpPort, PortError};
+use serde_json::{Value, json};
+use tearleads_client::ports::{HttpMethod, HttpPort, PortError};
 use tearleads_host::http_port::{NativeHttpConfig, NativeHttpPort};
-use tearleads_sim::{AppApi, SimError};
+use tearleads_sim::{AppApi, AppWorld, SimError};
 
 use script::{DEVICES, Recorded, Run, script};
 
@@ -101,6 +102,69 @@ fn a_script_gives_the_same_run_twice() -> Result<(), SimError> {
         change(&mut changed[1]);
         assert_eq!(differences(&first, &changed).len(), 1);
     }
+    Ok(())
+}
+
+/// How `api` answers requests that the app does not send.
+fn refusals(start_ms: u64, api: &AppApi) -> Result<Vec<String>, SimError> {
+    const NOBODY: &str = "00000000-0000-4000-8000-000000000001";
+    let register = || AppWorld::register(0x77, &["laptop"], start_ms, api);
+    let mut world = register()?;
+    let root = world.root_folder_id()?;
+    let twice = register().err().map(|error| error.to_string());
+    let mark = world.mark_requests()?;
+    let get = |path: String| (HttpMethod::Get, path, Value::Null);
+    let post = |path: String, body: Value| (HttpMethod::Post, path, body);
+    let asked = [
+        get(format!("/containers/{NOBODY}/kek-log")),
+        get(format!("/documents/{NOBODY}/attachments")),
+        get(format!("/documents/{NOBODY}/dek-log")),
+        get(format!("/documents/{NOBODY}/purge")),
+        get(format!("/blobs/{NOBODY}/download")),
+        get(format!("/containers/{root}/kek-log")),
+        get("/auth/device-states/me".to_owned()),
+        post(format!("/documents/{NOBODY}/sync"), json!({})),
+        post(format!("/documents/{NOBODY}/link"), json!({})),
+        post(format!("/containers/{root}/move"), json!({})),
+        post("/containers/parent-lanes/query".to_owned(), json!({})),
+        post(
+            "/auth/challenge".to_owned(),
+            json!({ "fingerprint": "0".repeat(64) }),
+        ),
+        post("/auth/challenge".to_owned(), json!({})),
+        post("/auth/verify".to_owned(), json!({})),
+        post("/auth/register".to_owned(), json!({})),
+    ];
+    let device = world.device("laptop")?;
+    for (method, path, body) in &asked {
+        for signed_in in [true, false] {
+            device.send_request(*method, path, body, signed_in)?;
+        }
+    }
+    let answers = world.server()?.requests.since(mark, "laptop");
+    let mut refused: Vec<String> = answers
+        .iter()
+        .enumerate()
+        .map(|(index, answer)| {
+            let session = if index % 2 == 0 {
+                "signed in"
+            } else {
+                "no session"
+            };
+            let (route, outcome, code) = (&answer.route, answer.outcome, &answer.code);
+            format!("{route}, {session}: {outcome:?} {code:?}")
+        })
+        .collect();
+    refused.push(format!("a second registration: {twice:?}"));
+    Ok(refused)
+}
+
+#[test]
+#[ignore = "requires live @tearleads/api server; run via `bun run test:rust-live-api`"]
+fn live_api_refuses_like_the_simulator() -> Result<(), SimError> {
+    let start_ms = now_ms();
+    let simulated = refusals(start_ms, &AppApi::simulated())?;
+    assert_eq!(simulated, refusals(start_ms, &live_api())?);
     Ok(())
 }
 
