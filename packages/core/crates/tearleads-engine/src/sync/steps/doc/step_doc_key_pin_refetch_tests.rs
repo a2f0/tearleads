@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{
-    HttpHeader, HttpResponse, PortError, SqlQuery, SqlQueryResult, SqlValue, StoragePort,
+    HttpHeader, HttpRequest, HttpResponse, PortError, SqlQuery, SqlQueryResult, SqlValue,
+    StoragePort,
 };
 use tearleads_client::repos::incidents::list_security_incidents;
 
@@ -9,7 +10,7 @@ use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, PassEntry, ProjectionRefreshKind, PullFinishAction,
 };
-use crate::sync::step_http::SyncStepProgress;
+use crate::sync::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use crate::sync::steps::doc::step_doc_fixtures::{SYNC, lane_in, with_step_deps};
 use crate::sync::steps::doc::step_doc_pull::PullPhase;
 use crate::sync::steps::doc::step_doc_push::RewindAuditState;
@@ -336,6 +337,36 @@ fn live_epoch2_then_state_stale_refetch_epoch1_audits_rewind() {
     assert_single_rewind_incident(&mut db);
 }
 
+/// The server refused an edit: its key is not the one at `pushed`, an epoch and its
+/// commitment. The note is read again, and the server answers with `served`.
+fn refresh_after_mismatch<P: StepPorts>(
+    machine: &mut DocumentSyncStepMachine,
+    deps: &mut StepRuntimeDeps<'_, P>,
+    (old_epoch, old_commitment): (u32, String),
+    served: &Value,
+) -> Result<Option<HttpRequest>, SyncError> {
+    let kind = ProjectionRefreshKind::CommitmentMismatch {
+        old_epoch,
+        old_commitment,
+        original_error: Box::new(SyncError::http_status(
+            400,
+            None,
+            "Document update envelope does not commit to its epoch's content key".to_owned(),
+            None,
+            None,
+        )),
+    };
+    let sub = Box::new(FetchVerifiedProjectionStep::document(REF_DOC_ID));
+    let asked = machine.step_refresh_projection(deps, kind, sub, None)?;
+    assert!(asked.is_some());
+    let DocSyncPhase::RefreshProjection { kind, sub } =
+        std::mem::replace(&mut machine.phase, DocSyncPhase::Done)
+    else {
+        panic!("expected RefreshProjection");
+    };
+    machine.step_refresh_projection(deps, kind, sub, Some(Ok(json_ok_http(served))))
+}
+
 #[test]
 fn commitment_mismatch_refresh_retries_on_change_and_surfaces_original_400_if_unchanged() {
     let (mut exec, _epoch2, epoch1_batch) = signed_epoch1_doc_fixture();
@@ -343,40 +374,12 @@ fn commitment_mismatch_refresh_retries_on_change_and_surfaces_original_400_if_un
     let mut db = open_chacha_db(&dir, "pin.db", 0x56);
     seed_ref_doc(&mut db, &bundle_json(2, "a"));
 
-    let orig_400 = || {
-        SyncError::http_status(
-            400,
-            None,
-            "Document update envelope does not commit to its epoch's content key".to_owned(),
-            None,
-            None,
-        )
-    };
-
     // Case 1: refreshed live projection differs from what was pushed -> retries Fresh.
     let mut m1 = DocumentSyncStepMachine::new("documents", "loc-1", REF_DOC_ID);
     with_step_deps(&mut exec, &mut db, |deps| {
-        let kind = ProjectionRefreshKind::CommitmentMismatch {
-            old_epoch: 2,
-            old_commitment: "a".repeat(64),
-            original_error: Box::new(orig_400()),
-        };
-        let sub = Box::new(FetchVerifiedProjectionStep::document(REF_DOC_ID));
-        assert!(
-            m1.step_refresh_projection(deps, kind, sub, None)
-                .unwrap()
-                .is_some()
-        );
-        let DocSyncPhase::RefreshProjection { kind, sub } =
-            std::mem::replace(&mut m1.phase, DocSyncPhase::Done)
-        else {
-            panic!("expected RefreshProjection");
-        };
-        assert!(
-            m1.step_refresh_projection(deps, kind, sub, Some(Ok(json_ok_http(&epoch1_batch))))
-                .unwrap()
-                .is_none()
-        );
+        let pushed = (2, "a".repeat(64));
+        let asks = refresh_after_mismatch(&mut m1, deps, pushed, &epoch1_batch).unwrap();
+        assert!(asks.is_none());
         assert!(matches!(
             m1.phase,
             DocSyncPhase::StartPass(PassEntry::Fresh)
@@ -391,25 +394,8 @@ fn commitment_mismatch_refresh_retries_on_change_and_surfaces_original_400_if_un
             .unwrap()
             .to_owned();
     with_step_deps(&mut exec, &mut db, |deps| {
-        let kind = ProjectionRefreshKind::CommitmentMismatch {
-            old_epoch: 1,
-            old_commitment: epoch1_comm,
-            original_error: Box::new(orig_400()),
-        };
-        let sub = Box::new(FetchVerifiedProjectionStep::document(REF_DOC_ID));
-        assert!(
-            m2.step_refresh_projection(deps, kind, sub, None)
-                .unwrap()
-                .is_some()
-        );
-        let DocSyncPhase::RefreshProjection { kind, sub } =
-            std::mem::replace(&mut m2.phase, DocSyncPhase::Done)
-        else {
-            panic!("expected RefreshProjection");
-        };
-        let err = m2
-            .step_refresh_projection(deps, kind, sub, Some(Ok(json_ok_http(&epoch1_batch))))
-            .unwrap_err();
+        let pushed = (1, epoch1_comm);
+        let err = refresh_after_mismatch(&mut m2, deps, pushed, &epoch1_batch).unwrap_err();
         assert!(matches!(err, SyncError::HttpStatus(ref h) if h.status == 400));
     });
 }

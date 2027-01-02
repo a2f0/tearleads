@@ -16,6 +16,8 @@ use zeroize::Zeroizing;
 
 use crate::test_support::{TestRng, author_with_keys};
 
+use crate::sync::documents::document_sync_types::WriterKeyIdentity;
+use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::hex_lower;
 use crate::sync::keys::crypto_dek::derive_document_content_key_commitment;
 use crate::sync::keys::crypto_dek_wrap::{
@@ -63,6 +65,22 @@ impl TestActor {
             },
             signer_fp,
         }
+    }
+
+    /// This device's lane. It trusts the device's own signing key.
+    pub(in crate::sync) fn lane(&self, app_kind: &str) -> DefaultSyncLaneExecutor {
+        let keys = self.caller_keys.clone();
+        let mut lane = DefaultSyncLaneExecutor::new(self.author.clone(), keys, app_kind, 77);
+        lane.register_trusted_signer_key(
+            WriterKeyIdentity::new(
+                &self.author.signer_user_id,
+                &self.author.signer_device_id,
+                &self.signer_fp,
+            ),
+            self.author.signer_public_key.clone(),
+        )
+        .unwrap();
+        lane
     }
 }
 

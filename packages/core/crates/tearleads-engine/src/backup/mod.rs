@@ -30,8 +30,9 @@ mod waiting_work;
 
 use tearleads_client::backup::table::{BackupIndex, BackupTable};
 use tearleads_client::backup::{BackupError, DocumentPurgeConflict};
-use tearleads_client::ports::PortError;
+use tearleads_client::ports::{PortError, StoragePort};
 use tearleads_client::repos::RepoError;
+use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_client::schema::SchemaError;
 use thiserror::Error;
 
@@ -75,6 +76,23 @@ pub enum IncidentRecordingOutcome {
     NotRetained,
     /// Recording failed without displacing the restore refusal.
     Failed(String),
+}
+
+impl IncidentRecordingOutcome {
+    /// Stores `incident`, and tells how that went instead of failing: the refusal that it
+    /// reports comes first.
+    pub(crate) fn of_recording<S: StoragePort + ?Sized>(
+        storage: &mut S,
+        incident: &SecurityIncidentWrite,
+    ) -> Self {
+        match append_security_incident(storage, incident) {
+            Ok(Some(recorded)) => Self::Recorded {
+                incident_id: recorded.id,
+            },
+            Ok(None) => Self::NotRetained,
+            Err(err) => Self::Failed(err.to_string()),
+        }
+    }
 }
 
 /// Structured conflict report returned when a backup's

@@ -12,7 +12,6 @@ use tearleads_sqlite::NativeSqliteConnection;
 
 use super::super::container_roles_tests::{DEVICE_ID, ORG_ID, USER_ID, as_name_answer, open_db};
 use crate::editing::{CONTAINER_METADATA_APP_KIND, rename_container, set_container_icon};
-use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_doc::DocumentSyncStepMachine;
@@ -165,14 +164,7 @@ impl Device {
         let mut folder = get_container(&mut db, FOLDER).unwrap().unwrap();
         folder.metadata_document_id = Some(NAME.to_owned());
         upsert_container(&mut db, &folder).unwrap();
-        let keys = actor.caller_keys.clone();
-        let mut exec = DefaultSyncLaneExecutor::new(actor.author.clone(), keys, "documents", 77)
-            .with_runtime_peer_seed(seed);
-        exec.register_trusted_signer_key(
-            WriterKeyIdentity::new(USER_ID, DEVICE_ID, &actor.signer_fp),
-            actor.author.signer_public_key.clone(),
-        )
-        .unwrap();
+        let exec = actor.lane("documents").with_runtime_peer_seed(seed);
         Self {
             busy_after: None,
             db,

@@ -24,9 +24,7 @@ use crate::test_support::json_resp;
 use crate::test_support::{TestRng, step_deps, synced_document};
 
 use crate::sync::SyncError;
-use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
-use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::doc::step_doc::DocumentSyncStepMachine;
 use crate::sync::steps::step_http::{StepHttpEnv, SyncStepProgress};
 use crate::sync::steps::step_machine_repair_fixture::{
@@ -228,13 +226,7 @@ fn sync_below_a_closed_folder(
         doc_batches.insert(0, seq.current_doc_batch);
     }
 
-    let mut exec =
-        DefaultSyncLaneExecutor::new(actor.author.clone(), actor.caller_keys, "documents", 77);
-    exec.register_trusted_signer_key(
-        WriterKeyIdentity::new(USER_ID, DEVICE_ID, &actor.signer_fp),
-        actor.author.signer_public_key.clone(),
-    )
-    .unwrap();
+    let mut exec = actor.lane("documents");
     let mut held = HeldProjectionCitations::default();
     let env = StepHttpEnv {
         api_origin: "https://api.example",

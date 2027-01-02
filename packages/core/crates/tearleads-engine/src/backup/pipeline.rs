@@ -5,7 +5,7 @@
 use tearleads_client::backup::{BackupError, DocumentPurgeConflict};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, RngPort, SqlQuery, StoragePort};
 use tearleads_client::repos::blob_thumbnails::list_blob_thumbnail_keys;
-use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
+use tearleads_client::repos::incidents::SecurityIncidentWrite;
 use tearleads_core::canonical::StringSet;
 
 use crate::blobs::{BlobByteSource, BlobError, BlobStorePort, SliceBlobSource};
@@ -297,13 +297,7 @@ fn record_purge_conflict_incident<S: StoragePort + ?Sized>(
         last_detected_at: now_iso.to_owned(),
         occurrence_count: 1,
     };
-    match append_security_incident(storage, &write) {
-        Ok(Some(rec)) => IncidentRecordingOutcome::Recorded {
-            incident_id: rec.id,
-        },
-        Ok(None) => IncidentRecordingOutcome::NotRetained,
-        Err(err) => IncidentRecordingOutcome::Failed(err.to_string()),
-    }
+    IncidentRecordingOutcome::of_recording(storage, &write)
 }
 
 /// Records the refused purge conflict, and returns the error that reports it.

@@ -65,13 +65,7 @@ impl Fetch {
         let mut rng = TestRng(11);
         let seq =
             build_stale_ancestor_repair_sequence(&mut rng, &actor, ORG_ID, DOCUMENT_ID, false);
-        let mut exec =
-            DefaultSyncLaneExecutor::new(actor.author.clone(), actor.caller_keys, "documents", 77);
-        exec.register_trusted_signer_key(
-            WriterKeyIdentity::new(USER_ID, DEVICE_ID, &actor.signer_fp),
-            actor.author.signer_public_key.clone(),
-        )
-        .unwrap();
+        let exec = actor.lane("documents");
         Self {
             storage,
             exec,
