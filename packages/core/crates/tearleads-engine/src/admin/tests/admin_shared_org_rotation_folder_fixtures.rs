@@ -24,15 +24,15 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::hex_lower;
 use crate::sync::mutations::carried_rekeys::ancestor_projection;
 use crate::sync::mutations::{
-    ChildContainerCreateInput, ContainerMutationAuthor, ContainerRotationPlanInput,
-    ContainerShareRecipient, GroupPrincipalPolicyRef, UserEncryptionTarget,
-    build_child_container_create_plan, build_container_rekey_plan,
+    ChildContainerCreateInput, ContainerRotationPlanInput, ContainerShareRecipient,
+    GroupPrincipalPolicyRef, UserEncryptionTarget, build_child_container_create_plan,
+    build_container_rekey_plan,
 };
 use crate::sync::recipient_checkpoints::{RecipientCheckpoints, extract_member_identities};
 use crate::sync::tests::sync_container_query_helpers::share_container_to;
 use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
 use crate::sync::tests::sync_folder_deletion_helpers::sign_deletion;
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, author_with_keys};
 
 pub(crate) const EDITORS_GRP: &str = "66666666-6666-4666-8666-666666666666";
 /// The server answers in the order of these ids.
@@ -67,13 +67,12 @@ pub(crate) struct OrgWithFolders {
 
 pub(crate) fn actor(user: &RosterUser) -> UserActor {
     UserActor {
-        author: ContainerMutationAuthor {
-            organization_id: ORG_ID.to_owned(),
-            signer_user_id: user.user_id.to_owned(),
-            signer_device_id: user.device_signer_id(),
-            signer_public_key: user.device_sig_pk.clone(),
-            signer_secret_key: Zeroizing::new(user.device_sig_sk.clone()),
-        },
+        author: author_with_keys(
+            ORG_ID,
+            user.user_id,
+            &user.device_signer_id(),
+            (user.device_sig_pk.clone(), user.device_sig_sk.clone()),
+        ),
         target: UserEncryptionTarget {
             user_id: user.user_id.to_owned(),
             user_device_state_hash: user.chain_state_hash.clone(),

@@ -171,7 +171,7 @@ impl DrainPullPagesStep {
         self.dispatch_dek_need(deps, need)
     }
 
-    pub(in crate::sync) fn step_hydrate_current_keks<P: StepPorts>(
+    pub(in crate::sync) fn step_hydrate_keks<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut state: Box<DekRecoveryState>,
@@ -180,49 +180,24 @@ impl DrainPullPagesStep {
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
         match sub.step(deps, incoming) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
-                self.phase = PullPhase::HydrateKeksForCurrentDek { state, sub };
+                self.phase = PullPhase::HydrateKeks { state, sub };
                 return Ok(Some(SyncStepProgress::NeedHttp(req)));
             }
             Ok(SyncStepProgress::Done(())) => {}
             Err(err) => state.kek_log_err = Some(err),
         }
         state.hydrated_kek_logs = true;
-        let need = continue_dek_after_current_kek_logs(
-            deps,
-            &self.document_id,
-            VerifiedDocumentHeadRef::from_verified(&self.doc_projection),
-            *state,
-        )?;
-        self.dispatch_dek_need(deps, need)
-    }
-
-    pub(in crate::sync) fn step_hydrate_log_keks<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        mut state: Box<DekRecoveryState>,
-        mut sub: Box<HydrateContainerKeksStep>,
-        incoming: Option<Result<HttpResponse, PortError>>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        match sub.step(deps, incoming) {
-            Ok(SyncStepProgress::NeedHttp(req)) => {
-                self.phase = PullPhase::HydrateKeksForDekLog { state, sub };
-                return Ok(Some(req));
-            }
-            Ok(SyncStepProgress::Done(())) => {}
-            Err(err) => state.kek_log_err = Some(err),
-        }
-        state.hydrated_kek_logs = true;
-        let fetch = KeyLogFetchStep::new(
-            KeyLogKind::DocumentDek,
-            self.document_id.clone(),
-            None,
-            Some(state.current_epoch),
-        )?;
-        self.phase = PullPhase::FetchDekLog {
-            state,
-            sub: Box::new(fetch),
+        let need = if state.current_dek.is_none() {
+            continue_dek_after_current_kek_logs(
+                deps,
+                &self.document_id,
+                VerifiedDocumentHeadRef::from_verified(&self.doc_projection),
+                *state,
+            )?
+        } else {
+            DekRecoveryNeed::NeedDekLog(state)
         };
-        Ok(None)
+        self.dispatch_dek_need(deps, need)
     }
 
     pub(in crate::sync) fn step_fetch_dek_log<P: StepPorts>(
@@ -256,19 +231,8 @@ impl DrainPullPagesStep {
         need: DekRecoveryNeed,
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
         match need {
-            DekRecoveryNeed::NeedCurrentKekLogs(state) => {
-                self.phase = PullPhase::HydrateKeksForCurrentDek {
-                    state,
-                    sub: Box::new(HydrateContainerKeksStep::new(
-                        self.doc_projection.clone(),
-                        true,
-                        true,
-                    )),
-                };
-                Ok(None)
-            }
-            DekRecoveryNeed::NeedHistoricalKekLogs(state) => {
-                self.phase = PullPhase::HydrateKeksForDekLog {
+            DekRecoveryNeed::NeedKekLogs(state) => {
+                self.phase = PullPhase::HydrateKeks {
                     state,
                     sub: Box::new(HydrateContainerKeksStep::new(
                         self.doc_projection.clone(),

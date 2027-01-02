@@ -11,54 +11,23 @@ use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::document_attribution::{
     AttributionAuthorityKind, list_document_verified_attribution,
 };
-use tearleads_client::repos::documents::{DocumentRecord, upsert_document};
-use tearleads_client::repos::history::{
-    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
-    save_history_checkpoint_cas,
-};
-use tearleads_client::schema::ensure_full_database_schema;
-use tearleads_core::canonical::StringMap;
+use tearleads_client::repos::documents::upsert_document;
 use tearleads_core::keying::document::peer_claim::derive_peer_claim_peer_id;
-use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_sqlite::NativeSqliteConnection;
-use zeroize::Zeroizing;
 
-use crate::blobs::PureRustBulkCrypto;
-use crate::crdt::{
-    create_document_with_peer_id, empty_version_vector, encode_base64, encode_version_vector,
-    export_all_updates,
-};
+use crate::crdt::{create_document_with_peer_id, empty_version_vector, encode_version_vector};
 use crate::editing::{CONTAINER_METADATA_APP_KIND, CreditedHistoryUpdate, DOCUMENTS_APP_KIND};
 use crate::sync::SyncError;
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::documents::peer_claim::{PeerClaimSigner, ensure_peer_claim_in_doc};
-use crate::sync::mutations::author::ContainerMutationAuthor;
-use crate::sync::mutations::wraps::CallerUnwrapKeys;
-use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
-use crate::sync::steps::doc::step_doc::DocumentSyncStepMachine;
-use crate::sync::steps::doc::step_doc_pull::DrainPullPagesStep;
-use crate::sync::steps::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps};
-use crate::test_support::{TestRng, peer_claim_signer, synced_document};
+use crate::sync::steps::doc::step_doc_fixtures::{
+    WRITTEN_AT, adopt_seed, after_reading, empty_db, first_projection, held_document, lane_in,
+    with_step_deps,
+};
+use crate::test_support::{TestRng, peer_claim_signer};
 
-const NOW_ISO: &str = "2026-12-16T00:00:00.000Z";
 const ORG_ID: &str = "org-scoped-1";
-
-fn make_exec(app_kind: &str) -> DefaultSyncLaneExecutor {
-    let (pk, sk) = ml_dsa87_keygen(&[0x42; 32]).unwrap();
-    let author = ContainerMutationAuthor {
-        organization_id: ORG_ID.to_owned(),
-        signer_user_id: "u-self".to_owned(),
-        signer_device_id: "dev-self".to_owned(),
-        signer_public_key: pk,
-        signer_secret_key: Zeroizing::new(sk),
-    };
-    let caller_keys = CallerUnwrapKeys {
-        user_secret_keys_by_fingerprint: StringMap::new(),
-        group_secret_keys_by_epoch_id: StringMap::new(),
-    };
-    DefaultSyncLaneExecutor::new(author, caller_keys, app_kind, 7)
-}
 
 fn make_org_scoped_peer_claim_signer(
     exec: &mut DefaultSyncLaneExecutor,
@@ -80,15 +49,6 @@ fn make_org_scoped_peer_claim_signer(
     signer
 }
 
-fn make_doc_row(app_kind: &str, local_id: &str, doc_id: &str, vv: String) -> DocumentRecord {
-    DocumentRecord {
-        effective_access_level: "admin".to_owned(),
-        snapshot_end_version: vv,
-        updated_at: NOW_ISO.to_owned(),
-        ..synced_document(app_kind, local_id, doc_id)
-    }
-}
-
 fn signed_remote_doc_with_claim(
     doc_id: &str,
     signer: &PeerClaimSigner,
@@ -98,7 +58,9 @@ fn signed_remote_doc_with_claim(
     let peer = derive_peer_claim_peer_id(&signer.public_key, doc_id, salt).unwrap();
     let doc = create_document_with_peer_id(peer).unwrap();
     let mut rng = TestRng(55);
-    assert!(ensure_peer_claim_in_doc(&doc, &mut rng, peer, doc_id, salt, signer, NOW_ISO).unwrap());
+    assert!(
+        ensure_peer_claim_in_doc(&doc, &mut rng, peer, doc_id, salt, signer, WRITTEN_AT).unwrap()
+    );
     mutate(&doc);
     doc.commit();
     let end_vv = encode_version_vector(&doc);
@@ -109,49 +71,32 @@ fn signed_remote_doc_with_claim(
         writer_user_id: signer.user_id.clone(),
         writer_device_id: signer.device_id.clone(),
         writer_key_fingerprint: signer.key_fingerprint.clone(),
-        signed_at: NOW_ISO.to_owned(),
-        created_at: NOW_ISO.to_owned(),
+        signed_at: WRITTEN_AT.to_owned(),
+        created_at: WRITTEN_AT.to_owned(),
     };
     (doc, peer, credited)
 }
 
-fn with_step_deps<T>(
-    exec: &mut DefaultSyncLaneExecutor,
+/// What `peer` wrote in the document counts as written by `user_id`, whom only the
+/// organization knows.
+fn assert_authored(
     db: &mut NativeSqliteConnection,
-    seed: u8,
-    f: impl FnOnce(
-        &mut StepRuntimeDeps<
-            '_,
-            ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,
-        >,
-    ) -> T,
-) -> T {
-    let mut held = HeldProjectionCitations::default();
-    let mut rng = TestRng(seed);
-    let mut deps =
-        StepRuntimeDeps::<ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>> {
-            exec,
-            storage: db,
-            crypto: &PureRustBulkCrypto,
-            rng: &mut rng,
-            blob_store: None,
-            held_citations: &mut held,
-            editing_sessions: None,
-            env: StepHttpEnv {
-                api_origin: "https://api.example",
-                bearer_token: Some("tok"),
-                now_ms: 1_775_520_000_000,
-                now_iso: NOW_ISO,
-            },
-        };
-    f(&mut deps)
+    app_kind: &str,
+    local_id: &str,
+    (peer, user_id): (u64, &str),
+) {
+    let spans = list_document_verified_attribution(db, app_kind, local_id).unwrap();
+    let span = spans
+        .iter()
+        .find(|span| span.peer_id == peer.to_string())
+        .expect("the span must be stored");
+    assert_eq!(span.authority_kind, AttributionAuthorityKind::Authored);
+    assert_eq!(span.author_user_id, user_id);
 }
 
 #[test]
 fn adopted_seed_reconcile_resolves_org_scoped_peer_claim_author() {
-    let mut db = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut db, 1_775_520_000_000).unwrap();
-    let mut exec = make_exec(DOCUMENTS_APP_KIND);
+    let (mut db, mut exec) = (empty_db(), lane_in(ORG_ID, DOCUMENTS_APP_KIND));
     let org_signer = make_org_scoped_peer_claim_signer(&mut exec, "u-org-seed", 0x51);
 
     // Local adopted seed checkpoint with matching seedTag and different peer.
@@ -159,101 +104,40 @@ fn adopted_seed_reconcile_resolves_org_scoped_peer_claim_author() {
     crate::crdt::document_shape::write_seed_tag(&local_doc, "seed-tag-org").unwrap();
     local_doc.get_text("text").insert(0, "Local seed").unwrap();
     local_doc.commit();
-    let local_snap = export_all_updates(&local_doc).unwrap();
-    let local_vv = encode_version_vector(&local_doc);
-    let _ = upsert_document(
-        &mut db,
-        &make_doc_row(
-            DOCUMENTS_APP_KIND,
-            "loc-seed-org",
-            "doc-seed-org",
-            local_vv.clone(),
-        ),
-    )
-    .unwrap();
-    assert!(
-        save_history_checkpoint_cas(
-            &mut db,
-            &DocumentHistoryCheckpoint {
-                app_kind: DOCUMENTS_APP_KIND.to_owned(),
-                local_id: "loc-seed-org".to_owned(),
-                snapshot: encode_base64(&local_snap),
-                end_version_vector: local_vv,
-                revision: "seed-v1".to_owned(),
-                updated_at: NOW_ISO.to_owned(),
-            },
-            None,
-        )
-        .unwrap()
-    );
-    append_history_updates(
-        &mut db,
-        &[DocumentHistoryUpdate {
-            id: "seed-init:upd-1".to_owned(),
-            app_kind: DOCUMENTS_APP_KIND.to_owned(),
-            local_id: "loc-seed-org".to_owned(),
-            update_data: encode_base64(&local_snap),
-            created_at: NOW_ISO.to_owned(),
-            state: HistoryUpdateState::QueuedLocal {
-                update_id: "upd-1".to_owned(),
-                partial: None,
-                rekey_count: 0,
-            },
-        }],
-    )
-    .unwrap();
+    let names = ("loc-seed-org", "doc-seed-org");
+    adopt_seed(&mut db, DOCUMENTS_APP_KIND, names, &local_doc);
 
     let (remote_doc, peer, credited) =
         signed_remote_doc_with_claim("doc-seed-org", &org_signer, |doc| {
             crate::crdt::document_shape::write_seed_tag(doc, "seed-tag-org").unwrap();
             doc.get_text("text").insert(0, "Remote seed").unwrap();
         });
-    let proj = json!({
-        "documentId": "doc-seed-org",
-        "organizationId": ORG_ID,
-        "contentKeyBundle": { "contentKeyEpoch": 1 },
-        "documentManifest": {
-            "manifestHash": "mh-1",
-            "state": { "documentId": "doc-seed-org", "organizationId": ORG_ID, "epoch": 1 },
+    let (mut machine, mut sub) = after_reading(
+        DOCUMENTS_APP_KIND,
+        names,
+        first_projection(ORG_ID, "doc-seed-org"),
+        |verify| {
+            verify.signed = remote_doc;
+            verify.credited = vec![credited];
         },
-    });
-    let mut machine =
-        DocumentSyncStepMachine::new(DOCUMENTS_APP_KIND, "loc-seed-org", "doc-seed-org");
-    machine.doc_projection = Some(proj.clone());
-    let mut sub = DrainPullPagesStep::verify_raw(
-        DOCUMENTS_APP_KIND.to_owned(),
-        "loc-seed-org".to_owned(),
-        "doc-seed-org".to_owned(),
-        proj,
     );
-    let verify = sub.verify.as_mut().unwrap();
-    verify.signed = remote_doc;
-    verify.credited = vec![credited];
 
-    let _ = with_step_deps(&mut exec, &mut db, 11, |deps| {
+    let _ = with_step_deps(&mut exec, &mut db, |deps| {
         machine.finish_adopted_seed_reconcile(deps, &mut sub, "seed-tag-org")
     })
     .unwrap();
 
-    let spans =
-        list_document_verified_attribution(&mut db, DOCUMENTS_APP_KIND, "loc-seed-org").unwrap();
-    let span = spans
-        .iter()
-        .find(|s| s.peer_id == peer.to_string())
-        .expect("reconciled seed span must be stored");
-    assert_eq!(
-        span.authority_kind,
-        AttributionAuthorityKind::Authored,
-        "org-scoped PeerClaim signer must resolve as Authored during adopted-seed reconcile"
+    assert_authored(
+        &mut db,
+        DOCUMENTS_APP_KIND,
+        "loc-seed-org",
+        (peer, "u-org-seed"),
     );
-    assert_eq!(span.author_user_id, "u-org-seed");
 }
 
 #[test]
 fn replace_damaged_name_resolves_org_scoped_peer_claim_author() {
-    let mut db = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut db, 1_775_520_000_000).unwrap();
-    let mut exec = make_exec(CONTAINER_METADATA_APP_KIND);
+    let (mut db, mut exec) = (empty_db(), lane_in(ORG_ID, CONTAINER_METADATA_APP_KIND));
     let org_signer = make_org_scoped_peer_claim_signer(&mut exec, "u-org-folder", 0x52);
 
     let folder_id = "folder-dmg-1";
@@ -264,22 +148,14 @@ fn replace_damaged_name_resolves_org_scoped_peer_claim_author() {
             parent_id: Some("root-1".to_owned()),
             metadata_document_id: Some(meta_doc_id.to_owned()),
             display_name: Some("Old Name".to_owned()),
-            server_created_at: Some(NOW_ISO.to_owned()),
-            server_updated_at: Some(NOW_ISO.to_owned()),
-            ..ContainerRecord::new(folder_id, ORG_ID, "admin", NOW_ISO)
+            server_created_at: Some(WRITTEN_AT.to_owned()),
+            server_updated_at: Some(WRITTEN_AT.to_owned()),
+            ..ContainerRecord::new(folder_id, ORG_ID, "admin", WRITTEN_AT)
         },
     )
     .unwrap();
-    let _ = upsert_document(
-        &mut db,
-        &make_doc_row(
-            CONTAINER_METADATA_APP_KIND,
-            folder_id,
-            meta_doc_id,
-            empty_version_vector(),
-        ),
-    )
-    .unwrap();
+    let row = held_document(CONTAINER_METADATA_APP_KIND, folder_id, meta_doc_id);
+    let _ = upsert_document(&mut db, &row).unwrap();
 
     let (remote_doc, peer, credited) =
         signed_remote_doc_with_claim(meta_doc_id, &org_signer, |doc| {
@@ -287,51 +163,31 @@ fn replace_damaged_name_resolves_org_scoped_peer_claim_author() {
                 .insert("name", "Repaired Folder")
                 .unwrap();
         });
-    let proj = json!({
-        "documentId": meta_doc_id,
-        "organizationId": ORG_ID,
-        "contentKeyBundle": { "contentKeyEpoch": 1 },
-        "documentManifest": {
-            "manifestHash": "mh-meta",
-            "state": { "documentId": meta_doc_id, "organizationId": ORG_ID, "epoch": 1 },
-        },
-        "authorizingContainerPaths": [{
-            "path": [{
-                "state": {
-                    "containerId": folder_id,
-                    "metadataDocumentId": meta_doc_id,
-                },
-            }],
+    let mut proj = first_projection(ORG_ID, meta_doc_id);
+    proj["authorizingContainerPaths"] = json!([{
+        "path": [{
+            "state": { "containerId": folder_id, "metadataDocumentId": meta_doc_id },
         }],
-    });
-    let mut machine =
-        DocumentSyncStepMachine::new(CONTAINER_METADATA_APP_KIND, folder_id, meta_doc_id);
-    machine.doc_projection = Some(proj.clone());
-    let mut sub = DrainPullPagesStep::verify_raw(
-        CONTAINER_METADATA_APP_KIND.to_owned(),
-        folder_id.to_owned(),
-        meta_doc_id.to_owned(),
+    }]);
+    let (mut machine, mut sub) = after_reading(
+        CONTAINER_METADATA_APP_KIND,
+        (folder_id, meta_doc_id),
         proj,
+        |verify| {
+            verify.signed = remote_doc;
+            verify.credited = vec![credited];
+        },
     );
-    let verify = sub.verify.as_mut().unwrap();
-    verify.signed = remote_doc;
-    verify.credited = vec![credited];
 
-    let _ = with_step_deps(&mut exec, &mut db, 12, |deps| {
+    let _ = with_step_deps(&mut exec, &mut db, |deps| {
         machine.replace_damaged_name(deps, &mut sub, SyncError::protocol("damaged"))
     })
     .unwrap();
 
-    let spans = list_document_verified_attribution(&mut db, CONTAINER_METADATA_APP_KIND, folder_id)
-        .unwrap();
-    let span = spans
-        .iter()
-        .find(|s| s.peer_id == peer.to_string())
-        .expect("replaced damaged-name span must be stored");
-    assert_eq!(
-        span.authority_kind,
-        AttributionAuthorityKind::Authored,
-        "org-scoped PeerClaim signer must resolve as Authored during replace_damaged_name"
+    assert_authored(
+        &mut db,
+        CONTAINER_METADATA_APP_KIND,
+        folder_id,
+        (peer, "u-org-folder"),
     );
-    assert_eq!(span.author_user_id, "u-org-folder");
 }

@@ -12,6 +12,7 @@ import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "@tearleads/bob-and-alice/harness/expectations";
+import { servedDocument } from "@tearleads/bob-and-alice/harness/servedState";
 import {
   type SharedDocument,
   type User,
@@ -42,9 +43,7 @@ async function expectContentKey(
   { documentId }: SharedDocument,
   expected: { readonly epoch: number; readonly stale?: true },
 ): Promise<void> {
-  const projection = await device.sdk.containerContents
-    .workflowRuntime()
-    .apiClient.getDocumentWriterProjection(documentId);
+  const projection = await servedDocument(device, documentId);
   expect(projection?.contentKeyBundleStale).toBe(expected.stale);
   expect(projection?.contentKeyBundle.contentKeyEpoch).toBe(expected.epoch);
 }

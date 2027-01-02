@@ -42,15 +42,17 @@ export function BloodPressureFields(
       emptyLabel="No readings"
       graph={<BloodPressureGraph readings={params.rows} />}
       listLabel="Readings"
-      renderEditFields={(controlsDisabled) => (
-        <TrackerNameEditFields
-          ariaLabel="Blood pressure tracker name"
-          controlsDisabled={controlsDisabled}
-          label="Tracker Name"
-          placeholder="Morning readings"
-          tracker={params}
-        />
-      )}
+      renderDocumentFields={({ controlsDisabled, isEditing }) =>
+        isEditing ? (
+          <TrackerNameEditFields
+            ariaLabel="Blood pressure tracker name"
+            controlsDisabled={controlsDisabled}
+            label="Tracker Name"
+            placeholder="Morning readings"
+            tracker={params}
+          />
+        ) : null
+      }
       renderEditRow={(row) => <BloodPressureReadingEditRow {...row} />}
       renderQuickAdd={(form) => <BloodPressureQuickAdd {...form} />}
       renderReadRow={(row) => <BloodPressureReadingReadRow {...row} />}

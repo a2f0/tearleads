@@ -8,14 +8,7 @@ use crate::sync::steps::step_machine_attach_security_tests::seed_loro_doc;
 
 /// Recovers `bytes`, which `label.pdf` had in the slot of the note.
 pub(super) fn recovery_of_label(bytes: &[u8]) -> RecoverDetachedAttachmentsStepMachine {
-    let slot = RecoverDetachedTargetSlot {
-        slot_id: "slot-1".to_owned(),
-        name: "label.pdf".to_owned(),
-        mime_type: None,
-        byte_length: u64::try_from(bytes.len()).unwrap(),
-        content_sha256: hex_lower(&sha256_bytes(bytes)),
-    };
-    RecoverDetachedAttachmentsStepMachine::new("local-1", "doc-1", vec![slot])
+    recovery_of("label.pdf", None, bytes)
 }
 
 #[test]

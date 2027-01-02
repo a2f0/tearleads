@@ -29,13 +29,9 @@
   flex-direction: column;
   gap: 0.5rem;
   padding: 0.75rem 0.875rem;
-  border: 1px solid
-    var(--color-border, color-mix(in srgb, currentColor 16%, transparent));
+  border: 1px solid var(--color-hairline);
   border-radius: 0.75rem;
-  background: var(
-    --color-surface,
-    color-mix(in srgb, currentColor 4%, transparent)
-  );
+  background: color-mix(in srgb, currentColor 4%, transparent);
 }
 
 .media-preview-audio-controls {
@@ -46,8 +42,7 @@
 }
 
 .media-preview-audio-button {
-  border: 1px solid
-    var(--color-border, color-mix(in srgb, currentColor 16%, transparent));
+  border: 1px solid var(--color-hairline);
   border-radius: 9999px;
   background: transparent;
   color: inherit;
@@ -56,9 +51,9 @@
 
 .media-preview-audio-button--primary {
   --icon-button-size: calc(var(--control-height) * 1.25);
-  border-color: var(--color-accent, currentColor);
-  background: var(--color-accent, currentColor);
-  color: var(--color-accent-foreground, #ffffff);
+  border-color: var(--emphasis-surface);
+  background: var(--emphasis-surface);
+  color: var(--emphasis-text);
 }
 
 .media-preview-audio-button:disabled {
@@ -69,7 +64,7 @@
 .media-preview-audio-scrubber {
   flex: 1 1 auto;
   min-width: 4rem;
-  accent-color: var(--color-accent, currentColor);
+  accent-color: currentColor;
 }
 
 .media-preview-audio-time {

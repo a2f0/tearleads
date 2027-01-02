@@ -32,7 +32,7 @@ export const faultHandlers: OperationHandlers<
     },
     run(state, operation) {
       const { device, user } = namedDevice(state, operation.device);
-      return dropRealtimeHubUnder(device, state.world.root(user).id);
+      return dropRealtimeHubUnder(device, named(state.rootIds, user.name));
     },
   },
   restoreLostEdit: {

@@ -127,8 +127,8 @@ async function serve(
 
 /**
  * One real API per test process, over real HTTP and WebSocket: every device
- * talks to it through the SDK's own `ApiClient` and realtime socket, exactly
- * as a deployed client would.
+ * talks to it through its own engine and realtime socket, exactly as a deployed
+ * client would.
  */
 export function startApiServer(): Promise<string> {
   origin ??= (async () => {

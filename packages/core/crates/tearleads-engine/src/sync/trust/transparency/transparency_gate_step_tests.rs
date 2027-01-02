@@ -17,39 +17,27 @@ use tearleads_client::repos::identity_pins::{
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_core::transparency::{LogProofBundle, TransparencyTrustManifest};
-use tearleads_sqlite::NativeSqliteConnection;
-use zeroize::Zeroizing;
 
 use super::transparency_gate_tests::{
     IdentityProofFixture, NOW_ISO, ORIGIN, assert_no_incidents, has_pin, known_sizes_from_request,
     now_unix, pinned_sizes, setup_log,
 };
-use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::auth::ExpectedUserIdentityFingerprints;
 use crate::sync::deletions::purge_signers::VouchForSignersStep;
 use crate::sync::device_chain_history::fetch_user_identity_unpinned;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::executor_peer_warmup::PeerChainWarmupStep;
-use crate::sync::mutations::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
+use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
-use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
+use crate::sync::step_http::{StepHttpEnv, SyncStepProgress};
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
-use crate::test_support::TestRng;
-
-type TestStepDeps<'a> =
-    StepRuntimeDeps<'a, ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>>;
+use crate::test_support::{TestRng, TestStepDeps, author_with_keys, step_deps};
 
 pub(super) fn make_executor(manifest: TransparencyTrustManifest) -> DefaultSyncLaneExecutor {
     let (pk, sk) = ml_dsa87_keygen(&[0x33; 32]).unwrap();
-    let author = ContainerMutationAuthor {
-        organization_id: "org-1".to_owned(),
-        signer_user_id: "user-self".to_owned(),
-        signer_device_id: "dev-self".to_owned(),
-        signer_public_key: pk,
-        signer_secret_key: Zeroizing::new(sk),
-    };
+    let author = author_with_keys("org-1", "user-self", "dev-self", (pk, sk));
     let mut exec =
         DefaultSyncLaneExecutor::new(author, CallerUnwrapKeys::default(), "workspace", 1);
     exec.set_transparency_manifest(Some(manifest));
@@ -239,17 +227,7 @@ fn unpinned_peer_warmup_and_purge_signers_enforce_transparency() {
         now_ms: now_unix() * 1_000,
         now_iso: NOW_ISO,
     };
-    let mut deps =
-        StepRuntimeDeps::<ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>> {
-            exec: &mut exec,
-            storage: &mut db,
-            blob_store: None,
-            crypto: &PureRustBulkCrypto,
-            rng: &mut rng,
-            held_citations: &mut held_citations,
-            editing_sessions: None,
-            env,
-        };
+    let mut deps = step_deps(&mut exec, &mut db, &mut rng, &mut held_citations, env);
 
     assert_warmup_enforces(&mut deps, &u2, &b2, (1, 1), (2, 2), false);
     assert_warmup_enforces(&mut deps, &u3, &b3, (2, 2), (3, 3), true);

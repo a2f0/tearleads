@@ -31,7 +31,7 @@ use crate::sync::tests::sync_container_test_helpers::{
 };
 use crate::sync::tests::sync_purge_tests::{pin_head, seed_local_note};
 use crate::sync::tests::sync_transport_tests::json_resp;
-use crate::test_support::{FixedClock, TestRng};
+use crate::test_support::{FixedClock, TestRng, TestStepDeps};
 
 use crate::sync::SyncError;
 pub(in crate::sync) use crate::sync::deletions::purge_world_people::{
@@ -53,13 +53,10 @@ use crate::sync::steps::doc::step_doc_purge::RecoverDocumentPurgeStep;
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::steps::policy::step_projection_checkpoints::accept_container_projection;
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
-use crate::sync::steps::step_http::{
-    ConcreteStepPorts, StepRuntimeDeps, SyncStepProgress, run_step_machine_blocking,
-};
+use crate::sync::steps::step_http::{SyncStepProgress, run_step_machine_blocking};
 use crate::sync::trust::recipient_checkpoints::RecipientCheckpoints;
 
-pub(in crate::sync) type WorldPorts =
-    ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, SplitMixRng>;
+pub(in crate::sync) type WorldDeps<'a> = TestStepDeps<'a, NativeSqliteConnection, SplitMixRng>;
 
 /// Everything is in here. Alice made it and shared it with [`TEAM`].
 pub(in crate::sync) const ROOT: &str = "ctr-root";
@@ -437,7 +434,7 @@ impl World {
     pub(in crate::sync) fn run<T>(
         &mut self,
         advance: impl FnMut(
-            &mut StepRuntimeDeps<'_, WorldPorts>,
+            &mut WorldDeps<'_>,
             Option<Result<HttpResponse, PortError>>,
         ) -> Result<SyncStepProgress<T>, SyncError>,
     ) -> Result<T, SyncError> {

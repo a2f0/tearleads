@@ -10,6 +10,7 @@ import {
   readMemberKeyEpoch,
 } from "../../harness/groupKeyEpochs";
 import { readServedFolder } from "../../harness/servedFolder";
+import { servedDocument } from "../../harness/servedState";
 import { letADayPassSinceKeyLooks } from "../../harness/sharedRotationRuns";
 import { until } from "../../harness/until";
 import type { Folder, SharedDocument, User } from "../../harness/world";
@@ -75,11 +76,7 @@ async function openDocumentKey(
   document: SharedDocument,
   containerKek: Uint8Array,
 ): Promise<Uint8Array> {
-  const { apiClient } = device.sdk.containerContents.workflowRuntime();
-  apiClient.evictDocumentWriterProjection(document.documentId);
-  const projection = await apiClient.getDocumentWriterProjection(
-    document.documentId,
-  );
+  const projection = await servedDocument(device, document.documentId);
   const bundle = projection?.contentKeyBundle;
   const target = bundle?.targets.find(
     ({ containerId }) => containerId === folder.id,

@@ -24,11 +24,9 @@ use crate::crdt::document_shape::{
 };
 use crate::crdt::{create_document_with_peer_id, encode_base64, export_updates_since};
 use crate::sync::tests::sync_container_test_helpers::{UserActor, make_root_plan, signer_keys_for};
-use crate::test_support::SyncPage;
-use crate::test_support::json_resp;
 use crate::test_support::{
-    AttachmentBindingIds, AttachmentTestFixture, TestRng, build_signed_attachment_summary_json,
-    seed_document_stub,
+    AttachmentBindingIds, AttachmentTestFixture, SyncPage, TestRng, TestStepDeps,
+    build_signed_attachment_summary_json, json_resp, seed_document_stub,
 };
 
 use super::{SEC_ENV, fixture_exec, hydrate_doc_projection, sec_deps, seed_loro_doc};
@@ -48,7 +46,7 @@ use crate::sync::steps::attach::step_attach_hydrate::HydrateAttachmentsStep;
 use crate::sync::steps::attach::step_attach_hydrate_download::HydrateDownloadLimits;
 use crate::sync::steps::doc::step_doc_pull::DrainPullPagesStep;
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
-use crate::sync::steps::step_http::{ConcreteStepPorts, StepRuntimeDeps, SyncStepProgress};
+use crate::sync::steps::step_http::SyncStepProgress;
 use crate::sync::trust::held_people_fixtures::{FOLDER, Person, shared_by, two_danas};
 
 const NOW_MS: i64 = 1_775_044_800_000;
@@ -194,10 +192,7 @@ fn assert_hash_mismatch_and_unpinned(
 
 fn drive_pull(
     step: &mut DrainPullPagesStep,
-    deps: &mut StepRuntimeDeps<
-        '_,
-        ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,
-    >,
+    deps: &mut TestStepDeps<'_>,
     dana: &Person,
     update_json: &Value,
 ) -> Result<Value, SyncError> {
@@ -244,21 +239,10 @@ fn run_pull_with_dana(
     let mut exec = lane_for_alice(&alice);
     let mut rng = TestRng(seed);
     let mut held = HeldProjectionCitations::default();
-    let mut step = if verify_only {
-        DrainPullPagesStep::verify_raw(
-            "note".to_owned(),
-            "loc-1".to_owned(),
-            DOC.to_owned(),
-            doc_proj,
-        )
-    } else {
-        DrainPullPagesStep::pull_all(
-            "note".to_owned(),
-            "loc-1".to_owned(),
-            DOC.to_owned(),
-            doc_proj,
-        )
-    };
+    let mut step = DrainPullPagesStep::pull_all("note", "loc-1", DOC, doc_proj);
+    if verify_only {
+        step = step.verifying();
+    }
     let res = {
         let mut deps = sec_deps(&mut exec, &mut db, None, &mut rng, &mut held);
         drive_pull(&mut step, &mut deps, dana, &update_json)

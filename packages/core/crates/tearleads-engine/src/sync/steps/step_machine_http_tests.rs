@@ -19,11 +19,10 @@ use tearleads_client::ports::{
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_sqlite::NativeSqliteConnection;
-use zeroize::Zeroizing;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::test_support::json_resp;
-use crate::test_support::{FixedClock, TestRng};
+use crate::test_support::{FixedClock, TestRng, author_with_keys, step_deps};
 
 use crate::sync::SyncError;
 use crate::sync::attachments::{
@@ -40,8 +39,7 @@ use crate::sync::steps::attach::step_attach_hydrate_download::{
     start_blob_download,
 };
 use crate::sync::steps::step_http::{
-    ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
-    run_step_machine_blocking,
+    StepHttpEnv, SyncStepProgress, decode_step_json_response, run_step_machine_blocking,
 };
 use crate::sync::transport::http::SyncHttpClient;
 use crate::sync::transport::lane_ports::SyncLanePorts;
@@ -58,13 +56,7 @@ impl HttpPort for QueuedHttp {
 
 fn make_author(seed: u8) -> ContainerMutationAuthor {
     let (pk, sk) = ml_dsa87_keygen(&[seed; 32]).unwrap();
-    ContainerMutationAuthor {
-        organization_id: "org-1".to_owned(),
-        signer_user_id: "u-1".to_owned(),
-        signer_device_id: "d-1".to_owned(),
-        signer_public_key: pk,
-        signer_secret_key: Zeroizing::new(sk),
-    }
+    author_with_keys("org-1", "u-1", "d-1", (pk, sk))
 }
 
 #[test]
@@ -188,17 +180,7 @@ fn ranged_blob_download_assembles_chunks_and_enforces_unranged_limit() {
         now_ms: 1_775_044_800_000,
         now_iso: "2026-04-07T00:00:00.000Z",
     };
-    let deps =
-        StepRuntimeDeps::<ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>> {
-            exec: &mut exec,
-            storage: &mut storage,
-            blob_store: None,
-            crypto: &PureRustBulkCrypto,
-            rng: &mut rng,
-            held_citations: &mut held,
-            editing_sessions: None,
-            env,
-        };
+    let deps = step_deps(&mut exec, &mut storage, &mut rng, &mut held, env);
 
     let blob_bytes: Vec<u8> = (0..2500_usize)
         .map(|i| u8::try_from(i % 251).unwrap())

@@ -1,3 +1,4 @@
+import { removeDevice } from "@tearleads/bob-and-alice/harness/deviceRemoval";
 import { primary } from "@tearleads/bob-and-alice/harness/world";
 import {
   findDevice,
@@ -10,7 +11,7 @@ import type { OperationHandlers } from "./operationHandler";
 
 /** What happens to the installs themselves. */
 export const deviceHandlers: OperationHandlers<
-  "goOffline" | "goOnline" | "newDevice" | "restartDevice"
+  "goOffline" | "goOnline" | "newDevice" | "removeDevice" | "restartDevice"
 > = {
   goOffline: {
     canApply(state, { device: label }) {
@@ -47,6 +48,26 @@ export const deviceHandlers: OperationHandlers<
           name === user && devices.length < MAX_DEVICES_PER_USER,
       ),
     run: (state, { user }) => state.world.newDevice(namedUser(state, user)),
+  },
+  removeDevice: {
+    canApply(state, { by, device: label }) {
+      const found = findDevice(state, label);
+      const remover = findDevice(state, by);
+      return (
+        found !== null &&
+        remover !== null &&
+        found.user === remover.user &&
+        found.user.devices.length > 1 &&
+        // Alice's first device runs the organization and makes the faults.
+        found.device !== primary(state.alice) &&
+        !isOffline(remover.device)
+      );
+    },
+    run(state, operation) {
+      const { device, user } = namedDevice(state, operation.device);
+      const { device: by } = namedDevice(state, operation.by);
+      return removeDevice(state.world, user, device, by);
+    },
   },
   restartDevice: {
     canApply: (state, { device }) => findDevice(state, device) !== null,

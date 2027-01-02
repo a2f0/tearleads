@@ -20,7 +20,7 @@ use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, authed_mock_client, make_root_plan,
 };
 use crate::sync::tests::sync_transport_tests::json_resp;
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, TestStepDeps};
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_link_set::{
@@ -37,14 +37,10 @@ use crate::sync::steps::repair::step_recipient_refresh_fixtures::{
     AFTER, BEFORE, CLOCK, Team, cited_version, policy_answer, stop,
 };
 use crate::sync::steps::repair::step_repair::RepairDocumentAncestorsStep;
-use crate::sync::steps::step_http::{
-    ConcreteStepPorts, StepRuntimeDeps, SyncStepProgress, run_step_machine_blocking,
-};
+use crate::sync::steps::step_http::{SyncStepProgress, run_step_machine_blocking};
 use crate::sync::steps::step_machine_repair_tests::seed_typed_places_from_projection;
 
 pub(crate) const FOLDER: &str = "ctr-left-out";
-
-type LanePorts = ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, SplitMixRng>;
 
 /// The folder with a document in it, and a server that takes what is sent. An ordinary
 /// folder looks the same if the server keeps its newer state back.
@@ -145,7 +141,7 @@ impl LeftOut {
     pub(in crate::sync) fn run_machine<T>(
         &mut self,
         step: impl FnMut(
-            &mut StepRuntimeDeps<'_, LanePorts>,
+            &mut TestStepDeps<'_, NativeSqliteConnection, SplitMixRng>,
             Option<Result<HttpResponse, PortError>>,
         ) -> Result<SyncStepProgress<T>, SyncError>,
     ) -> Result<T, SyncError> {

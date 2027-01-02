@@ -78,21 +78,23 @@ export function WeightFields(
       emptyLabel="No entries"
       graph={<WeightGraph entries={params.rows} unit={unit} />}
       listLabel="Entries"
-      renderEditFields={(controlsDisabled) => (
-        <TrackerNameEditFields
-          ariaLabel="Weight tracker name"
-          controlsDisabled={controlsDisabled}
-          label="Tracker Name"
-          placeholder="Morning weigh-ins"
-          tracker={params}
-        >
-          <WeightUnitEditField
+      renderDocumentFields={({ controlsDisabled, isEditing }) =>
+        isEditing ? (
+          <TrackerNameEditFields
+            ariaLabel="Weight tracker name"
             controlsDisabled={controlsDisabled}
-            onChangeUnit={onChangeUnit}
-            unit={unit}
-          />
-        </TrackerNameEditFields>
-      )}
+            label="Tracker Name"
+            placeholder="Morning weigh-ins"
+            tracker={params}
+          >
+            <WeightUnitEditField
+              controlsDisabled={controlsDisabled}
+              onChangeUnit={onChangeUnit}
+              unit={unit}
+            />
+          </TrackerNameEditFields>
+        ) : null
+      }
       renderEditRow={(row) => <WeightEntryEditRow {...row} />}
       renderQuickAdd={(form) => <WeightQuickAdd {...form} unit={unit} />}
       renderReadRow={(row) => <WeightEntryReadRow {...row} />}

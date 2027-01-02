@@ -1,7 +1,6 @@
 //! Pull-page DEK unwrapping, page application, and frontier request builder
 //! helpers for [`crate::sync::steps::doc::step_doc_pull::DrainPullPagesStep`].
 
-use serde_json::Value;
 use tearleads_client::repos::verdicts::get_document_sync_progress;
 use zeroize::Zeroizing;
 
@@ -68,8 +67,9 @@ pub(in crate::sync) struct DekRecoveryState {
 }
 
 pub(in crate::sync) enum DekRecoveryNeed {
-    NeedCurrentKekLogs(Box<DekRecoveryState>),
-    NeedHistoricalKekLogs(Box<DekRecoveryState>),
+    /// Older keys of the folders, for the document's current key if `current_dek` is missing and
+    /// for its older ones otherwise.
+    NeedKekLogs(Box<DekRecoveryState>),
     NeedDekLog(Box<DekRecoveryState>),
     Ready {
         page: Box<PullPageContext>,
@@ -147,7 +147,7 @@ pub(in crate::sync) fn begin_dek_recovery<P: StepPorts>(
         kek_log_err: None,
     };
     if state.current_dek.is_none() {
-        return Ok(DekRecoveryNeed::NeedCurrentKekLogs(Box::new(state)));
+        return Ok(DekRecoveryNeed::NeedKekLogs(Box::new(state)));
     }
     finish_inline_dek_check(deps, document_id, current.bundle, state)
 }
@@ -210,7 +210,7 @@ fn finish_inline_dek_check<P: StepPorts>(
         .any(|u| !state.by_epoch.contains_key(&u.content_key_epoch()))
     {
         if !state.hydrated_kek_logs {
-            return Ok(DekRecoveryNeed::NeedHistoricalKekLogs(Box::new(state)));
+            return Ok(DekRecoveryNeed::NeedKekLogs(Box::new(state)));
         }
         return Ok(DekRecoveryNeed::NeedDekLog(Box::new(state)));
     }
@@ -421,16 +421,11 @@ pub(in crate::sync) enum CommittedFrontierState {
 }
 
 impl DrainPullPagesStep {
+    /// Asks for the version of all that the server holds too.
     #[must_use]
-    pub(in crate::sync) fn fetch_committed_frontier(
-        app_kind: String,
-        local_id: String,
-        document_id: String,
-        doc_projection: Value,
-    ) -> Self {
-        let mut step = Self::pull_all(app_kind, local_id, document_id, doc_projection);
-        step.committed_frontier = CommittedFrontierState::Requested;
-        step
+    pub(in crate::sync) fn with_committed_frontier(mut self) -> Self {
+        self.committed_frontier = CommittedFrontierState::Requested;
+        self
     }
 
     pub(in crate::sync) fn take_server_committed_vv(&mut self) -> Option<String> {

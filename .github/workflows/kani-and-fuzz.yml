@@ -28,6 +28,11 @@ on:
         options:
           - all
           - seeded
+      sim_fuzz_minutes:
+        description: How long to search for failing simulator schedules
+        required: false
+        default: 20
+        type: number
 
 permissions:
   contents: read
@@ -92,7 +97,13 @@ jobs:
     name: Nightly libFuzzer
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # A slow runner needs about 40. A run that times out does not keep its corpus.
+    timeout-minutes: 75
+    permissions:
+      actions: read
+      contents: read
+    env:
+      FUZZ_CORPUS_DIR: ${{ github.workspace }}/fuzz-corpus
 
     steps:
       - name: Checkout
@@ -105,19 +116,6 @@ jobs:
           install_args: bun rust
           cache: true
 
-      - name: Cache cargo-bolero and fuzz build artifacts
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/bin/cargo-bolero
-            ~/.cargo/registry/cache
-            ~/.cargo/registry/index
-            ~/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu
-            packages/core/target/fuzz
-          key: libfuzzer-${{ runner.os }}-${{ env.BOLERO_VERSION }}-${{ env.KANI_NIGHTLY_TOOLCHAIN }}-${{ hashFiles('packages/core/Cargo.lock') }}
-          restore-keys: |
-            libfuzzer-${{ runner.os }}-${{ env.BOLERO_VERSION }}-${{ env.KANI_NIGHTLY_TOOLCHAIN }}-
-
       - name: Install pinned nightly toolchain and cargo-bolero
         run: |
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
@@ -129,6 +127,33 @@ jobs:
             cargo install --locked --version "$BOLERO_VERSION" cargo-bolero
           fi
 
+      # The corpus is an artifact because the repository's caches are evicted
+      # before the next night.
+      - name: Restore the corpus of this branch's last run
+        id: restore
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          last="$RUNNER_TEMP/last-corpus"
+          runs="$(
+            for event in schedule workflow_dispatch; do
+              gh run list --repo "$GITHUB_REPOSITORY" --workflow kani-and-fuzz.yml --branch "$GITHUB_REF_NAME" --event "$event" --status completed --limit 7 --json databaseId --jq '.[].databaseId' || exit 1
+            done | sort -rn
+          )"
+          for run in $runs; do
+            rm -rf "$last" "$FUZZ_CORPUS_DIR"
+            mkdir -p "$FUZZ_CORPUS_DIR"
+            if gh run download "$run" --repo "$GITHUB_REPOSITORY" --name libfuzzer-corpus --dir "$last" &&
+              tar xzf "$last/corpus.tar.gz" -C "$FUZZ_CORPUS_DIR"; then
+              echo "Restored $(find "$FUZZ_CORPUS_DIR" -type f | wc -l) inputs from run $run"
+              exit 0
+            fi
+          done
+          rm -rf "$FUZZ_CORPUS_DIR"
+          mkdir -p "$FUZZ_CORPUS_DIR"
+          echo "No earlier corpus; starting from the committed seeds"
+
       - name: Run libFuzzer harnesses with hydrated seed corpora
         env:
           FUZZ_TOOLCHAIN: ${{ env.KANI_NIGHTLY_TOOLCHAIN }}
@@ -138,6 +163,25 @@ jobs:
           FUZZ_CRASHES_DIR: ${{ runner.temp }}/libfuzzer-crashes
         run: bash packages/core/scripts/runLibfuzzer.sh
 
+      # Also after a failure, but never an empty corpus: the next run would start
+      # from it.
+      - name: Pack the corpus
+        id: pack
+        if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
+        run: |
+          if [ -n "$(find "$FUZZ_CORPUS_DIR" -type f -print -quit)" ]; then
+            tar czf "$RUNNER_TEMP/corpus.tar.gz" -C "$FUZZ_CORPUS_DIR" .
+            echo "packed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Keep the corpus for the next run
+        if: ${{ !cancelled() && steps.pack.outputs.packed == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: libfuzzer-corpus
+          path: ${{ runner.temp }}/corpus.tar.gz
+          retention-days: 30
+
       - name: Upload libFuzzer crash artifacts
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -146,6 +190,43 @@ jobs:
           path: ${{ runner.temp }}/libfuzzer-crashes
           if-no-files-found: ignore
           retention-days: 30
+
+  simulator-search:
+    name: Nightly simulator search
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Rust toolchain
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          version: 2026.12.16
+          install_args: rust
+          cache: true
+
+      - name: Build the simulator
+        working-directory: packages/core
+        run: cargo test --profile fuzz -p tearleads-sim --no-run
+
+      # The fuzzers run side by side, each with new random schedules until the
+      # time is up. A failure prints its schedule as "Input:".
+      - name: Search for failing schedules
+        working-directory: packages/core
+        env:
+          SIM_FUZZ_MINUTES: ${{ inputs.sim_fuzz_minutes }}
+          BOLERO_RANDOM_ITERATIONS: "1000000000"
+        run: |
+          SIM_FUZZ_MINUTES="${SIM_FUZZ_MINUTES:-20}"
+          if ! [[ "$SIM_FUZZ_MINUTES" =~ ^[1-9][0-9]?$ ]]; then
+            echo "sim_fuzz_minutes must be a whole number from 1 to 99" >&2
+            exit 1
+          fi
+          export BOLERO_RANDOM_TEST_TIME_MS=$((SIM_FUZZ_MINUTES * 60000))
+          cargo test --profile fuzz -p tearleads-sim bolero_ -- --nocapture
 
   unsafe-scope:
     name: Detect unsafe-crate changes

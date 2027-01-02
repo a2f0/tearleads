@@ -9,11 +9,14 @@ import { Device } from "./device";
 import { readPreparedDocument } from "./documentReads";
 import { RefusedEdits } from "./refusedEdits";
 import { readServedKeyEpoch } from "./servedFolder";
+import { servedDocument } from "./servedState";
 import { trace } from "./trace";
 import {
   asShown,
   createAdmitOnce,
   heldSummary,
+  installsOf,
+  newUser,
   primary,
   requireWriteReachedApi,
   settleOrganizationMutation,
@@ -77,7 +80,7 @@ export class World {
       name,
       this.deviceOptions(overrides),
     );
-    const user: User = { name, userId: device.userId, keys, devices: [device] };
+    const user = newUser(name, device, keys);
     this.users.push(user);
     this.model.addUser(user.userId);
     this.model.addContainer({
@@ -104,7 +107,7 @@ export class World {
     prepare: (device: Device) => T,
     overrides?: Persistence,
   ): Promise<[Device, T]> {
-    const label = `${user.name}-device-${user.devices.length + 1}`;
+    const label = `${user.name}-device-${installsOf(user).length + 1}`;
     const device = await this.openBlankDevice(label, user, overrides);
     try {
       const prepared = prepare(device);
@@ -474,9 +477,10 @@ export class World {
     actor: User,
     document: SharedDocument,
   ): Promise<number[]> {
-    const projection = await primary(actor)
-      .sdk.containerContents.workflowRuntime()
-      .apiClient.getDocumentWriterProjection(document.documentId);
+    const projection = await servedDocument(
+      primary(actor),
+      document.documentId,
+    );
     if (!projection) throw new Error("No document writer projection");
     return projection.contentKeyBundle.targets.map(
       (target) => target.containerKeyEpoch,
@@ -489,7 +493,7 @@ export class World {
 
   dispose(): void {
     for (const user of this.users) {
-      for (const device of user.devices) device.dispose();
+      for (const device of installsOf(user)) device.dispose();
     }
   }
 }

@@ -65,8 +65,7 @@ fn expect_unused(seed: u8, folders: Folders, begin: impl FnOnce(&mut DocumentSyn
 #[test]
 fn a_name_that_was_moved_is_not_read() {
     expect_unused(145, Folders::NeedKeys, |sync| {
-        let [kind, folder, name] = [KIND, OTHER_FOLDER, NAME].map(str::to_owned);
-        let pages = DrainPullPagesStep::pull_all(kind, folder, name, Value::Null);
+        let pages = DrainPullPagesStep::pull_all(KIND, OTHER_FOLDER, NAME, Value::Null);
         sync.phase = read_pages(pages, PullFinishAction::FinalizeSync);
     });
 }

@@ -24,8 +24,8 @@ use crate::admin::roster_vouching::{
 use crate::sync::SyncError;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{CallerUnwrapKeys, ContainerMutationAuthor};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::sync::mutations::CallerUnwrapKeys;
+use crate::test_support::{FixedClock, TempTestDir, TestRng, author_with_keys, open_chacha_db};
 
 const EVIL_ORG: &str = "99999999-9999-4999-8999-999999999999";
 const EVIL_ADMINS: &str = "99999999-aaaa-4999-8999-999999999999";
@@ -348,13 +348,12 @@ fn verified_link_during_unfinished_key_look_never_wraps_group_or_folder_to_false
     // from `unfinished_key_look` and clears cached container/doc projections.
     let real_pin = real_dave.pin(IdentityPinProvenance::Link);
     let mut exec = DefaultSyncLaneExecutor::new(
-        ContainerMutationAuthor {
-            organization_id: ORG_ID.to_owned(),
-            signer_user_id: org.bob.user_id.to_owned(),
-            signer_device_id: org.bob.device_signer_id(),
-            signer_public_key: org.bob.device_sig_pk.clone(),
-            signer_secret_key: zeroize::Zeroizing::new(org.bob.device_sig_sk.clone()),
-        },
+        author_with_keys(
+            ORG_ID,
+            org.bob.user_id,
+            &org.bob.device_signer_id(),
+            (org.bob.device_sig_pk.clone(), org.bob.device_sig_sk.clone()),
+        ),
         CallerUnwrapKeys::default(),
         "documents",
         1,

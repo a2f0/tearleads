@@ -1,7 +1,7 @@
 import { createOrganizationGroupOperation } from "@tearleads/validators/operation";
 import { routeApp } from "../../../src/routeApp";
 
-/** Test transports obey the same explicit rollback continuation as ApiClient. */
+/** Test transports obey the same explicit rollback continuation as the engine. */
 export async function requestAfterPrincipalPreparation(
   path: string,
   init: RequestInit,

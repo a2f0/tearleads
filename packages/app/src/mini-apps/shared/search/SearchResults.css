@@ -9,10 +9,7 @@
 
 .search-result-title mark,
 .search-snippet mark {
-  background: var(
-    --color-accent-subtle,
-    color-mix(in srgb, currentColor 16%, transparent)
-  );
+  background: color-mix(in srgb, currentColor 16%, transparent);
   color: inherit;
   border-radius: 2px;
   padding-inline: 1px;

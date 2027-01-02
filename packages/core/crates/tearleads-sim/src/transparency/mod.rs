@@ -189,7 +189,7 @@ impl AppDevice {
 #[cfg(test)]
 mod tests_adversarial_matrix;
 #[cfg(test)]
-mod tests_bolero_transparency;
+pub(crate) mod tests_bolero_transparency;
 #[cfg(test)]
 mod tests_select;
 #[cfg(test)]

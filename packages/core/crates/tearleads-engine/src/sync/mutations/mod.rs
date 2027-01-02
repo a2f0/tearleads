@@ -70,6 +70,9 @@ mod projection_verify_doc_chain;
 pub(in crate::sync) mod projection_verify_doc_changes;
 pub(in crate::sync) mod projection_verify_doc_key;
 mod purge_limits;
+#[cfg(test)]
+#[path = "verify/refusal_tests.rs"]
+mod refusal_tests;
 pub(in crate::sync) mod stale_document_folders;
 /// Which folders of a path need a new key before anything is sealed below them.
 pub mod stale_levels;

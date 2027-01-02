@@ -1,4 +1,5 @@
 import type { World } from "@tearleads/bob-and-alice/harness/world";
+import { installsOf } from "@tearleads/bob-and-alice/harness/worldHelpers";
 import { applyOperation } from "./applyOperation";
 import { type ChaosOperation, describeOperation } from "./chaosOperations";
 import { type ChaosState, createChaosState } from "./chaosState";
@@ -34,10 +35,8 @@ const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 /** Writes each id as the name the run has for it, or else by its first use. */
 function createIdNames(state: ChaosState): (text: string) => string {
   const names = new Map<string, string>();
-  for (const user of state.users) {
-    names.set(user.userId, user.name);
-    names.set(state.world.root(user).id, `${user.name}-root`);
-  }
+  for (const { name, userId } of state.users) names.set(userId, name);
+  for (const [name, id] of state.rootIds) names.set(id, `${name}-root`);
   const { documents, folders } = state.purged;
   for (const [name, { id }] of [...state.folders, ...folders]) {
     names.set(id, name);
@@ -74,7 +73,7 @@ function recordFailure(
 ): ChaosFailureRecord {
   const nameIds = createIdNames(state);
   const requests = state.users
-    .flatMap(({ devices }) => devices)
+    .flatMap(installsOf)
     .flatMap(({ transport }) => transport.requestsSince(start))
     .sort((one, other) => one.at - other.at)
     .map(({ line }) => nameIds(line.trim()));

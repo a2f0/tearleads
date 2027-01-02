@@ -14,7 +14,6 @@ use super::container_role_listed_access_tests::{
     confirm_access, confirm_path, group_policy, signed_path_bundle,
 };
 use super::container_role_listed_place_tests::{NAME, open_signed_db};
-use crate::blobs::PureRustBulkCrypto;
 use crate::sync::containers::{
     ParentLaneCrawlOutcome, RootMembershipSweep, apply_reconcile_outcome_to_crawl,
 };
@@ -25,10 +24,10 @@ use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps};
+use crate::sync::step_http::StepHttpEnv;
 use crate::sync::steps::policy::step_policy_warmup::GroupPolicyWarmupStep;
 use crate::sync::trust::held_people::HeldPeople;
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, step_deps};
 
 #[test]
 fn root_membership_withdrawal_of_verified_folder_owes_metadata_read() {
@@ -120,22 +119,7 @@ fn for_served_force_refreshes_groups_only_when_listed_access_is_unsettled() {
         api_origin: "https://api.tearleads.test",
     };
     let make_step = |db: &mut _, exec: &mut _, rng: &mut _, held: &mut _| {
-        let mut deps = StepRuntimeDeps::<
-            ConcreteStepPorts<
-                tearleads_sqlite::NativeSqliteConnection,
-                PureRustBulkCrypto,
-                TestRng,
-            >,
-        > {
-            env,
-            editing_sessions: None,
-            held_citations: held,
-            rng,
-            crypto: &PureRustBulkCrypto,
-            blob_store: None,
-            storage: db,
-            exec,
-        };
+        let mut deps = step_deps(exec, db, rng, held, env);
         GroupPolicyWarmupStep::for_served(
             &mut deps,
             crate::sync::steps::policy::step_policy_warmup::parse::ServedProjectionsWire::from_wire(

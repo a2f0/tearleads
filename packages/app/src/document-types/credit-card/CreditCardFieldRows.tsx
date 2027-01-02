@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { DocumentSecretActions } from "../shared/DocumentSecretActions";
 import { StructuredDocumentField } from "../shared/structured/StructuredDocument";
+import type { StructuredFieldSpan } from "../shared/structured/structuredDocumentLayout";
 
 const CREDIT_CARD_REDACTED_NUMBER = "**** **** ****";
 const CREDIT_CARD_REDACTED_CVV = "***";
@@ -59,6 +60,7 @@ export function CreditCardSecretField(params: {
   placeholder: string;
   ready: boolean;
   revealLabel: string;
+  span?: StructuredFieldSpan | undefined;
   value: string;
 }) {
   return (
@@ -74,6 +76,7 @@ export function CreditCardSecretField(params: {
       }
       inputId={params.inputId}
       label={params.label}
+      span={params.span}
     >
       <input
         id={params.inputId}

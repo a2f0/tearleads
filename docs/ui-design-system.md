@@ -226,7 +226,15 @@ caps a column of entry controls.
   and media previews.
 - Another standard answer is already used where it fits better: reflow into as
   many columns as fit (`.file-document-metadata`,
-  `.identity-manager-pin-forms`, `.bundled-icon-picker-grid`).
+  `.identity-manager-pin-forms`, `.bundled-icon-picker-grid`, and structured
+  document property sheets via
+  [`StructuredDocumentFields.css`](../packages/app/src/document-types/shared/structured/StructuredDocumentFields.css)
+  and
+  [`StructuredDocumentFieldSheet`](../packages/app/src/document-types/shared/structured/StructuredDocumentFieldSheet.tsx);
+  see
+  [structured property sheets](../packages/app/src/document-types/shared/structured/README.md)
+  and
+  [`e2e/structured-document-layout.spec.ts`](../packages/app-web/e2e/structured-document-layout.spec.ts)).
 
 ## Tab strips
 

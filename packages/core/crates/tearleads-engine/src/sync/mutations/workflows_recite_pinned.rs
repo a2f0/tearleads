@@ -345,14 +345,12 @@ where
 #[cfg(test)]
 mod tests {
     use tearleads_core::canonical::StringMap;
-    use zeroize::Zeroizing;
 
     use super::*;
     use crate::sync::document_sync_wire::WriterKeyMap;
-    use crate::sync::mutations::author::ContainerMutationAuthor;
     use crate::sync::mutations::wraps::CallerUnwrapKeys;
     use crate::sync::tests::sync_transport_tests::ScriptedHttp;
-    use crate::test_support::{AutoAbortOnFullStorage, FixedClock, TestRng};
+    use crate::test_support::{AutoAbortOnFullStorage, FixedClock, TestRng, author_with_keys};
 
     #[test]
     fn recite_best_effort_preserves_storage_full_across_savepoint_auto_abort() {
@@ -362,13 +360,7 @@ mod tests {
         let mut client =
             SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).expect("client");
         let mut rng = TestRng(7);
-        let author = ContainerMutationAuthor {
-            organization_id: "org-1".to_owned(),
-            signer_user_id: "user-1".to_owned(),
-            signer_device_id: "dev-1".to_owned(),
-            signer_public_key: vec![0_u8; 32],
-            signer_secret_key: Zeroizing::new(vec![0_u8; 32]),
-        };
+        let author = author_with_keys("org-1", "user-1", "dev-1", (vec![0_u8; 32], vec![0_u8; 32]));
         let caller_keys = CallerUnwrapKeys::default();
         let user_targets = StringMap::new();
         let group_policies = StringMap::new();

@@ -12,7 +12,6 @@ use tearleads_sqlite::NativeSqliteConnection;
 use super::container_roles_tests::{DEVICE_ID, ORG_ID, USER_ID, as_name_answer, open_db};
 use crate::editing::{CONTAINER_METADATA_APP_KIND, rename_container};
 use crate::sync::RecordWriter;
-use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_doc::DocumentSyncStepMachine;
@@ -164,15 +163,9 @@ fn rename_while_the_note_is_listed(seed: u8, is_note_held: bool) {
     .unwrap();
 
     let held = HeldProjectionCitations::default();
-    let keys = actor.caller_keys.clone();
-    let mut exec = DefaultSyncLaneExecutor::new(actor.author.clone(), keys, "documents", 77);
-    exec.register_trusted_signer_key(
-        WriterKeyIdentity::new(USER_ID, DEVICE_ID, &actor.signer_fp),
-        actor.author.signer_public_key.clone(),
-    )
-    .unwrap();
+    let mut exec = actor.lane("documents");
     if is_note_held {
-        let target = ProjectionTarget::Document(NOTE.to_owned());
+        let target = ProjectionTarget::document(NOTE.to_owned());
         let wire =
             crate::sync::steps::policy::parse::step_projection_parse::ProjectionQueryResponseWire::from_wire(
                 &server.note.answer,

@@ -14,8 +14,10 @@ import { bootstrapRoot } from "../../../../test/helpers/keyingWriterProjectionKi
 import { registerAndAuthenticate } from "../../../../test/helpers/registerUser";
 import * as persistence from "../../../workflows/containers/mutations/shared/persistence";
 
-const ADMITTED_AT = new Date("2030-01-01T00:00:00.000Z");
-const EXPIRES_AT = new Date("2030-01-01T00:00:01.000Z");
+// Close to the real time: the test database arms timers on this clock, and one
+// due years ahead fires every millisecond after the clock is back.
+const ADMITTED_AT = new Date();
+const EXPIRES_AT = new Date(ADMITTED_AT.getTime() + 1_000);
 
 function readHead(executor: DatabaseSession, containerId: string) {
   return executor
@@ -61,7 +63,7 @@ for (const status of ["trialing", "active"] as const) {
     { name: "at", now: EXPIRES_AT, responseStatus: 402 },
     {
       name: "after",
-      now: new Date("2030-01-01T00:00:01.001Z"),
+      now: new Date(EXPIRES_AT.getTime() + 1),
       responseStatus: 402,
     },
   ]) {

@@ -34,9 +34,8 @@ use crate::admin::shared_org_rotation_refusals::{KeyHolder, KeyRefusal};
 use crate::auth::device_enrollment::encode_key_epoch_secrets;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::mutations::CallerUnwrapKeys;
-use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::{SyncError, hex_lower};
-use crate::test_support::{TestRng, read_from_the_start};
+use crate::test_support::{TestRng, author_with_keys, read_from_the_start};
 
 const ORIGIN: &str = "https://api.tearleads.test";
 const ORG: &str = "org-team";
@@ -55,13 +54,7 @@ impl Install {
         ensure_full_database_schema(&mut db, NOW_MS).unwrap();
         let _ = apply_org_read_model_response(&mut db, &directory(members, admins)).unwrap();
         let (public_key, secret_key) = ml_dsa87_keygen(&[1; 32]).unwrap();
-        let author = ContainerMutationAuthor {
-            organization_id: ORG.to_owned(),
-            signer_user_id: "alice".to_owned(),
-            signer_device_id: "dev-alice".to_owned(),
-            signer_public_key: public_key,
-            signer_secret_key: Zeroizing::new(secret_key),
-        };
+        let author = author_with_keys(ORG, "alice", "dev-alice", (public_key, secret_key));
         let mut install = Self {
             db,
             session: DefaultSyncLaneExecutor::new(author, CallerUnwrapKeys::default(), "note", 1),

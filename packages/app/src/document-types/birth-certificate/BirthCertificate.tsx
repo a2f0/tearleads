@@ -16,17 +16,19 @@ import {
   StructuredDocumentReadFields,
   useStructuredDocumentEditAction,
 } from "../shared/structured/StructuredDocument";
+import type { StructuredFieldSpan } from "../shared/structured/structuredDocumentLayout";
 import { useAttachedStructuredDocument } from "../shared/structured/useAttachedStructuredDocument";
 
 const FIELDS: ReadonlyArray<{
   key: keyof BirthCertificateDocumentFields;
   label: string;
+  span?: StructuredFieldSpan;
   type: "text" | "date";
 }> = [
   { key: "fullName", label: "Full Name", type: "text" },
   { key: "dateOfBirth", label: "Date of Birth", type: "date" },
   { key: "placeOfBirth", label: "Place of Birth", type: "text" },
-  { key: "parentNames", label: "Parent Names", type: "text" },
+  { key: "parentNames", label: "Parent Names", span: "wide", type: "text" },
   { key: "certificateNumber", label: "Certificate Number", type: "text" },
   { key: "issuingAuthority", label: "Issuing Authority", type: "text" },
   { key: "issueDate", label: "Issue Date", type: "date" },
@@ -42,9 +44,10 @@ export function BirthCertificateFields(params: {
   if (!params.isEditing) {
     return (
       <StructuredDocumentReadFields
-        fields={FIELDS.map(({ key, label }) => ({
+        fields={FIELDS.map(({ key, label, span }) => ({
           fieldKey: key,
           label,
+          span,
           value: params.fields[key],
         }))}
       />
@@ -52,11 +55,12 @@ export function BirthCertificateFields(params: {
   }
   return (
     <StructuredDocumentFields>
-      {FIELDS.map(({ key, label, type }) => (
+      {FIELDS.map(({ key, label, span, type }) => (
         <StructuredDocumentField
           key={key}
           inputId={`${id}-${key}`}
           label={label}
+          span={span}
         >
           <input
             id={`${id}-${key}`}

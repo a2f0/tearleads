@@ -4,27 +4,19 @@
 //! stage abandonment.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::sync::{Arc, Mutex};
-
 use serde_json::Value;
-use tearleads_core::canonical::StringSet;
 
-use crate::blobs::PureRustBulkCrypto;
-use crate::sync::mutations::{
-    ContainerShareRecipient, MAX_ROTATION_CONTAINER_REKEYS, SyncLanePorts,
-};
+use crate::sync::mutations::{ContainerShareRecipient, MAX_ROTATION_CONTAINER_REKEYS};
 use crate::sync::tests::sync_container_query_helpers::share_container_to;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World};
-use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor, authed_mock_client};
-use crate::test_support::{FixedClock, TestRng};
+use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor};
+use crate::test_support::TestRng;
 
-use super::{Mode, StagedRepairTree, Trace, build_staged_repair_tree_from, make_repair_http};
-use crate::sync::proj::projections_wire::HeldProjectionCitations;
+use super::{Mode, StagedRepairTree, Trace, build_staged_repair_tree_from, run_staged_repair};
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_chains::TrustedUserChainHistory;
 use crate::sync::steps::repair::step_repair::RepairDocumentAncestorsStep;
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
-use crate::sync::steps::step_http::run_step_machine_blocking;
 use crate::sync::trust::people_with_newer_keys::SpentOnKeys;
 
 struct PeopleStagedFixture {
@@ -85,28 +77,11 @@ fn run_people_step(
     keys_can_wait: bool,
     initial_requests_spent: usize,
 ) -> (Result<Value, crate::sync::SyncError>, Trace) {
-    let trace = Arc::new(Mutex::new(Trace::default()));
-    let mut http = make_repair_http(&fx.tree, mode, Arc::clone(&trace));
-    let clock = FixedClock(3_000);
     let mut step =
         RepairDocumentAncestorsStep::of_folder("ctr-child".to_owned(), fx.tree.stale.clone());
     step.keys_can_wait = keys_can_wait;
     step.spent = SpentOnKeys::default().with_at_least_requests(initial_requests_spent);
-    let mut warmed = StringSet::new();
-    let res = run_step_machine_blocking(
-        &mut fx.exec,
-        &mut SyncLanePorts::new(
-            &mut fx.tree.world.db,
-            &mut authed_mock_client(&mut http, &clock),
-            &PureRustBulkCrypto,
-            &mut fx.tree.rng,
-            &mut HeldProjectionCitations::default(),
-        ),
-        NOW,
-        |deps, incoming| step.step(deps, incoming, &mut warmed),
-    );
-    let snapshot = std::mem::take(&mut *trace.lock().unwrap());
-    (res, snapshot)
+    run_staged_repair(&mut fx.exec, &mut fx.tree, mode, step)
 }
 
 #[test]
