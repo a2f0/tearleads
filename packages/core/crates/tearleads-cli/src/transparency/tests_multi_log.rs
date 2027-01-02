@@ -90,7 +90,7 @@ fn non_empty_genesis_anchor_enforces_genesis_to_signed_consistency() {
         let mut s = state.lock().unwrap();
         s.push_visible(pop_leaf("user-monitor", '4'));
         // Genesis occupies [0, 1) with a single unique objectKey; post-genesis advances to size 4.
-        s.genesis_tree_size = 1;
+        s.start_from_earlier_log(1);
     }
     let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
     let json_args = json_audit_args(&manifest_arg);

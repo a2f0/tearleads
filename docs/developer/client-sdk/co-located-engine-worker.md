@@ -447,8 +447,8 @@ engine has accepted it, since the engine can still refuse that one.
 
 1. Add a row with its policy in `remote_operations.rs` and map its spec to the
    row. Either one alone does not compile.
-2. Write the shared table with
-   `UPDATE_WORKFLOW_POLICIES=1 cargo test -p tearleads-runtime policy_file`.
+2. Write the shared table: run `UPDATE_WORKFLOW_POLICIES=1 cargo test` with
+   `-p tearleads-runtime --features dev-services policy_file`.
 3. Add the operation to
    [`ENGINE_WORKFLOW_POLICIES`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorkflowPolicies.ts).
    A missing operation does not compile, and a test compares it with the shared

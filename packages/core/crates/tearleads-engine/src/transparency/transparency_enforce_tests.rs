@@ -1,6 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use tearleads_client::ports::{SqlQuery, SqlValue};
@@ -10,19 +9,11 @@ use tearleads_client::repos::transparency_pins::{
 };
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::encode_lower_hex;
-use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::KeyingVerificationCode;
-use tearleads_core::keying::enums::ManagedPrincipalKind;
-use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_core::transparency::{
-    Digest, GenesisSnapshotAnchor, LogProofBundle, PinnedWitnessKey, PrincipalPolicyHeadLeaf,
-    RootIdentityPopLeaf, SignedTransparencyCheckpoint, TRANSPARENCY_TRUST_MANIFEST_VERSION,
-    TransparencyDeploymentTier, TransparencyInclusionProofEntry, TransparencyLeaf,
-    TransparencyProofEnvelope, TransparencyTrustManifest, TransparencyVerificationPolicy,
-    TrustedTransparencyLog, UnsignedTransparencyCheckpoint, WitnessCosignatureAlgorithm,
-    ed25519_public_key_from_seed, rfc6962_create_consistency_proof, rfc6962_create_inclusion_proof,
-    rfc6962_leaf_hash, rfc6962_merkle_root, sign_transparency_checkpoint,
-    sign_witness_cosignature_ed25519,
+    LogProofBundle, TransparencyDeploymentTier, TransparencyLeaf, TransparencyProofEnvelope,
+    TransparencyTrustManifest, TransparencyVerificationPolicy,
+    encode_transparency_proof_envelope_json,
 };
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -34,217 +25,54 @@ use crate::transparency::{
     capture_expected_transparency_pins, enforce_transparency_proof_and_commit,
     enforce_transparency_proof_with_commit,
 };
+use tearleads_core::transparency::test_log::{TestLog, organization_leaf, user_leaf};
 
 pub(crate) const GLOBAL_LOG: &str = "transparency.tearleads.com/v1/staging";
 pub(crate) const SHARD_LOG: &str = "transparency.tearleads.com/v1/staging/shards/org-alpha";
 const TRUST_DOMAIN: &str = "https://api.tearleads.test";
 const NOW_ISO: &str = "2026-12-29T12:00:00.000Z";
 
-pub(crate) struct EngineLogFixture {
-    pub(crate) log: TrustedTransparencyLog,
-    sk: Vec<u8>,
-    witness_id: &'static str,
-    witness_seed: [u8; 32],
-    leaf_hashes: Vec<Digest>,
-    leaf_jsons: Vec<String>,
+/// A log whose proofs carry the leaf, as those of the API do.
+pub(crate) fn wire_log(log_id: &str, key_seed: u8, witness: (&str, u8)) -> TestLog {
+    let mut log = TestLog::new(log_id, key_seed, &[witness]);
+    log.shows_leaves = true;
+    log
 }
 
-impl EngineLogFixture {
-    pub(crate) fn new(
-        log_id: &str,
-        key_seed: [u8; 32],
-        witness_id: &'static str,
-        witness_seed: [u8; 32],
-    ) -> Self {
-        let (pk, sk) = ml_dsa87_keygen(&key_seed).unwrap();
-        let witness = PinnedWitnessKey {
-            witness_id: witness_id.to_owned(),
-            algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
-            public_key: ed25519_public_key_from_seed(&witness_seed).to_vec(),
-        };
-        Self {
-            log: TrustedTransparencyLog {
-                log_id: log_id.to_owned(),
-                log_ml_dsa87_public_key: pk,
-                c2sp_ed25519_public_key: None,
-                genesis_anchor: GenesisSnapshotAnchor::greenfield(),
-                witnesses: vec![witness],
-                required_witnesses: 1,
-                max_colluding_faults: 0,
-            },
-            sk,
-            witness_id,
-            witness_seed,
-            leaf_hashes: Vec::new(),
-            leaf_jsons: Vec::new(),
-        }
-    }
+/// The deployment-wide log, with one witness.
+pub(crate) fn global_log(key_seed: u8, witness_seed: u8) -> TestLog {
+    wire_log(GLOBAL_LOG, key_seed, ("w1.tearleads.com/v1", witness_seed))
+}
 
-    /// The deployment-wide log, with one witness.
-    pub(crate) fn global(key_seed: u8, witness_seed: u8) -> Self {
-        Self::new(
-            GLOBAL_LOG,
-            [key_seed; 32],
-            "w1.tearleads.com/v1",
-            [witness_seed; 32],
-        )
+/// The deployment-wide log with one leaf per user, `u0` onwards, and a manifest that
+/// trusts only it.
+pub(crate) fn global_log_with_users<const N: usize>(
+    key_seed: u8,
+    witness_seed: u8,
+    user_seeds: [u8; N],
+) -> (TestLog, TransparencyTrustManifest, [TransparencyLeaf; N]) {
+    let mut log = global_log(key_seed, witness_seed);
+    let leaves = std::array::from_fn(|i| user_leaf(&format!("u{i}"), user_seeds[i]));
+    for leaf in &leaves {
+        log.append(leaf);
     }
+    let manifest = make_manifest(&log, None);
+    (log, manifest, leaves)
+}
 
-    /// The deployment-wide log with one leaf per user, `u0` onwards, and a manifest
-    /// that trusts only it.
-    pub(crate) fn global_with_users<const N: usize>(
-        key_seed: u8,
-        witness_seed: u8,
-        user_seeds: [u8; N],
-    ) -> (Self, TransparencyTrustManifest, [TransparencyLeaf; N]) {
-        let mut fx = Self::global(key_seed, witness_seed);
-        let leaves = std::array::from_fn(|i| user_leaf(&format!("u{i}"), user_seeds[i]));
-        for leaf in &leaves {
-            fx.append(leaf);
-        }
-        let manifest = make_manifest(&fx, None);
-        (fx, manifest, leaves)
-    }
+/// The deployment-wide log of the wire tests, and a manifest that trusts only it.
+pub(crate) fn trusted_log(
+    key_seed: u8,
+    witness_seed: u8,
+) -> (TestLog, Arc<TransparencyTrustManifest>) {
+    let log = wire_log(GLOBAL_LOG, key_seed, ("wit-1", witness_seed));
+    let manifest = Arc::new(make_manifest(&log, None));
+    (log, manifest)
+}
 
-    /// The deployment-wide log of the wire tests, and a manifest that trusts only it.
-    pub(crate) fn trusted(
-        key_seed: u8,
-        witness_seed: u8,
-    ) -> (Self, Arc<TransparencyTrustManifest>) {
-        let fx = Self::new(GLOBAL_LOG, [key_seed; 32], "wit-1", [witness_seed; 32]);
-        let manifest = Arc::new(make_manifest(&fx, None));
-        (fx, manifest)
-    }
-
-    /// The log of the organization `org-alpha`, with one witness.
-    pub(crate) fn shard(key_seed: u8, witness_seed: u8) -> Self {
-        Self::new(
-            SHARD_LOG,
-            [key_seed; 32],
-            "w2.tearleads.com/v1",
-            [witness_seed; 32],
-        )
-    }
-
-    pub(crate) fn append(&mut self, leaf: &TransparencyLeaf) -> usize {
-        let frame = leaf.canonical_frame_bytes().unwrap();
-        let payload_json = tearleads_core::keying::canonical_text(leaf.draft()).unwrap();
-        self.leaf_hashes.push(rfc6962_leaf_hash(&frame));
-        self.leaf_jsons.push(payload_json);
-        self.leaf_hashes.len() - 1
-    }
-
-    pub(crate) fn tree_size(&self) -> usize {
-        self.leaf_hashes.len()
-    }
-
-    pub(crate) fn checkpoint(
-        &self,
-        tree_size: usize,
-        map_root: Option<String>,
-        witness_ts: Option<u64>,
-    ) -> SignedTransparencyCheckpoint {
-        let root = rfc6962_merkle_root(&self.leaf_hashes[..tree_size]);
-        let unsigned = UnsignedTransparencyCheckpoint {
-            log_id: self.log.log_id.clone(),
-            tree_size: u64::try_from(tree_size).unwrap(),
-            log_root: encode_lower_hex(&root),
-            map_root,
-            issued_at: NOW_ISO.to_owned(),
-            log_key_fingerprint: self.log.log_key_fingerprint(),
-        };
-        let note_body = unsigned.to_c2sp_note_body().unwrap();
-        let mut signed = sign_transparency_checkpoint(unsigned, &self.sk, &[], true, None).unwrap();
-        if let Some(ts) = witness_ts {
-            let cosig = sign_witness_cosignature_ed25519(
-                self.witness_id,
-                &self.witness_seed,
-                &note_body,
-                ts,
-            )
-            .unwrap();
-            signed.witness_cosignatures.push(cosig);
-        }
-        signed
-    }
-
-    pub(crate) fn bundle(
-        &self,
-        sizes: (usize, usize),
-        prev: (usize, usize),
-        wit_ts: u64,
-        leaf_indices: &[usize],
-        inc_tree_size: usize,
-    ) -> LogProofBundle {
-        let (seen_size, wit_size) = sizes;
-        let (prev_seen, prev_wit) = prev;
-        let consistency = |prev: usize, curr: usize| -> Vec<String> {
-            if prev == 0 || prev == curr {
-                return Vec::new();
-            }
-            rfc6962_create_consistency_proof(
-                &self.leaf_hashes[..curr],
-                u64::try_from(prev).unwrap(),
-            )
-            .unwrap()
-            .iter()
-            .map(|d| encode_lower_hex(d))
-            .collect()
-        };
-        let inclusions = leaf_indices
-            .iter()
-            .map(|&idx| {
-                let path = rfc6962_create_inclusion_proof(
-                    &self.leaf_hashes[..inc_tree_size],
-                    u64::try_from(idx).unwrap(),
-                )
-                .unwrap();
-                TransparencyInclusionProofEntry {
-                    leaf_hash: encode_lower_hex(&self.leaf_hashes[idx]),
-                    leaf_index: u64::try_from(idx).unwrap(),
-                    audit_path: path.iter().map(|d| encode_lower_hex(d)).collect(),
-                    canonical_leaf_json: Some(self.leaf_jsons[idx].clone()),
-                }
-            })
-            .collect();
-        LogProofBundle {
-            log_id: self.log.log_id.clone(),
-            current_checkpoint: self.checkpoint(seen_size, None, None),
-            witnessed_checkpoint: self.checkpoint(wit_size, None, Some(wit_ts)),
-            witness_consistency_proof: consistency(wit_size, seen_size),
-            client_consistency_proof: consistency(prev_seen, seen_size),
-            client_witness_consistency_proof: consistency(prev_wit, wit_size),
-            inclusions,
-        }
-    }
-
-    pub(crate) fn inclusion_proof_hex(
-        &self,
-        tree_size: usize,
-        idx: usize,
-    ) -> (String, u64, Vec<String>) {
-        let path = rfc6962_create_inclusion_proof(
-            &self.leaf_hashes[..tree_size],
-            u64::try_from(idx).unwrap(),
-        )
-        .unwrap();
-        (
-            encode_lower_hex(&self.leaf_hashes[idx]),
-            u64::try_from(idx).unwrap(),
-            path.iter().map(|d| encode_lower_hex(d)).collect(),
-        )
-    }
-
-    pub(crate) fn consistency_proof_hex(&self, first: usize, second: usize) -> Vec<String> {
-        if first == 0 || first == second {
-            return Vec::new();
-        }
-        rfc6962_create_consistency_proof(&self.leaf_hashes[..second], u64::try_from(first).unwrap())
-            .unwrap()
-            .iter()
-            .map(|d| encode_lower_hex(d))
-            .collect()
-    }
+/// The log of the organization `org-alpha`, with one witness.
+pub(crate) fn shard_log(key_seed: u8, witness_seed: u8) -> TestLog {
+    wire_log(SHARD_LOG, key_seed, ("w2.tearleads.com/v1", witness_seed))
 }
 
 /// The newest size that is pinned for the log `log_id`.
@@ -259,41 +87,7 @@ pub(crate) fn bundle_proof(bundle: LogProofBundle) -> serde_json::Value {
 }
 
 pub(crate) fn envelope_to_json(env: &TransparencyProofEnvelope) -> serde_json::Value {
-    let logs: Vec<serde_json::Value> = env
-        .logs
-        .iter()
-        .map(|b| {
-            let cur: serde_json::Value =
-                serde_json::from_str(&b.current_checkpoint.to_canonical_json().unwrap()).unwrap();
-            let wit: serde_json::Value =
-                serde_json::from_str(&b.witnessed_checkpoint.to_canonical_json().unwrap()).unwrap();
-            let inclusions: Vec<serde_json::Value> = b
-                .inclusions
-                .iter()
-                .map(|inc| {
-                    let mut obj = serde_json::json!({
-                        "leafHash": inc.leaf_hash,
-                        "leafIndex": inc.leaf_index,
-                        "auditPath": inc.audit_path,
-                    });
-                    if let Some(ref raw) = inc.canonical_leaf_json {
-                        obj["canonicalLeafJson"] = serde_json::Value::String(raw.clone());
-                    }
-                    obj
-                })
-                .collect();
-            serde_json::json!({
-                "logId": b.log_id,
-                "currentCheckpoint": cur,
-                "witnessedCheckpoint": wit,
-                "witnessConsistencyProof": b.witness_consistency_proof,
-                "clientConsistencyProof": b.client_consistency_proof,
-                "clientWitnessConsistencyProof": b.client_witness_consistency_proof,
-                "inclusions": inclusions,
-            })
-        })
-        .collect();
-    serde_json::json!({ "logs": logs })
+    serde_json::from_str(&encode_transparency_proof_envelope_json(env).unwrap()).unwrap()
 }
 
 pub(crate) fn open_db() -> NativeSqliteConnection {
@@ -302,49 +96,12 @@ pub(crate) fn open_db() -> NativeSqliteConnection {
     db
 }
 
-pub(crate) fn user_leaf(id: &str, seed: u8) -> TransparencyLeaf {
-    let hex = encode_lower_hex(&sha256_bytes(&[seed]));
-    TransparencyLeaf::RootIdentityPop(RootIdentityPopLeaf {
-        user_id: id.to_owned(),
-        root_signing_key_fingerprint: hex.clone(),
-        root_recovery_key_fingerprint: hex.clone(),
-        identity_bundle_fingerprint: hex.clone(),
-        statement_hash: hex,
-    })
-}
-
-fn org_leaf(org_id: &str, version: u64, seed: u8) -> TransparencyLeaf {
-    let hex = encode_lower_hex(&sha256_bytes(&[seed]));
-    TransparencyLeaf::PrincipalPolicyHead(PrincipalPolicyHeadLeaf {
-        organization_id: org_id.to_owned(),
-        principal_type: ManagedPrincipalKind::Organization,
-        principal_id: org_id.to_owned(),
-        policy_version: version,
-        key_epoch: 1,
-        state_hash: hex.clone(),
-        key_fingerprint: hex,
-        prev_hash: if version == 1 {
-            None
-        } else {
-            Some(encode_lower_hex(&sha256_bytes(&[seed.wrapping_sub(1)])))
-        },
-    })
-}
-
 pub(crate) fn make_manifest(
-    global_fx: &EngineLogFixture,
-    shard_fx: Option<&EngineLogFixture>,
+    global: &TestLog,
+    shard: Option<&TestLog>,
 ) -> TransparencyTrustManifest {
-    let mut org_shards = BTreeMap::new();
-    if let Some(shard) = shard_fx {
-        let _ = org_shards.insert("org-alpha".to_owned(), shard.log.clone());
-    }
-    TransparencyTrustManifest {
-        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
-        tier: TransparencyDeploymentTier::Staging,
-        global_log: global_fx.log.clone(),
-        org_shards,
-    }
+    let shards: Vec<_> = shard.map(|log| ("org-alpha", log)).into_iter().collect();
+    global.manifest(TransparencyDeploymentTier::Staging, &shards)
 }
 
 pub(crate) fn make_ctx<'a>(
@@ -401,29 +158,46 @@ pub(crate) fn commit_bundle(
     now_unix_seconds: u64,
 ) {
     let captured = capture_all_manifest_transparency_pins(db, manifest).unwrap();
+    commit_captured(db, manifest, &captured, bundle, leaf, now_unix_seconds);
+}
+
+/// Like [`commit_bundle`], for a request that captured its pins earlier.
+#[track_caller]
+pub(crate) fn commit_captured(
+    db: &mut NativeSqliteConnection,
+    manifest: &TransparencyTrustManifest,
+    captured: &CapturedTransparencyPins,
+    bundle: LogProofBundle,
+    leaf: &TransparencyLeaf,
+    now: u64,
+) {
     let policy = TransparencyVerificationPolicy::default();
-    let outcome = enforce_single(
-        db,
-        manifest,
-        &captured,
-        bundle,
-        leaf,
-        policy,
-        now_unix_seconds,
-    );
+    let outcome = enforce_single(db, manifest, captured, bundle, leaf, policy, now);
     assert!(matches!(
         outcome.unwrap(),
         TransparencyEnforcementOutcome::Committed { .. }
     ));
 }
 
+/// Commits the first leaf of `log`, so that the client has a pin at size 1.
+#[track_caller]
+pub(crate) fn commit_first(
+    db: &mut NativeSqliteConnection,
+    manifest: &TransparencyTrustManifest,
+    log: &TestLog,
+    leaf: &TransparencyLeaf,
+) {
+    let bundle = log.bundle((1, 1), (0, 0), 1_000, &[0]);
+    commit_bundle(db, manifest, bundle, leaf, 1_050);
+}
+
 #[test]
 fn multi_log_enforce_commits_atomically_and_rolls_back_on_caller_failure() {
     let mut db = open_db();
-    let mut global_fx = EngineLogFixture::global(0x11, 0x21);
-    let mut shard_fx = EngineLogFixture::shard(0x12, 0x22);
+    let mut global_fx = global_log(0x11, 0x21);
+    let mut shard_fx = shard_log(0x12, 0x22);
     let u0 = user_leaf("alice", 1);
-    let o0 = org_leaf("org-alpha", 1, 2);
+    let o0 = organization_leaf("org-alpha", 1, 2);
     global_fx.append(&u0);
     shard_fx.append(&o0);
     let manifest = make_manifest(&global_fx, Some(&shard_fx));
@@ -441,8 +215,8 @@ fn multi_log_enforce_commits_atomically_and_rolls_back_on_caller_failure() {
 
     let env = TransparencyProofEnvelope {
         logs: vec![
-            global_fx.bundle((1, 1), (0, 0), 1_000, &[0], 1),
-            shard_fx.bundle((1, 1), (0, 0), 1_000, &[0], 1),
+            global_fx.bundle((1, 1), (0, 0), 1_000, &[0]),
+            shard_fx.bundle((1, 1), (0, 0), 1_000, &[0]),
         ],
     };
     let leaves = vec![u0, o0];
@@ -482,12 +256,11 @@ fn multi_log_enforce_commits_atomically_and_rolls_back_on_caller_failure() {
 #[test]
 fn rollback_equivocation_and_bad_consistency_record_durable_security_incidents() {
     let mut db = open_db();
-    let (fx, manifest, [l0, l1, l2]) =
-        EngineLogFixture::global_with_users(0x13, 0x23, [10, 11, 12]);
+    let (fx, manifest, [l0, l1, l2]) = global_log_with_users(0x13, 0x23, [10, 11, 12]);
 
     let init_cap = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
     let init_env = TransparencyProofEnvelope {
-        logs: vec![fx.bundle((2, 2), (0, 0), 1_000, &[0, 1], 2)],
+        logs: vec![fx.bundle((2, 2), (0, 0), 1_000, &[0, 1])],
     };
     let init_leaves = vec![l0.clone(), l1];
     let init_ctx = make_ctx(
@@ -504,15 +277,15 @@ fn rollback_equivocation_and_bad_consistency_record_durable_security_incidents()
     ));
 
     let pinned_cap = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
-    let mut eq_bundle = fx.bundle((2, 2), (2, 2), 1_100, &[0], 2);
+    let mut eq_bundle = fx.bundle((2, 2), (2, 2), 1_100, &[0]);
     eq_bundle.current_checkpoint = fx.checkpoint(2, Some(encode_lower_hex(&[0xbb; 32])), None);
-    let mut bad_cons = fx.bundle((3, 3), (2, 2), 1_100, &[2], 3);
+    let mut bad_cons = fx.bundle((3, 3), (2, 2), 1_100, &[2]);
     bad_cons.client_consistency_proof[0] = encode_lower_hex(&[0xff; 32]);
 
     for (env, leaf, want_code) in [
         (
             TransparencyProofEnvelope {
-                logs: vec![fx.bundle((1, 1), (0, 0), 1_100, &[0], 1)],
+                logs: vec![fx.bundle((1, 1), (0, 0), 1_100, &[0])],
             },
             &l0,
             KeyingVerificationCode::Rollback,
@@ -568,24 +341,15 @@ fn rollback_equivocation_and_bad_consistency_record_durable_security_incidents()
 #[test]
 fn cas_security_violation_preserved_with_failed_recording_when_savepoint_rollback_aborts() {
     let mut db = open_db();
-    let (fx, manifest, [l0, l1]) = EngineLogFixture::global_with_users(0x59, 0x69, [81, 82]);
+    let (fx, manifest, [l0, l1]) = global_log_with_users(0x59, 0x69, [81, 82]);
     let policy = TransparencyVerificationPolicy::default();
 
-    commit_bundle(
-        &mut db,
-        &manifest,
-        fx.bundle((1, 1), (0, 0), 1_000, &[0], 1),
-        &l0,
-        1_050,
-    );
+    commit_first(&mut db, &manifest, &fx, &l0);
     let stale_cap1 = capture_all_manifest_transparency_pins(&mut db, &manifest).unwrap();
-    let b2 = fx.bundle((2, 2), (1, 1), 1_060, &[1], 2);
-    assert!(matches!(
-        enforce_single(&mut db, &manifest, &stale_cap1, b2, &l1, policy, 1_070).unwrap(),
-        TransparencyEnforcementOutcome::Committed { .. }
-    ));
+    let b2 = fx.bundle((2, 2), (1, 1), 1_060, &[1]);
+    commit_captured(&mut db, &manifest, &stale_cap1, b2, &l1, 1_070);
 
-    let mut fork2 = fx.bundle((2, 2), (1, 1), 1_080, &[1], 2);
+    let mut fork2 = fx.bundle((2, 2), (1, 1), 1_080, &[1]);
     let forked_map_root = Some(encode_lower_hex(&[0xab; 32]));
     fork2.current_checkpoint = fx.checkpoint(2, forked_map_root.clone(), None);
     fork2.witnessed_checkpoint = fx.checkpoint(2, forked_map_root, Some(1_080));

@@ -6,9 +6,8 @@ use tearleads_core::keying::document::header::WriteHeader;
 use tearleads_core::keying::read_artifact;
 use tearleads_core::transparency::{DocumentContentHeadLeaf, TransparencyLeaf};
 
-use super::extract::{
-    ExtractedObligation, opt_str, proof_refusal, req_str, req_u64, shape_refusal,
-};
+use super::extract::ExtractedObligation;
+use super::extract_fields::{opt_str, proof_refusal, req_str, req_u64, shape_refusal};
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 
 fn compute_write_header_hash_from_value(write_header: &Value) -> Result<String, SyncError> {

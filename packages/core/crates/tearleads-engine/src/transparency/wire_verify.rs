@@ -16,13 +16,12 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::transparency::{
     Checkpoint, InclusionProof, MAX_INCLUSION_PATH_LEN, TransparencyFreshnessStatus,
     TransparencyProofEnvelope, TransparencyVerificationPolicy, evaluate_transparency_freshness,
-    rfc6962_verify_inclusion, verify_transparency_proof_envelope_detailed,
+    rfc6962_verify_inclusion, verify_transparency_proof_envelope,
 };
 
+use super::extract_fields::proof_refusal;
 use super::types::{VerifiedTransparencyEnforcement, with_storage_dyn};
-use super::wire::{
-    WireVerifyMeta, merkle_refusal_to_sync_error, parse_digest_or_refuse, parse_path_digests,
-};
+use super::wire::{WireVerifyMeta, parse_digest_or_refuse, parse_path_digests};
 use super::wire_followup::{PendingOverflowItem, ReconcileContext, ReconciledLogUpdates};
 use crate::sync::SyncError;
 
@@ -130,7 +129,7 @@ pub(super) fn accept_dominated_logs_and_prune(
         allow_expired_freshness: true,
         ..TransparencyVerificationPolicy::default()
     };
-    let verified_env = verify_transparency_proof_envelope_detailed(
+    let verified_env = verify_transparency_proof_envelope(
         &state.manifest,
         &expected_anchors,
         &dom_envelope,
@@ -256,7 +255,8 @@ pub(super) fn verify_overflow_inclusion_json(
         leaf_index,
         audit_path: &path,
     };
-    rfc6962_verify_inclusion(&leaf, &cp, &proof).map_err(merkle_refusal_to_sync_error)?;
+    rfc6962_verify_inclusion(&leaf, &cp, &proof)
+        .map_err(|refusal| proof_refusal(refusal.into()))?;
     Ok(TransparencyProofCoords {
         log_id: Some(expected.log_id.clone()),
         tree_size: i64::try_from(tree_size).ok(),

@@ -482,3 +482,13 @@ fn consistency_walk_refusals_are_checked_in_the_documented_order() {
         missing
     );
 }
+
+#[test]
+fn a_keying_refusal_keeps_the_name_and_the_message() {
+    for &code in RefusalCode::ALL {
+        let refusal = KeyingRefusal::from(Refusal::new(code, "what was wrong"));
+        let same_name = KeyingVerificationCode::parse(code.as_str()).unwrap();
+        let expected = KeyingRefusal::verification(same_name, "what was wrong");
+        assert_eq!(refusal, expected);
+    }
+}

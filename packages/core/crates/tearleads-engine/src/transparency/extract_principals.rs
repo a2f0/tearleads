@@ -8,11 +8,12 @@ use tearleads_core::transparency::{
 };
 
 use super::extract::{
-    CompactLeafObligation, ExtractedObligation, compute_user_device_state_hash_from_value, opt_str,
+    CompactLeafObligation, ExtractedObligation, compute_user_device_state_hash_from_value,
     push_device_state_leaf_from_state, push_policy_evidence_leaves, push_principal_policy_leaf,
-    push_root_identity_pop_leaf, req_str, req_u64, resolve_prev_hash, shape_refusal,
+    push_root_identity_pop_leaf, resolve_prev_hash,
 };
 use super::extract_containers::push_container_manifest_heads;
+use super::extract_fields::{opt_str, req_str, req_u64, shape_refusal};
 use super::route::{TransparencyRouteKind, path_segment};
 use super::types::TransparencyLogScope;
 use crate::sync::SyncError;

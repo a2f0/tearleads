@@ -3,9 +3,10 @@
 
 use serde_json::{Map, Value, json};
 
-use super::envelope_tests::{SHARD_LOG, TestLogFixture, root_pop_leaf};
+use super::envelope_tests::{STAGING, append_root_pops, global_log, shard_log};
 use super::kat_tests::hex64;
 use super::lineage_tests::assert_refused;
+use super::test_log::user_leaf;
 use super::*;
 use crate::keying::enums::ManagedPrincipalKind;
 use crate::keying::{KeyingRefusal, KeyingResult, KeyingVerificationCode, canonical_text};
@@ -222,19 +223,19 @@ fn an_identity_statement_with_a_bad_field_is_refused_by_its_name() {
 
 /// An envelope of one log, each list of which holds other hashes.
 fn proof_envelope() -> TransparencyProofEnvelope {
-    let mut log = TestLogFixture::greenfield_global(0x11, 0x21);
-    let leaves = log.append_root_pops(&[("user-1", 1), ("user-2", 2), ("user-3", 3)]);
-    let mut bundle = log.build_bundle((3, 2), (1, 1), 1_700_000_000, &[0], 3);
-    bundle.witnessed_checkpoint = log.checkpoint_at(2, Some(hex64('a')), Some(1_700_000_000));
+    let mut log = global_log(0x11, 0x21);
+    let leaves = append_root_pops(&mut log, &[("user-1", 1), ("user-2", 2), ("user-3", 3)]);
+    let mut bundle = log.bundle((3, 2), (1, 1), 1_700_000_000, &[0]);
+    bundle.witnessed_checkpoint = log.checkpoint(2, Some(hex64('a')), Some(1_700_000_000));
     bundle.inclusions[0].canonical_leaf_json = Some(canonical_text(leaves[0].draft()).unwrap());
     TransparencyProofEnvelope { logs: vec![bundle] }
 }
 
 /// A manifest with one shard, whose global log continues an older one.
 fn trust_manifest() -> TransparencyTrustManifest {
-    let global = TestLogFixture::greenfield_global(0x11, 0x21);
-    let shard = TestLogFixture::greenfield(SHARD_LOG, 0x12, "w2.tearleads.com/v1", 0x22);
-    let mut manifest = global.staging_manifest(&[("org-alpha", &shard.log)]);
+    let global = global_log(0x11, 0x21);
+    let shard = shard_log(0x12, 0x22);
+    let mut manifest = global.manifest(STAGING, &[("org-alpha", &shard)]);
     manifest.global_log.genesis_anchor = GenesisSnapshotAnchor {
         tree_size: 4,
         log_root: hex64('a'),
@@ -429,7 +430,7 @@ fn a_leaf_is_not_written_with_a_bad_field() {
 
 #[test]
 fn a_root_identity_statement_follows_no_other_leaf() {
-    let json = canonical_text(root_pop_leaf("user-1", 1).draft()).unwrap();
+    let json = canonical_text(user_leaf("user-1", 1).draft()).unwrap();
     let hash = format!(r#""prevHash":"{}""#, hex64('1'));
     let following = json.replace(r#""prevHash":null"#, &hash);
     assert_ne!(following, json);

@@ -22,6 +22,7 @@ thiserror.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+tearleads-core = { path = "../tearleads-core", features = ["test-support"] }
 serde_json.workspace = true
 unicode-normalization.workspace = true
 

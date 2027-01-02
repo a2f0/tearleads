@@ -8,7 +8,6 @@ use super::checkpoint::check_checkpoint_pair_equivocation;
 use super::envelope_parse::{LogProofBundle, MAX_ENVELOPE_LOGS, TransparencyProofEnvelope};
 use super::envelope_types::{
     CheckpointSlot, ConflictingCheckpointRef, TransparencyProofError, VerifiedLeafInclusion,
-    map_tree_refusal,
 };
 use super::frame::rfc6962_leaf_hash;
 use super::leaf::TransparencyLeaf;
@@ -53,7 +52,7 @@ pub(super) fn verify_required_inclusions(
             leaf_index: *leaf_index,
             audit_path,
         };
-        rfc6962_verify_inclusion(&leaf_digest, &target_cp, &proof).map_err(map_tree_refusal)?;
+        rfc6962_verify_inclusion(&leaf_digest, &target_cp, &proof)?;
         verified.push(VerifiedLeafInclusion {
             log_id: trusted_log.log_id.clone(),
             leaf_hash,
