@@ -22,8 +22,9 @@ use super::session_types::DOCUMENTS_APP_KIND;
 /// another folder only claimed the role. The copy that `input` names takes the role or
 /// folds into the folder that has it, unless that folder's role is not proven yet.
 ///
-/// With `claim_signer`, a change of the metadata gets its HKDF peer ID and carries a
-/// signed `PeerClaim`.
+/// With `claim_signer`, a name or icon that an existing folder lacked is written under the
+/// signer's HKDF peer ID. It carries a signed `PeerClaim` if the folder has a
+/// `metadata_document_id`. A new folder gets no claim here.
 ///
 /// # Errors
 /// Returns [`EditingError`] on invalid slot/parent/org or SQLite error.

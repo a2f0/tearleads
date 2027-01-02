@@ -53,8 +53,9 @@ fn is_hydrated_linked_document<S: StoragePort + ?Sized>(
 /// and queuing a metadata outbox update.
 ///
 /// With `claim_signer`, the document also gets the writer's ML-DSA-87 `PeerClaim` if it
-/// has none yet. That needs a `metadata_document_id` and a `writer` with a `peer_salt`;
-/// without them there is no claim.
+/// has none yet. The container needs a `metadata_document_id` for that, and `writer` has to
+/// come from [`crate::sync::resolve_record_writer_for_signer`] with the key of the same
+/// signer. Otherwise the edit is saved without a claim.
 ///
 /// # Errors
 /// Returns [`EditingError`] if container is missing, root, read-only, or name is empty.
