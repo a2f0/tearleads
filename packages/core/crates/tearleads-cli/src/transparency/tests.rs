@@ -700,6 +700,7 @@ fn honest_full_and_incremental_audit_verifies_root_consistency_and_persists_pins
     let json_args = json_audit_args(&manifest_arg);
     let rep1 = audit_report(&mut env, &json_args);
     assert_eq!(rep1["status"].as_str(), Some("verified"));
+    assert_eq!(rep1["apiOrigin"], TargetName::Development.api_origin());
     assert_eq!(rep1["logs"][0]["signedTreeSize"].as_u64(), Some(3));
     assert_eq!(rep1["logs"][0]["entriesAudited"].as_u64(), Some(3));
     assert_eq!(rep1["logs"][0]["visibleEntriesVerified"].as_u64(), Some(2));

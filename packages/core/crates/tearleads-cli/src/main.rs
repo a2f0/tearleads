@@ -115,6 +115,9 @@ mod cli_transfer_mock_state;
 #[path = "transfer/cli_transfer_mock_write.rs"]
 mod cli_transfer_mock_write;
 #[cfg(test)]
+#[path = "transfer/cli_transfer_refusal_tests.rs"]
+mod cli_transfer_refusal_tests;
+#[cfg(test)]
 #[path = "transfer/cli_transfer_tests.rs"]
 mod cli_transfer_tests;
 #[cfg(test)]
@@ -134,6 +137,9 @@ mod cmd_seed_v9_tests;
 #[cfg(test)]
 #[path = "keepass/keepass_compat_tests.rs"]
 mod keepass_compat_tests;
+#[cfg(test)]
+#[path = "keepass/keepass_damage_tests.rs"]
+mod keepass_damage_tests;
 #[cfg(test)]
 #[path = "keepass/keepass_map_tests.rs"]
 mod keepass_map_tests;

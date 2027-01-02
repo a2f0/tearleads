@@ -163,7 +163,7 @@ pub(crate) fn container_key(container: &StoredContainer) -> Result<(String, Vec<
     Ok((epoch_id.to_owned(), public_key))
 }
 
-fn seed_server_doc(
+pub(crate) fn seed_server_doc(
     server: &TransferMockServer,
     container_id: &str,
     doc_id: &str,

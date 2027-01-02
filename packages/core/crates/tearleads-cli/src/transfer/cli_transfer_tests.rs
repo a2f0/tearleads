@@ -16,7 +16,7 @@ use crate::keepass::{KeepassOutputGroup, KeepassWriteOptions, write_keepass_data
 use crate::keepass_tests::{FAST_TEST_KDF, custom_field, first, login, open_with};
 use crate::online_sync_mock_crypto::ORG_TEAM;
 use crate::runner::run_cli;
-use crate::test_support::{LoopbackHttpFactory, MockIo, TempDirGuard, argv};
+use crate::test_support::{LoopbackHttpFactory, MockIo, TempDirGuard, argv, assert_refused};
 use crate::trace::Tracer;
 
 fn make_transfer_env(
@@ -227,24 +227,25 @@ fn assert_keepass_pre_auth_guards(bench: &mut TransferBench, in_s: &str, kf_s: &
     assert_eq!(bench.server.counts(), (0, 0, 0));
 
     let mut piped_io = MockIo::new();
-    assert!(
-        run_cli(
-            &argv(&["restore-keepass", in_s, "--key-stdin"]),
-            &mut bench.env,
-            &mut piped_io
-        )
-        .err()
-        .is_some_and(|e| e.to_string().contains("needs a terminal"))
-    );
-    assert!(
-        run_cli(
-            &argv(&["export-keepass", out_s, "--key-stdin"]),
-            &mut bench.env,
-            &mut piped_io
-        )
-        .err()
-        .is_some_and(|e| e.to_string().contains("needs a terminal"))
-    );
+    for (command, file, secrets) in [
+        (
+            "restore-keepass",
+            in_s,
+            "the recovery key and then the master password",
+        ),
+        (
+            "export-keepass",
+            out_s,
+            "the recovery key and then the new master password",
+        ),
+    ] {
+        let args = argv(&[command, file, "--key-stdin"]);
+        let err = run_cli(&args, &mut bench.env, &mut piped_io).err();
+        assert_refused(
+            err.as_ref(),
+            &format!("{command} --key-stdin reads {secrets}, so it needs a terminal"),
+        );
+    }
 
     let mut mismatch_io = MockIo::on_terminal(&["first-pw", "second-pw"], &[]);
     assert!(

@@ -8,7 +8,7 @@ use tearleads_host::keychain::MemoryKeychain;
 use tearleads_host::targets::TargetName;
 
 use crate::error::CliError;
-use crate::io_ctx::CliEnv;
+use crate::io_ctx::{CliEnv, format_bytes};
 use crate::online_sync_mock_crypto::{
     ATTACHMENT_BYTES, ORG_PAUSED, ORG_PERSONAL, ORG_TEAM, USER_ID,
 };
@@ -60,9 +60,20 @@ fn online_backup_syncs_decrypts_hydrates_blobs_skips_paused_and_restores() -> Re
     )?;
 
     let out = bk_io.stdout_str();
-    assert!(out.contains("Wrote "), "stdout: {out}");
+    let inspected = run_with_secret(
+        &mut env,
+        "online-passphrase-1",
+        &["restore", &archive_s, "--inspect"],
+    )?
+    .stdout_str();
+    let counts = inspected
+        .split_once("summary     ")
+        .and_then(|(_, rest)| rest.split_once(" ("))
+        .map_or("", |(counts, _)| counts);
+    assert!(counts.ends_with(" rows, 1 blobs"), "inspected: {inspected}");
+    let size = format_bytes(std::fs::metadata(&archive)?.len());
     assert!(
-        out.contains("1 blobs"),
+        out.contains(&format!("Wrote {archive_s} ({size}, {counts}).")),
         "stdout: {out}\nstderr:\n{}",
         bk_io.stderr.join("\n")
     );

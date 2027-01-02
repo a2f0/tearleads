@@ -21,23 +21,24 @@ use tearleads_client::repos::history::{
 use tearleads_client::repos::own_device_labels::{OwnDeviceLabelRecord, replace_own_device_labels};
 use tearleads_engine::crdt::document_shape::{initialize_document_kind, set_document_text};
 use tearleads_engine::crdt::{create_document_with_peer_id, encode_base64, export_all_updates};
-use tearleads_host::keychain::KeychainBackend;
+use tearleads_host::identity_store::RecoveryKeyStore;
+use tearleads_host::keychain::{KeychainBackend, MemoryKeychain};
 use tearleads_host::targets::TargetName;
 
 use crate::args::{Command, HistoryCommand, parse_cli_args};
-use crate::cli_backup_fs_tests::{make_saved_env, seed_rich_account_store};
+use crate::cli_backup_fs_tests::seed_rich_account_store;
 use crate::cli_online_sync_tests::make_loopback_env;
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, HttpPortFactory};
 use crate::online_sync_mock_crypto::{BLOB_ATT_ID, DOC_NOTE};
 use crate::online_sync_mock_server::OnlineSyncMockServer;
-use crate::runner::run_cli;
+use crate::runner::{NativeHttpFactory, run_cli};
 use crate::test_support::{
-    MockIo, TempDirGuard, TestIdentity, argv, make_identity, run_json, run_stdout,
+    MockIo, TempDirGuard, TestIdentity, argv, env_with_keys, make_identity, run_json, run_stdout,
 };
 
 const ALICE: &str = "user-cli-test";
-const ALICE_DEVICE: &str = "dev-alice";
+const ALICE_DEVICE: &str = "11111111-2222-4333-8444-555555555555";
 const ALICE_FP: &str = "fp-alice-123456";
 
 /// Runs `args` against the development target and parses the JSON report.
@@ -197,7 +198,7 @@ fn seed_offline_blob_and_span_rows(db: &mut impl StoragePort) -> Result<(), CliE
             previous_binding_id: None,
             event_type: BlobAttributionEventType::Bind,
             binder_user_id: ALICE.to_owned(),
-            binder_device_id: ALICE_DEVICE.to_owned(),
+            binder_device_id: format!("device:{ALICE_DEVICE}:{}", "a".repeat(64)),
             binder_key_fingerprint: ALICE_FP.to_owned(),
             binder_signed_at: "2026-04-01T10:07:00Z".to_owned(),
             uploader: Some(VerifiedBlobUploader {
@@ -311,7 +312,9 @@ fn offline_attribution_reports_container_document_blob_and_sanitizes_text() -> R
     seed_rich_account_store(&data_dir, &id)?;
     seed_offline_provenance_rows(&data_dir, &id)?;
 
-    let mut env = make_saved_env(data_dir, &id)?;
+    let keys = RecoveryKeyStore::new(MemoryKeychain::default());
+    id.save_in(&keys, TargetName::Production, ALICE, "main")?;
+    let mut env = env_with_keys(keys, NativeHttpFactory, Some(data_dir));
 
     // 1. Container target via VFS path (text mode verifies control-char stripping).
     let ctr_out = run_stdout(&mut env, &["attribution", "/Projects", "--offline"])?;
@@ -378,6 +381,13 @@ fn assert_offline_blob_targets<K: KeychainBackend, F: HttpPortFactory>(
 
     let blob_txt = run_stdout(env, &["attribution", "blob-diagram", "--offline"])?;
     assert!(blob_txt.contains("detach events reflect detaches performed on this device"));
+    // Only the account's own device has a label, and what is not printable in it is escaped.
+    let named = format!(
+        "bound_by={ALICE} [Alice\\u{{001b}}[31mMac (device:{ALICE_DEVICE}:{})] ({})  uploaded_by=user-bob [dev-bob] (fp-bob-99999)  2026-04-01T10:07:00Z",
+        "a".repeat(64),
+        &ALICE_FP[..12]
+    );
+    assert!(blob_txt.contains(&named), "blob text: {blob_txt}");
     Ok(())
 }
 
