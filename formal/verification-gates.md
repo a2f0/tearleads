@@ -106,7 +106,7 @@ leaves / 16-leaf mutations plus 24 checkpoint-wrapper cases for transparency;
 lineage-floor cases in Rust `tearleads-engine`; plus 35 canonical
 UTF-16 ordering / `.tbu` v19 backup security-anchor cases, 61 sync
 create-adoption / system-slot fold cases, and 988 HTTP slot and workflow
-admission cases in Rust). Thirty-four direct Kani proof harnesses across
+admission cases in Rust). Direct Kani proof harnesses across
 [`kani_proofs.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs.rs),
 [`kani_proofs_backup_tables.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_backup_tables.rs),
 [`kani_proofs_checkpoints.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_checkpoints.rs),

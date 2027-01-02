@@ -1,6 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../../harness/device";
-import { readDocument, readText } from "../../harness/documentReads";
+import {
+  localDocumentText,
+  readDocument,
+  readText,
+} from "../../harness/documentReads";
 import { expectNoSecurityIncidents } from "../../harness/expectations";
 import { documentWrite, type ObservedRequest } from "../../harness/transport";
 import { until } from "../../harness/until";
@@ -191,6 +195,18 @@ async function hearsOf(device: Device, folderId: string): Promise<void> {
   );
 }
 
+/** Waits until the device holds the note's text, without asking for it. */
+async function holdsText(
+  device: Device,
+  documentId: string,
+  text: string,
+): Promise<void> {
+  await until(
+    async () => (await localDocumentText(device, documentId)) === text,
+    `${device.label} to hold the text ${JSON.stringify(text)}`,
+  );
+}
+
 // What peers do during a pause is still owed once it ends. The device hears of
 // it from its own crawl: nobody asks it to refresh.
 for (const restarts of [true, false]) {
@@ -225,17 +241,20 @@ for (const restarts of [true, false]) {
     await world.shareWithUser(alice, late, bob);
     if (restarts) bobDevice = await world.restartDevice(bob);
     await bobDevice.idle();
+    const missed = [
+      [noteBelow, "below\n"],
+      [noteBeside, "beside\n"],
+      [noteLate, "late\n"],
+    ] as const;
+    for (const [note] of missed) {
+      expect(await localDocumentText(bobDevice, note.documentId)).toBeNull();
+    }
 
     expect(await pause(false)).toMatchObject({ status: "updated" });
     await hearsOf(bobDevice, below.id);
     await hearsOf(bobDevice, late.id);
-    await bobDevice.idle();
-    for (const [note, text] of [
-      [noteBelow, "below\n"],
-      [noteBeside, "beside\n"],
-      [noteLate, "late\n"],
-    ] as const) {
-      expect(await readText(bobDevice, world.documentRef(note))).toBe(text);
+    for (const [note, text] of missed) {
+      await holdsText(bobDevice, note.documentId, text);
     }
     expectNoSecurityIncidents(world);
   }, 240_000);

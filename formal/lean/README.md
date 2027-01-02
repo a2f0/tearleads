@@ -377,7 +377,7 @@ and
   over protobuf/JS evidence.
 - **Decision**: Retain the zero-dependency Lean 4 model + `leanchecker-paranoid`
   kernel re-check + Rust/TypeScript vector replay architecture for unbounded
-  algebraic theorems, and complement it with 34 Kani proof harnesses
+  algebraic theorems, and complement it with Kani proof harnesses
   (`#[cfg(kani)] #[kani::proof]`) across
   [`kani_proofs.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs.rs),
   [`kani_proofs_backup_tables.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_backup_tables.rs),
