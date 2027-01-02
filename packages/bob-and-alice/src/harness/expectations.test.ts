@@ -85,6 +85,34 @@ test("a user who may only read again sees newer text and the kept line", async (
   await expect(expectAccess(world, note)).rejects.toThrow("bob: shows");
 }, 60_000);
 
+test("a kept line does not excuse a reader who misses newer text", async () => {
+  const { alice, bob, bobDevice, folder, note, world } = await sharedNote();
+  await world.revoke(alice, folder, bob);
+  await world.editDocument(bob, note, "seed\nbob\n");
+  // Down before the edit, so that no pull can bring it to Bob.
+  let failed = 0;
+  let down = true;
+  bobDevice.transport.overrideResponses(
+    ({ method, path }) =>
+      method === "POST" && path === `/documents/${note.documentId}/sync`,
+    () => {
+      if (!down) return null;
+      failed += 1;
+      return new Response(null, { status: 503 });
+    },
+  );
+  await world.editDocument(alice, note, "seed\nalice\n");
+  const readers = await world.createGroup(alice, "readers");
+  await world.addToGroup(alice, readers, bob);
+  await world.shareWithGroup(alice, folder, readers, "read");
+  await expect(expectAccess(world, note)).rejects.toThrow(
+    /bob: shows "seed\\nbob\\n" instead of "seed\\nalice\\n"/,
+  );
+  expect(failed).toBeGreaterThan(0);
+  down = false;
+  await expectAccess(world, note);
+}, 60_000);
+
 test("a reader comes back after joining a pull that was already on its way", async () => {
   const { alice, bobDevice, note, world } = await sharedNote();
   const store = await openAsHeld(bobDevice, note);
