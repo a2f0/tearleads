@@ -94,20 +94,23 @@ async function expectLatestText(
  * sees nothing written after they lost access. A non-writer may also show
  * the lines of its own refused edits of this document: a reader between those of
  * the latest text, and anyone else also alone. Restored writers must converge.
+ * A device that `isAway` names need not be up to date, whoever has it: it may
+ * show what its user could read at any time, and its own edits.
  */
 export async function expectAccess(
   world: World,
   document: SharedDocument,
+  isAway: (device: Device) => boolean = () => false,
 ): Promise<void> {
   const checks: Array<Promise<void>> = [];
   for (const user of world.allUsers) {
     const canRead = world.model.canRead(user.userId, document.documentId);
     for (const device of user.devices) {
       checks.push(
-        canRead
+        canRead && !isAway(device)
           ? expectLatestText(world, document, device)
           : readText(device, world.documentRef(document)).then((text) => {
-              trace(`${device.label} canRead=false read=${text}`);
+              trace(`${device.label} canRead=${canRead} read=${text}`);
               assertNoLeak(world, document, device, text);
             }),
       );

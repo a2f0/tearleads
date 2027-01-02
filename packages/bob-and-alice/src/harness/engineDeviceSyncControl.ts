@@ -219,7 +219,15 @@ export function syncLiveEngineCredentials(
   );
 }
 
-function isSyncStatusQuiet(status: EngineWasmSyncStatus): boolean {
+/**
+ * Whether the engine has nothing left to do. Without a network it has nothing
+ * that it can do: what it has queued waits until the device is back.
+ */
+function isSyncStatusQuiet(
+  status: EngineWasmSyncStatus,
+  isOffline: boolean,
+): boolean {
+  if (isOffline) return !status.activeHttpRequestIds?.length;
   return (
     status.pendingHttpRequestId === null &&
     status.sessionStanding !== "renewing" &&
@@ -277,7 +285,14 @@ export function waitForEngineIdle(
   engine: EngineClient,
   timeoutMs = 20_000,
 ): Promise<boolean> {
-  return waitForQuietPolls(engine, timeoutMs, isSyncStatusQuiet, () =>
-    flushEngineSyncControl(engine),
+  return waitForQuietPolls(
+    engine,
+    timeoutMs,
+    (status) =>
+      isSyncStatusQuiet(
+        status,
+        shellByClient.get(engine)?.network.online === false,
+      ),
+    () => flushEngineSyncControl(engine),
   );
 }
