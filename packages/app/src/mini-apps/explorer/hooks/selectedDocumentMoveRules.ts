@@ -3,7 +3,6 @@ import type {
   ContainerNode,
   DocumentSummary,
 } from "@tearleads/client-sdk";
-import { canMutateUnsyncedSelectedDocument } from "../../../stores/explorer/documentLinks";
 import {
   canMoveDocumentToContainerByRules,
   type ExplorerContainerRulesContext,
@@ -38,7 +37,7 @@ export function canMoveExplorerActionDocument(params: {
       : nodes.find((node) => node.id === document.containerId);
   const canMoveDocument =
     document.documentId === null
-      ? canMutateUnsyncedSelectedDocument(appData)
+      ? appData.canMutateUnsyncedDocumentLinks
       : appData.infra.dbStatus === "ready";
   const targetContainer = nodes.find((node) => node.id === targetContainerId);
 

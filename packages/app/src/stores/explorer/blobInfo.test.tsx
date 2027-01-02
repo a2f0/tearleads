@@ -1,21 +1,15 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { createDomainScope, type DomainScope } from "@tearleads/client-sdk";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
 import { createMockEngineClient } from "../../../test/helpers/engine/mockEngineClient";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import * as EngineThumbnails from "../../providers/engine/thumbnails/engineThumbnails";
 import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import type * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 import { useExplorerBlobInfoLoader } from "./blobInfo";
 
-const restorers: Array<() => void> = [];
-afterEach(() => {
-  cleanup();
-  for (const restore of restorers.splice(0)) {
-    restore();
-  }
-});
-
+const restorers = undoAfterEach();
 function createRuntimeInput(
   domainScope: DomainScope,
   events: TearleadsProvider.RuntimeSnapshot["state"]["events"] = [],

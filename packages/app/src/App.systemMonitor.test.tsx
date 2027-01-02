@@ -1,39 +1,26 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
-  cleanup,
   fireEvent,
   type RenderResult,
   render,
   within,
 } from "@testing-library/react";
 import { StrictMode } from "react";
+import { isolateAppShell, windowTitles } from "../test/helpers/appShell";
 import {
   createTestAppHostConfig,
   pinWindowedSystemMonitors,
 } from "../test/helpers/appTestHostConfig";
+import { setHappyDomUrl } from "../test/helpers/pane/happyDomUrlGuard";
 import { App } from "./App";
 import { systemMonitorModeStorageKey } from "./mini-apps/system-monitor/systemMonitorMode";
 
 const MODE_KEY = systemMonitorModeStorageKey("left");
 
-const browser = window as typeof window & {
-  happyDOM: { setURL: (url: string) => void };
-};
-
-afterEach(() => {
-  cleanup();
-  localStorage.clear();
-  browser.happyDOM.setURL("http://localhost/");
-});
+isolateAppShell();
 
 function shownPane(view: RenderResult): Element | null {
   return view.container.querySelector(".pane-left:not(.pane-hidden)");
-}
-
-function windowTitles(pane: Element | null): Array<string | null> {
-  return [...(pane?.querySelectorAll(".window-titlebar-title") ?? [])].map(
-    (title) => title.textContent,
-  );
 }
 
 /** The pinned monitor's status, not the Status tab of a window. */
@@ -54,13 +41,13 @@ for (const { address, windows } of [
   for (const arrival of ["entry", "history step"] as const) {
     test(`the address of ${address} ${verb} a pinned System Monitor on ${arrival}`, async () => {
       const url = `http://localhost/app/system-monitor/${address}`;
-      browser.happyDOM.setURL(arrival === "entry" ? url : "http://localhost/");
+      setHappyDomUrl(arrival === "entry" ? url : "http://localhost/");
       pinWindowedSystemMonitors();
       const view = render(<App hostConfig={createTestAppHostConfig()} />);
       const pane = shownPane(view);
       if (arrival === "history step") {
         expect(windowTitles(pane)).toEqual(["Explorer"]);
-        browser.happyDOM.setURL(url);
+        setHappyDomUrl(url);
         fireEvent.popState(window);
       }
 
@@ -79,11 +66,11 @@ for (const { address, windows } of [
 }
 
 test("a monitor that an address unpinned starts unpinned the next time", () => {
-  browser.happyDOM.setURL("http://localhost/app/system-monitor/security");
+  setHappyDomUrl("http://localhost/app/system-monitor/security");
   pinWindowedSystemMonitors();
   render(<App hostConfig={createTestAppHostConfig()} />).unmount();
 
-  browser.happyDOM.setURL("http://localhost/");
+  setHappyDomUrl("http://localhost/");
   const view = render(<App hostConfig={createTestAppHostConfig()} />);
   const pane = shownPane(view);
   expect(windowTitles(pane)).toEqual(["Explorer"]);
@@ -95,7 +82,7 @@ test("a monitor that an address unpinned starts unpinned the next time", () => {
 test("strict mode places the monitor in the same way, and can pin it", async () => {
   pinWindowedSystemMonitors();
   const open = (address: string) => {
-    browser.happyDOM.setURL(`http://localhost/app/system-monitor/${address}`);
+    setHappyDomUrl(`http://localhost/app/system-monitor/${address}`);
     fireEvent.popState(window);
   };
   const view = render(
@@ -135,7 +122,7 @@ test("strict mode places the monitor in the same way, and can pin it", async () 
 });
 
 test("the routed shell shows Security and keeps the monitor pinned", async () => {
-  browser.happyDOM.setURL("http://localhost/app/system-monitor/security");
+  setHappyDomUrl("http://localhost/app/system-monitor/security");
   pinWindowedSystemMonitors();
   const view = render(
     <App hostConfig={createTestAppHostConfig({ navigationMode: "routed" })} />,

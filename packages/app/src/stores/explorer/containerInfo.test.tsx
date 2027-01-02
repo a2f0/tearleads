@@ -1,23 +1,18 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   type ContainerNode,
   createDomainScope,
+  type DomainScope,
   type EngineClient,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
-import { cleanup, renderHook } from "@testing-library/react";
+import { renderHook } from "@testing-library/react";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 import { useExplorerContainerInfoLoader } from "./containerInfo";
 
-const activeSpies: Array<{ mockRestore: () => void }> = [];
-
-afterEach(() => {
-  cleanup();
-  while (activeSpies.length > 0) {
-    activeSpies.pop()?.mockRestore();
-  }
-});
+const activeSpies = undoAfterEach();
 
 const SAMPLE_NODE: ContainerNode = {
   id: "container-1",
@@ -28,7 +23,52 @@ const SAMPLE_NODE: ContainerNode = {
   syncState: syncedContainerDocumentObjectSyncState,
 };
 
+/** The engine's answer for a container that only this device has. */
+const LOCAL_CONTAINER = {
+  container: {
+    id: "container-1",
+    localCreatedAt: "2026-05-18T10:00:00.000Z",
+    localUpdatedAt: "2026-05-18T11:00:00.000Z",
+    metadataDocumentId: null,
+    organizationId: "org-1",
+    parentId: "root",
+  },
+  kind: "container",
+};
+
 const ignoreGroups = () => {};
+
+/** Has the hooks read from this engine. */
+function provideEngine(engineClient: EngineClient): void {
+  activeSpies.push(
+    spyOn(TearleadsProvider, "useTearleads").mockReturnValue(
+      {} as ReturnType<typeof TearleadsProvider.useTearleads>,
+    ),
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      engineClient,
+    ),
+  );
+}
+
+function appData({
+  domainScope,
+  isAuthenticated = true,
+  online = true,
+}: {
+  domainScope: DomainScope;
+  isAuthenticated?: boolean;
+  online?: boolean;
+}) {
+  return {
+    auth: {
+      authToken: "token",
+      isAuthenticated,
+      organizationId: "org-1",
+      userId: "user-1",
+    },
+    state: { containerId: "root", domainScope, online },
+  } as unknown as Pick<TearleadsProvider.RuntimeSnapshot, "auth" | "state">;
+}
 
 test("useExplorerContainerInfoLoader keeps callback identity when auth/state objects rotate without mode changes", async () => {
   const dispatched: Array<{
@@ -42,17 +82,7 @@ test("useExplorerContainerInfoLoader keeps callback identity when auth/state obj
     }) => {
       dispatched.push(command);
       if (command.method === "getContainer") {
-        return {
-          container: {
-            id: "container-1",
-            localCreatedAt: "2026-05-18T10:00:00.000Z",
-            localUpdatedAt: "2026-05-18T11:00:00.000Z",
-            metadataDocumentId: null,
-            organizationId: "org-1",
-            parentId: "root",
-          },
-          kind: "container",
-        };
+        return LOCAL_CONTAINER;
       }
       if (command.method === "listContainerAttribution") {
         return {
@@ -89,27 +119,10 @@ test("useExplorerContainerInfoLoader keeps callback identity when auth/state obj
       return { kind: "ok" };
     },
   } as unknown as EngineClient;
-  const tearleads = {} as ReturnType<typeof TearleadsProvider.useTearleads>;
-  activeSpies.push(
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue(tearleads),
-    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
-      engineClient,
-    ),
-  );
+  provideEngine(engineClient);
 
   const nodes = [SAMPLE_NODE];
   const domainScope = createDomainScope();
-  const makeAppData = (isAuthenticated: boolean, online: boolean) =>
-    ({
-      auth: {
-        authToken: "token",
-        isAuthenticated,
-        organizationId: "org-1",
-        userId: "user-1",
-      },
-      state: { containerId: "root", domainScope, online },
-    }) as unknown as Pick<TearleadsProvider.RuntimeSnapshot, "auth" | "state">;
-
   const view = renderHook(
     ({
       isAuthenticated,
@@ -119,7 +132,7 @@ test("useExplorerContainerInfoLoader keeps callback identity when auth/state obj
       online: boolean;
     }) =>
       useExplorerContainerInfoLoader({
-        appData: makeAppData(isAuthenticated, online),
+        appData: appData({ domainScope, isAuthenticated, online }),
         nodes,
       }),
     { initialProps: { isAuthenticated: true, online: true } },
@@ -219,29 +232,13 @@ function renderLoaderWhileReadModelSyncs(
     },
     onSyncStatus: () => () => {},
   } as unknown as EngineClient;
-  activeSpies.push(
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue(
-      {} as ReturnType<typeof TearleadsProvider.useTearleads>,
-    ),
-    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
-      engineClient,
-    ),
-  );
-  const appData = {
-    auth: {
-      authToken: "token",
-      isAuthenticated: true,
-      organizationId: "org-1",
-      userId: "user-1",
-    },
-    state: {
-      containerId: "root",
-      domainScope: createDomainScope(),
-      online: true,
-    },
-  } as unknown as Pick<TearleadsProvider.RuntimeSnapshot, "auth" | "state">;
+  provideEngine(engineClient);
+  const signedIn = appData({ domainScope: createDomainScope() });
   const view = renderHook(() =>
-    useExplorerContainerInfoLoader({ appData, nodes: [SAMPLE_NODE] }),
+    useExplorerContainerInfoLoader({
+      appData: signedIn,
+      nodes: [SAMPLE_NODE],
+    }),
   );
   /** Loads the info and tells how the load ended, if it ended in a second. */
   const load = (onGroupsLoading: Parameters<typeof view.result.current>[1]) =>
@@ -353,17 +350,7 @@ test("useExplorerContainerInfoLoader flags attributionUnavailable when listConta
   const engineClient = {
     dispatch: async (command: { readonly method?: string }) => {
       if (command.method === "getContainer") {
-        return {
-          container: {
-            id: "container-1",
-            localCreatedAt: "2026-05-18T10:00:00.000Z",
-            localUpdatedAt: "2026-05-18T11:00:00.000Z",
-            metadataDocumentId: null,
-            organizationId: "org-1",
-            parentId: "root",
-          },
-          kind: "container",
-        };
+        return LOCAL_CONTAINER;
       }
       if (command.method === "listContainerAttribution") {
         throw new Error("sqlite read failed");
@@ -371,28 +358,11 @@ test("useExplorerContainerInfoLoader flags attributionUnavailable when listConta
       return { kind: "ok" };
     },
   } as unknown as EngineClient;
-  const tearleads = {} as ReturnType<typeof TearleadsProvider.useTearleads>;
-  activeSpies.push(
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue(tearleads),
-    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
-      engineClient,
-    ),
-  );
+  provideEngine(engineClient);
+  const offline = appData({ domainScope: createDomainScope(), online: false });
   const view = renderHook(() =>
     useExplorerContainerInfoLoader({
-      appData: {
-        auth: {
-          authToken: "token",
-          isAuthenticated: true,
-          organizationId: "org-1",
-          userId: "user-1",
-        },
-        state: {
-          containerId: "root",
-          domainScope: createDomainScope(),
-          online: false,
-        },
-      } as unknown as Pick<TearleadsProvider.RuntimeSnapshot, "auth" | "state">,
+      appData: offline,
       nodes: [SAMPLE_NODE],
     }),
   );

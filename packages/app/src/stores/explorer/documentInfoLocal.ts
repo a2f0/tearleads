@@ -49,49 +49,27 @@ function mapBlobReferenceToAttachment(
   }
   return {
     attachmentKind: "local",
-    ...(ref.binderDeviceId !== undefined
-      ? { binderDeviceId: ref.binderDeviceId }
-      : {}),
-    ...(ref.binderDeviceLabel !== undefined
-      ? { binderDeviceLabel: ref.binderDeviceLabel }
-      : {}),
-    ...(ref.binderKeyFingerprint !== undefined
-      ? { binderKeyFingerprint: ref.binderKeyFingerprint }
-      : {}),
-    ...(ref.binderSignedAt !== undefined
-      ? { binderSignedAt: ref.binderSignedAt }
-      : {}),
-    ...(ref.binderUserId !== undefined
-      ? { binderUserId: ref.binderUserId }
-      : {}),
-    ...(ref.bindingId !== undefined ? { bindingId: ref.bindingId } : {}),
+    binderDeviceId: ref.binderDeviceId,
+    binderDeviceLabel: ref.binderDeviceLabel,
+    binderKeyFingerprint: ref.binderKeyFingerprint,
+    binderSignedAt: ref.binderSignedAt,
+    binderUserId: ref.binderUserId,
+    bindingId: ref.bindingId,
     blobId: ref.blobId,
     byteLength: ref.byteLength,
     createdAt: null,
     localId,
     mimeType: ref.mimeType,
     name: ref.name,
-    ...(ref.previousBindingId !== undefined
-      ? { previousBindingId: ref.previousBindingId }
-      : {}),
+    previousBindingId: ref.previousBindingId,
     slotId: ref.slotId,
     storageKey: ref.storageKey,
     updatedAt: ref.updatedAt,
-    ...(ref.uploaderDeviceId !== undefined
-      ? { uploaderDeviceId: ref.uploaderDeviceId }
-      : {}),
-    ...(ref.uploaderDeviceLabel !== undefined
-      ? { uploaderDeviceLabel: ref.uploaderDeviceLabel }
-      : {}),
-    ...(ref.uploaderKeyFingerprint !== undefined
-      ? { uploaderKeyFingerprint: ref.uploaderKeyFingerprint }
-      : {}),
-    ...(ref.uploaderSignedAt !== undefined
-      ? { uploaderSignedAt: ref.uploaderSignedAt }
-      : {}),
-    ...(ref.uploaderUserId !== undefined
-      ? { uploaderUserId: ref.uploaderUserId }
-      : {}),
+    uploaderDeviceId: ref.uploaderDeviceId,
+    uploaderDeviceLabel: ref.uploaderDeviceLabel,
+    uploaderKeyFingerprint: ref.uploaderKeyFingerprint,
+    uploaderSignedAt: ref.uploaderSignedAt,
+    uploaderUserId: ref.uploaderUserId,
   };
 }
 

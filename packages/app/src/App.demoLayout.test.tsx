@@ -1,63 +1,36 @@
-import { afterEach, expect, test } from "bun:test";
-import { cleanup, fireEvent, render, within } from "@testing-library/react";
+import { expect, test } from "bun:test";
+import {
+  fireEvent,
+  type RenderResult,
+  render,
+  within,
+} from "@testing-library/react";
+import { answerMediaQueries, isolateAppShell } from "../test/helpers/appShell";
 import { createTestAppHostConfig } from "../test/helpers/appTestHostConfig";
 import { App } from "./App";
 import { APP_HOST_PROFILES } from "./host/AppHostConfig";
 
-const originalInnerWidth = window.innerWidth;
-const originalMatchMedia = window.matchMedia;
+isolateAppShell();
 
-class SilentWebSocket extends EventTarget {
-  constructor(_url: string | URL) {
-    super();
-  }
-
-  close() {}
-}
-
-function mockViewport({
-  coarsePointer = false,
-  width,
-}: {
-  readonly coarsePointer?: boolean;
-  readonly width: number;
-}): () => void {
+/** The demo as it opens in a window of this width. */
+function renderDemo(width: number, coarsePointer = false): RenderResult {
   Reflect.set(window, "innerWidth", width);
-  window.matchMedia = ((query: string) => {
-    let matches = false;
+  answerMediaQueries((query) => {
     const minMatch = /\(min-width:\s*(\d+)px\)/.exec(query);
+    if (minMatch?.[1]) return width >= Number(minMatch[1]);
     const maxMatch = /\(max-width:\s*(\d+)px\)/.exec(query);
-    if (minMatch?.[1]) {
-      matches = width >= Number(minMatch[1]);
-    } else if (maxMatch?.[1]) {
-      matches = width <= Number(maxMatch[1]);
-    } else if (query.includes("pointer: coarse")) {
-      matches = coarsePointer;
-    }
-    return {
-      addEventListener: () => {},
-      addListener: () => {},
-      dispatchEvent: () => false,
-      matches,
-      media: query,
-      onchange: null,
-      removeEventListener: () => {},
-      removeListener: () => {},
-    };
-  }) as unknown as typeof window.matchMedia;
-
-  return () => {
-    Reflect.set(window, "innerWidth", originalInnerWidth);
-    window.matchMedia = originalMatchMedia;
-  };
+    if (maxMatch?.[1]) return width <= Number(maxMatch[1]);
+    return query.includes("pointer: coarse") && coarsePointer;
+  });
+  return render(
+    <App
+      hostConfig={createTestAppHostConfig({
+        navigationMode: undefined,
+        profile: APP_HOST_PROFILES.demo,
+      })}
+    />,
+  );
 }
-
-afterEach(() => {
-  cleanup();
-  globalThis.localStorage.clear();
-  Reflect.set(window, "innerWidth", originalInnerWidth);
-  window.matchMedia = originalMatchMedia;
-});
 
 function getRoutedPane(container: HTMLElement, side: "left" | "right") {
   const pane = container.querySelector<HTMLElement>(
@@ -69,206 +42,136 @@ function getRoutedPane(container: HTMLElement, side: "left" | "right") {
   return pane;
 }
 
+/** What one peer's pane shows, and its buttons and links. */
+function peer(view: RenderResult, side: "left" | "right") {
+  const pane = () => getRoutedPane(view.container, side);
+  const press = (name: string) =>
+    fireEvent.click(within(pane()).getByRole("button", { name }));
+  const follow = (name: string) =>
+    fireEvent.click(within(pane()).getByRole("link", { name }));
+  return {
+    follow,
+    openApp: (name: string) => {
+      press("Menu");
+      follow(name);
+    },
+    pane,
+    press,
+    title: () => pane().querySelector(".routed-pane-title")?.textContent,
+  };
+}
+
 test("demo opens in side-by-side tablet bottom-launcher panes and switches at runtime to windowed split", () => {
-  const originalWebSocket = globalThis.WebSocket;
-  const restoreViewport = mockViewport({ width: 1440 });
-  Reflect.set(globalThis, "WebSocket", SilentWebSocket);
+  const view = renderDemo(1440);
+  const left = peer(view, "left");
+  const right = peer(view, "right");
 
-  try {
-    const view = render(
-      <App
-        hostConfig={createTestAppHostConfig({
-          navigationMode: undefined,
-          profile: APP_HOST_PROFILES.demo,
-        })}
-      />,
-    );
+  const frame = view.container.querySelector(".tearleads-frame.layout");
+  expect(frame?.classList.contains("layout--routed")).toBe(true);
+  expect(frame?.classList.contains("layout--split")).toBe(true);
+  expect(frame?.classList.contains("layout--demo-peer-split")).toBe(true);
 
-    const frame = view.container.querySelector(".tearleads-frame.layout");
-    expect(frame?.classList.contains("layout--routed")).toBe(true);
-    expect(frame?.classList.contains("layout--split")).toBe(true);
-    expect(frame?.classList.contains("layout--demo-peer-split")).toBe(true);
+  const leftPane = left.pane();
+  const rightPane = right.pane();
+  expect(leftPane.classList.contains("routed-pane--tablet")).toBe(true);
+  expect(rightPane.classList.contains("routed-pane--tablet")).toBe(true);
+  expect(leftPane.getAttribute("data-launcher-placement")).toBe("bottom");
+  expect(rightPane.getAttribute("data-launcher-placement")).toBe("bottom");
+  expect(view.container.querySelector(".routed-pane-rail")).toBeNull();
+  expect(
+    leftPane.querySelector(".routed-pane-taskbar-start")?.textContent,
+  ).toBe("Peer 1");
+  expect(
+    rightPane.querySelector(".routed-pane-taskbar-start")?.textContent,
+  ).toBe("Peer 2");
 
-    const leftPane = getRoutedPane(view.container, "left");
-    const rightPane = getRoutedPane(view.container, "right");
-    expect(leftPane.classList.contains("routed-pane--tablet")).toBe(true);
-    expect(rightPane.classList.contains("routed-pane--tablet")).toBe(true);
-    expect(leftPane.getAttribute("data-launcher-placement")).toBe("bottom");
-    expect(rightPane.getAttribute("data-launcher-placement")).toBe("bottom");
-    expect(view.container.querySelector(".routed-pane-rail")).toBeNull();
-    expect(
-      leftPane.querySelector(".routed-pane-taskbar-start")?.textContent,
-    ).toBe("Peer 1");
-    expect(
-      rightPane.querySelector(".routed-pane-taskbar-start")?.textContent,
-    ).toBe("Peer 2");
+  // Bottom launcher opens without a side-rail placement toggle.
+  left.press("Menu");
+  expect(view.queryByRole("button", { name: /Move launcher to/ })).toBeNull();
 
-    // Bottom launcher opens without a side-rail placement toggle.
-    fireEvent.click(within(leftPane).getByRole("button", { name: "Menu" }));
-    expect(view.queryByRole("button", { name: /Move launcher to/ })).toBeNull();
+  // Peers navigate independently in memory without touching the browser URL.
+  const initialPath = window.location.pathname;
+  left.follow("Settings");
+  expect(left.title()).toBe("Settings");
+  expect(right.title()).toBe("Explorer");
+  expect(window.location.pathname).toBe(initialPath);
 
-    // Peers navigate independently in memory without touching the browser URL.
-    const initialPath = window.location.pathname;
-    fireEvent.click(within(leftPane).getByRole("link", { name: "Settings" }));
-    expect(
-      getRoutedPane(view.container, "left").querySelector(".routed-pane-title")
-        ?.textContent,
-    ).toBe("Settings");
-    expect(
-      getRoutedPane(view.container, "right").querySelector(".routed-pane-title")
-        ?.textContent,
-    ).toBe("Explorer");
-    expect(window.location.pathname).toBe(initialPath);
+  right.openApp("System Monitor");
+  expect(right.title()).toBe("System Monitor");
 
-    fireEvent.click(
-      within(getRoutedPane(view.container, "right")).getByRole("button", {
-        name: "Menu",
-      }),
-    );
-    fireEvent.click(
-      within(getRoutedPane(view.container, "right")).getByRole("link", {
-        name: "System Monitor",
-      }),
-    );
-    expect(
-      getRoutedPane(view.container, "right").querySelector(".routed-pane-title")
-        ?.textContent,
-    ).toBe("System Monitor");
+  left.press("Back");
+  expect(left.title()).toBe("Explorer");
+  expect(right.title()).toBe("System Monitor");
 
-    fireEvent.click(
-      within(getRoutedPane(view.container, "left")).getByRole("button", {
-        name: "Back",
-      }),
-    );
-    expect(
-      getRoutedPane(view.container, "left").querySelector(".routed-pane-title")
-        ?.textContent,
-    ).toBe("Explorer");
-    expect(
-      getRoutedPane(view.container, "right").querySelector(".routed-pane-title")
-        ?.textContent,
-    ).toBe("System Monitor");
+  // The system tray's layout switch, in both peers, offers windows.
+  const toWindowedButtons = view.getAllByRole("button", {
+    name: "Switch to windowed layout",
+  });
+  expect(toWindowedButtons).toHaveLength(2);
+  const toWindowed = toWindowedButtons[0];
+  if (!toWindowed) throw new Error("Expected windowed toggle button.");
+  fireEvent.click(toWindowed);
 
-    // The system tray's layout switch, in both peers, offers windows.
-    const toWindowedButtons = view.getAllByRole("button", {
-      name: "Switch to windowed layout",
-    });
-    expect(toWindowedButtons).toHaveLength(2);
-    const toWindowed = toWindowedButtons[0];
-    if (!toWindowed) throw new Error("Expected windowed toggle button.");
-    fireEvent.click(toWindowed);
+  expect(frame?.classList.contains("layout--routed")).toBe(false);
+  expect(frame?.classList.contains("layout--demo-peer-split")).toBe(true);
+  expect(
+    view.container.querySelectorAll(".pane:not(.pane-hidden)"),
+  ).toHaveLength(2);
 
-    expect(frame?.classList.contains("layout--routed")).toBe(false);
-    expect(frame?.classList.contains("layout--demo-peer-split")).toBe(true);
-    expect(
-      view.container.querySelectorAll(".pane:not(.pane-hidden)"),
-    ).toHaveLength(2);
-
-    // And back to the tablet panes.
-    const toRoutedButtons = view.getAllByRole("button", {
-      name: "Switch to iPad / mobile layout",
-    });
-    expect(toRoutedButtons).toHaveLength(2);
-    const toRouted = toRoutedButtons[0];
-    if (!toRouted) throw new Error("Expected tablet toggle button.");
-    fireEvent.click(toRouted);
-    expect(frame?.classList.contains("layout--routed")).toBe(true);
-    expect(
-      view.container.querySelectorAll(".routed-pane--tablet"),
-    ).toHaveLength(2);
-    view.unmount();
-  } finally {
-    restoreViewport();
-    Reflect.set(globalThis, "WebSocket", originalWebSocket);
-  }
+  // And back to the tablet panes.
+  const toRoutedButtons = view.getAllByRole("button", {
+    name: "Switch to iPad / mobile layout",
+  });
+  expect(toRoutedButtons).toHaveLength(2);
+  const toRouted = toRoutedButtons[0];
+  if (!toRouted) throw new Error("Expected tablet toggle button.");
+  fireEvent.click(toRouted);
+  expect(frame?.classList.contains("layout--routed")).toBe(true);
+  expect(view.container.querySelectorAll(".routed-pane--tablet")).toHaveLength(
+    2,
+  );
+  view.unmount();
 });
 
 test("narrow demo shows a Peer 1 / Peer 2 switcher and keeps each peer's routed state mounted", () => {
-  const originalWebSocket = globalThis.WebSocket;
-  const restoreViewport = mockViewport({ coarsePointer: true, width: 820 });
-  Reflect.set(globalThis, "WebSocket", SilentWebSocket);
+  const view = renderDemo(820, true);
+  const left = peer(view, "left");
+  const right = peer(view, "right");
 
-  try {
-    const view = render(
-      <App
-        hostConfig={createTestAppHostConfig({
-          navigationMode: undefined,
-          profile: APP_HOST_PROFILES.demo,
-        })}
-      />,
-    );
+  const frame = view.container.querySelector(".tearleads-frame.layout");
+  expect(frame?.classList.contains("layout--routed")).toBe(true);
+  expect(frame?.classList.contains("layout--split")).toBe(false);
+  expect(frame?.classList.contains("layout--demo-peer-split")).toBe(false);
 
-    const frame = view.container.querySelector(".tearleads-frame.layout");
-    expect(frame?.classList.contains("layout--routed")).toBe(true);
-    expect(frame?.classList.contains("layout--split")).toBe(false);
-    expect(frame?.classList.contains("layout--demo-peer-split")).toBe(false);
+  expect(left.pane().hidden).toBe(false);
+  expect(right.pane().hidden).toBe(true);
+  expect(
+    view.getByRole("button", { name: "Peer 1" }).getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(
+    view.getByRole("button", { name: "Peer 2" }).getAttribute("aria-pressed"),
+  ).toBe("false");
 
-    expect(getRoutedPane(view.container, "left").hidden).toBe(false);
-    expect(getRoutedPane(view.container, "right").hidden).toBe(true);
-    expect(
-      view.getByRole("button", { name: "Peer 1" }).getAttribute("aria-pressed"),
-    ).toBe("true");
-    expect(
-      view.getByRole("button", { name: "Peer 2" }).getAttribute("aria-pressed"),
-    ).toBe("false");
+  // Navigate Peer 1 to Settings, then switch to Peer 2.
+  left.openApp("Settings");
+  expect(left.title()).toBe("Settings");
 
-    // Navigate Peer 1 to Settings, then switch to Peer 2.
-    fireEvent.click(
-      within(getRoutedPane(view.container, "left")).getByRole("button", {
-        name: "Menu",
-      }),
-    );
-    fireEvent.click(
-      within(getRoutedPane(view.container, "left")).getByRole("link", {
-        name: "Settings",
-      }),
-    );
-    expect(
-      getRoutedPane(view.container, "left").querySelector(".routed-pane-title")
-        ?.textContent,
-    ).toBe("Settings");
+  fireEvent.click(view.getByRole("button", { name: "Peer 2" }));
+  expect(left.pane().hidden).toBe(true);
+  expect(right.pane().hidden).toBe(false);
+  expect(right.title()).toBe("Explorer");
 
-    fireEvent.click(view.getByRole("button", { name: "Peer 2" }));
-    expect(getRoutedPane(view.container, "left").hidden).toBe(true);
-    expect(getRoutedPane(view.container, "right").hidden).toBe(false);
-    expect(
-      getRoutedPane(view.container, "right").querySelector(".routed-pane-title")
-        ?.textContent,
-    ).toBe("Explorer");
+  // Navigate Peer 2 to System Monitor, then switch back to Peer 1 and verify
+  // both peers preserved their routes.
+  right.openApp("System Monitor");
+  expect(right.title()).toBe("System Monitor");
 
-    // Navigate Peer 2 to System Monitor, then switch back to Peer 1 and verify
-    // both peers preserved their routes.
-    fireEvent.click(
-      within(getRoutedPane(view.container, "right")).getByRole("button", {
-        name: "Menu",
-      }),
-    );
-    fireEvent.click(
-      within(getRoutedPane(view.container, "right")).getByRole("link", {
-        name: "System Monitor",
-      }),
-    );
-    expect(
-      getRoutedPane(view.container, "right").querySelector(".routed-pane-title")
-        ?.textContent,
-    ).toBe("System Monitor");
+  fireEvent.click(view.getByRole("button", { name: "Peer 1" }));
+  expect(left.pane().hidden).toBe(false);
+  expect(right.pane().hidden).toBe(true);
+  expect(left.title()).toBe("Settings");
 
-    fireEvent.click(view.getByRole("button", { name: "Peer 1" }));
-    expect(getRoutedPane(view.container, "left").hidden).toBe(false);
-    expect(getRoutedPane(view.container, "right").hidden).toBe(true);
-    expect(
-      getRoutedPane(view.container, "left").querySelector(".routed-pane-title")
-        ?.textContent,
-    ).toBe("Settings");
-
-    fireEvent.click(view.getByRole("button", { name: "Peer 2" }));
-    expect(
-      getRoutedPane(view.container, "right").querySelector(".routed-pane-title")
-        ?.textContent,
-    ).toBe("System Monitor");
-    view.unmount();
-  } finally {
-    restoreViewport();
-    Reflect.set(globalThis, "WebSocket", originalWebSocket);
-  }
+  fireEvent.click(view.getByRole("button", { name: "Peer 2" }));
+  expect(right.title()).toBe("System Monitor");
+  view.unmount();
 });

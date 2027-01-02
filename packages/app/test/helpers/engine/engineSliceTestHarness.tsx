@@ -22,6 +22,7 @@ import { LogProvider } from "../../../src/providers/logging/LogProvider";
 import { TearleadsProvider } from "../../../src/providers/sdk/TearleadsProvider";
 import * as DeviceFirstProvider from "../../../src/stores/device-first/DeviceFirstProvider";
 import { createHostConfigForTest } from "../testHostConfig";
+import type { RestoreList } from "../undoAfterEach";
 
 type EngineTransportCommand = Parameters<EngineTransport["execute"]>[0];
 type TargetSliceCommand<TSlice extends EngineSliceId> = {
@@ -137,7 +138,7 @@ export async function closeMemoryEngineHost(
 
 export function stubDeviceFirstContainerContents(
   getSnapshot: () => unknown,
-  restorers: Array<() => void>,
+  restorers: RestoreList,
 ): void {
   const unused = async () => undefined;
   const legacyContainerStore = {

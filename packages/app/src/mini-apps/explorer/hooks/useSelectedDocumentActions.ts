@@ -7,15 +7,6 @@ import type {
 } from "@tearleads/client-sdk";
 import { useCallback } from "react";
 import { selfContactIdentityAdmission } from "../../../stores/contacts/currentSelfContactIdentityState";
-import {
-  activateExplorerLinkedNote,
-  canMutateSelectedDocument,
-  canMutateUnsyncedSelectedDocument,
-  linkExplorerNote,
-  moveExplorerNote,
-  purgeExplorerNote,
-  unlinkExplorerLinkedNote,
-} from "../../../stores/explorer/documentLinks";
 import { explorerDocumentQueryContainerId } from "../../../stores/explorer/orphanedDocuments";
 import {
   canLinkDocumentIntoContainerByRules,
@@ -150,8 +141,7 @@ function useMoveDocumentAction(params: MoveDocumentActionParams) {
           return null;
         }
 
-        const moveResult = await moveExplorerNote({
-          appData,
+        const moveResult = await appData.moveDocumentToContainer({
           expandNode,
           mergeDocumentSummary,
           note: existingDocument,
@@ -214,8 +204,8 @@ function canPurgeResolvedDocument(params: {
   // authenticated, online session for the server delete — mirror the move
   // action's branching so the action matches the menu-enable gate.
   return document.documentId === null
-    ? canMutateUnsyncedSelectedDocument(appData)
-    : canMutateSelectedDocument(appData);
+    ? appData.canMutateUnsyncedDocumentLinks
+    : appData.canMutateDocumentLinks;
 }
 
 function usePurgeDocumentAction(params: {
@@ -263,11 +253,10 @@ function usePurgeDocumentAction(params: {
         ) {
           return null;
         }
-        return purgeExplorerNote({
-          appData,
+        return appData.purgeDocument({
           expectedContainerId:
             sourceContainerId ?? existingDocument.containerId,
-          ...(expectedTrashId !== undefined ? { expectedTrashId } : {}),
+          expectedTrashId,
           note: existingDocument,
         });
       });
@@ -315,7 +304,7 @@ function useLinkDocumentAction(params: {
 
   return useCallback(
     async (documentId: string, targetContainerId: string) => {
-      if (!canMutateUnsyncedSelectedDocument(appData)) {
+      if (!appData.canMutateUnsyncedDocumentLinks) {
         return null;
       }
 
@@ -349,8 +338,7 @@ function useLinkDocumentAction(params: {
         return null;
       }
 
-      const linkedNote = await linkExplorerNote({
-        appData,
+      const linkedNote = await appData.linkDocumentToContainer({
         mergeDocumentSummary,
         note: existingDocument,
         setLinkedContainerIdsForDocument,
@@ -396,7 +384,7 @@ function useUnlinkDocumentAction(params: {
 
   return useCallback(
     async (documentId: string, removedContainerId: string) => {
-      if (!canMutateSelectedDocument(appData)) {
+      if (!appData.canMutateDocumentLinks) {
         return null;
       }
 
@@ -416,8 +404,7 @@ function useUnlinkDocumentAction(params: {
         return null;
       }
 
-      const unlinkedNote = await unlinkExplorerLinkedNote({
-        appData,
+      const unlinkedNote = await appData.unlinkDocumentFromContainer({
         mergeDocumentSummary,
         note: existingDocument,
         removedContainerId,
@@ -469,8 +456,7 @@ function useActivateLinkedDocumentAction(params: {
         return null;
       }
 
-      return activateExplorerLinkedNote({
-        appData,
+      return appData.setActiveDocumentContainer({
         mergeDocumentSummary,
         note: existingDocument,
         targetContainerId,

@@ -171,24 +171,39 @@ export function describeSyncStatusPopoverTitle(
   return input.title;
 }
 
-interface SyncStatusDetailsInput {
+/** What holds or waits on this device, as the popover's lines count it. */
+export interface SyncStatusCounts {
   /** Why nothing on this device can sync until the user acts, if so. */
   readonly unavailableReason: SyncUnavailableReason | null;
+  /** Aggregate unflushed write-operation count. */
   readonly pendingWriteCount: number;
+  /** Blocked write-queue items (amber holds). */
   readonly blockedWriteCount?: number | undefined;
+  /** Terminally failed write-queue items (red errors). */
   readonly failedWriteCount?: number | undefined;
+  /** Write-queue items waiting for confirmation of a changed folder location. */
   readonly heldPlaceCount?: number | undefined;
+  /** Write-queue items waiting for two-factor authentication. */
   readonly twoFactorRequiredCount?: number | undefined;
+  /** Items (orphans, retained folders, pending folder moves) in Recovery. */
   readonly recoveryItemCount?: number | undefined;
+  /** Dismissible local sync notices waiting in Recovery. */
   readonly recoveryNoticeCount?: number | undefined;
-  readonly downloads: DownloadQueueSummary;
+  /**
+   * The sync coordinator's lanes as the status reports them: none while
+   * offline, and without the failures carried back from being offline.
+   */
   readonly lanes: SyncLaneSummary;
-  /** Files imported into the Explorer that have not finished uploading. */
-  readonly uploadingFileCount: number;
   /** Organizations whose sync is paused on this device. */
   readonly pausedOrganizationCount: number;
   /** Quiet transient retries persisted past the reconnect grace window. */
   readonly reconnecting?: boolean | undefined;
+}
+
+interface SyncStatusDetailsInput extends SyncStatusCounts {
+  readonly downloads: DownloadQueueSummary;
+  /** Files imported into the Explorer that have not finished uploading. */
+  readonly uploadingFileCount: number;
 }
 
 function describeDownloadsSummary(downloads: DownloadQueueSummary): string {
