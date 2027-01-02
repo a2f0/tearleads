@@ -13,8 +13,8 @@ use crate::disk_blobs::{
     open_encrypted_disk_blob_store,
 };
 use crate::disk_paths::{
-    DataDirEnv, clear_target_stores, create_private_file, ensure_store_directories, inspect_store,
-    list_stores, resolve_data_dir_with_env, store_location,
+    DataDirEnv, clear_target_stores, ensure_store_directories, inspect_store, list_stores,
+    resolve_data_dir_with_env, store_location,
 };
 use crate::error::HostError;
 use crate::identity_index::{
@@ -340,6 +340,8 @@ fn a_private_file_is_only_for_its_owner_and_replaces_nothing()
 -> Result<(), Box<dyn std::error::Error>> {
     use std::io::ErrorKind;
     use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    use crate::disk_paths::create_private_file;
 
     let tmp = TestDir::new("private-file")?;
     let file = tmp.path().join("file");

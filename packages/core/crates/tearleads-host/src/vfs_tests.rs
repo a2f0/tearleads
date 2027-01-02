@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::fs;
 
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
@@ -272,6 +271,7 @@ fn vfs_reads_nested_containers_documents_attachments_and_exports_safely()
     let export_dir = TestDir::new("vfs-export")?;
     #[cfg(unix)]
     {
+        use std::fs;
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(export_dir.path(), fs::Permissions::from_mode(0o755))?;
     }
@@ -280,6 +280,7 @@ fn vfs_reads_nested_containers_documents_attachments_and_exports_safely()
     assert!(summary.directories_created >= 3);
     #[cfg(unix)]
     {
+        use std::fs;
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(
             fs::metadata(export_dir.path())?.permissions().mode() & 0o777,
