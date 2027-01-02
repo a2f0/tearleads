@@ -111,7 +111,7 @@ pub(crate) fn plain_group_update_ctx<'a>(
 }
 
 pub(crate) fn founder_initial_group_policy(
-    rng: &mut TestRng,
+    rng: &mut impl RngPort,
     founder: &TestIdentityKeys,
     group_id: &str,
     payload_ciphertext: &str,
@@ -142,7 +142,7 @@ pub(crate) struct InitialOrgIds<'a> {
 }
 
 pub(crate) fn founder_initial_org_policy(
-    rng: &mut TestRng,
+    rng: &mut impl RngPort,
     founder: &TestIdentityKeys,
     ids: InitialOrgIds<'_>,
     group_heads: &[PrincipalHeadRef],

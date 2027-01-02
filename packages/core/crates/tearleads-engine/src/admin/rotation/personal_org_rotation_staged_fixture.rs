@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse};
 use tearleads_core::canonical::StringMap;
+use tearleads_core::hash::sha256_bytes;
 
 use super::super::super::personal_org_rotation::{
     PersonalOrgRotationActor, PersonalOrgRotationEffects,
@@ -14,25 +15,23 @@ use super::super::super::personal_org_rotation_acks::{
     SignedPolicyRequest, VerifiedRotationProjection,
 };
 use super::super::super::personal_org_rotation_remat::RekeyPlanState;
-use super::super::super::policy_mutations::{
-    InitialGroupPolicyInput, InitialOrgPolicyInput, MemberEncryptionTarget,
-    PrincipalProjectionEntry, PrincipalSigner, build_initial_group_policy,
-    build_initial_organization_policy, compute_authored_policy_head,
-};
+use super::super::super::policy_mutations::compute_authored_policy_head;
 use super::super::{CarriedRekeySubmitInput, submit_with_carried_rekeys};
+use crate::admin::tests::admin_policy_tests::{
+    InitialOrgIds, TestIdentityKeys, founder_initial_group_policy, founder_initial_org_policy,
+};
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::ids::{OrganizationId, PrincipalId};
 use crate::sync::mutations::carried_rekey_stages_policy::PlannedContainerMutation;
 use crate::sync::mutations::{ContainerMutationContext, ContainerMutationPlanHead, SyncLanePorts};
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, make_ctx, make_stage_status_json, opened_stage_json,
     request_json, signer_keys_for, uploaded_ids,
 };
 use crate::sync::tests::sync_transport_tests::json_resp;
+use crate::sync::{SyncError, hex_lower};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 pub(super) const TEST_ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
@@ -158,47 +157,26 @@ fn accepted(asked: Asked, body: &Value) -> HttpResponse {
 
 /// The signed first policies of the Admins group and of the organization.
 fn build_personal_policies(rng: &mut SplitMixRng, alice: &UserActor) -> (Value, Value) {
-    let signer = PrincipalSigner {
+    let founder = TestIdentityKeys {
         user_id: TEST_USER_ID,
-        device_id: "root",
-        signing_public_key: &alice.author.signer_public_key,
-        signing_secret_key: &alice.author.signer_secret_key,
-        checkpoints: RecipientCheckpoints::none(),
+        dsa_pk: alice.author.signer_public_key.clone(),
+        dsa_sk: alice.author.signer_secret_key.to_vec(),
+        dsa_fp: hex_lower(&sha256_bytes(&alice.author.signer_public_key)),
+        kem_pk: alice.target.public_key.clone(),
+        kem_sk: alice.kem_sk.to_vec(),
+        device_state_hash: alice.target.user_device_state_hash.clone(),
+        bundle_fp: alice.target.key_fingerprint.clone(),
     };
-    let founder_projection = PrincipalProjectionEntry {
-        user_id: TEST_USER_ID.to_owned(),
-        role: "admin".to_owned(),
-        identity_bundle_fingerprint: alice.target.key_fingerprint.clone(),
+    let ids = InitialOrgIds {
+        organization: TEST_ORG_ID,
+        admin_group: TEST_GROUP_ID,
+        member_group: TEST_MEMBER_GROUP_ID,
     };
-    let founder_target = MemberEncryptionTarget {
-        user_id: TEST_USER_ID.to_owned(),
-        user_key_epoch: u64::from(alice.target.user_key_epoch),
-        user_device_state_hash: alice.target.user_device_state_hash.clone(),
-        public_key: alice.target.public_key.clone(),
-    };
-    let [group, members] = [TEST_GROUP_ID, TEST_MEMBER_GROUP_ID].map(|group_id| {
-        let input = InitialGroupPolicyInput {
-            group_id,
-            payload_ciphertext: "ct-grp",
-            initial_projection: std::slice::from_ref(&founder_projection),
-            initial_member_targets: std::slice::from_ref(&founder_target),
-            initial_grants: &[],
-            external_authority: None,
-            signed_at: SIGNED_AT,
-        };
-        build_initial_group_policy(rng, &signer, &input).unwrap()
-    });
-    let organization = InitialOrgPolicyInput {
-        organization_id: TEST_ORG_ID,
-        admin_group_id: TEST_GROUP_ID,
-        member_group_id: TEST_MEMBER_GROUP_ID,
-        group_heads: &[group.head.clone(), members.head],
-        founder_projection: &founder_projection,
-        founder_target: &founder_target,
-        signed_at: SIGNED_AT,
-    };
-    let organization = build_initial_organization_policy(rng, &signer, &organization).unwrap();
-    (group.request_json, organization.request_json)
+    let [admins, members] = [ids.admin_group, ids.member_group]
+        .map(|id| founder_initial_group_policy(rng, &founder, id, "ct-grp", SIGNED_AT));
+    let heads = [admins.head, members.head];
+    let organization = founder_initial_org_policy(rng, &founder, ids, &heads, SIGNED_AT);
+    (admins.request_json, organization.request_json)
 }
 
 /// Alice, for a test that plans the new keys of her folders.
