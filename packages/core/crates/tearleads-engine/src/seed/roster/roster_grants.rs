@@ -14,7 +14,8 @@ use crate::admin::policy_mutations_ops::{
 use crate::admin::policy_types::{
     CurrentPrincipalPolicySnapshot, MemberEncryptionTarget, OrganizationAuthorityDescriptor,
     PrincipalHeadRef, PrincipalMemberEnvelope, PrincipalProjectionEntry,
-    encode_organization_authority_descriptor, parse_organization_authority_descriptor,
+    SignedPrincipalPolicyOutput, encode_organization_authority_descriptor,
+    parse_organization_authority_descriptor,
 };
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
@@ -153,41 +154,25 @@ where
             signed_at: ctx.signed_at,
         },
     )?;
-    let org_targets = collect_projection_targets(
-        &ctx.organization_policy.projection,
-        &ctx.known_member_targets,
-        ctx.owner_encryption_target,
-    )?;
-    let (next_descriptor, next_org_payload_ct) =
-        build_next_org_authority_descriptor(ctx, &signed_group.head)?;
-    let signed_org = build_organization_directory_successor_policy(
+    let next_policy = NextOrganizationPolicy::sign(
         rng,
-        &ctx.signer,
-        &OrgDirectorySuccessorInput {
-            current: &ctx.organization_policy,
-            next_descriptor: &next_descriptor,
-            admin_projection: &ctx.organization_policy.projection,
-            admin_targets: &org_targets,
-            signer_encryption_secret_key: None,
-            signed_at: ctx.signed_at,
-        },
+        ctx,
+        &signed_group.head,
+        &ctx.organization_policy.projection,
+        None,
     )?;
     let create_path = format!("/organizations/{}/groups", ctx.organization_id);
     let body = json!({
         "groupId": group_id,
         "initialGroupPolicy": signed_group.request_json,
-        "organizationPolicy": signed_org.request_json,
+        "organizationPolicy": next_policy.signed.request_json,
     });
     let _ = match storage {
         Some(storage) => client.post_json_verified(storage, &create_path, Some(&body), true),
         None => client.post_json(&create_path, Some(&body), true),
     }
     .map_err(normalize_policy_commit_error)?;
-    ctx.organization_policy.head = signed_org.head;
-    ctx.organization_policy.payload_ciphertext = next_org_payload_ct;
-    ctx.organization_policy.encapsulation_public_key =
-        extract_encapsulation_public_key(&signed_org.request_json)?;
-    ctx.organization_policy.member_envelopes = extract_member_envelopes(&signed_org.request_json)?;
+    next_policy.accept(ctx)?;
     let pk_b64 = extract_encapsulation_public_key(&signed_group.request_json)?;
     let created = CurrentPrincipalPolicySnapshot {
         head: signed_group.head,
@@ -203,7 +188,59 @@ where
     Ok(snapshot_to_policy_ref(&created))
 }
 
-pub(super) fn build_next_org_authority_descriptor(
+/// The policy of the organization that follows the current one.
+pub(super) struct NextOrganizationPolicy {
+    pub(super) signed: SignedPrincipalPolicyOutput,
+    payload_ciphertext: String,
+}
+
+impl NextOrganizationPolicy {
+    /// Signs the policy that names `group_head` and has the admins in `admin_projection`.
+    pub(super) fn sign<R: RngPort + ?Sized>(
+        rng: &mut R,
+        ctx: &RosterProvisioningContext<'_>,
+        group_head: &PrincipalHeadRef,
+        admin_projection: &[PrincipalProjectionEntry],
+        signer_encryption_secret_key: Option<&[u8]>,
+    ) -> Result<Self, SeedError> {
+        let admin_targets = collect_projection_targets(
+            admin_projection,
+            &ctx.known_member_targets,
+            ctx.owner_encryption_target,
+        )?;
+        let (next_descriptor, payload_ciphertext) =
+            build_next_org_authority_descriptor(ctx, group_head)?;
+        let signed = build_organization_directory_successor_policy(
+            rng,
+            &ctx.signer,
+            &OrgDirectorySuccessorInput {
+                current: &ctx.organization_policy,
+                next_descriptor: &next_descriptor,
+                admin_projection,
+                admin_targets: &admin_targets,
+                signer_encryption_secret_key,
+                signed_at: ctx.signed_at,
+            },
+        )?;
+        Ok(Self {
+            signed,
+            payload_ciphertext,
+        })
+    }
+
+    /// Makes this the current policy in `ctx`, now that the server has it.
+    pub(super) fn accept(self, ctx: &mut RosterProvisioningContext<'_>) -> Result<(), SeedError> {
+        let request = &self.signed.request_json;
+        ctx.organization_policy.head = self.signed.head;
+        ctx.organization_policy.payload_ciphertext = self.payload_ciphertext;
+        ctx.organization_policy.encapsulation_public_key =
+            extract_encapsulation_public_key(request)?;
+        ctx.organization_policy.member_envelopes = extract_member_envelopes(request)?;
+        Ok(())
+    }
+}
+
+fn build_next_org_authority_descriptor(
     ctx: &RosterProvisioningContext<'_>,
     new_group_head: &PrincipalHeadRef,
 ) -> Result<(OrganizationAuthorityDescriptor, String), SeedError> {

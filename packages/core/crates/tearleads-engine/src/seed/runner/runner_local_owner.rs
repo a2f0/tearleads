@@ -11,9 +11,8 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, append_history_updates,
-    save_history_checkpoint_cas,
 };
-use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::blobs::BlobStorePort;
@@ -43,6 +42,7 @@ use super::runner_local_docs::seed_one_document_local;
 use super::runner_local_links::encode_seeded_doc_ref;
 use super::runner_local_v9::{SeedDeterministicRng, effective_runtime_seed};
 use super::spec::SeedAssetSource;
+use super::writes::save_checkpoint;
 
 struct PreparedOwnerSeed<'a> {
     canonical_seed_id: &'a str,
@@ -291,7 +291,7 @@ where
         state.slots_before,
         collect_attachment_slot_ids(&state.recon.doc),
     );
-    let (blob_records, newly_written_keys) = write_missing_owner_blobs(
+    let (blob_records, added) = write_missing_owner_blobs(
         blob_store,
         local_id,
         state.prepared,
@@ -338,9 +338,7 @@ where
         &blob_records,
     );
     if let Err(err) = persist_res {
-        for key in newly_written_keys.iter().rev() {
-            let _ = blob_store.delete_blob(key);
-        }
+        added.take_back(blob_store);
         return Err(err);
     }
     Ok(blob_records.len())
@@ -413,7 +411,7 @@ fn persist_owner_merge_local<S: StoragePort + ?Sized>(
     run_in_savepoint(storage, "seed_merge_owner_self_contact", |tx| {
         if !queued_rows.is_empty() {
             if !never_synced {
-                let saved = save_history_checkpoint_cas(
+                save_checkpoint(
                     tx,
                     &DocumentHistoryCheckpoint {
                         app_kind: "documents".to_owned(),
@@ -424,12 +422,8 @@ fn persist_owner_merge_local<S: StoragePort + ?Sized>(
                         updated_at: target.timestamp_iso.to_owned(),
                     },
                     snap.expected_rev,
+                    "history checkpoint CAS conflict merging owner self-contact",
                 )?;
-                if !saved {
-                    return Err(RepoError::Conflict(format!(
-                        "history checkpoint CAS conflict merging owner self-contact {local_id}"
-                    )));
-                }
             }
             let mut next_row = target.existing.clone();
             snap.end_vv.clone_into(&mut next_row.snapshot_end_version);

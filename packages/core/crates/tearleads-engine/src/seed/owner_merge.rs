@@ -7,12 +7,11 @@ use loro::{LoroDoc, LoroValue, ValueOrContainer};
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
 use tearleads_client::repos::documents::{DocumentRecord, get_document, upsert_document};
-use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
-use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_client::repos::history::DocumentHistoryCheckpoint;
+use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::blobs::BlobStorePort;
-use crate::sync::attachments::seed_file_key;
 
 use crate::crdt::document_shape::{
     DOCUMENT_CONTENT_MAP_KEY, DocumentAttachment, DocumentRow, DocumentRowAttribution,
@@ -28,6 +27,7 @@ use super::SeedError;
 use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid, seed_digest_str};
 use super::documents::{AVATAR_PHOTO_FIELD, PreparedAttachment, SeedDocument};
 use super::ordered_json::{OrderedFields, OrderedJson};
+use super::writes::{AddedBlobs, save_checkpoint};
 
 /// Loro `content` map key storing the sorted JSON array of owner contact field
 /// names previously seeded onto this self-contact.
@@ -303,7 +303,7 @@ pub(super) fn persist_owner_merge_online<S: StoragePort + ?Sized>(
         |p| format!("{p}+owner-seed"),
     );
     run_in_savepoint(storage, "seed_persist_owner_merge_online", |tx| {
-        if !save_history_checkpoint_cas(
+        save_checkpoint(
             tx,
             &DocumentHistoryCheckpoint {
                 app_kind: "documents".to_owned(),
@@ -314,11 +314,8 @@ pub(super) fn persist_owner_merge_online<S: StoragePort + ?Sized>(
                 updated_at: timestamp_iso.to_owned(),
             },
             meta.expected_rev,
-        )? {
-            return Err(RepoError::Conflict(format!(
-                "checkpoint CAS conflict persisting merged owner self-contact {local_id}"
-            )));
-        }
+            "checkpoint CAS conflict persisting merged owner self-contact",
+        )?;
         // Re-read inside the savepoint to keep `committed_version`/`last_commit_lsn`.
         let mut next_row =
             get_document(tx, "documents", local_id)?.unwrap_or_else(|| existing.clone());
@@ -349,7 +346,7 @@ pub(super) fn persist_owner_merge_online<S: StoragePort + ?Sized>(
 
 pub(super) type OwnerBlobWriteResult<'a> = (
     Vec<(AttachmentBlobProjectionRecord, &'a PreparedAttachment)>,
-    Vec<String>,
+    AddedBlobs,
 );
 
 /// Queue local blob uploads only for slots newly added by this merge or for
@@ -382,23 +379,13 @@ where
     B: BlobStorePort + ?Sized,
 {
     let mut records = Vec::new();
-    let mut newly_written_keys: Vec<String> = Vec::new();
+    let mut added = AddedBlobs::default();
     for att in prepared {
         let slot = att.intent.slot_id.as_str();
         if held_slots.contains(slot) || !eligible_slots.contains(slot) {
             continue;
         }
-        let storage_key = seed_file_key(&att.intent.content_sha256);
-        let existed = blob_store.open_byte_source(&storage_key)?.is_some();
-        if let Err(err) = blob_store.write_blob(&storage_key, &att.bytes) {
-            for key in newly_written_keys.iter().rev() {
-                let _ = blob_store.delete_blob(key);
-            }
-            return Err(SeedError::Blob(err));
-        }
-        if !existed {
-            newly_written_keys.push(storage_key.clone());
-        }
+        let storage_key = added.write(blob_store, att)?;
         records.push((
             AttachmentBlobProjectionRecord {
                 local_id: local_id.to_owned(),
@@ -414,5 +401,5 @@ where
             att,
         ));
     }
-    Ok((records, newly_written_keys))
+    Ok((records, added))
 }

@@ -9,13 +9,12 @@
 use loro::LoroDoc;
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::RepoError;
 use tearleads_client::repos::documents::{
     DocumentRecord, get_document, replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, HistoryUpdateState, get_history_checkpoint,
-    list_history_tail_updates, save_history_checkpoint_cas,
+    list_history_tail_updates,
 };
 use zeroize::Zeroizing;
 
@@ -41,6 +40,7 @@ use super::container_metadata_retry::derive_effective_access_level;
 use super::documents::{PreparedAttachment, SeedDocument};
 use super::documents_prepare::founding_seed_matches;
 use super::resilience::{fetch_document_projection_warming_into, with_warmed_signers};
+use super::writes::save_checkpoint;
 use tearleads_client::repos::try_in_savepoint;
 
 /// Expected founding-content check applied to a `409`-recovered remote document.
@@ -370,7 +370,7 @@ fn persist_recovered_document_rows<S: StoragePort + ?Sized>(
         },
     )?;
     let prev_rev = get_history_checkpoint(tx, "documents", target.local_id)?.map(|c| c.revision);
-    let saved = save_history_checkpoint_cas(
+    save_checkpoint(
         tx,
         &DocumentHistoryCheckpoint {
             app_kind: "documents".to_owned(),
@@ -381,13 +381,8 @@ fn persist_recovered_document_rows<S: StoragePort + ?Sized>(
             updated_at: now_iso.to_owned(),
         },
         prev_rev.as_deref(),
+        "history checkpoint CAS conflict recovering 409 document",
     )?;
-    if !saved {
-        return Err(SeedError::Repo(RepoError::Conflict(format!(
-            "history checkpoint CAS conflict recovering 409 document {}",
-            target.local_id
-        ))));
-    }
     replace_document_container_links(tx, target.document_id, meta.linked_container_ids, now_iso)?;
     let _ = materialize_document_projections(
         tx,

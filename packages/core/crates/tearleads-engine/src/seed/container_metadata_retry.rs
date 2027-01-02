@@ -206,6 +206,17 @@ fn push_and_require_settled<P: PortTypes>(
     }
 }
 
+/// The text at `object.field` of `doc_projection`, which may not be empty.
+fn required_text(doc_projection: &Value, object: &str, field: &str) -> Result<String, SyncError> {
+    doc_projection
+        .get(object)
+        .and_then(|it| it.get(field))
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| SyncError::Protocol(format!("doc projection missing {object}.{field}")))
+}
+
 pub(super) fn build_frontier_from_doc_projection(
     document_id: &str,
     doc_projection: &Value,
@@ -224,28 +235,12 @@ pub(super) fn build_frontier_from_doc_projection(
             })?,
     )
     .map_err(|_| SeedError::Sync(SyncError::protocol("contentKeyEpoch exceeds u32")))?;
-    let manifest_hash = doc_projection
-        .get("documentManifest")
-        .and_then(|m| m.get("manifestHash"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            SeedError::Sync(SyncError::protocol(
-                "doc projection missing documentManifest.manifestHash",
-            ))
-        })?
-        .to_owned();
-    let target_hash = doc_projection
-        .get("documentKekTargets")
-        .and_then(|t| t.get("documentKeyTargetHash"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            SeedError::Sync(SyncError::protocol(
-                "doc projection missing documentKekTargets.documentKeyTargetHash",
-            ))
-        })?
-        .to_owned();
+    let manifest_hash = required_text(doc_projection, "documentManifest", "manifestHash")?;
+    let target_hash = required_text(
+        doc_projection,
+        "documentKekTargets",
+        "documentKeyTargetHash",
+    )?;
     Ok(DocumentPullFrontier {
         document_id: document_id.to_owned(),
         content_key_epoch,
@@ -311,19 +306,13 @@ pub(super) fn upsert_committed_container_display<S: StoragePort + ?Sized>(
     upsert_container(
         storage,
         &ContainerRecord {
-            id: container_id.to_owned(),
-            organization_id: org_id.to_owned(),
-            parent_id: parent_id.clone(),
+            root_lane_member: parent_id.is_none(),
+            parent_id,
             metadata_document_id: metadata_doc_id,
             system_slot,
             display_name: Some(display.display_name.to_owned()),
             icon: display.icon.map(str::to_owned),
-            effective_access_level,
-            root_lane_member: parent_id.is_none(),
-            local_created_at: now_iso.to_owned(),
-            local_updated_at: now_iso.to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
+            ..ContainerRecord::new(container_id, org_id, &effective_access_level, now_iso)
         },
     )?;
     Ok(())

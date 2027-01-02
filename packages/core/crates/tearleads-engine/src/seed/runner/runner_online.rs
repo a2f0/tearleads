@@ -21,7 +21,7 @@ use super::calendar_resolve::format_utc_iso_date;
 use super::container_metadata::{
     ensure_contacts_container_online, validate_online_epoch1_contacts_key,
 };
-use super::documents::{continuity_documents, continuity_folders};
+use super::documents::{SeedDocument, continuity_documents, continuity_folders};
 use super::roster::{MemberRegistrar, RosterProvisioningContext, RosterSeedReport};
 use super::roster_admins::merge_user_targets;
 use super::roster_rematerialize::{merge_group_policies_for_ctx, pin_roster_group_owners};
@@ -154,6 +154,16 @@ pub struct SeedContinuityOnlineReport {
     pub user_grants_created: usize,
     /// Optional roster provisioning report when `--roster` was enabled.
     pub roster: Option<RosterSeedReport>,
+}
+
+impl SeedContinuityOnlineReport {
+    /// Notes the ID of the document that was seeded for `doc_spec`, for the links to it.
+    pub(super) fn remember(&mut self, doc_spec: &SeedDocument, document_id: Option<String>) {
+        if let (Some(symbolic_id), Some(document_id)) = (&doc_spec.id, document_id) {
+            self.seeded_document_ids_by_symbolic_id
+                .insert(symbolic_id.clone(), document_id);
+        }
+    }
 }
 
 /// The client, the registrar and the context that a roster is set up with.

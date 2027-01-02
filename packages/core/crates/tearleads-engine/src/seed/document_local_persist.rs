@@ -10,9 +10,9 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
-    append_history_updates, get_history_checkpoint, save_history_checkpoint_cas,
+    append_history_updates, get_history_checkpoint,
 };
-use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_client::repos::run_in_savepoint;
 
 use crate::crdt::{encode_base64, get_import_blob_metadata};
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
@@ -21,6 +21,7 @@ use crate::sync::document_write::random_uuid_v4;
 use super::SeedError;
 use super::document_builder::{BuiltSeedDocument, LocalSeedDocumentParams};
 use super::runner_local_v9::SeedDeterministicRng;
+use super::writes::save_checkpoint;
 
 /// Shared queued-local `DocumentHistoryUpdate` constructor for initial seeds,
 /// member additions, owner self-contact merges, and local org-profile renames.
@@ -103,7 +104,7 @@ pub(super) fn persist_seeded_document_local<S: StoragePort + ?Sized>(
         )?;
         let existing_rev =
             get_history_checkpoint(tx, "documents", params.local_id)?.map(|c| c.revision);
-        let saved = save_history_checkpoint_cas(
+        save_checkpoint(
             tx,
             &DocumentHistoryCheckpoint {
                 app_kind: "documents".to_owned(),
@@ -114,13 +115,8 @@ pub(super) fn persist_seeded_document_local<S: StoragePort + ?Sized>(
                 updated_at: params.timestamp_iso.to_owned(),
             },
             existing_rev.as_deref(),
+            "history checkpoint CAS conflict seeding local document",
         )?;
-        if !saved {
-            return Err(RepoError::Conflict(format!(
-                "history checkpoint CAS conflict seeding local document {}",
-                params.local_id
-            )));
-        }
         replace_document_container_links(
             tx,
             link_key,
