@@ -134,7 +134,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
-          mkdir -p "$FUZZ_CORPUS_DIR"
           last="$RUNNER_TEMP/last-corpus"
           runs="$(
             for event in schedule workflow_dispatch; do
@@ -142,13 +141,16 @@ jobs:
             done | sort -rn
           )"
           for run in $runs; do
-            rm -rf "$last"
+            rm -rf "$last" "$FUZZ_CORPUS_DIR"
+            mkdir -p "$FUZZ_CORPUS_DIR"
             if gh run download "$run" --repo "$GITHUB_REPOSITORY" --name libfuzzer-corpus --dir "$last" &&
               tar xzf "$last/corpus.tar.gz" -C "$FUZZ_CORPUS_DIR"; then
               echo "Restored $(find "$FUZZ_CORPUS_DIR" -type f | wc -l) inputs from run $run"
               exit 0
             fi
           done
+          rm -rf "$FUZZ_CORPUS_DIR"
+          mkdir -p "$FUZZ_CORPUS_DIR"
           echo "No earlier corpus; starting from the committed seeds"
 
       - name: Run libFuzzer harnesses with hydrated seed corpora
@@ -214,9 +216,10 @@ jobs:
       - name: Search for failing schedules
         working-directory: packages/core
         env:
-          SIM_FUZZ_MINUTES: ${{ inputs.sim_fuzz_minutes || '20' }}
+          SIM_FUZZ_MINUTES: ${{ inputs.sim_fuzz_minutes }}
           BOLERO_RANDOM_ITERATIONS: "1000000000"
         run: |
+          SIM_FUZZ_MINUTES="${SIM_FUZZ_MINUTES:-20}"
           if ! [[ "$SIM_FUZZ_MINUTES" =~ ^[1-9][0-9]?$ ]]; then
             echo "sim_fuzz_minutes must be a whole number from 1 to 99" >&2
             exit 1
