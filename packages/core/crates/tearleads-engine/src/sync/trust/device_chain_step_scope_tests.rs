@@ -10,7 +10,7 @@ use tearleads_client::schema::ensure_all_client_tables;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::*;
-use crate::sync::device_chain::{SyncUserDeviceChainParams, sync_user_device_chain_for_org};
+use crate::sync::device_chain::sync_user_device_chain_for_org;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
@@ -122,19 +122,9 @@ fn seed_org_v1_chain(
     let clock = FixedClock(100_000);
     let mut client = SyncHttpClient::new(ORIGIN, &mut http, &clock).unwrap();
     client.set_session(make_session("self")).unwrap();
-    let synced = sync_user_device_chain_for_org(
-        db,
-        &mut client,
-        Some(ORG_A),
-        SyncUserDeviceChainParams {
-            user_id: fx.user_id,
-            root_signing_public_key: &fx.root_sign_pk,
-            root_recovery_public_key: &fx.root_rec_pk,
-            starting_chain: None,
-            now_iso: NOW_ISO,
-        },
-    )
-    .unwrap();
+    let synced =
+        sync_user_device_chain_for_org(db, &mut client, Some(ORG_A), fx.chain_params(NOW_ISO))
+            .unwrap();
     exec.register_org_synced_user_chain(ORG_A, &fx.root_sign_pk, &synced)
         .unwrap();
     synced.chain

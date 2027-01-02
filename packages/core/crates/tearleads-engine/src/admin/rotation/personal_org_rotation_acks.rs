@@ -7,7 +7,7 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
-use super::personal_org_rotation_trust::ResolvedRotationTrust;
+use super::personal_org_rotation_trust::{ResolvedRotationTrust, find_group_head_hash};
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_mutations::{
     CurrentPrincipalPolicySnapshot, MemberEncryptionTarget, OrganizationAuthorityDescriptor,
@@ -45,6 +45,16 @@ pub(super) struct PersonalRotationRun<'a> {
     pub(super) now_iso: &'a str,
     pub(super) now_epoch_ms: i64,
     pub(super) effects: &'a mut PersonalOrgRotationEffects,
+}
+
+impl<'a> PersonalRotationRun<'a> {
+    pub(super) const fn read_scope(&self) -> PolicyReadScope<'a> {
+        PolicyReadScope {
+            organization_id: self.organization_id,
+            now_iso: self.now_iso,
+            now_epoch_ms: self.now_epoch_ms,
+        }
+    }
 }
 
 /// Target group and surrounding verified summaries for personal group rotation.
@@ -149,14 +159,38 @@ impl CommittedRotationResponse {
     }
 }
 
+/// The organization whose policies a rotation reads, and when.
+#[derive(Clone, Copy)]
+pub(super) struct PolicyReadScope<'a> {
+    pub(super) organization_id: OrganizationId<'a>,
+    pub(super) now_iso: &'a str,
+    pub(super) now_epoch_ms: i64,
+}
+
+impl<'a> PolicyReadScope<'a> {
+    /// Names the version of a group that the organization's `descriptor` lists.
+    /// `external_authority` is the group whose admins may sign for this one too.
+    pub(super) fn group(
+        self,
+        descriptor: &'a OrganizationAuthorityDescriptor,
+        group_id: &'a str,
+        external_authority: Option<&'a VerifiedPrincipalHistorySummary>,
+    ) -> GroupSummaryRead<'a> {
+        GroupSummaryRead {
+            scope: self,
+            group_id: PrincipalId::new(group_id),
+            pinned_state_hash: find_group_head_hash(descriptor, group_id).map(StateHash::new),
+            external_authority,
+        }
+    }
+}
+
 /// Parameters for loading and verifying one group's signed policy history.
 pub(super) struct GroupSummaryRead<'a> {
-    pub(super) organization_id: OrganizationId<'a>,
+    pub(super) scope: PolicyReadScope<'a>,
     pub(super) group_id: PrincipalId<'a>,
     pub(super) pinned_state_hash: Option<StateHash<'a>>,
     pub(super) external_authority: Option<&'a VerifiedPrincipalHistorySummary>,
-    pub(super) now_iso: &'a str,
-    pub(super) now_epoch_ms: i64,
 }
 
 /// Inputs for persisting acknowledged container rekeys and reciting descendants.

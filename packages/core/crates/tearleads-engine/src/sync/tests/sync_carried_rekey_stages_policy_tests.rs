@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpPort};
 
 use super::sync_container_test_helpers::{
-    DynamicMockHttp, authed_mock_client, make_stage_status_json,
+    DynamicMockHttp, authed_mock_client, make_stage_status_json, request_json, uploaded_ids,
 };
 use super::sync_transport_tests::json_resp;
 use crate::sync::SyncError;
@@ -105,24 +105,17 @@ struct StageServerLog {
 fn make_stage_http(log: Arc<Mutex<StageServerLog>>) -> impl HttpPort {
     const IDS: [&str; 2] = ["ctr-a", "ctr-b"];
     DynamicMockHttp::new(move |req| {
-        let body: Value = if req.body.is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_slice(&req.body).unwrap()
-        };
+        let body = request_json(req);
         if req.method == HttpMethod::Post && req.url.ends_with("/containers/carried-rekey-stages") {
             assert_eq!(body["targetKind"], "principal_policy");
             assert_eq!(body["targetPrincipalId"], "grp-1");
             return json_resp(201, &make_stage_status_json("stage-pol-1", &IDS, &[], &IDS));
         }
         if req.method == HttpMethod::Put && req.url.ends_with("/stage-pol-1/chunks") {
-            let ids: Vec<String> = body["entries"]
-                .as_array()
+            log.lock()
                 .unwrap()
-                .iter()
-                .map(|e| e["containerId"].as_str().unwrap().to_owned())
-                .collect();
-            log.lock().unwrap().uploaded_batches.push(ids);
+                .uploaded_batches
+                .push(uploaded_ids(&body));
             return json_resp(200, &make_stage_status_json("stage-pol-1", &IDS, &IDS, &[]));
         }
         if req.method == HttpMethod::Delete && req.url.ends_with("/stage-pol-1") {

@@ -40,9 +40,7 @@ use crate::sync::steps::repair::step_recipient_refresh_tests::{
     asks_below, asks_for, needs_a_key_below, needs_a_key_for,
 };
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
-use crate::sync::trust::device_chain::{
-    SyncUserDeviceChainParams, SyncedUserDeviceChain, sync_user_device_chain,
-};
+use crate::sync::trust::device_chain::{SyncedUserDeviceChain, sync_user_device_chain};
 
 /// What the server says of Dana's devices before and after one was removed.
 pub(in crate::sync) fn answer(
@@ -76,13 +74,7 @@ pub(in crate::sync) fn read_on_the_page(
     sync_user_device_chain(
         storage,
         &mut authed_mock_client(&mut http, &CLOCK),
-        SyncUserDeviceChainParams {
-            user_id: dana.user_id,
-            root_signing_public_key: &dana.root_sign_pk,
-            root_recovery_public_key: &dana.root_rec_pk,
-            starting_chain: None,
-            now_iso: SIGNED_AT,
-        },
+        dana.chain_params(SIGNED_AT),
     )
     .unwrap()
 }

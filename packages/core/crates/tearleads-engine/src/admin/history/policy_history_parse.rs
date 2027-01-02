@@ -26,23 +26,16 @@ impl<'a> PolicyPageWire<'a> {
     ) -> Result<VerifiedPageSlice, SyncError> {
         let ctx = "principal_policy_page";
         let root = req_obj(self.0, ctx)?;
-        let current_state = root
-            .get("currentState")
-            .filter(|v| v.is_object())
-            .cloned()
-            .ok_or_else(|| SyncError::protocol("principal_policy_page missing currentState"))?;
-        let current_projection = root
-            .get("currentProjection")
-            .filter(|v| v.is_array())
-            .cloned()
-            .ok_or_else(|| {
-                SyncError::protocol("principal_policy_page missing currentProjection")
-            })?;
-        let current_grants = root
-            .get("currentGrants")
-            .filter(|v| v.is_array())
-            .cloned()
-            .ok_or_else(|| SyncError::protocol("principal_policy_page missing currentGrants"))?;
+        let part = |name: &str, is_kind: fn(&Value) -> bool| {
+            let value = root.get(name).filter(|value| is_kind(value));
+            value.cloned()
+        };
+        let required = |name: &str, is_kind: fn(&Value) -> bool| {
+            part(name, is_kind).ok_or_else(|| SyncError::Protocol(format!("{ctx} missing {name}")))
+        };
+        let current_state = required("currentState", Value::is_object)?;
+        let current_projection = required("currentProjection", Value::is_array)?;
+        let current_grants = required("currentGrants", Value::is_array)?;
         let prev_arr = req_array(root, "previousStates", ctx)?;
         let hp_val = root
             .get("historyPage")
@@ -56,14 +49,8 @@ impl<'a> PolicyPageWire<'a> {
             )));
         }
         let next_after_version = opt_u64(hp, "nextAfterVersion", "historyPage")?;
-        let current_payload = root
-            .get("currentPayload")
-            .filter(|v| v.is_object())
-            .cloned();
-        let current_member_envelopes = root
-            .get("currentMemberEnvelopes")
-            .filter(|v| v.is_object())
-            .cloned();
+        let current_payload = part("currentPayload", Value::is_object);
+        let current_member_envelopes = part("currentMemberEnvelopes", Value::is_object);
         let mut entries: Vec<Value> = prev_arr.to_vec();
         if next_after_version.is_none() {
             entries.push(crate::json_obj! {

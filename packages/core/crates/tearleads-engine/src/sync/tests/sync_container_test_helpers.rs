@@ -517,6 +517,29 @@ pub(crate) fn make_mid_leaf_plans<R: RngPort>(
     (mid, leaf)
 }
 
+/// The JSON of a request, or null if it carries nothing.
+pub(crate) fn request_json(request: &HttpRequest) -> Value {
+    if request.body.is_empty() {
+        return Value::Null;
+    }
+    serde_json::from_slice(&request.body).unwrap()
+}
+
+/// The folders whose new keys `body` uploads to a stage.
+pub(crate) fn uploaded_ids(body: &Value) -> Vec<String> {
+    let entries = body["entries"].as_array().unwrap().iter();
+    entries
+        .map(|entry| entry["containerId"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// What the server answers to `body`, which opens a stage: every folder is missing in it.
+pub(crate) fn opened_stage_json(stage_id: &str, body: &Value) -> Value {
+    let ids = body["expectedContainerIds"].as_array().unwrap().iter();
+    let ids: Vec<&str> = ids.map(|id| id.as_str().unwrap()).collect();
+    make_stage_status_json(stage_id, &ids, &[], &ids)
+}
+
 pub(crate) fn make_stage_status_json<S: AsRef<str>>(
     stage_id: &str,
     expected: &[S],

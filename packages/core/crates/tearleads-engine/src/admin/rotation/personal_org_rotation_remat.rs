@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 use super::granted_folders::report_returned_folders;
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::personal_org_rotation_acks::{
-    CommittedAckContext, GroupSummaryRead, SignedPolicyRequest, VerifiedRotationProjection,
+    CommittedAckContext, PolicyReadScope, SignedPolicyRequest, VerifiedRotationProjection,
     persist_committed_acks,
 };
 use super::personal_org_rotation_rekey::{
@@ -34,7 +34,7 @@ use super::policy_snapshot::{
 };
 use crate::sync::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::ids::{OrganizationId, PrincipalId, StateHash};
+use crate::sync::ids::{OrganizationId, PrincipalId};
 use crate::sync::mutations::carried_rekey_stages_policy::PlannedContainerMutation;
 use crate::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, ContainerMutationPlanHead,
@@ -65,15 +65,13 @@ impl RekeyPlanState {
 
 /// Inputs for loading organization group policies and unwrap keys for a rotation.
 pub(super) struct LoadOrgGroupMapsInput<'a> {
-    pub(super) organization_id: OrganizationId<'a>,
+    pub(super) scope: PolicyReadScope<'a>,
     pub(super) descriptor: &'a OrganizationAuthorityDescriptor,
     pub(super) admins_summary: &'a VerifiedPrincipalHistorySummary,
     pub(super) target_summary: &'a VerifiedPrincipalHistorySummary,
     pub(super) rotated_head: &'a PrincipalHeadRef,
     pub(super) next_enc_pk: &'a str,
     pub(super) new_group_sk: Option<Zeroizing<Vec<u8>>>,
-    pub(super) now_iso: &'a str,
-    pub(super) now_epoch_ms: i64,
 }
 
 /// Inputs for planning container rekeys and committing a rotated group policy.
@@ -148,14 +146,11 @@ where
                 storage,
                 client,
                 trust,
-                &GroupSummaryRead {
-                    organization_id: input.organization_id,
-                    group_id: PrincipalId::new(&head.principal_id),
-                    pinned_state_hash: Some(StateHash::new(&head.state_hash)),
-                    external_authority: Some(input.admins_summary),
-                    now_iso: input.now_iso,
-                    now_epoch_ms: input.now_epoch_ms,
-                },
+                &input.scope.group(
+                    input.descriptor,
+                    &head.principal_id,
+                    Some(input.admins_summary),
+                ),
             )?;
             let _ = all_groups.insert(head.principal_id.clone(), loaded);
         }
