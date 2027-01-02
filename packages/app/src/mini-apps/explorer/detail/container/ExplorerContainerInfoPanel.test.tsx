@@ -1,13 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { ContainerNode } from "@tearleads/client-sdk";
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
-import {
-  cleanup,
-  fireEvent,
-  type RenderResult,
-  render,
-  waitFor,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { type ComponentProps, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -18,6 +12,11 @@ import {
   createTestContainerSecurity,
   renderContainerInfoPanel,
 } from "../../../../../test/helpers/explorer/containerInfoFixtures";
+import {
+  getCurrentPickerIconName,
+  openIconTab,
+  pickBundledIcon,
+} from "../../../../../test/helpers/explorer/iconTab";
 import { EXPLORER_LABELS } from "../../labels";
 import type { MiniAppWindowPosition } from "../../types";
 import { ExplorerInfoNavigationProvider } from "../row-detail/ExplorerInfoNavigation";
@@ -33,26 +32,6 @@ const ICON_RESULT_NODE: ContainerNode = {
 };
 
 afterEach(() => cleanup());
-
-function openIconTab(view: RenderResult) {
-  fireEvent.click(view.getByRole("tab", { name: "Icon" }));
-}
-
-async function pickBundledIcon(
-  view: RenderResult,
-  query: string,
-  label: string,
-) {
-  const search = await view.findByRole("searchbox", { name: "Search icons" });
-  fireEvent.change(search, { target: { value: query } });
-  const tile = await view.findByRole("button", { name: label });
-  fireEvent.click(tile);
-}
-
-function getCurrentPickerIconName(view: RenderResult) {
-  return view.container.querySelector(".bundled-icon-picker-current-name")
-    ?.textContent;
-}
 
 test("container info tabs split general, icon, sharing, security, and sync details", async () => {
   const view = renderContainerInfoPanel();

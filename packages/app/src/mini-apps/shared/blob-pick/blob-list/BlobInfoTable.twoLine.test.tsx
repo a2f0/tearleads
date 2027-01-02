@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { colWidths } from "../../../../../test/helpers/columnResize";
 import { makeBlobInfoTableProps } from "../../../../../test/helpers/explorer/blobListFixtures";
+import { expectEmptyRow } from "../../../../../test/helpers/tableLayout";
 import { FileTextIcon } from "../../../../components/icons/themedIcons";
 import { BlobInfoTable } from "./BlobInfoTable";
 import { BLOB_LIST_LABELS } from "./blobListLabels";
@@ -206,12 +207,7 @@ test("folded blob list sizes its spacers and empty row from the same pitch", () 
 
   cleanup();
   const emptyView = renderFoldedBlobInfoTable({ rows: [], totalCount: 0 });
-  expect(emptyView.getByText(BLOB_LIST_LABELS.empty)).toBeTruthy();
-  expect(
-    emptyView.container
-      .querySelector(".mini-app-table-empty")
-      ?.getAttribute("colspan"),
-  ).toBe("1");
+  expectEmptyRow(emptyView, BLOB_LIST_LABELS.empty, 1);
 });
 
 test("folded blob list sorts from the summary header menu", () => {

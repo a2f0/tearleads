@@ -226,31 +226,35 @@ function shouldAbortExplorerAutoFocus(params: {
  * focus moved to a dialog, a popup menu, the open launcher sheet, or another
  * pane while loading.
  */
-export function useExplorerItemAutoFocus(params: {
-  focusIndex: (index: number) => void;
-  frame: HTMLElement | null | undefined;
-  getContainerNode?: (() => HTMLElement | null) | undefined;
-  isLoading: boolean;
-  onAutoFocusListConsumed?: (() => void) | undefined;
-  originFocus?: Element | null | undefined;
-  rowCount: number;
-  rowOffset: number;
-  shouldAutoFocusList?: boolean | undefined;
-}): void {
+export function useExplorerItemAutoFocus(
+  params: Pick<
+    ExplorerItemListProps,
+    | "frame"
+    | "isLoading"
+    | "listAutoFocusOriginFocus"
+    | "onAutoFocusListConsumed"
+    | "rowOffset"
+    | "rows"
+    | "shouldAutoFocusList"
+  >,
+  keyboard: {
+    focusIndex: (index: number) => void;
+    getContainerNode: () => HTMLElement | null;
+  },
+): void {
   const {
-    focusIndex,
     frame,
-    getContainerNode,
     isLoading,
+    listAutoFocusOriginFocus: originFocus = null,
     onAutoFocusListConsumed,
-    originFocus = null,
-    rowCount,
     rowOffset,
+    rows,
     shouldAutoFocusList,
   } = params;
+  const { focusIndex, getContainerNode } = keyboard;
   const consume = useEffectEvent(() => onAutoFocusListConsumed?.());
   const focusList = useEffectEvent((anchor: HTMLElement | null) => {
-    if (rowCount > 0) {
+    if (rows.length > 0) {
       focusIndex(rowOffset);
     } else {
       const fallbackFrame =
@@ -263,7 +267,7 @@ export function useExplorerItemAutoFocus(params: {
     if (!shouldAutoFocusList || isLoading) {
       return undefined;
     }
-    const anchor = frame ?? getContainerNode?.() ?? null;
+    const anchor = frame ?? getContainerNode();
     const host =
       anchor?.closest<HTMLElement>(`[${KEYBOARD_PANE_HOST_ATTR}="true"]`) ??
       null;

@@ -47,19 +47,19 @@ function renderEditRanges(
 }
 
 /** The secondary line of one folded range, field by field. */
-function foldedEditRange(range: {
-  authority: string;
-  ops: number;
-  peerId: string;
-  range: string;
-  updateId: string;
-}) {
+function foldedEditRange(
+  peerId: string,
+  range: string,
+  ops: number,
+  updateId: string,
+  authority: string,
+) {
   return [
-    `${EXPLORER_LABELS.documentInfoEditRangePeerColumn}: ${compactId(range.peerId)}`,
-    `${EXPLORER_LABELS.documentInfoEditRangeRangeColumn}: ${range.range}`,
-    `${EXPLORER_LABELS.documentInfoEditRangeOpsColumn}: ${range.ops}`,
-    `${EXPLORER_LABELS.documentInfoEditRangeUploadColumn}: ${compactId(range.updateId)}`,
-    `${EXPLORER_LABELS.documentInfoEditRangeAuthorityColumn}: ${range.authority}`,
+    `${EXPLORER_LABELS.documentInfoEditRangePeerColumn}: ${compactId(peerId)}`,
+    `${EXPLORER_LABELS.documentInfoEditRangeRangeColumn}: ${range}`,
+    `${EXPLORER_LABELS.documentInfoEditRangeOpsColumn}: ${ops}`,
+    `${EXPLORER_LABELS.documentInfoEditRangeUploadColumn}: ${compactId(updateId)}`,
+    `${EXPLORER_LABELS.documentInfoEditRangeAuthorityColumn}: ${authority}`,
   ];
 }
 
@@ -79,13 +79,13 @@ test("folded edit ranges keep the writer over peer, range, ops, upload, and auth
   expect(table.querySelectorAll("thead th")).toHaveLength(1);
   expect(within(table).getByText("Countess")).toBeTruthy();
   expect(getFoldedSecondaryTexts(table)).toEqual([
-    foldedEditRange({
-      authority: EXPLORER_LABELS.documentInfoEditRangeAuthorityDirect,
-      ops: 3,
-      peerId: "peer-1",
-      range: "2–5",
-      updateId: "update-aaaa",
-    }),
+    foldedEditRange(
+      "peer-1",
+      "2–5",
+      3,
+      "update-aaaa",
+      EXPLORER_LABELS.documentInfoEditRangeAuthorityDirect,
+    ),
   ]);
 });
 
@@ -128,20 +128,20 @@ test("authored and relayed spans display cryptographic author, authority labels,
   expect(within(table).getByText("Alice")).toBeTruthy();
   expect(within(table).getByText("Bob")).toBeTruthy();
   expect(getFoldedSecondaryTexts(table)).toEqual([
-    foldedEditRange({
-      authority: EXPLORER_LABELS.documentInfoEditRangeAuthorityAuthored,
-      ops: 4,
-      peerId: "peer-alice",
-      range: "0–4",
-      updateId: "update-auth",
-    }),
-    foldedEditRange({
-      authority: EXPLORER_LABELS.documentInfoEditRangeAuthorityRelayed,
-      ops: 4,
-      peerId: "peer-alice",
-      range: "4–8",
-      updateId: "update-relay",
-    }),
+    foldedEditRange(
+      "peer-alice",
+      "0–4",
+      4,
+      "update-auth",
+      EXPLORER_LABELS.documentInfoEditRangeAuthorityAuthored,
+    ),
+    foldedEditRange(
+      "peer-alice",
+      "4–8",
+      4,
+      "update-relay",
+      EXPLORER_LABELS.documentInfoEditRangeAuthorityRelayed,
+    ),
   ]);
 
   const relayedDetail = getEditRangeDetail(relayedItem, resolveLabel);

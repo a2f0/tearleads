@@ -20,16 +20,16 @@ import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
 import {
   EXPLORER_LABELS,
   getExplorerContainerInfoEventLabel,
+  getExplorerContainerInfoGrantSummaryLabel,
   getExplorerContainerInfoManifestHistoryLabel,
   getExplorerContainerInfoPathSummaryLabel,
+  getExplorerContainerInfoRecipientSummaryLabel,
 } from "../../labels";
 import { compactId } from "../compactId";
 import { ExplorerInfoIdRow } from "../ExplorerInfoIdRow";
 import {
   getSecurityPathDetail,
-  getSecurityPathGrantSummary,
   getSecurityPathKey,
-  getSecurityPathRecipientSummary,
   getSyncCursorDetail,
   getSyncCursorKey,
   getSyncCursorLaneId,
@@ -53,9 +53,9 @@ type FoldableColumn = { readonly id: string; readonly label: string };
  * not self-describing). Unfolded, every column stands on its own.
  */
 function foldableColumns(
-  primary: FoldableColumn,
-  secondary: ReadonlyArray<FoldableColumn>,
+  columns: readonly [FoldableColumn, ...FoldableColumn[]],
 ): (compact: boolean) => ReadonlyArray<MiniAppTableColumn> {
+  const [primary, ...secondary] = columns;
   return (compact) => {
     if (compact) {
       return [
@@ -74,29 +74,26 @@ function foldableColumns(
       ];
     }
 
-    return [primary, ...secondary].map((column) => ({
+    return columns.map((column) => ({
       header: column.label,
       id: column.id,
     }));
   };
 }
 
-/** The folded row's muted second line, shared by header and body. */
-const SECURITY_PATH_SECONDARY_COLUMNS = [
+const SECURITY_PATH_COLUMNS = [
+  { id: "path", label: EXPLORER_LABELS.containerInfoPathColumn },
   { id: "manifest", label: EXPLORER_LABELS.containerInfoManifestColumn },
   { id: "epoch", label: EXPLORER_LABELS.containerInfoSecurityKeyEpochRow },
   { id: "recipients", label: EXPLORER_LABELS.containerInfoRecipientsColumn },
 ] as const;
 
-const getSecurityPathColumns = foldableColumns(
-  { id: "path", label: EXPLORER_LABELS.containerInfoPathColumn },
-  SECURITY_PATH_SECONDARY_COLUMNS,
-);
+const getSecurityPathColumns = foldableColumns(SECURITY_PATH_COLUMNS);
 
 function getSecurityPathSecondaryFields(
   entry: SecurityPathEntry,
 ): ReadonlyArray<MiniAppCompactTableField> {
-  const [manifest, epoch, recipients] = SECURITY_PATH_SECONDARY_COLUMNS;
+  const [, manifest, epoch, recipients] = SECURITY_PATH_COLUMNS;
   const eventLabel = getExplorerContainerInfoEventLabel(
     compactId(entry.eventHash),
   );
@@ -113,7 +110,7 @@ function getSecurityPathSecondaryFields(
     },
     {
       ...recipients,
-      text: `${getSecurityPathRecipientSummary(entry)} · ${getSecurityPathGrantSummary(entry)}`,
+      text: `${getExplorerContainerInfoRecipientSummaryLabel(entry)} · ${getExplorerContainerInfoGrantSummaryLabel(entry)}`,
     },
   ];
 }
@@ -166,10 +163,10 @@ function SecurityPathRow(params: {
       </MiniAppTableCell>
       <MiniAppTableCell>
         <MiniAppTableText>
-          {getSecurityPathRecipientSummary(entry)}
+          {getExplorerContainerInfoRecipientSummaryLabel(entry)}
         </MiniAppTableText>
         <MiniAppTableText>
-          {getSecurityPathGrantSummary(entry)}
+          {getExplorerContainerInfoGrantSummaryLabel(entry)}
         </MiniAppTableText>
       </MiniAppTableCell>
     </MiniAppTableRow>
@@ -260,21 +257,18 @@ export function ExplorerContainerInfoSecuritySection(params: {
   );
 }
 
-/** The folded row's muted second line, shared by header and body. */
-const SYNC_CURSOR_SECONDARY_COLUMNS = [
+const SYNC_CURSOR_COLUMNS = [
+  { id: "lane", label: EXPLORER_LABELS.containerInfoLaneColumn },
   { id: "cursor", label: EXPLORER_LABELS.containerInfoCursorColumn },
   { id: "saved", label: EXPLORER_LABELS.containerInfoSavedColumn },
 ] as const;
 
-const getSyncCursorColumns = foldableColumns(
-  { id: "lane", label: EXPLORER_LABELS.containerInfoLaneColumn },
-  SYNC_CURSOR_SECONDARY_COLUMNS,
-);
+const getSyncCursorColumns = foldableColumns(SYNC_CURSOR_COLUMNS);
 
 function getSyncCursorSecondaryFields(
   cursor: SyncCursor,
 ): ReadonlyArray<MiniAppCompactTableField> {
-  const [cursorColumn, saved] = SYNC_CURSOR_SECONDARY_COLUMNS;
+  const [, cursorColumn, saved] = SYNC_CURSOR_COLUMNS;
   const savedField = {
     ...saved,
     text: formatMiniAppDateTime(cursor.savedAt, { emptyFallback: "-" }),

@@ -208,39 +208,9 @@ export function renderExplorerSectionsDetail(
 ) {
   return (
     <ExplorerSectionsPanel
-      attributionUserLabelResolver={params.attributionUserLabelResolver}
-      blobPickTarget={params.blobPickTarget}
-      blobStore={params.blobStore}
-      billingBlockedOrganizationId={params.billingBlockedOrganizationId}
-      billingBlockedOrganizationIds={params.billingBlockedOrganizationIds}
-      dbReady={params.dbReady}
-      domainScope={params.domainScope}
-      documentQueries={params.documentQueries}
-      isAuthenticated={params.isAuthenticated}
-      loadBlobInfo={params.loadBlobInfo}
-      nodes={params.nodes}
-      onCancelBlobPick={params.onCancelBlobPick}
-      onOpenSyncLaneDetailRoute={params.onOpenSyncLaneDetailRoute}
-      onPickBlob={params.onPickBlob}
-      online={params.online}
-      organizationNamesById={params.organizationNamesById}
-      openBlobBrowserRoute={params.openBlobBrowserRoute}
-      openContainerInfoRoute={params.openContainerInfoRoute}
+      {...params}
       openCopyDocumentModal={params.bannerControls?.openCopyDocumentModal}
-      openDocumentInfoRoute={params.openDocumentInfoRoute}
-      openSyncLanesRoute={params.openSyncLanesRoute}
-      openIncomingRoute={params.openIncomingRoute}
-      openOutgoingRoute={params.openOutgoingRoute}
-      openWriteQueueEntryRoute={params.openWriteQueueEntryRoute}
-      recoveryActions={params.recoveryActions}
-      recoveryCount={params.recoveryCount}
-      refreshRun={params.refreshRun}
-      requestAttributionProfileHydration={
-        params.requestAttributionProfileHydration
-      }
       route={route}
-      selectDocumentProjection={params.selectDocumentProjection}
-      uploadManager={params.uploadManager}
     />
   );
 }
@@ -255,6 +225,7 @@ export function renderExplorerContainerInfoDetail(
   );
   return (
     <ExplorerContainerInfoPanel
+      {...params}
       canManageIcon={canManageContainerIcon(
         infoNode,
         params.isContainerReadOnly(infoNode?.id),
@@ -265,20 +236,7 @@ export function renderExplorerContainerInfoDetail(
       containerSyncStatus={infoNode?.syncState.status ?? null}
       containerNamesById={containerNamesById}
       canShareContainer={canWriteContainerNode(infoNode)}
-      canShareWithPeer={params.canShareWithPeer}
-      loadContainerInfo={params.loadContainerInfo}
-      logError={params.logError}
-      onOpenGrant={params.onOpenGrant}
-      online={params.online}
-      readModelProjection={params.readModelProjection}
-      readModelRevision={params.readModelRevision}
-      readModelScope={params.readModelScope}
-      peerUserId={params.peerUserId}
-      requestAttributionProfileHydration={
-        params.requestAttributionProfileHydration
-      }
       resolveUserLabel={params.attributionUserLabelResolver}
-      setContainerIcon={params.setContainerIcon}
       primaryDocumentSettings={
         infoNode ? (
           <ContainerPrimaryDocumentField
@@ -298,8 +256,6 @@ export function renderExplorerContainerInfoDetail(
         signingFingerprint: params.currentSigningFingerprint,
         userId: params.currentUserId,
       }}
-      shareWithGroup={params.shareWithGroup}
-      shareWithUser={params.shareWithUser}
     />
   );
 }
@@ -308,36 +264,7 @@ export function renderExplorerDocumentViewDetail(
   params: ExplorerDetailRouteViewParams,
   route: Parameters<typeof ExplorerDocumentRouteDetail>[0]["route"],
 ) {
-  return (
-    <ExplorerDocumentRouteDetail
-      activateLinkedContainer={params.activateLinkedContainer}
-      attributionUserLabelResolver={params.attributionUserLabelResolver}
-      canActivateLinkedContainer={params.canActivateLinkedContainer}
-      canMutateDocumentLinks={params.canMutateDocumentLinks}
-      documentSummaries={params.documentSummaries}
-      linkedContainerIdsByDocumentId={params.linkedContainerIdsByDocumentId}
-      loadDocumentInfo={params.loadDocumentInfo}
-      loadDocumentSummary={params.loadDocumentSummary}
-      logError={params.logError}
-      nodes={params.nodes}
-      openBlobBrowserRoute={params.openBlobBrowserRoute}
-      openWriteQueueEntryRoute={params.openWriteQueueEntryRoute}
-      isContainerReadOnly={params.isContainerReadOnly}
-      requestAttributionProfileHydration={
-        params.requestAttributionProfileHydration
-      }
-      route={route}
-      selectedDocument={params.selectedDocument}
-      setDocumentIcon={params.setDocumentIcon}
-      setSelectedId={params.setSelectedId}
-      showDocumentEditRanges={params.showDocumentEditRanges}
-      showLinkedDocumentActivationControls={
-        params.showLinkedDocumentActivationControls
-      }
-      unlinkDocument={params.unlinkDocument}
-      versionCopy={params.versionCopy}
-    />
-  );
+  return <ExplorerDocumentRouteDetail {...params} route={route} />;
 }
 
 export function renderExplorerSelectedDocumentDetail(
@@ -351,26 +278,13 @@ export function renderExplorerSelectedDocumentDetail(
   );
   return (
     <ExplorerDocumentDetail
-      accessibleOrganizationIds={params.accessibleOrganizationIds}
-      bannerControls={params.bannerControls}
-      currentOrganizationId={params.currentOrganizationId}
-      currentSigningFingerprint={params.currentSigningFingerprint}
-      currentSelfContactLocalId={params.currentSelfContactLocalId}
-      currentUserId={params.currentUserId}
-      documentListRevision={params.documentListRevision}
-      documentQueries={params.documentQueries}
+      {...params}
       inTrash={selectedDocumentInTrash}
-      logError={params.logError}
-      nodes={params.nodes}
       onOpenMenu={params.onDocumentContextMenu}
-      online={params.online}
       initialEditing={params.initialEditingSelectedDocument}
-      initialFindQuery={params.initialFindQuery}
       onInitialEditingConsumed={params.onInitialEditingSelectedDocumentConsumed}
       readOnly={selectedDocumentInTrash}
-      refreshError={params.refreshError}
       selectedDocument={selectedDocument}
-      showHeaderSyncIndicator={params.showHeaderSyncIndicator}
     />
   );
 }
@@ -389,36 +303,10 @@ export function renderExplorerSelectedNodeDetail(
       readOnly={params.isContainerReadOnly(selectedNode.id)}
     >
       <ExplorerContainerDetail
-        accessibleOrganizationIds={params.accessibleOrganizationIds}
-        onRecoveryChanged={params.onRecoveryChanged}
+        {...params}
         containerNodes={params.nodes}
-        contextTarget={params.contextTarget}
-        currentOrganizationId={params.currentOrganizationId}
-        currentSigningFingerprint={params.currentSigningFingerprint}
-        currentSelfContactLocalId={params.currentSelfContactLocalId}
-        currentUserId={params.currentUserId}
-        documentListRevision={params.documentListRevision}
-        documentQueries={params.documentQueries}
-        hasDetachedRecoveryItems={params.hasDetachedRecoveryItems}
-        organizationNamesById={params.organizationNamesById}
-        uploadManager={params.uploadManager}
-        online={params.online}
-        listAutoFocusOriginFocus={params.listAutoFocusOriginFocus}
-        onAutoFocusListConsumed={params.onAutoFocusListConsumed}
-        onAutoFocusSearchConsumed={params.onAutoFocusSearchConsumed}
-        openingFocus={params.openingFocus}
-        onContainerContextMenu={params.onContainerContextMenu}
-        onItemContextMenu={params.onItemContextMenu}
-        onOpenContainer={params.onOpenContainer}
         onRequestDocumentFind={params.requestDocumentFind}
-        refreshError={params.refreshError}
         selectedNode={selectedNode}
-        selectDocumentProjection={params.selectDocumentProjection}
-        setSelectedId={params.setSelectedId}
-        shouldAutoFocusList={params.shouldAutoFocusList}
-        shouldAutoFocusSearch={params.shouldAutoFocusSearch}
-        showHeaderSyncIndicator={params.showHeaderSyncIndicator}
-        visibleSystemSlots={params.visibleSystemSlots}
       />
     </ExplorerFolderView>
   );

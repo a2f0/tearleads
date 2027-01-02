@@ -43,55 +43,56 @@ function expectHiddenBlameSection(
   expect(view.container.querySelector(selector)).toBeNull();
 }
 
-const hiddenSections: ReadonlyArray<
-  readonly [name: string, ...Parameters<typeof expectHiddenBlameSection>]
-> = [
-  [
-    "character blame section is hidden when blame is unavailable",
-    ExplorerDocumentInfoCharacterBlameSection,
-    { characterBlame: null },
-    "table",
-  ],
-  [
-    "character blame section is hidden for an empty document",
-    ExplorerDocumentInfoCharacterBlameSection,
-    {
-      characterBlame: {
-        writers: [],
-        totalCharacterCount: 0,
-        unattributedCharacterCount: 0,
+const hiddenSections: ReadonlyArray<{
+  /** What the section is given in each test, by the test's name. */
+  hiddenFor: Record<string, Parameters<typeof createAttributionDetails>[0]>;
+  Section: ComponentType<{ documentInfo: DocumentInfo }>;
+  selector: string;
+}> = [
+  {
+    Section: ExplorerDocumentInfoCharacterBlameSection,
+    selector: "table",
+    hiddenFor: {
+      "character blame section is hidden when blame is unavailable": {
+        characterBlame: null,
+      },
+      "character blame section is hidden for an empty document": {
+        characterBlame: {
+          writers: [],
+          totalCharacterCount: 0,
+          unattributedCharacterCount: 0,
+        },
       },
     },
-    "table",
-  ],
-  [
-    "blame section is hidden when ranges are unavailable",
-    ExplorerDocumentInfoBlameSection,
-    { blameRanges: null },
-    ".explorer-blame-prose",
-  ],
-  [
-    "blame section is hidden for an empty document",
-    ExplorerDocumentInfoBlameSection,
-    { blameRanges: [] },
-    ".explorer-blame-prose",
-  ],
-  [
-    "field blame section is hidden when field blame is unavailable",
-    ExplorerDocumentInfoFieldBlameSection,
-    { fieldBlame: null },
-    "table",
-  ],
-  [
-    "field blame section is hidden for a document with no fields",
-    ExplorerDocumentInfoFieldBlameSection,
-    { fieldBlame: [] },
-    "table",
-  ],
+  },
+  {
+    Section: ExplorerDocumentInfoBlameSection,
+    selector: ".explorer-blame-prose",
+    hiddenFor: {
+      "blame section is hidden when ranges are unavailable": {
+        blameRanges: null,
+      },
+      "blame section is hidden for an empty document": { blameRanges: [] },
+    },
+  },
+  {
+    Section: ExplorerDocumentInfoFieldBlameSection,
+    selector: "table",
+    hiddenFor: {
+      "field blame section is hidden when field blame is unavailable": {
+        fieldBlame: null,
+      },
+      "field blame section is hidden for a document with no fields": {
+        fieldBlame: [],
+      },
+    },
+  },
 ];
 
-for (const [name, ...hidden] of hiddenSections) {
-  test(name, () => expectHiddenBlameSection(...hidden));
+for (const { hiddenFor, Section, selector } of hiddenSections) {
+  for (const [name, attribution] of Object.entries(hiddenFor)) {
+    test(name, () => expectHiddenBlameSection(Section, attribution, selector));
+  }
 }
 
 test("character blame section lists live-character counts per writer", () => {

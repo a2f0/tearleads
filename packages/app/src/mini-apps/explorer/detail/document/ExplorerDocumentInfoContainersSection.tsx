@@ -4,23 +4,14 @@ import {
   MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
 import {
-  MiniAppKeyValueList,
-  MiniAppKeyValueRow,
-} from "../../../../components/mini-app/MiniAppTable";
-import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
-import {
   EXPLORER_LABELS,
   getExplorerDocumentInfoEpochLabel,
   getExplorerDocumentInfoManifestLabel,
   getExplorerDocumentInfoPathLevelsLabel,
 } from "../../labels";
-import {
-  type ExplorerAttributionUserLabelResolver,
-  formatExplorerAccessEventDetail,
-  formatExplorerAccessEventEpoch,
-  formatExplorerVerifiedActor,
-} from "../attributionDisplay";
+import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
 import { compactId } from "../compactId";
+import { ExplorerAccessEventList } from "../sharing/ExplorerAccessEventList";
 import {
   ExplorerInfoContainerList,
   ExplorerInfoContainerRow,
@@ -130,51 +121,11 @@ export function ExplorerDocumentInfoLinkHistorySection(params: {
       <MiniAppStatus>
         {EXPLORER_LABELS.documentInfoLinkHistoryHint}
       </MiniAppStatus>
-      <MiniAppKeyValueList>
-        {linkEvents.map((event) => {
-          const actor = formatExplorerVerifiedActor(
-            {
-              deviceId: event.signerDeviceId,
-              deviceLabel: event.signerDeviceLabel,
-              keyFingerprint: event.signerKeyFingerprint,
-              userId: event.signerUserId,
-            },
-            params.attributionUserLabelResolver,
-          );
-          const detail = formatExplorerAccessEventDetail(
-            event.eventType,
-            event.detailJson,
-            {
-              containerNamesById,
-              resolveUserLabel: params.attributionUserLabelResolver,
-            },
-          );
-          const epochLabel = formatExplorerAccessEventEpoch(
-            event.eventType,
-            event.epoch,
-            getExplorerDocumentInfoEpochLabel,
-          );
-          const parts = [
-            detail,
-            actor.label,
-            epochLabel,
-            formatMiniAppDateTime(event.signedAt, { emptyFallback: "" }),
-          ].filter((part): part is string => Boolean(part));
-          return (
-            <MiniAppKeyValueRow
-              key={event.eventHash}
-              label={event.eventType}
-              title={
-                [detail, actor.title, event.signedAt, event.eventHash]
-                  .filter(Boolean)
-                  .join(" · ") || undefined
-              }
-            >
-              {parts.join(" · ")}
-            </MiniAppKeyValueRow>
-          );
-        })}
-      </MiniAppKeyValueList>
+      <ExplorerAccessEventList
+        containerNamesById={containerNamesById}
+        events={linkEvents}
+        resolveUserLabel={params.attributionUserLabelResolver}
+      />
     </MiniAppInfoSection>
   );
 }
