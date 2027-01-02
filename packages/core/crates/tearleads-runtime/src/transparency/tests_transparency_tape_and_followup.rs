@@ -16,8 +16,8 @@ use tearleads_core::keying::device::state::UserDeviceState;
 #[cfg(feature = "dev-services")]
 use tearleads_core::keying::document::document_content_key_bundle_hash;
 use tearleads_core::keying::read_artifact;
-use tearleads_core::transparency::DocumentContentKeyBundleLeaf;
 #[cfg(feature = "dev-services")]
+use tearleads_core::transparency::DocumentContentKeyBundleLeaf;
 use tearleads_core::transparency::test_log::TestLog;
 use tearleads_core::transparency::{
     AccessManifestHeadLeaf, PurgeProofLeaf, TransparencyLeaf, TransparencyManifestObjectKind,

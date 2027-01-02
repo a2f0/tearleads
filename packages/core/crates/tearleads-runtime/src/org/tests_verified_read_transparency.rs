@@ -24,6 +24,7 @@ use tearleads_core::transparency::{TransparencyLeaf, test_log::TestLog};
 
 pub(crate) const RUNTIME_ORIGIN: &str = "https://api.example";
 pub(crate) const LOG_ID: &str = "transparency.tearleads.com/v1/staging";
+
 /// The leaf for the identity that `resp` answers with.
 pub(crate) fn identity_leaf(user_id: &str, resp: &Value) -> TransparencyLeaf {
     let signing_pk = decode_canonical_base64(resp["signingPublicKey"].as_str().unwrap()).unwrap();
