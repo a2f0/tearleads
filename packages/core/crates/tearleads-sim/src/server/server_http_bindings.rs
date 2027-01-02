@@ -10,6 +10,7 @@ use crate::server_access::{authorize_doc_sync_access, user_can_read_document};
 use crate::server_attachment_keys::{attachment_json, sorted_texts};
 use crate::server_http::{SIM_R2_ORIGIN, audit_org_access, json_response};
 use crate::server_http_blobs::maybe_tamper_blob_bytes;
+use crate::server_refusals::refusal;
 use crate::server_types::{SimAttachmentBinding, SimServer};
 
 fn audit_and_authorize_doc_write(
@@ -272,10 +273,11 @@ pub(crate) fn handle_list_attachments(
     authed_user: &str,
     doc_id: &str,
 ) -> HttpResponse {
-    if let Some(doc) = srv.documents.get(doc_id)
-        && !user_can_read_document(srv, doc, authed_user)
-    {
-        return json_response(403, &json!({ "code": "forbidden", "error": "Forbidden" }));
+    let Some(doc) = srv.documents.get(doc_id) else {
+        return refusal(404, "Document not found");
+    };
+    if !user_can_read_document(srv, doc, authed_user) {
+        return refusal(403, "Forbidden");
     }
     let mut entries: Vec<Value> = srv
         .bindings_by_doc
@@ -305,20 +307,14 @@ fn authorize_blob_read(
         .map(|(did, _)| did.as_str())
         .collect();
     if bound_doc_ids.is_empty() {
-        return Err(json_response(
-            404,
-            &json!({ "code": "blob_not_found", "error": "Blob not found" }),
-        ));
+        return Err(json_response(404, &json!({ "error": "Blob not found" })));
     }
     if !bound_doc_ids.iter().any(|did| {
         srv.documents
             .get(*did)
             .is_some_and(|doc| user_can_read_document(srv, doc, authed_user))
     }) {
-        return Err(json_response(
-            403,
-            &json!({ "code": "forbidden", "error": "Forbidden" }),
-        ));
+        return Err(json_response(403, &json!({ "error": "Forbidden" })));
     }
     Ok(())
 }

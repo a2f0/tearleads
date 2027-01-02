@@ -18,6 +18,7 @@ use crate::server_mutations_docs::normalize_ckb_fields;
 use crate::server_projections::{
     CreatedDocumentRecord, DocManifestDerivationInput, SimSignedProjection,
 };
+use crate::server_refusals::refusal;
 use crate::server_types::{SimServer, SimServerDocument};
 use crate::server_verify::{
     require_container_access_and_head, verify_outgoing_updates_auth_and_headers,
@@ -287,7 +288,7 @@ pub(crate) fn derive_doc_manifest_and_bundle(
         event,
         expected_hash,
     } = *input;
-    let err400 = |e: String| json_response(400, &json!({ "code": "invalid_request", "error": e }));
+    let err400 = |e: String| json_response(400, &json!({ "error": e }));
     let derived = derive_document_link_set_manifest_from_state(&json!({
         "version": 1,
         "documentId": doc_id,
@@ -383,21 +384,19 @@ pub(crate) fn validate_link_set_content_key_bundle(
     is_link: bool,
     req_ckb: &Value,
 ) -> Result<(u32, String), HttpResponse> {
-    let bad = |status: u16, code: &str, msg: &str| {
-        json_response(status, &json!({ "code": code, "error": msg }))
-    };
+    let bad = refusal;
     let Some(ckb_obj) = req_ckb.as_object() else {
-        return Err(bad(400, "invalid_request", "contentKeyBundle is required"));
+        return Err(bad(400, "contentKeyBundle is required"));
     };
     let Some(req_ep_u64) = ckb_obj
         .get("contentKeyEpoch")
         .and_then(Value::as_u64)
         .filter(|&e| e >= 1)
     else {
-        return Err(bad(400, "invalid_request", "invalid contentKeyEpoch"));
+        return Err(bad(400, "invalid contentKeyEpoch"));
     };
     let expected_target_hash = compute_live_link_set_target_hash(srv, next_linked)
-        .ok_or_else(|| bad(409, "document_mutation_state_stale", "missing target heads"))?;
+        .ok_or_else(|| bad(409, "missing target heads"))?;
     let mut req_target_rows: Vec<(String, Value)> = ckb_obj
         .get("targets")
         .and_then(Value::as_array)
@@ -424,17 +423,19 @@ pub(crate) fn validate_link_set_content_key_bundle(
     });
     let req_targets: Vec<Value> = req_target_rows.into_iter().map(|(_, v)| v).collect();
     let req_target_hash = compute_document_content_key_target_hash(&Value::Array(req_targets))
-        .map_err(|e| bad(400, "invalid_request", &e.to_string()))?;
+        .map_err(|e| bad(400, &e.to_string()))?;
     if req_target_hash != expected_target_hash
         || ckb_obj
             .get("targetHash")
             .and_then(Value::as_str)
             .is_some_and(|declared| declared != expected_target_hash)
     {
-        return Err(bad(
+        return Err(json_response(
             409,
-            "document_sync_state_stale",
-            "contentKeyBundle targetHash does not match current linked containers",
+            &json!({
+                "code": "document_sync_state_stale",
+                "error": "contentKeyBundle targetHash does not match current linked containers",
+            }),
         ));
     }
     let latest = u64::from(doc.content_key_epoch);
@@ -458,8 +459,8 @@ pub(crate) fn validate_link_set_content_key_bundle(
             "Document content key epoch must rotate after target key material changes",
         ));
     }
-    let next_ep = u32::try_from(req_ep_u64)
-        .map_err(|_| bad(400, "invalid_request", "contentKeyEpoch out of range"))?;
+    let next_ep =
+        u32::try_from(req_ep_u64).map_err(|_| bad(400, "contentKeyEpoch out of range"))?;
     Ok((next_ep, expected_target_hash))
 }
 

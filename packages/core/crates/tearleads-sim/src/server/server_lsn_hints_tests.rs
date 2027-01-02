@@ -65,10 +65,7 @@ fn replica_lag_min_lsn_rolls_back_sync_and_validates_syntax() {
             Some("tok"),
             &json!({ "minLsn": bad_lsn }),
         );
-        assert_eq!(
-            (status, bad["code"].as_str()),
-            (400, Some("invalid_request"))
-        );
+        assert_eq!((status, bad["code"].as_str()), (400, None));
     }
     assert_eq!(
         server
@@ -145,10 +142,7 @@ fn replica_lag_batch_pulls_decide_once_per_request_and_defer_mixed() {
                 ]
             }),
         );
-        assert_eq!(
-            (status, bad["code"].as_str()),
-            (400, Some("invalid_request"))
-        );
+        assert_eq!((status, bad["code"].as_str()), (400, None));
     }
     assert_eq!(
         server

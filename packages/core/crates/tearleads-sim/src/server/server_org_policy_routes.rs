@@ -135,20 +135,14 @@ pub(crate) fn commit_group_policy(
 ) -> HttpResponse {
     audit_org_access(srv, device_id, org_id);
     if !srv.has_active_org_membership(user_id, org_id) {
-        return json_response(
-            403,
-            &json!({ "code": "forbidden", "error": "organization access denied" }),
-        );
+        return json_response(403, &json!({ "error": "organization access denied" }));
     }
     let Some(mut candidate_rm) = srv.org_read_models.get(org_id).cloned() else {
         return json_response(404, &json!({ "code": "not_found", "error": "not found" }));
     };
     if !candidate_rm.is_org_admin(user_id) {
         srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
-        return json_response(
-            403,
-            &json!({ "code": "forbidden", "error": "organization admin required" }),
-        );
+        return json_response(403, &json!({ "error": "organization admin required" }));
     }
     let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
     let group_req = body.get("groupPolicy").unwrap_or(&Value::Null);
@@ -157,10 +151,7 @@ pub(crate) fn commit_group_policy(
         match candidate_rm.commit_compound_policy(group_id, group_req, org_req) {
             Ok(heads) => heads,
             Err(err) => {
-                return json_response(
-                    409,
-                    &json!({ "code": "principal_policy_conflict", "error": err.to_string() }),
-                );
+                return json_response(409, &json!({ "error": err.to_string() }));
             }
         };
     let container_mutations = group_req
@@ -182,7 +173,7 @@ pub(crate) fn commit_group_policy(
             srv.restore_mutation_state(snap);
             return json_response(
                 400,
-                &json!({ "code": "invalid_request", "error": "unsupported policy container mutation" }),
+                &json!({ "error": "unsupported policy container mutation" }),
             );
         }
         match apply_container_mutation_entry(srv, device_id, user_id, None, ev_type, m_req, now_iso)
@@ -378,7 +369,6 @@ pub(crate) fn validate_org_metadata_root_grants(
         return Err(json_response(
             403,
             &json!({
-                "code": "forbidden",
                 "error": msg,
             }),
         ));

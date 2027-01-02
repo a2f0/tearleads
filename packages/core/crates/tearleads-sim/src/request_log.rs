@@ -222,7 +222,8 @@ const OBJECT_STORE: &str = "/object-store";
 /// The path to log for `url`: without the origin if it is the API's, and under
 /// [`OBJECT_STORE`] if it is any other.
 pub(crate) fn logged_path(api_origin: &str, url: &str) -> String {
-    if let Some(path) = url.strip_prefix(api_origin) {
+    let path = url.strip_prefix(api_origin);
+    if let Some(path) = path.filter(|path| path.is_empty() || path.starts_with(['/', '?'])) {
         return path.to_owned();
     }
     let host_and_path = url.split_once("://").map_or(url, |(_, rest)| rest);

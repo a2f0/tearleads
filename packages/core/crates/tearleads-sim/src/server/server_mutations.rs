@@ -162,7 +162,6 @@ pub(crate) fn assert_carried_rekeys_below(
         return Err(json_response(
             409,
             &json!({
-                "code": "invalid_request",
                 "error": "Carried container rekey is not below the rotated container",
             }),
         ));

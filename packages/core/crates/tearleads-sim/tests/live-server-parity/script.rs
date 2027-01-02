@@ -231,10 +231,12 @@ impl Run {
             Action::WriteApart { note } => {
                 let other = DEVICES[1 - step.device];
                 self.world.device(other)?.go_offline()?;
-                self.write(name, note)?;
-                self.write(other, note)?;
-                self.world.settle()?;
+                let written = self
+                    .write(name, note)
+                    .and_then(|()| self.write(other, note))
+                    .and_then(|()| self.world.settle());
                 self.world.device(other)?.go_online()?;
+                written?;
             }
             Action::Attach { note } => {
                 let file = format!("file-{}.txt", self.edits);

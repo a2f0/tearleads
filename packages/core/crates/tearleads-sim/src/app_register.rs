@@ -106,6 +106,17 @@ impl HttpPort for LoggedPort {
     }
 }
 
+/// The session that a request names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestSession {
+    /// The one that the device signed in with.
+    Own,
+    /// None at all.
+    Missing,
+    /// One that the API does not know, like that of a removed device.
+    Unknown,
+}
+
 impl AppDevice {
     /// Sends a request that the app itself would not send. The request log has
     /// the answer.
@@ -117,15 +128,19 @@ impl AppDevice {
         method: HttpMethod,
         path: &str,
         body: &Value,
-        signed_in: bool,
+        session: RequestSession,
     ) -> Result<(), SimError> {
         let header = |name: &str, value: String| HttpHeader {
             name: name.to_owned(),
             value,
         };
         let mut headers = vec![header("Content-Type", "application/json".to_owned())];
-        if signed_in {
-            let token = self.initial_session_token();
+        let token = match session {
+            RequestSession::Own => Some(self.initial_session_token().to_owned()),
+            RequestSession::Missing => None,
+            RequestSession::Unknown => Some("0".repeat(64)),
+        };
+        if let Some(token) = token {
             headers.push(header("Authorization", format!("Bearer {token}")));
         }
         let has_body = method != HttpMethod::Get;

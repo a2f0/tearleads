@@ -185,7 +185,7 @@ pub(crate) fn handle_document_pulls(
                 "documentId": doc_id,
                 "failure": {
                     "status": 403,
-                    "body": { "code": "forbidden", "error": "Forbidden" },
+                    "body": { "error": "Forbidden" },
                 },
             }));
             continue;
@@ -237,7 +237,6 @@ fn maybe_drop_committed_doc_sync_response(
     Some(json_response(
         503,
         &json!({
-            "code": "service_unavailable",
             "error": "injected lost ack after commit",
         }),
     ))
@@ -309,7 +308,7 @@ fn refuse_outgoing_updates(
     if ids.len() != outgoing.len() {
         return Some(json_response(
             400,
-            &json!({ "code": "invalid_request", "error": "duplicate outgoing update" }),
+            &json!({ "error": "duplicate outgoing update" }),
         ));
     }
     let held_elsewhere = srv

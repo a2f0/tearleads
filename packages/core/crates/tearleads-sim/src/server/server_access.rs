@@ -40,7 +40,6 @@ impl SimServer {
     pub fn revoke_signing_key(&mut self, fingerprint: &str) {
         self.signing_public_keys.remove(fingerprint);
         self.user_by_fingerprint.remove(fingerprint);
-        self.pending_auth_challenges.remove(fingerprint);
     }
 
     /// Grants `user_id` access at `access_level` (`"admin"`, `"write"`, or `"read"`)
@@ -425,14 +424,11 @@ pub(crate) fn authorize_doc_sync_access(
             srv.audit.write_access_denials = srv.audit.write_access_denials.saturating_add(1);
             return Err(json_response(
                 403,
-                &json!({ "code": "forbidden", "error": "user lacks write access to document" }),
+                &json!({ "error": "user lacks write access to document" }),
             ));
         }
     } else if !user_can_read_document(srv, doc, authed_user) {
-        return Err(json_response(
-            403,
-            &json!({ "code": "forbidden", "error": "Forbidden" }),
-        ));
+        return Err(json_response(403, &json!({ "error": "Forbidden" })));
     }
     Ok(())
 }

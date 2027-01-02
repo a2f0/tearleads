@@ -12,6 +12,7 @@ use tearleads_client::ports::{
 
 use crate::rng::SimClock;
 use crate::server_http::{SIM_API_ORIGIN, SimHttpPort};
+use crate::server_refusals::whole_body;
 use crate::server_types::{SimServer, SimServerContainer, SimServerDocument};
 use crate::server_ws::SimWebSocketPort;
 
@@ -78,7 +79,7 @@ impl Api {
                     name: "Authorization".to_owned(),
                     value: "Bearer token".to_owned(),
                 }],
-                body: body.to_string().into_bytes(),
+                body: whole_body(path, body).to_string().into_bytes(),
             })
             .unwrap();
         (

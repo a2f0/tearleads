@@ -17,6 +17,7 @@ use crate::server_http_blobs::{handle_blob_route, handle_r2_signed_request};
 use crate::server_http_docs::{handle_document_pulls, handle_document_sync};
 use crate::server_mutations::handle_mutation_route;
 use crate::server_projections::handle_projection_route;
+use crate::server_refusals::{refusal, refuse_malformed};
 use crate::server_register::handle_register;
 use crate::server_types::SimServer;
 use crate::server_verify::verify_auth_challenge_signature;
@@ -125,7 +126,7 @@ impl SimHttpPort {
             && !path.starts_with("/auth/")
         {
             *rem -= 1;
-            let body = json!({ "code": "transient_sim_fault", "error": "injected 500" });
+            let body = json!({ "error": "injected 500" });
             return Ok(json_response(500, &body));
         }
 
@@ -146,8 +147,7 @@ fn resolve_authenticated_user(
     req: &HttpRequest,
 ) -> Result<String, HttpResponse> {
     let Some(tok) = bearer_token(&req.headers) else {
-        let body = json!({ "code": "unauthorized", "error": "missing bearer token" });
-        return Err(json_response(401, &body));
+        return Err(refusal(401, "Unauthorized"));
     };
     if let Some(rem) = srv.faults.expire_next_session_requests.get_mut(device_id)
         && *rem > 0
@@ -162,8 +162,9 @@ fn resolve_authenticated_user(
         let body = json!({ "code": "session_refresh_required", "error": "Session expired" });
         return Err(json_response(401, &body));
     }
+    // An app cannot tell a session that was taken from it from one that ran out.
     srv.sessions.get(tok).cloned().ok_or_else(|| {
-        let body = json!({ "code": "session_invalid", "error": "invalid session" });
+        let body = json!({ "code": "session_refresh_required", "error": "Session expired" });
         json_response(401, &body)
     })
 }
@@ -180,12 +181,18 @@ pub(crate) fn route_api_request(
         return handle_register(srv, device_id, &body, now_iso);
     }
     if req.method == HttpMethod::Post && path.starts_with("/auth/") {
+        if let Err(refused) = refuse_malformed(req.method, path, &req.body) {
+            return refused;
+        }
         return handle_auth(srv, device_id, req, path);
     }
     let authed_user = match resolve_authenticated_user(srv, device_id, req) {
         Ok(uid) => uid,
         Err(resp) => return resp,
     };
+    if let Err(refused) = refuse_malformed(req.method, path, &req.body) {
+        return refused;
+    }
 
     if let Some(response) = handle_account_route(srv, device_id, &authed_user, req, path, now_iso) {
         return response;
@@ -237,16 +244,14 @@ fn handle_auth(
     let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
     match (req.method, path) {
         (HttpMethod::Post, "/auth/challenge") => {
+            let fp = body.get("fingerprint").and_then(Value::as_str);
+            let Some(fp) = fp.filter(|fp| srv.user_by_fingerprint.contains_key(*fp)) else {
+                return refusal(404, "Unknown fingerprint");
+            };
             let seq = srv.alloc_seq();
             let challenge = format!("{seq:064x}");
-            if let Some(fp) = body
-                .get("fingerprint")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-            {
-                srv.pending_auth_challenges
-                    .insert(fp.to_owned(), challenge.clone());
-            }
+            srv.pending_auth_challenges
+                .insert(fp.to_owned(), challenge.clone());
             json_response(200, &json!({ "challenge": challenge }))
         }
         (HttpMethod::Post, "/auth/verify") => handle_auth_verify(srv, &body),
@@ -353,7 +358,7 @@ fn handle_document_dek_log(
     };
     audit_org_access(srv, device_id, &doc.organization_id);
     if !user_can_read_document(srv, &doc, authed_user) {
-        return json_response(403, &json!({ "code": "forbidden", "error": "Forbidden" }));
+        return json_response(403, &json!({ "error": "Forbidden" }));
     }
     let q_u64 = |name: &str| {
         query
@@ -446,10 +451,7 @@ fn handle_purge_proof(srv: &SimServer, path: &str) -> HttpResponse {
     {
         json_response(200, proof)
     } else {
-        json_response(
-            404,
-            &json!({ "code": "purge_proof_not_found", "error": "not purged" }),
-        )
+        json_response(404, &json!({ "error": "not purged" }))
     }
 }
 

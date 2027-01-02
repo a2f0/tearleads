@@ -9,7 +9,7 @@ use crate::server_http::json_response;
 use crate::cluster::SimCluster;
 use crate::error::SimError;
 use crate::request_log::{
-    RequestBudget, SimRequestLog, SimRequestOutcome, listed_items, route_key,
+    RequestBudget, SimRequestLog, SimRequestOutcome, listed_items, logged_path, route_key,
 };
 use crate::server_http::{SIM_API_ORIGIN, SIM_R2_ORIGIN, SimHttpPort};
 
@@ -151,7 +151,7 @@ fn server_logs_answered_and_unreachable_requests() {
         headers: Vec::new(),
         body: b"{}".to_vec(),
     };
-    assert_eq!(http.send(&request).unwrap().status, 200);
+    assert_eq!(http.send(&request).unwrap().status, 400);
     cluster
         .server
         .lock()
@@ -171,7 +171,7 @@ fn server_logs_answered_and_unreachable_requests() {
     assert_eq!(
         outcomes,
         [
-            SimRequestOutcome::Answered(200),
+            SimRequestOutcome::Answered(400),
             SimRequestOutcome::Unreachable
         ]
     );
@@ -187,6 +187,25 @@ fn server_logs_answered_and_unreachable_requests() {
     assert_eq!(last.route, "GET /object-store/blob/:blobId");
     assert_eq!(seen[0].route, "POST /auth/challenge");
     assert_eq!(seen[0].body, b"{}");
+}
+
+#[test]
+fn another_origin_is_never_taken_for_the_api() {
+    let api = "http://127.0.0.1:8787";
+    for (url, path) in [
+        ("http://127.0.0.1:8787/auth/verify", "/auth/verify"),
+        ("http://127.0.0.1:8787?a=1", "?a=1"),
+        (
+            "http://127.0.0.1:87870/bucket/file",
+            "/object-store/bucket/file",
+        ),
+        (
+            "https://store.example/bucket/file",
+            "/object-store/bucket/file",
+        ),
+    ] {
+        assert_eq!(logged_path(api, url), path);
+    }
 }
 
 #[test]

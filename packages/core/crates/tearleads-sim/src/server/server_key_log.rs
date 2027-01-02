@@ -14,6 +14,19 @@ fn epoch_of(entry: &Value) -> Option<u64> {
     entry.get("containerKeyEpoch")?.as_u64()
 }
 
+fn log_entry(kek_level: &Value, bridge: Option<&Value>) -> Value {
+    let field = |name: &str| kek_level.get(name).cloned().unwrap_or(Value::Null);
+    json!({
+        "accessManifestHash": field("accessManifestHash"),
+        "bridge": bridge,
+        "containerKeyEpoch": field("containerKeyEpoch"),
+        "containerKeyEpochId": field("containerKeyEpochId"),
+        "keyring": field("keyring"),
+        "parentContainerKeyEpochId": field("parentContainerKeyEpochId"),
+        "wraps": field("wraps"),
+    })
+}
+
 /// Adds the key that `kek_level` introduces. A change that keeps the key, such as
 /// a share, only adds its wraps to the entry that is there.
 pub(crate) fn log_container_key(
@@ -22,36 +35,37 @@ pub(crate) fn log_container_key(
     kek_level: &Value,
     bridge: Option<&Value>,
 ) {
-    let field = |name: &str| kek_level.get(name).cloned().unwrap_or(Value::Null);
+    if epoch_of(kek_level).is_none() {
+        return;
+    }
     let log = srv
         .projections
         .container_key_logs
         .entry(container_id.to_owned())
         .or_default();
-    let wraps = field("wraps");
     if let Some(known) = log
         .last_mut()
         .filter(|entry| epoch_of(entry) == epoch_of(kek_level))
     {
         let kept = known.get_mut("wraps").and_then(Value::as_array_mut);
-        if let (Some(kept), Value::Array(wraps)) = (kept, wraps) {
+        let wraps = kek_level.get("wraps").and_then(Value::as_array);
+        if let (Some(kept), Some(wraps)) = (kept, wraps) {
             for wrap in wraps {
-                if !kept.contains(&wrap) {
-                    kept.push(wrap);
+                if !kept.contains(wrap) {
+                    kept.push(wrap.clone());
                 }
             }
         }
         return;
     }
-    log.push(json!({
-        "accessManifestHash": field("accessManifestHash"),
-        "bridge": bridge,
-        "containerKeyEpoch": field("containerKeyEpoch"),
-        "containerKeyEpochId": field("containerKeyEpochId"),
-        "keyring": field("keyring"),
-        "parentContainerKeyEpochId": field("parentContainerKeyEpochId"),
-        "wraps": wraps,
-    }));
+    log.push(log_entry(kek_level, bridge));
+}
+
+/// The key of a folder that a test wrote into the server, and nobody changed yet.
+fn seeded_key(srv: &SimServer, container_id: &str) -> Option<Value> {
+    let projection = &srv.projections.containers.get(container_id)?.projection;
+    let level = projection.get("containerKeks")?.as_array()?.last()?;
+    epoch_of(level).map(|_| log_entry(level, None))
 }
 
 /// Answers the route, or `None` for any other.
@@ -83,9 +97,11 @@ pub(crate) fn handle_key_log_route(
     };
     let (after, keyring_for) = (number("afterKeyEpoch"), number("keyringForEpoch"));
     let log = srv.projections.container_key_logs.get(container_id);
+    let seeded = log.is_none().then(|| seeded_key(srv, container_id));
     let mut later = log
         .into_iter()
         .flatten()
+        .chain(seeded.iter().flatten())
         .filter(|entry| epoch_of(entry).is_some_and(|epoch| epoch > after));
     let mut epochs: Vec<Value> = later.by_ref().take(PAGE_LIMIT).cloned().collect();
     let has_more = later.next().is_some();

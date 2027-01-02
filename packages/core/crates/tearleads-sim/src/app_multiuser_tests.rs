@@ -279,7 +279,7 @@ fn device_removal_revokes_keys_sessions_and_rotates_personal_org() -> Result<(),
         );
     }
 
-    // PHONE reconnects with its now-expired token -> 401 -> /auth/verify 404 -> SignInRequired.
+    // PHONE reconnects with its now-expired token -> 401 -> /auth/challenge 404 -> SignInRequired.
     let phone_mark = world.mark_requests()?;
     world.device(PHONE)?.lose_socket();
     world.settle()?;
@@ -289,7 +289,7 @@ fn device_removal_revokes_keys_sessions_and_rotates_personal_org() -> Result<(),
             && matches!(r.outcome, crate::SimRequestOutcome::Answered(401))
     }));
     assert!(phone_reqs.iter().any(|r| {
-        r.route == "POST /auth/verify"
+        r.route == "POST /auth/challenge"
             && matches!(r.outcome, crate::SimRequestOutcome::Answered(404))
     }));
     let queues = world

@@ -25,7 +25,7 @@ use crate::server_types::SimServer;
 
 /// Canonical sorted recipient target entries matching `ack_verify::expected_targets_json`.
 pub(crate) fn canonical_wrap_targets(wraps: &[Value]) -> Result<Vec<Value>, HttpResponse> {
-    let bad = |msg: &str| json_response(400, &json!({ "code": "invalid_request", "error": msg }));
+    let bad = |msg: &str| json_response(400, &json!({ "error": msg }));
     let mut rows: Vec<((String, String, String), Value)> = Vec::with_capacity(wraps.len());
     let mut seen = BTreeSet::new();
     for w in wraps {
@@ -82,7 +82,7 @@ pub(crate) fn build_kek_and_mutation_ack(
         manifest_history,
         timestamps: (created_at, updated_at),
     } = *input;
-    let err400 = |e: String| json_response(400, &json!({ "code": "invalid_request", "error": e }));
+    let err400 = |e: String| json_response(400, &json!({ "error": e }));
     let served =
         to_served_access_manifest_bundle(full_bundle).map_err(|e| err400(e.to_string()))?;
     let bundle_digest =
@@ -213,7 +213,7 @@ pub(crate) fn derive_next_container_bundle(
         "referencedPrincipalHeads": entries_after(body, prev_state, "referencedPrincipalHeads", "referencedPrincipalHead", "principalId"),
         "referencedUserDeviceHeads": entries_after(body, prev_state, "referencedUserDeviceHeads", "referencedUserDeviceHead", "userId"),
     }))
-    .map_err(|e| json_response(400, &json!({ "code": "invalid_request", "error": e.to_string() })))?;
+    .map_err(|e| json_response(400, &json!({ "error": e.to_string() })))?;
     Ok(json!({
         "event": { "body": body, "event": event, "eventHash": event_hash },
         "manifest": derived.manifest,

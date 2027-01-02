@@ -190,7 +190,7 @@ fn assert_policy_commit_auth_and_atomicity(
         403
     );
 
-    // 2b. Replaying already-committed signed v2 policy + valid rekey_a -> 409 principal_policy_conflict,
+    // 2b. Replaying already-committed signed v2 policy + valid rekey_a -> 409,
     //     leaving `nested_a` untouched.
     let (st_stale, resp_stale) = put_commit(
         &mut http,
@@ -200,7 +200,7 @@ fn assert_policy_commit_auth_and_atomicity(
         json!([rekey_a]),
     );
     assert_eq!(st_stale, 409);
-    assert_eq!(resp_stale["code"], "principal_policy_conflict");
+    assert_eq!(resp_stale["code"], Value::Null);
     assert_eq!(container_snapshot(world, nested_a)?, *nested_a_before);
 
     // 2c. Valid signed v3 policy + [valid rekey_a, stale rekey_b]: `rekey_a` executes first,

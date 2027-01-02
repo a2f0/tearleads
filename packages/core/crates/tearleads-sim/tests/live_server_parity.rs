@@ -22,12 +22,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpPort, PortError};
 use tearleads_host::http_port::{NativeHttpConfig, NativeHttpPort};
-use tearleads_sim::{AppApi, AppWorld, SimError};
+use tearleads_sim::{AppApi, AppWorld, RequestMark, RequestSession, SimError};
 
 use script::{DEVICES, Recorded, Run, script};
 
 /// What differs between two runs of one script, one line per difference.
 fn differences(simulated: &[Recorded], real: &[Recorded]) -> Vec<String> {
+    assert_eq!(simulated.len(), real.len(), "one of the runs ended early");
     let mut found = Vec::new();
     for (sim, real) in simulated.iter().zip(real) {
         let step = &sim.step;
@@ -108,10 +109,20 @@ fn a_script_gives_the_same_run_twice() -> Result<(), SimError> {
 /// How `api` answers requests that the app does not send.
 fn refusals(start_ms: u64, api: &AppApi) -> Result<Vec<String>, SimError> {
     const NOBODY: &str = "00000000-0000-4000-8000-000000000001";
-    let register = || AppWorld::register(0x77, &["laptop"], start_ms, api);
-    let mut world = register()?;
+    const REGISTER: &str = "POST /auth/register";
+    const SESSIONS: [RequestSession; 3] = [
+        RequestSession::Own,
+        RequestSession::Missing,
+        RequestSession::Unknown,
+    ];
+    let mut world = AppWorld::register(0x77, &["laptop"], start_ms, api)?;
     let root = world.root_folder_id()?;
-    let twice = register().err().map(|error| error.to_string());
+    let sent = world
+        .server()?
+        .requests
+        .since(RequestMark::default(), "laptop");
+    let registration = sent.iter().find(|sent| sent.route == REGISTER);
+    let registration = serde_json::from_slice(&registration.unwrap().body).unwrap();
     let mark = world.mark_requests()?;
     let get = |path: String| (HttpMethod::Get, path, Value::Null);
     let post = |path: String, body: Value| (HttpMethod::Post, path, body);
@@ -134,28 +145,24 @@ fn refusals(start_ms: u64, api: &AppApi) -> Result<Vec<String>, SimError> {
         post("/auth/challenge".to_owned(), json!({})),
         post("/auth/verify".to_owned(), json!({})),
         post("/auth/register".to_owned(), json!({})),
+        // The same user again, as after an answer that got lost.
+        post("/auth/register".to_owned(), registration),
     ];
     let device = world.device("laptop")?;
     for (method, path, body) in &asked {
-        for signed_in in [true, false] {
-            device.send_request(*method, path, body, signed_in)?;
+        for session in SESSIONS {
+            device.send_request(*method, path, body, session)?;
         }
     }
     let answers = world.server()?.requests.since(mark, "laptop");
-    let mut refused: Vec<String> = answers
+    let refused = answers
         .iter()
-        .enumerate()
-        .map(|(index, answer)| {
-            let session = if index % 2 == 0 {
-                "signed in"
-            } else {
-                "no session"
-            };
+        .zip(SESSIONS.iter().cycle())
+        .map(|(answer, session)| {
             let (route, outcome, code) = (&answer.route, answer.outcome, &answer.code);
-            format!("{route}, {session}: {outcome:?} {code:?}")
+            format!("{route}, {session:?}: {outcome:?} {code:?}")
         })
         .collect();
-    refused.push(format!("a second registration: {twice:?}"));
     Ok(refused)
 }
 
