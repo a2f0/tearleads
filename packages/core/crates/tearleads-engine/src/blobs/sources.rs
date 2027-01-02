@@ -102,30 +102,47 @@ impl BlobByteSource for SharedBlobSource {
 /// Returns [`BlobError`] if `source` exceeds addressable memory or any chunk
 /// read/authentication fails.
 pub fn read_all_blob_source<S: BlobByteSource + ?Sized>(source: &S) -> Result<Vec<u8>, BlobError> {
-    let total_u64 = source.byte_length();
-    let total = usize::try_from(total_u64).map_err(|_| {
+    let total = usize::try_from(source.byte_length()).map_err(|_| {
         BlobError::InvalidInput("Blob source byte length exceeds addressable memory.".to_owned())
     })?;
+    let mut out = Vec::with_capacity(total);
+    for_each_blob_chunk(source, |chunk| {
+        out.extend_from_slice(chunk);
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// Hands the bytes of `source` to `take` in order, at most 5 MiB at a time. An
+/// empty source is read once as well, so that an encrypted one is still
+/// authenticated.
+///
+/// # Errors
+/// Returns the [`BlobError`] of `source` or of `take`, and
+/// [`BlobError::Io`] if `source` returns fewer bytes than it holds.
+pub fn for_each_blob_chunk<S: BlobByteSource + ?Sized>(
+    source: &S,
+    mut take: impl FnMut(&[u8]) -> Result<(), BlobError>,
+) -> Result<(), BlobError> {
+    let total = source.byte_length();
     if total == 0 {
         let _ = source.read_range(0, 0)?;
-        return Ok(Vec::new());
+        return Ok(());
     }
     let chunk_cap = u64::try_from(ENCRYPTED_BLOB_CHUNK_SIZE).unwrap_or(1);
-    let mut out = Vec::with_capacity(total);
     let mut offset = 0_u64;
-    while offset < total_u64 {
-        let remaining = total_u64 - offset;
-        let chunk_len = usize::try_from(remaining.min(chunk_cap)).unwrap_or(0);
+    while offset < total {
+        let chunk_len = usize::try_from((total - offset).min(chunk_cap)).unwrap_or(0);
         let chunk = source.read_range(offset, chunk_len)?;
         if chunk.len() != chunk_len {
             return Err(BlobError::Io(
                 "Blob byte source returned fewer bytes than requested.".to_owned(),
             ));
         }
-        out.extend_from_slice(&chunk);
+        take(&chunk)?;
         offset = offset.saturating_add(u64::try_from(chunk_len).unwrap_or(0));
     }
-    Ok(out)
+    Ok(())
 }
 
 fn copy_intersection(

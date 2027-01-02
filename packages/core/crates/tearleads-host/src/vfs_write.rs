@@ -5,7 +5,7 @@
 //! recursive export (`0700`/`0600` directories/files, symlink refusal) stays in
 //! `tearleads-host`.
 
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::Write;
 use std::path::Path;
 
@@ -15,7 +15,7 @@ pub use tearleads_engine::vfs::VfsWriteOutcome;
 use tearleads_engine::vfs::{VfsEntryKind, validate_single_name};
 
 use crate::clock_rng::NativeRng;
-use crate::disk_paths::ensure_export_directory;
+use crate::disk_paths::{create_private_file, ensure_export_directory};
 use crate::error::HostError;
 use crate::vfs::{vfs_read_file, vfs_readdir};
 
@@ -118,14 +118,7 @@ fn export_dir_recursive<S: StoragePort + ?Sized, B: BlobStorePort + ?Sized>(
 }
 
 fn write_new_private_file(path: &Path, bytes: &[u8]) -> Result<(), HostError> {
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut file = opts.open(path)?;
+    let mut file = create_private_file(path)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     Ok(())

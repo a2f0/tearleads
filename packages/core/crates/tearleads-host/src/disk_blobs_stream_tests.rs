@@ -62,6 +62,38 @@ fn assert_no_temp_files(directory: &Path, when: &str) -> Result<(), std::io::Err
     Ok(())
 }
 
+/// Claims ten bytes and holds four.
+struct ShortSource;
+
+impl BlobByteSource for ShortSource {
+    fn byte_length(&self) -> u64 {
+        10
+    }
+
+    fn read_range(&self, _offset: u64, _len: usize) -> Result<Vec<u8>, BlobError> {
+        Ok(vec![0xBB; 4])
+    }
+}
+
+#[test]
+fn a_source_that_ends_early_leaves_the_stored_file_as_it_was()
+-> Result<(), Box<dyn std::error::Error>> {
+    let tmp = TestDir::new("short-source")?;
+    let mut store = DiskBlobStore::open_locked(
+        tmp.path().to_path_buf(),
+        Zeroizing::new([0x41_u8; 32]),
+        std::sync::Arc::new(|| Ok(())),
+    )?;
+    store.write_blob("file", b"stored before")?;
+    assert!(store.write_byte_source("file", &ShortSource).is_err());
+    assert_eq!(
+        store.read_blob("file")?.as_deref(),
+        Some(&b"stored before"[..])
+    );
+    assert_no_temp_files(tmp.path(), "by a short source")?;
+    Ok(())
+}
+
 struct FailingSource(u64);
 
 impl BlobByteSource for FailingSource {

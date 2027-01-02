@@ -13,8 +13,8 @@ use crate::disk_blobs::{
     open_encrypted_disk_blob_store,
 };
 use crate::disk_paths::{
-    DataDirEnv, clear_target_stores, ensure_store_directories, inspect_store, list_stores,
-    resolve_data_dir_with_env, store_location,
+    DataDirEnv, clear_target_stores, create_private_file, ensure_store_directories, inspect_store,
+    list_stores, resolve_data_dir_with_env, store_location,
 };
 use crate::error::HostError;
 use crate::identity_index::{
@@ -331,6 +331,38 @@ fn data_dir_resolution_store_inventory_and_symlink_refusal()
         std::os::unix::fs::symlink(&decoy, &link)?;
         assert!(list_stores(tmp.path(), TargetName::Staging).is_err());
     }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_private_file_is_only_for_its_owner_and_replaces_nothing()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::io::ErrorKind;
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let tmp = TestDir::new("private-file")?;
+    let file = tmp.path().join("file");
+    drop(create_private_file(&file)?);
+    assert_eq!(fs::metadata(&file)?.permissions().mode() & 0o777, 0o600);
+    fs::write(&file, b"kept")?;
+
+    let missing = tmp.path().join("missing");
+    let link = tmp.path().join("link");
+    let dangling = tmp.path().join("dangling");
+    symlink(&file, &link)?;
+    symlink(&missing, &dangling)?;
+    for taken in [file.as_path(), &link, &dangling, tmp.path()] {
+        let refused = create_private_file(taken).map_err(|err| err.kind());
+        assert_eq!(
+            refused.err(),
+            Some(ErrorKind::AlreadyExists),
+            "{}",
+            taken.display()
+        );
+    }
+    assert_eq!(fs::read(&file)?, b"kept");
+    assert!(!missing.exists());
     Ok(())
 }
 

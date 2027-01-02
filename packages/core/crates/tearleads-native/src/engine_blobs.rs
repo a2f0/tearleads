@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use tearleads_core::hash::{hkdf_sha256, hmac_sha256};
 use tearleads_engine::blobs::BlobError;
 use tearleads_engine::sync::hex_lower;
+use tearleads_host::disk_paths::create_private_file;
 use tearleads_sqlite::WriteGuard;
 use zeroize::Zeroizing;
 
@@ -142,22 +143,6 @@ fn cleanup_unfinished_temp_files(
     Ok(())
 }
 
-#[cfg(unix)]
-fn create_temp_file_0600(path: &Path) -> std::io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
-}
-
-#[cfg(not(unix))]
-fn create_temp_file_0600(path: &Path) -> std::io::Result<File> {
-    OpenOptions::new().write(true).create_new(true).open(path)
-}
-
 impl NativeBlobBackend {
     pub(crate) const fn memory() -> Self {
         Self::Memory(BTreeMap::new())
@@ -226,7 +211,7 @@ impl NativeBlobBackend {
                     hex_lower(&rand_bytes)
                 ));
                 let write_res = (|| -> Result<(), BlobError> {
-                    let mut file = create_temp_file_0600(&temp_path).map_err(BlobError::from)?;
+                    let mut file = create_private_file(&temp_path).map_err(BlobError::from)?;
                     file.write_all(bytes).map_err(BlobError::from)?;
                     file.sync_all().map_err(BlobError::from)?;
                     drop(file);
