@@ -50,10 +50,10 @@ fn run_swallowed_step_then_post(
 
 #[test]
 fn tape_swallowed_witness_expiry_then_yield_replays_without_divergence() {
-    let (env, mut carol, leaves) = setup_seeded_savepoint_env(0x78, "u-swallow-stale", true);
+    let (env, mut carol) = setup_seeded_savepoint_env(0x78, "u-swallow-stale", true);
     env.host.advance_ms(25 * 3_600 * 1_000);
     let stale_now_iso = format_epoch_ms_iso(env.host.now_ms());
-    carol["transparencyProof"] = env.envelope(&leaves, (3, 2, 2));
+    carol["transparencyProof"] = env.proof((3, 2, 2));
 
     let (mut completed, mut snaps, mut refused) = (Vec::new(), Vec::new(), None);
     let RemoteStepOutcome::Yield(id_req) = run_swallowed_step_then_post(
@@ -116,8 +116,8 @@ fn tape_swallowed_witness_expiry_then_yield_replays_without_divergence() {
 
 #[test]
 fn tape_swallowed_security_violation_yields_and_replays_single_durable_incident() {
-    let (env, mut bob, leaves) = setup_seeded_savepoint_env(0x7C, "u-swallow-rb", false);
-    bob["transparencyProof"] = env.envelope(&leaves, (1, 0, 0));
+    let (env, mut bob) = setup_seeded_savepoint_env(0x7C, "u-swallow-rb", false);
+    bob["transparencyProof"] = env.proof((1, 0, 0));
 
     let (mut completed, mut snaps) = (Vec::new(), Vec::new());
     let mut has_recorded_refusal = false;
@@ -185,11 +185,11 @@ fn tape_swallowed_security_violation_yields_and_replays_single_durable_incident(
 
 #[test]
 fn answered_replay_without_savepoint_tapes_violation_and_counts_incident_once() {
-    let (env, mut bad_member, mut leaves) = setup_seeded_savepoint_env(0x81, "u-leave-bad", false);
+    let (mut env, mut bad_member) = setup_seeded_savepoint_env(0x81, "u-leave-bad", false);
     let (mut good_member, _) = identity_answer("u-leave-good", 0x84);
-    leaves.push(identity_leaf_digest("u-leave-good", &good_member));
-    bad_member["transparencyProof"] = env.envelope(&leaves, (1, 0, 0));
-    good_member["transparencyProof"] = env.envelope(&leaves, (3, 2, 2));
+    env.log_identities(&[("u-leave-good", &good_member)]);
+    bad_member["transparencyProof"] = env.proof((1, 0, 0));
+    good_member["transparencyProof"] = env.proof((3, 2, 2));
 
     let (mut answers, mut snaps) = (Vec::new(), Vec::new());
     let run_pass = |answers: &mut Vec<RecordedHttpStep>,
@@ -268,10 +268,10 @@ impl StoragePort for FailPinPersistStorage<'_> {
 
 #[test]
 fn savepoint_pin_preservation_surfaces_storage_error_instead_of_dropping() {
-    let (env, mut carol, leaves) = setup_seeded_savepoint_env(0x88, "u-pin-err", true);
+    let (env, mut carol) = setup_seeded_savepoint_env(0x88, "u-pin-err", true);
     env.host.advance_ms(25 * 3_600 * 1_000);
     let stale_now_iso = format_epoch_ms_iso(env.host.now_ms());
-    carol["transparencyProof"] = env.envelope(&leaves, (3, 2, 2));
+    carol["transparencyProof"] = env.proof((3, 2, 2));
 
     let mut storage = FailPinPersistStorage {
         inner: HostStoragePort::new(&env.host),

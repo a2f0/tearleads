@@ -10,9 +10,7 @@ use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::transparency_pins::get_transparency_log_pin;
 use tearleads_core::keying::enums::ManagedPrincipalKind;
-use tearleads_core::transparency::{
-    Digest, PrincipalPolicyHeadLeaf, TransparencyLeaf, rfc6962_leaf_hash,
-};
+use tearleads_core::transparency::{PrincipalPolicyHeadLeaf, TransparencyLeaf, test_log::TestLog};
 use tearleads_engine::sync::auth::fetch_and_pin_user_identity;
 use tearleads_engine::transparency::{
     classify_transparency_route, extract_transparency_obligation,
@@ -22,14 +20,13 @@ use super::recipients::policy_of;
 use super::*;
 use crate::auth::tests_remote_auth_ops::start_app;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, format_epoch_ms_iso};
-use crate::org::tests_verified_read_transparency::{
-    LOG_ID, build_envelope_json, identity_leaf_digest, make_runtime_manifest,
-};
+use crate::org::tests_verified_read_transparency::{LOG_ID, identity_leaf};
 use crate::sync::step_http_port::StepHttpPort;
 use crate::sync::sync_runtime::shared_org_rotation_retry::{
     seed_admin_requester_for, seed_directory_user,
 };
 use crate::sync::tests_http_slot_races::identity_answer;
+use crate::transparency::tests_proto_transparency::{leaf_proof, staging_log, trusting};
 
 const ALICE_ID: &str = "33333333-3333-4333-8333-333333333333";
 const CAROL_ID: &str = "66666666-6666-4666-8666-666666666666";
@@ -58,12 +55,9 @@ struct SharedRotationTransparencyFixture {
     carol_devices: Value,
     bob_id_resp: Value,
     carol_id_resp: Value,
-    log_fp: String,
-    log_sk: Vec<u8>,
+    log: TestLog,
     now_iso: String,
     now_unix: u64,
-    leaves: Vec<Digest>,
-    leaf_preimages: Vec<Option<String>>,
     alice_dev_idx: usize,
     carol_dev_idx: usize,
     policy_indices: BTreeMap<String, usize>,
@@ -81,27 +75,20 @@ impl SharedRotationTransparencyFixture {
         )
         .unwrap();
         let tree_size = live_tree_size.max(leaf_idx + 1);
-        let mut env = build_envelope_json(
-            &self.log_fp,
-            &self.log_sk,
-            &self.leaves,
+        body["transparencyProof"] = leaf_proof(
+            &self.log,
             (tree_size, live_tree_size, leaf_idx),
             &self.now_iso,
             self.now_unix,
         );
-        if let Some(preimage) = self.leaf_preimages[leaf_idx].as_ref() {
-            env["logs"][0]["inclusions"][0]["canonicalLeafJson"] = json!(preimage);
-        }
-        body["transparencyProof"] = env;
         body
     }
 }
 
-fn single_route_leaf_digest(path: &str, resp: &Value) -> Digest {
+fn single_route_leaf(path: &str, resp: &Value) -> TransparencyLeaf {
     let route = classify_transparency_route(HttpMethod::Get, path).unwrap();
-    let ob = extract_transparency_obligation(route, path, None, resp, None).unwrap();
-    let frame = ob.required_leaves[0].canonical_frame_bytes().unwrap();
-    rfc6962_leaf_hash(&frame)
+    let mut ob = extract_transparency_obligation(route, path, None, resp, None).unwrap();
+    ob.required_leaves.swap_remove(0)
 }
 
 fn seed_initial_transparency_pin(
@@ -140,8 +127,7 @@ fn seed_initial_transparency_pin(
 fn collect_policy_leaves(
     host: &NativeCallbackHost,
     policies: [&Value; 3],
-    leaves: &mut Vec<Digest>,
-    preimages: &mut Vec<Option<String>>,
+    log: &mut TestLog,
 ) -> BTreeMap<String, usize> {
     let mut policy_indices = BTreeMap::new();
     for policy in policies {
@@ -163,11 +149,7 @@ fn collect_policy_leaves(
             key_epoch: cur["keyEpoch"].as_u64().unwrap(),
             key_fingerprint: cur["keyFingerprint"].as_str().unwrap().to_owned(),
         });
-        let idx = leaves.len();
-        leaves.push(rfc6962_leaf_hash(&leaf.canonical_frame_bytes().unwrap()));
-        preimages.push(Some(
-            tearleads_core::keying::canonical_text(leaf.draft()).unwrap(),
-        ));
+        let idx = log.append(&leaf);
         let _ = policy_indices.insert(pid.to_owned(), idx);
     }
     policy_indices
@@ -228,57 +210,39 @@ fn setup_shared_rotation_transparency_fixture() -> SharedRotationTransparencyFix
     let policies = [&fx.admins, &fx.members.request_json, &fx.directory];
     seed_org_directory_and_credentials(&host, &mut state, &fx.alice, &bob, &carol, policies);
 
-    let (manifest, log_fp, sk) = make_runtime_manifest(0x97);
+    let mut log = staging_log(0x97, 0x42);
+    log.shows_leaves = true;
     let now_ms = host.now_ms();
     let (now_unix, now_iso) = (now_ms / 1_000, format_epoch_ms_iso(now_ms));
     state
         .sync
         .as_mut()
         .unwrap()
-        .set_transparency_manifest(Some(manifest));
+        .set_transparency_manifest(Some(trusting(&log)));
 
     let (mut seed_user, _) = identity_answer("u-rot-seed", 0x98);
     let (mut bob_id_resp, mut carol_id_resp) = (bob.identity(BOB_ID), carol.identity(CAROL_ID));
-    let mut leaves = vec![
-        identity_leaf_digest(BOB_ID, &bob_id_resp),
-        identity_leaf_digest("u-rot-seed", &seed_user),
-    ];
-    let mut leaf_preimages: Vec<Option<String>> = vec![None, None];
-    let alice_dev_idx = leaves.len();
-    leaves.push(single_route_leaf_digest(
+    log.append(&identity_leaf(BOB_ID, &bob_id_resp));
+    log.append(&identity_leaf("u-rot-seed", &seed_user));
+    let alice_dev_idx = log.append(&single_route_leaf(
         &format!("/auth/device-states/{ALICE_ID}"),
         &alice_devices,
     ));
-    leaf_preimages.push(None);
-    let policy_indices = collect_policy_leaves(&host, policies, &mut leaves, &mut leaf_preimages);
-    let seed_tree_size = leaves.len();
-    let carol_id_idx = leaves.len();
-    leaves.push(identity_leaf_digest(CAROL_ID, &carol_id_resp));
-    leaf_preimages.push(None);
-    let carol_dev_idx = leaves.len();
-    leaves.push(single_route_leaf_digest(
+    let policy_indices = collect_policy_leaves(&host, policies, &mut log);
+    let seed_tree_size = log.size();
+    let carol_id_idx = log.append(&identity_leaf(CAROL_ID, &carol_id_resp));
+    let carol_dev_idx = log.append(&single_route_leaf(
         &format!("/auth/device-states/{CAROL_ID}"),
         &carol_devices,
     ));
-    leaf_preimages.push(None);
-    let full_size = leaves.len();
+    let full_size = log.size();
 
-    seed_user["transparencyProof"] = build_envelope_json(
-        &log_fp,
-        &sk,
-        &leaves,
-        (seed_tree_size, 0, 1),
-        &now_iso,
-        now_unix,
-    );
+    seed_user["transparencyProof"] = leaf_proof(&log, (seed_tree_size, 0, 1), &now_iso, now_unix);
     seed_initial_transparency_pin(&host, &state, &seed_user, now_ms, &now_iso);
 
-    bob_id_resp["transparencyProof"] =
-        build_envelope_json(&log_fp, &sk, &leaves, (1, 0, 0), &now_iso, now_unix);
-    carol_id_resp["transparencyProof"] = build_envelope_json(
-        &log_fp,
-        &sk,
-        &leaves,
+    bob_id_resp["transparencyProof"] = leaf_proof(&log, (1, 0, 0), &now_iso, now_unix);
+    carol_id_resp["transparencyProof"] = leaf_proof(
+        &log,
         (full_size, seed_tree_size, carol_id_idx),
         &now_iso,
         now_unix,
@@ -294,12 +258,9 @@ fn setup_shared_rotation_transparency_fixture() -> SharedRotationTransparencyFix
         carol_devices,
         bob_id_resp,
         carol_id_resp,
-        log_fp,
-        log_sk: sk,
+        log,
         now_iso,
         now_unix,
-        leaves,
-        leaf_preimages,
         alice_dev_idx,
         carol_dev_idx,
         policy_indices,

@@ -36,6 +36,7 @@ tearleads-viewmodels = { path = "../tearleads-viewmodels" }
 zeroize.workspace = true
 
 [dev-dependencies]
+tearleads-core = { path = "../tearleads-core", features = ["test-support"] }
 tearleads-sqlite = { path = "../tearleads-sqlite" }
 
 [lints]

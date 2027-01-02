@@ -459,42 +459,13 @@ use tearleads_core::pqc::{ml_dsa87_keygen, ml_dsa87_sign, ml_kem1024_keygen};
 use tearleads_core::provenance::{
     ProvenanceBundle, ProvenanceUserIdentity, serialize_provenance_bundle,
 };
+use tearleads_core::transparency::test_log::TestLog;
 use tearleads_core::transparency::{
-    AccessManifestHeadLeaf, GenesisSnapshotAnchor, LogProofBundle, PinnedWitnessKey,
-    TRANSPARENCY_TRUST_MANIFEST_VERSION, TransparencyDeploymentTier,
-    TransparencyInclusionProofEntry, TransparencyLeaf, TransparencyManifestObjectKind,
-    TransparencyProofEnvelope, TransparencyTrustManifest, TrustedTransparencyLog,
-    UnsignedRootIdentityPop, UnsignedTransparencyCheckpoint, UserDeviceStateHeadLeaf,
-    WitnessCosignatureAlgorithm, ed25519_public_key_from_seed, rfc6962_create_inclusion_proof,
-    rfc6962_merkle_root, sign_root_identity_pop, sign_transparency_checkpoint,
-    sign_witness_cosignature_ed25519, verify_root_identity_pop,
+    AccessManifestHeadLeaf, TransparencyDeploymentTier, TransparencyLeaf,
+    TransparencyManifestObjectKind, TransparencyProofEnvelope, TransparencyTrustManifest,
+    UnsignedRootIdentityPop, UserDeviceStateHeadLeaf, sign_root_identity_pop,
+    verify_root_identity_pop,
 };
-
-fn make_proto_test_manifest(
-    log_id: &str,
-    wit_id: &str,
-    log_pk: Vec<u8>,
-    wit_pub: &[u8; 32],
-) -> TransparencyTrustManifest {
-    TransparencyTrustManifest {
-        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
-        tier: TransparencyDeploymentTier::Local,
-        global_log: TrustedTransparencyLog {
-            log_id: log_id.to_owned(),
-            log_ml_dsa87_public_key: log_pk,
-            c2sp_ed25519_public_key: None,
-            genesis_anchor: GenesisSnapshotAnchor::greenfield(),
-            witnesses: vec![PinnedWitnessKey {
-                witness_id: wit_id.to_owned(),
-                algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
-                public_key: wit_pub.to_vec(),
-            }],
-            required_witnesses: 1,
-            max_colluding_faults: 0,
-        },
-        org_shards: std::collections::BTreeMap::new(),
-    }
-}
 
 fn sign_minimal_proto_pop(
     api_origin: &str,
@@ -621,68 +592,8 @@ fn sign_minimal_proto_device_and_doc_manifest(
     Ok((dev_link_json, dev_leaf_hash, doc_bundle_json, doc_leaf_hash))
 }
 
-fn build_proto_log_proof_bundle(
-    hashes: &[[u8; 32]],
-    log_id: &str,
-    wit_id: &str,
-    log_pub: &[u8],
-    log_sec: &[u8],
-    wit_seed: &[u8; 32],
-) -> TestRes<LogProofBundle> {
-    let mut cp = sign_transparency_checkpoint(
-        UnsignedTransparencyCheckpoint {
-            log_id: log_id.to_owned(),
-            tree_size: hashes.len() as u64,
-            log_root: encode_lower_hex(&rfc6962_merkle_root(hashes)),
-            map_root: None,
-            issued_at: "2026-06-01T00:01:00.000Z".to_owned(),
-            log_key_fingerprint: encode_lower_hex(&sha256_bytes(log_pub)),
-        },
-        log_sec,
-        &[],
-        true,
-        None,
-    )?;
-    let note = cp.unsigned.to_c2sp_note_body()?;
-    cp.witness_cosignatures
-        .push(sign_witness_cosignature_ed25519(
-            wit_id,
-            wit_seed,
-            &note,
-            1_780_272_060,
-        )?);
-    let inclusions = hashes
-        .iter()
-        .enumerate()
-        .map(|(idx, hash)| {
-            Ok(TransparencyInclusionProofEntry {
-                leaf_hash: encode_lower_hex(hash),
-                leaf_index: idx as u64,
-                audit_path: rfc6962_create_inclusion_proof(hashes, idx as u64)?
-                    .iter()
-                    .map(|h| encode_lower_hex(h))
-                    .collect(),
-                canonical_leaf_json: None,
-            })
-        })
-        .collect::<TestRes<Vec<_>>>()?;
-    Ok(LogProofBundle {
-        log_id: log_id.to_owned(),
-        current_checkpoint: cp.clone(),
-        witnessed_checkpoint: cp,
-        witness_consistency_proof: Vec::new(),
-        client_consistency_proof: Vec::new(),
-        client_witness_consistency_proof: Vec::new(),
-        inclusions,
-    })
-}
-
 fn build_minimal_proto_tlproof_fixture()
 -> TestRes<(String, TransparencyTrustManifest, TransparencyTrustManifest)> {
-    let (log_pub, log_sec) = ml_dsa87_keygen(&[0x41; 32])?;
-    let (other_log_pub, _) = ml_dsa87_keygen(&[0x42; 32])?;
-    let wit_seed = [0x43_u8; 32];
-    let wit_pub = ed25519_public_key_from_seed(&wit_seed);
     let (root_pub, root_sec) = ml_dsa87_keygen(&[0x44; 32])?;
     let (rec_pub, _) = ml_kem1024_keygen(&[0x45; 64])?;
     let (api_origin, org_id, doc_id, user_id, log_id, wit_id) = (
@@ -699,16 +610,14 @@ fn build_minimal_proto_tlproof_fixture()
         sign_minimal_proto_device_and_doc_manifest(
             user_id, org_id, doc_id, &root_pub, &root_sec, &rec_pub,
         )?;
-    let log_bundle = build_proto_log_proof_bundle(
-        &[pop_hash, dev_hash, doc_hash],
-        log_id,
-        wit_id,
-        &log_pub,
-        &log_sec,
-        &wit_seed,
-    )?;
-    let matching = make_proto_test_manifest(log_id, wit_id, log_pub, &wit_pub);
-    let different = make_proto_test_manifest(log_id, wit_id, other_log_pub, &wit_pub);
+    let mut log = TestLog::new(log_id, 0x41, &[(wit_id, 0x43)]).at("2026-06-01T00:01:00.000Z");
+    for leaf_hash in [pop_hash, dev_hash, doc_hash] {
+        log.append_hash(leaf_hash);
+    }
+    let log_bundle = log.whole_bundle(1_780_272_060);
+    let local = TransparencyDeploymentTier::Local;
+    let matching = log.manifest(local, &[]);
+    let different = TestLog::new(log_id, 0x42, &[(wit_id, 0x43)]).manifest(local, &[]);
     let bundle_json = serialize_provenance_bundle(&ProvenanceBundle {
         api_origin: api_origin.to_owned(),
         document_id: doc_id.to_owned(),

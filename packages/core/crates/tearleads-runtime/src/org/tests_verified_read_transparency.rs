@@ -5,23 +5,13 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::transparency_pins::get_transparency_log_pin;
-use tearleads_core::encode_lower_hex;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::ml_dsa87_keygen;
-use tearleads_core::transparency::{
-    Digest, GenesisSnapshotAnchor, PinnedWitnessKey, TRANSPARENCY_TRUST_MANIFEST_VERSION,
-    TransparencyDeploymentTier, TransparencyTrustManifest, TrustedTransparencyLog,
-    UnsignedTransparencyCheckpoint, WitnessCosignatureAlgorithm, ed25519_public_key_from_seed,
-    parse_known_checkpoints_json, rfc6962_create_consistency_proof, rfc6962_create_inclusion_proof,
-    rfc6962_leaf_hash, rfc6962_merkle_root, sign_transparency_checkpoint,
-    sign_witness_cosignature_ed25519, verify_root_identity_pop,
-};
+use tearleads_core::transparency::{parse_known_checkpoints_json, verify_root_identity_pop};
 use tearleads_engine::sync::artifact_from_json;
 use tearleads_engine::sync::transparency_gate::KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER;
 
@@ -29,42 +19,17 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_i
 use crate::sync::tests_http_slot_races::{identity_answer, import_user};
 use crate::sync::tests_http_slots::Sync;
 use crate::sync::tests_live_sync::setup_authed_engine;
+use crate::transparency::tests_proto_transparency::{leaf_proof, staging_log, trusting};
+use tearleads_core::transparency::{TransparencyLeaf, test_log::TestLog};
 
 pub(crate) const RUNTIME_ORIGIN: &str = "https://api.example";
 pub(crate) const LOG_ID: &str = "transparency.tearleads.com/v1/staging";
-const WITNESS_ID: &str = "witness.runtime";
-const WITNESS_SEED: [u8; 32] = [0x42; 32];
-
-pub(crate) fn make_runtime_manifest(seed: u8) -> (TransparencyTrustManifest, String, Vec<u8>) {
-    let (pk, sk) = ml_dsa87_keygen(&[seed; 32]).unwrap();
-    let log = TrustedTransparencyLog {
-        log_id: LOG_ID.to_owned(),
-        log_ml_dsa87_public_key: pk,
-        c2sp_ed25519_public_key: None,
-        genesis_anchor: GenesisSnapshotAnchor::greenfield(),
-        witnesses: vec![PinnedWitnessKey {
-            witness_id: WITNESS_ID.to_owned(),
-            algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
-            public_key: ed25519_public_key_from_seed(&WITNESS_SEED).to_vec(),
-        }],
-        required_witnesses: 1,
-        max_colluding_faults: 0,
-    };
-    let log_fp = log.log_key_fingerprint();
-    let manifest = TransparencyTrustManifest {
-        version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
-        tier: TransparencyDeploymentTier::Staging,
-        global_log: log,
-        org_shards: BTreeMap::new(),
-    };
-    (manifest, log_fp, sk)
-}
-
-pub(crate) fn identity_leaf_digest(user_id: &str, resp: &Value) -> Digest {
+/// The leaf for the identity that `resp` answers with.
+pub(crate) fn identity_leaf(user_id: &str, resp: &Value) -> TransparencyLeaf {
     let signing_pk = decode_canonical_base64(resp["signingPublicKey"].as_str().unwrap()).unwrap();
     let enc_pk = decode_canonical_base64(resp["encapsulationPublicKey"].as_str().unwrap()).unwrap();
     let canonical = artifact_from_json(&resp["rootIdentityPop"]).unwrap();
-    let frame = verify_root_identity_pop(
+    verify_root_identity_pop(
         &canonical.json,
         &signing_pk,
         &enc_pk,
@@ -73,65 +38,6 @@ pub(crate) fn identity_leaf_digest(user_id: &str, resp: &Value) -> Digest {
     )
     .unwrap()
     .to_transparency_leaf()
-    .canonical_frame_bytes()
-    .unwrap();
-    rfc6962_leaf_hash(&frame)
-}
-
-pub(crate) fn build_envelope_json(
-    log_fp: &str,
-    log_sk: &[u8],
-    leaves: &[Digest],
-    (size, prev_size, leaf_index): (usize, usize, usize),
-    issued_at: &str,
-    wit_ts: u64,
-) -> Value {
-    let unsigned = UnsignedTransparencyCheckpoint {
-        log_id: LOG_ID.to_owned(),
-        tree_size: u64::try_from(size).unwrap(),
-        log_root: encode_lower_hex(&rfc6962_merkle_root(&leaves[..size])),
-        map_root: None,
-        issued_at: issued_at.to_owned(),
-        log_key_fingerprint: log_fp.to_owned(),
-    };
-    let note_body = unsigned.to_c2sp_note_body().unwrap();
-    let current = sign_transparency_checkpoint(unsigned, log_sk, &[], true, None).unwrap();
-    let mut witnessed = current.clone();
-    witnessed.witness_cosignatures.push(
-        sign_witness_cosignature_ed25519(WITNESS_ID, &WITNESS_SEED, &note_body, wit_ts).unwrap(),
-    );
-    let cons: Vec<String> = if prev_size == 0 || prev_size == size {
-        Vec::new()
-    } else {
-        rfc6962_create_consistency_proof(&leaves[..size], u64::try_from(prev_size).unwrap())
-            .unwrap()
-            .iter()
-            .map(|d| encode_lower_hex(d))
-            .collect()
-    };
-    let audit: Vec<String> =
-        rfc6962_create_inclusion_proof(&leaves[..size], u64::try_from(leaf_index).unwrap())
-            .unwrap()
-            .iter()
-            .map(|d| encode_lower_hex(d))
-            .collect();
-    let cur_val: Value = serde_json::from_str(&current.to_canonical_json().unwrap()).unwrap();
-    let wit_val: Value = serde_json::from_str(&witnessed.to_canonical_json().unwrap()).unwrap();
-    json!({
-        "logs": [{
-            "logId": LOG_ID,
-            "currentCheckpoint": cur_val,
-            "witnessedCheckpoint": wit_val,
-            "witnessConsistencyProof": [],
-            "clientConsistencyProof": cons,
-            "clientWitnessConsistencyProof": cons,
-            "inclusions": [{
-                "leafHash": encode_lower_hex(&leaves[leaf_index]),
-                "leafIndex": leaf_index,
-                "auditPath": audit,
-            }],
-        }]
-    })
 }
 
 pub(crate) fn deliver_verified_import(
@@ -204,22 +110,21 @@ pub(crate) fn setup_transparency_runtime(
 ) -> (
     crate::test_host::NativeCallbackHost,
     crate::session_state::WasmEngineState,
-    String,
-    Vec<u8>,
+    TestLog,
 ) {
     let (host, mut state, _) = setup_authed_engine(true);
-    let (manifest, log_fp, sk) = make_runtime_manifest(seed);
+    let log = staging_log(seed, 0x42);
     state
         .sync
         .as_mut()
         .unwrap()
-        .set_transparency_manifest(Some(manifest));
-    (host, state, log_fp, sk)
+        .set_transparency_manifest(Some(trusting(&log)));
+    (host, state, log)
 }
 
 #[test]
 fn runtime_verified_read_forwards_header_and_persists_incidents_and_pins_outside_savepoint() {
-    let (host, state, log_fp, sk) = setup_transparency_runtime(0x41);
+    let (host, state, mut log) = setup_transparency_runtime(0x41);
     let mut sync = Sync { host, state };
     let now_ms = sync.host.now_ms();
     let now_unix = now_ms / 1_000;
@@ -228,30 +133,29 @@ fn runtime_verified_read_forwards_header_and_persists_incidents_and_pins_outside
     let (mut alice_resp, _) = identity_answer("u-alice", 0x51);
     let (mut bob_rollback, _) = identity_answer("u-bob", 0x52);
     let (mut carol_stale, _) = identity_answer("u-carol", 0x53);
-    let leaves = vec![
-        identity_leaf_digest("u-alice", &alice_resp),
-        identity_leaf_digest("u-bob", &bob_rollback),
-        identity_leaf_digest("u-carol", &carol_stale),
-    ];
+    for (user_id, resp) in [
+        ("u-alice", &alice_resp),
+        ("u-bob", &bob_rollback),
+        ("u-carol", &carol_stale),
+    ] {
+        log.append(&identity_leaf(user_id, resp));
+    }
 
     // 1. Happy path cold start at tree_size = 2 -> header (0, 0), pins alice + log (2, 2).
-    alice_resp["transparencyProof"] =
-        build_envelope_json(&log_fp, &sk, &leaves, (2, 0, 0), &now_iso, now_unix);
+    alice_resp["transparencyProof"] = leaf_proof(&log, (2, 0, 0), &now_iso, now_unix);
     let d1 = deliver_verified_import(&mut sync, "u-alice", (0, 0), &alice_resp);
     assert_eq!(d1["lastWorkflowResult"]["ok"], true, "{d1}");
     assert_runtime_post_state(&sync, "u-alice", true, 2, 0);
 
     // 2. Rollback at tree_size = 1 -> refused, incident SURVIVES outside savepoint (no duplicate!), bob NOT pinned.
-    bob_rollback["transparencyProof"] =
-        build_envelope_json(&log_fp, &sk, &leaves, (1, 0, 0), &now_iso, now_unix);
+    bob_rollback["transparencyProof"] = leaf_proof(&log, (1, 0, 0), &now_iso, now_unix);
     let d2 = deliver_verified_import(&mut sync, "u-bob", (2, 2), &bob_rollback);
     assert_eq!(d2["lastWorkflowResult"]["ok"], false, "{d2}");
     assert_runtime_post_state(&sync, "u-bob", false, 2, 1);
 
     // 3. Stale witness (> 24h) at tree_size = 3 -> refused, carol NOT pinned, BUT monotonic log pin STILL advances to (3, 3)!
     sync.host.advance_ms(25 * 3_600 * 1_000);
-    carol_stale["transparencyProof"] =
-        build_envelope_json(&log_fp, &sk, &leaves, (3, 2, 2), &now_iso, now_unix);
+    carol_stale["transparencyProof"] = leaf_proof(&log, (3, 2, 2), &now_iso, now_unix);
     let d3 = deliver_verified_import(&mut sync, "u-carol", (2, 2), &carol_stale);
     assert_eq!(d3["lastWorkflowResult"]["ok"], false, "{d3}");
     assert_runtime_post_state(&sync, "u-carol", false, 3, 1);
@@ -269,7 +173,7 @@ fn credential_reinstall_and_sync_init_handover_preserve_transparency_manifest() 
     };
     use crate::sync::proto_sync_helpers::init_sync_runtime_core;
 
-    let (host, mut state, log_fp, sk) = setup_transparency_runtime(0x61);
+    let (host, mut state, mut log) = setup_transparency_runtime(0x61);
 
     let cfg = state.sync.as_ref().unwrap().engine.config().clone();
     let (verify_key, sign_key) = ml_dsa87_keygen(&[0x62; 32]).unwrap();
@@ -307,13 +211,12 @@ fn credential_reinstall_and_sync_init_handover_preserve_transparency_manifest() 
     let now_ms = sync.host.now_ms();
     let now_iso = format_epoch_ms_iso(now_ms);
     let (mut alice, _) = identity_answer("u-after-switch", 0x63);
-    let leaf = identity_leaf_digest("u-after-switch", &alice);
+    log.append(&identity_leaf("u-after-switch", &alice));
 
     let bad = deliver_verified_import(&mut sync, "u-after-switch", (0, 0), &alice);
     assert_eq!(bad["lastWorkflowResult"]["ok"], false, "{bad}");
 
-    alice["transparencyProof"] =
-        build_envelope_json(&log_fp, &sk, &[leaf], (1, 0, 0), &now_iso, now_ms / 1_000);
+    alice["transparencyProof"] = leaf_proof(&log, (1, 0, 0), &now_iso, now_ms / 1_000);
     let ok = deliver_verified_import(&mut sync, "u-after-switch", (0, 0), &alice);
     assert_eq!(ok["lastWorkflowResult"]["ok"], true, "{ok}");
     assert_runtime_post_state(&sync, "u-after-switch", true, 1, 0);
@@ -352,7 +255,7 @@ fn parallel_policy_read_settles_and_cleans_up_when_outbound_transparency_prepare
     use crate::org::tests_remote_org_mutations::ORG_ID;
 
     // 1. Failure on first dispatch (start_parallel_policy_history_read).
-    let (host, mut state, _, _) = setup_transparency_runtime(0x71);
+    let (host, mut state, _) = setup_transparency_runtime(0x71);
     let manifest = state
         .sync
         .as_ref()
