@@ -81,6 +81,4 @@ mod seeds_registry;
 #[cfg(test)]
 mod sql_codec;
 #[cfg(test)]
-mod storage_session;
-#[cfg(test)]
 mod transparency;

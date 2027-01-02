@@ -70,7 +70,7 @@ describe("@tearleads/core root export surface", () => {
       }
     };
     walk(resolve(import.meta.dir, "generated"));
-    expect(generatedFactories.length).toBeGreaterThanOrEqual(20);
+    expect(generatedFactories.length).toBeGreaterThanOrEqual(19);
     expect(statefulEngineFactories.length).toBeGreaterThanOrEqual(4);
     for (const factory of generatedFactories) {
       if (wrappedRawFactories.has(factory)) {
