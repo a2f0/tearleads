@@ -301,7 +301,7 @@ pub(in crate::sync) fn enforce_and_advance_projection_checkpoints<S: StoragePort
     now_iso: &str,
 ) -> Result<(), SyncError> {
     match target {
-        ProjectionTarget::Container(_) | ProjectionTarget::ContainerBatch { .. } => {
+        ProjectionTarget::Containers { .. } => {
             enforce_container_projection_checkpoint(
                 storage,
                 projection,
@@ -315,9 +315,7 @@ pub(in crate::sync) fn enforce_and_advance_projection_checkpoints<S: StoragePort
                 deletion_parse::VerifiedFolderDeletionRef::from_verified(projection.as_value());
             deletion::compare_deletion(storage, folder, parsed, only_folders)?;
         }
-        ProjectionTarget::Document(_)
-        | ProjectionTarget::DocumentBatch { .. }
-        | ProjectionTarget::ContainerMetadata { .. } => {
+        ProjectionTarget::Documents { .. } | ProjectionTarget::ContainerMetadata { .. } => {
             advance_document_manifest_checkpoint(storage, projection, only_folders, true, now_iso)?;
         }
     }

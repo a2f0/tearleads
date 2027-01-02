@@ -172,7 +172,7 @@ fn rename_while_the_note_is_listed(seed: u8, is_note_held: bool) {
     )
     .unwrap();
     if is_note_held {
-        let target = ProjectionTarget::Document(NOTE.to_owned());
+        let target = ProjectionTarget::document(NOTE.to_owned());
         let wire =
             crate::sync::steps::policy::parse::step_projection_parse::ProjectionQueryResponseWire::from_wire(
                 &server.note.answer,

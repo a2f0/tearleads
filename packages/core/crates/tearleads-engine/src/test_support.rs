@@ -50,7 +50,9 @@ mod identity;
 mod sync;
 
 pub(crate) use self::identity::device_list_change;
-pub(crate) use self::sync::{SyncPage, authed_client, json_resp, raw_resp, test_session};
+pub(crate) use self::sync::{
+    SyncPage, authed_client, json_resp, raw_resp, served_document, test_session,
+};
 
 pub(crate) use self::attachments::{
     AttachmentBindingIds, AttachmentPlace, DirectContainerAuthFixture, blob_kek_targets_json,

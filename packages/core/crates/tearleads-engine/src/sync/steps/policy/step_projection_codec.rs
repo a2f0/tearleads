@@ -1,6 +1,8 @@
 //! Writer-projection query construction, batch response decoding, and staged
 //! policy batch filtering for [`crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep`].
 
+use std::iter;
+
 use serde_json::{Map, Value};
 use tearleads_client::ports::StoragePort;
 use tearleads_core::canonical::StringMap;
@@ -11,8 +13,8 @@ use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 use crate::sync::mutations::projection_signers::Signatures;
 use crate::sync::mutations::projection_verify::parse as pv;
 use crate::sync::proj::projections_citations::{
-    DecodedContainerProjectionItem, DecodedDocumentProjectionItem, ProjectionBatchFailure,
-    UsedHeldCitations,
+    DecodedContainerProjectionBatch, DecodedContainerProjectionItem, DecodedDocumentProjectionItem,
+    ProjectionBatchFailure, UsedHeldCitations,
 };
 use crate::sync::proj::projections_wire::{
     HeldProjectionCitations, decode_container_writer_projections_batch,
@@ -22,96 +24,97 @@ use crate::sync::projections::INCLUDE_DELETION_PROOFS;
 use crate::sync::projections::deletion::{DeletedFolder, extract_deletion};
 use crate::sync::runner::executor::{container_projection_org_id, projection_org_id};
 use crate::sync::runner::executor_principals::StagedGroupPolicyWarmup;
-use crate::sync::runner::executor_trust::{
-    extract_container_projection_item, extract_document_projection_item,
-};
 use crate::sync::steps::policy::parse::step_projection_parse::{
     ProjectionQueryResponseWire, attach_authorizing_container_path,
     projection_has_document_manifest,
 };
-use crate::sync::steps::policy::step_projection::ProjectionTarget;
 use crate::sync::steps::policy::step_projection_signers::retain_staged_for_group_refs;
 use crate::sync::trust::group_owners::check_group_owners;
 use crate::sync::trust::root_founders::check_organization;
 use crate::sync::trust::served_organization::ServedProjectionRef as Served;
+
+/// What a
+/// [`FetchVerifiedProjectionStep`](super::step_projection::FetchVerifiedProjectionStep) reads.
+#[derive(Debug, Clone)]
+pub(in crate::sync) enum ProjectionTarget {
+    Documents {
+        primary_id: String,
+        extra_ids: Vec<String>,
+    },
+    Containers {
+        primary_id: String,
+        extra_ids: Vec<String>,
+    },
+    /// The proof that this folder was deleted.
+    DeletedContainer(DeletedFolder),
+    ContainerMetadata {
+        container_id: String,
+        document_id: String,
+        extra_containers: Vec<(String, String)>,
+    },
+}
+
+impl ProjectionTarget {
+    pub(in crate::sync) const fn document(id: String) -> Self {
+        Self::Documents {
+            primary_id: id,
+            extra_ids: Vec::new(),
+        }
+    }
+
+    pub(in crate::sync) const fn container(id: String) -> Self {
+        Self::Containers {
+            primary_id: id,
+            extra_ids: Vec::new(),
+        }
+    }
+
+    /// The IDs to ask for, what the step is for first.
+    pub(in crate::sync) fn queried_ids(&self) -> Vec<String> {
+        match self {
+            Self::Documents {
+                primary_id,
+                extra_ids,
+            }
+            | Self::Containers {
+                primary_id,
+                extra_ids,
+            } => iter::once(primary_id).chain(extra_ids).cloned().collect(),
+            Self::DeletedContainer(folder) => vec![folder.id.clone()],
+            Self::ContainerMetadata {
+                container_id,
+                extra_containers,
+                ..
+            } => {
+                let extra_ids = extra_containers.iter().map(|(id, _)| id);
+                iter::once(container_id).chain(extra_ids).cloned().collect()
+            }
+        }
+    }
+}
 
 #[inline(never)]
 pub(in crate::sync) fn build_projection_query_body(
     target: &ProjectionTarget,
     held: &HeldProjectionCitations,
 ) -> Result<(&'static str, Map<String, Value>, bool), SyncError> {
-    let (endpoint, field, id_values): (&'static str, &'static str, Vec<Value>) = match target {
-        ProjectionTarget::Document(did) => {
-            if did.is_empty() {
-                return Err(SyncError::protocol("documentIds contains empty ID"));
-            }
-            (
-                "/documents/writer-projections/query",
-                "documentIds",
-                vec![Value::String(did.clone())],
-            )
-        }
-        ProjectionTarget::DocumentBatch {
-            primary_id,
-            extra_ids,
-        } => {
-            if primary_id.is_empty() || extra_ids.iter().any(String::is_empty) {
-                return Err(SyncError::protocol("documentIds contains empty ID"));
-            }
-            let mut ids = Vec::with_capacity(1 + extra_ids.len());
-            ids.push(Value::String(primary_id.clone()));
-            for eid in extra_ids {
-                ids.push(Value::String(eid.clone()));
-            }
-            ("/documents/writer-projections/query", "documentIds", ids)
-        }
-        ProjectionTarget::Container(cid)
-        | ProjectionTarget::DeletedContainer(DeletedFolder { id: cid, .. }) => {
-            if cid.is_empty() {
-                return Err(SyncError::protocol("containerIds contains empty ID"));
-            }
-            (
-                "/containers/writer-projections/query",
-                "containerIds",
-                vec![Value::String(cid.clone())],
-            )
-        }
-        ProjectionTarget::ContainerBatch {
-            primary_id,
-            extra_ids,
-        } => {
-            if primary_id.is_empty() || extra_ids.iter().any(String::is_empty) {
-                return Err(SyncError::protocol("containerIds contains empty ID"));
-            }
-            let mut ids = Vec::with_capacity(1 + extra_ids.len());
-            ids.push(Value::String(primary_id.clone()));
-            for eid in extra_ids {
-                ids.push(Value::String(eid.clone()));
-            }
-            ("/containers/writer-projections/query", "containerIds", ids)
-        }
-        ProjectionTarget::ContainerMetadata {
-            container_id,
-            extra_containers,
-            ..
-        } => {
-            if container_id.is_empty()
-                || extra_containers
-                    .iter()
-                    .any(|(cid, did)| cid.is_empty() || did.is_empty())
-            {
-                return Err(SyncError::protocol("containerIds contains empty ID"));
-            }
-            let mut ids = Vec::with_capacity(1 + extra_containers.len());
-            ids.push(Value::String(container_id.clone()));
-            for (ecid, _) in extra_containers {
-                ids.push(Value::String(ecid.clone()));
-            }
-            ("/containers/writer-projections/query", "containerIds", ids)
-        }
+    let (endpoint, field) = if matches!(target, ProjectionTarget::Documents { .. }) {
+        ("/documents/writer-projections/query", "documentIds")
+    } else {
+        ("/containers/writer-projections/query", "containerIds")
     };
+    let ids = target.queried_ids();
+    let lacks_document = matches!(
+        target,
+        ProjectionTarget::ContainerMetadata { extra_containers, .. }
+            if extra_containers.iter().any(|(_, document_id)| document_id.is_empty())
+    );
+    if lacks_document || ids.iter().any(String::is_empty) {
+        return Err(SyncError::Protocol(format!("{field} contains empty ID")));
+    }
     let mut body = Map::new();
-    body.insert(field.to_owned(), Value::Array(id_values));
+    let ids = ids.into_iter().map(Value::String).collect();
+    body.insert(field.to_owned(), Value::Array(ids));
     if matches!(target, ProjectionTarget::ContainerMetadata { .. }) {
         body.insert("includeMetadataDocument".to_owned(), Value::Bool(true));
     }
@@ -128,89 +131,24 @@ pub(in crate::sync) fn build_projection_query_body(
 
 pub(in crate::sync) type DecodedProjectionQuery = (Value, Vec<(String, Value)>, UsedHeldCitations);
 
-fn batch_failure_to_sync_error(failure: ProjectionBatchFailure) -> SyncError {
-    SyncError::http_status(failure.status, failure.code, failure.error, None, None)
-}
-
-#[inline(never)]
-fn decode_document_batch_result(
+/// The projection of `primary_id` and those that came along. An extra that the server
+/// refuses is left out.
+fn split_answers(
+    answers: impl Iterator<Item = (String, Result<Value, ProjectionBatchFailure>)>,
     primary_id: &str,
-    extra_ids: &[String],
-    resp: ProjectionQueryResponseWire<'_>,
-    held: &HeldProjectionCitations,
-) -> Result<DecodedProjectionQuery, SyncError> {
-    let mut ids = Vec::with_capacity(1 + extra_ids.len());
-    ids.push(primary_id.to_owned());
-    ids.extend(extra_ids.iter().cloned());
-    let batch = decode_document_writer_projections_batch(resp.as_value(), &ids, held)?;
-    let mut primary_opt = None;
+) -> Result<(Value, Vec<(String, Value)>), SyncError> {
+    let mut primary = None;
     let mut extras = Vec::new();
-    for item in batch.results {
-        match item {
-            DecodedDocumentProjectionItem::Projection {
-                document_id,
-                projection,
-            } if document_id == primary_id => {
-                primary_opt = Some(projection);
-            }
-            DecodedDocumentProjectionItem::Failure {
-                document_id,
-                failure,
-            } if document_id == primary_id => return Err(batch_failure_to_sync_error(failure)),
-            DecodedDocumentProjectionItem::Projection {
-                document_id,
-                projection,
-            } => extras.push((document_id, projection)),
-            DecodedDocumentProjectionItem::Failure { .. } => {}
+    for (id, answer) in answers {
+        if id == primary_id {
+            primary = Some(answer?);
+        } else if let Ok(projection) = answer {
+            extras.push((id, projection));
         }
     }
-    let primary = primary_opt.ok_or_else(|| {
-        SyncError::Protocol(format!("document projection query omitted {primary_id}"))
-    })?;
-    Ok((primary, extras, batch.used_citations))
-}
-
-#[inline(never)]
-fn decode_container_batch_result(
-    primary_id: &str,
-    extra_ids: &[String],
-    resp: ProjectionQueryResponseWire<'_>,
-    held: &HeldProjectionCitations,
-) -> Result<DecodedProjectionQuery, SyncError> {
-    let mut ids = Vec::with_capacity(1 + extra_ids.len());
-    ids.push(primary_id.to_owned());
-    ids.extend(extra_ids.iter().cloned());
-    let batch = decode_container_writer_projections_batch(resp.as_value(), &ids, held)?;
-    let mut primary_opt = None;
-    let mut extras = Vec::new();
-    for item in batch.results {
-        match item {
-            DecodedContainerProjectionItem::Projection {
-                container_id,
-                projection,
-                ..
-            } if container_id == primary_id => {
-                primary_opt = Some(projection);
-            }
-            DecodedContainerProjectionItem::Failure {
-                container_id,
-                failure,
-                ..
-            } if container_id == primary_id => return Err(batch_failure_to_sync_error(failure)),
-            DecodedContainerProjectionItem::Projection {
-                container_id,
-                projection,
-                ..
-            } => extras.push((container_id, projection)),
-            DecodedContainerProjectionItem::Failure { .. } => {}
-        }
-    }
-    let primary = primary_opt.ok_or_else(|| {
-        SyncError::Protocol(format!(
-            "container projection batch missing primary container {primary_id}"
-        ))
-    })?;
-    Ok((primary, extras, batch.used_citations))
+    let primary = primary
+        .ok_or_else(|| SyncError::Protocol(format!("projection query omitted {primary_id}")))?;
+    Ok((primary, extras))
 }
 
 #[inline(never)]
@@ -218,13 +156,8 @@ fn decode_container_metadata_result(
     container_id: &str,
     document_id: &str,
     extra_containers: &[(String, String)],
-    resp: ProjectionQueryResponseWire<'_>,
-    held: &HeldProjectionCitations,
+    batch: DecodedContainerProjectionBatch,
 ) -> Result<DecodedProjectionQuery, SyncError> {
-    let mut ids = Vec::with_capacity(1 + extra_containers.len());
-    ids.push(container_id.to_owned());
-    ids.extend(extra_containers.iter().map(|(ecid, _)| ecid.clone()));
-    let batch = decode_container_writer_projections_batch(resp.as_value(), &ids, held)?;
     let mut primary_meta = None;
     let mut extras = Vec::with_capacity(1 + extra_containers.len() * 2);
     for item in batch.results {
@@ -233,7 +166,7 @@ fn decode_container_metadata_result(
                 container_id: cid,
                 failure,
                 ..
-            } if cid == container_id => return Err(batch_failure_to_sync_error(failure)),
+            } if cid == container_id => return Err(failure.into()),
             DecodedContainerProjectionItem::Failure { .. } => {}
             DecodedContainerProjectionItem::Projection {
                 container_id: cid,
@@ -259,7 +192,7 @@ fn decode_container_metadata_result(
                 }
                 if let Some(fail) = metadata_document_failure {
                     if is_primary {
-                        return Err(batch_failure_to_sync_error(fail));
+                        return Err(fail.into());
                     }
                     extras.push((cid, container_proj));
                     continue;
@@ -295,45 +228,43 @@ pub(in crate::sync) fn decode_projection_query_result(
     resp: ProjectionQueryResponseWire<'_>,
     held: &HeldProjectionCitations,
 ) -> Result<DecodedProjectionQuery, SyncError> {
-    match target {
-        ProjectionTarget::Document(did) => {
-            let ids = [did.clone()];
-            let batch = decode_document_writer_projections_batch(resp.as_value(), &ids, held)?;
-            let proj = extract_document_projection_item(batch.results, did)?;
-            Ok((proj, Vec::new(), batch.used_citations))
-        }
-        ProjectionTarget::DocumentBatch {
-            primary_id,
-            extra_ids,
-        } => decode_document_batch_result(primary_id, extra_ids, resp, held),
-        ProjectionTarget::Container(cid) => {
-            let ids = [cid.clone()];
-            let batch = decode_container_writer_projections_batch(resp.as_value(), &ids, held)?;
-            let proj = extract_container_projection_item(batch.results, cid)?;
-            Ok((proj, Vec::new(), batch.used_citations))
-        }
-        ProjectionTarget::DeletedContainer(DeletedFolder { id: cid, .. }) => {
-            let ids = [cid.clone()];
-            let batch = decode_container_writer_projections_batch(resp.as_value(), &ids, held)?;
-            let proof = extract_deletion(batch.results, cid)?;
-            Ok((proof, Vec::new(), batch.used_citations))
-        }
-        ProjectionTarget::ContainerBatch {
-            primary_id,
-            extra_ids,
-        } => decode_container_batch_result(primary_id, extra_ids, resp, held),
+    let ids = target.queried_ids();
+    if let ProjectionTarget::Documents { primary_id, .. } = target {
+        let batch = decode_document_writer_projections_batch(resp.as_value(), &ids, held)?;
+        let answers = batch
+            .results
+            .into_iter()
+            .map(DecodedDocumentProjectionItem::into_answer);
+        let (primary, extras) = split_answers(answers, primary_id)?;
+        return Ok((primary, extras, batch.used_citations));
+    }
+    let batch = decode_container_writer_projections_batch(resp.as_value(), &ids, held)?;
+    let (primary, extras) = match target {
         ProjectionTarget::ContainerMetadata {
             container_id,
             document_id,
             extra_containers,
-        } => decode_container_metadata_result(
-            container_id,
-            document_id,
-            extra_containers,
-            resp,
-            held,
-        ),
-    }
+        } => {
+            return decode_container_metadata_result(
+                container_id,
+                document_id,
+                extra_containers,
+                batch,
+            );
+        }
+        ProjectionTarget::DeletedContainer(folder) => {
+            (extract_deletion(batch.results, &folder.id)?, Vec::new())
+        }
+        ProjectionTarget::Containers { primary_id, .. }
+        | ProjectionTarget::Documents { primary_id, .. } => {
+            let answers = batch
+                .results
+                .into_iter()
+                .map(DecodedContainerProjectionItem::into_answer);
+            split_answers(answers, primary_id)?
+        }
+    };
+    Ok((primary, extras, batch.used_citations))
 }
 
 /// The extras that name only groups of their own organization, and whether any
@@ -363,10 +294,8 @@ pub(in crate::sync) fn is_served_document(
     projection: Served<'_>,
 ) -> bool {
     match target {
-        ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. } => true,
-        ProjectionTarget::Container(_)
-        | ProjectionTarget::DeletedContainer(_)
-        | ProjectionTarget::ContainerBatch { .. } => false,
+        ProjectionTarget::Documents { .. } => true,
+        ProjectionTarget::Containers { .. } | ProjectionTarget::DeletedContainer(_) => false,
         ProjectionTarget::ContainerMetadata { .. } => {
             !is_extra || projection_has_document_manifest(projection)
         }

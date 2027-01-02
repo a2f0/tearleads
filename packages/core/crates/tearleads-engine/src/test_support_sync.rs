@@ -6,6 +6,9 @@ use tearleads_client::ports::{HttpHeader, HttpPort, HttpResponse};
 
 use super::FixedClock;
 use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::projections_wire::{
+    HeldProjectionCitations, decode_document_writer_projections_batch,
+};
 
 /// An answer of the API, with the header that names its version.
 pub(crate) fn raw_resp(status: u16, body: Vec<u8>) -> HttpResponse {
@@ -103,4 +106,16 @@ impl<'a> SyncPage<'a> {
             "updates": self.updates,
         })
     }
+}
+
+/// The projection of `document_id` in `answer` to a query for it alone.
+pub(crate) fn served_document(
+    answer: &Value,
+    document_id: &str,
+    held: &HeldProjectionCitations,
+) -> Value {
+    let ids = [document_id.to_owned()];
+    let batch = decode_document_writer_projections_batch(answer, &ids, held).unwrap();
+    let (_, projection) = batch.results.into_iter().next().unwrap().into_answer();
+    projection.unwrap()
 }

@@ -20,6 +20,7 @@ use tearleads_core::canonical::StringSet;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::test_support::TestRng;
+use crate::test_support::served_document;
 
 use crate::sync::crawl::local_root_reconcile::{
     parse_container_projection_lineage, verify_root_reconciliation_target,
@@ -33,11 +34,9 @@ use crate::sync::mutations::{
     AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
 };
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
-use crate::sync::proj::projections_wire::decode_document_writer_projections_batch;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_peer_collect::collect_missing_projection_signer_users;
 use crate::sync::runner::executor_peer_warmup::warm_pinned_root_signers_from_storage;
-use crate::sync::runner::executor_trust::extract_document_projection_item;
 use crate::sync::steps::step_machine_attach_security_tests::{SEC_ENV, sec_deps};
 use crate::sync::steps::step_machine_repair_fixture::{
     TestActor, build_stale_ancestor_doc_fixture,
@@ -54,9 +53,7 @@ fn projection_verify_accepts_carried_signed_bundle_and_refuses_forged_opening_ha
     let (batch_json, _, _) =
         build_stale_ancestor_doc_fixture(&mut rng, &actor, org_id, doc_id, false);
     let held = HeldProjectionCitations::default();
-    let decoded =
-        decode_document_writer_projections_batch(&batch_json, &[doc_id.to_owned()], &held).unwrap();
-    let mut proj = extract_document_projection_item(decoded.results, doc_id).unwrap();
+    let mut proj = served_document(&batch_json, doc_id, &held);
 
     let mut signers = crate::sync::WriterKeyMap::new();
     let _ = signers.insert(

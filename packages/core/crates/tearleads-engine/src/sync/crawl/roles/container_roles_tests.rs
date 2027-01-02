@@ -453,7 +453,7 @@ fn start_with_a_held_name(container_id: &str) -> (String, Option<String>) {
     held.metadata_document_id = Some(name_id.to_owned());
     upsert_container(&mut db, &held).unwrap();
     save_container_role_claim(&mut db, container_id, Some(TRASH)).unwrap();
-    let target = ProjectionTarget::Document(name_id.to_owned());
+    let target = ProjectionTarget::document(name_id.to_owned());
     let mut citations = HeldProjectionCitations::default();
     let wire =
         crate::sync::steps::policy::parse::step_projection_parse::ProjectionQueryResponseWire::from_wire(

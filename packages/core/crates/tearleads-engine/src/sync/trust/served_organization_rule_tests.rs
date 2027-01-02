@@ -460,10 +460,10 @@ fn an_answer_that_is_refused_sets_nothing_right() {
         state[id] = json!(if document { DOCUMENT } else { FOLDER });
         let bundle = json!({ "manifestHash": manifest_hash, "state": state });
         let (target, projection) = if document {
-            let target = ProjectionTarget::Document(DOCUMENT.to_owned());
+            let target = ProjectionTarget::document(DOCUMENT.to_owned());
             (target, json!({ "documentManifest": bundle }))
         } else {
-            let target = ProjectionTarget::Container(FOLDER.to_owned());
+            let target = ProjectionTarget::container(FOLDER.to_owned());
             (target, json!({ "path": [bundle] }))
         };
         enforce_and_advance_projection_checkpoints(

@@ -144,15 +144,13 @@ pub(in crate::sync) fn cache_accepted_projections<P: StepPorts>(
     let (held, exec) = (&mut *deps.held_citations, &mut *deps.exec);
     match target {
         ProjectionTarget::DeletedContainer(_) => {}
-        ProjectionTarget::Container(_) | ProjectionTarget::ContainerBatch { .. } => {
+        ProjectionTarget::Containers { .. } => {
             cache_verified_container_projection(
                 held,
                 crate::sync::executor::VerifiedContainerProjectionRef::from_verified(projection),
             );
         }
-        ProjectionTarget::Document(_)
-        | ProjectionTarget::DocumentBatch { .. }
-        | ProjectionTarget::ContainerMetadata { .. } => {
+        ProjectionTarget::Documents { .. } | ProjectionTarget::ContainerMetadata { .. } => {
             cache_verified_document_projection(
                 held,
                 crate::sync::executor::VerifiedDocumentHeadRef::from_verified(projection),
@@ -272,17 +270,14 @@ pub(in crate::sync) fn record_projection_incident<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) {
     let (operation, object_kind, object_id) = match target {
-        ProjectionTarget::Container(id)
-        | ProjectionTarget::ContainerBatch { primary_id: id, .. }
+        ProjectionTarget::Containers { primary_id: id, .. }
         | ProjectionTarget::ContainerMetadata {
             container_id: id, ..
         } => ("container.destination.verify", "container", id),
         ProjectionTarget::DeletedContainer(DeletedFolder { id, .. }) => {
             ("container.deletion.verify", "container", id)
         }
-        ProjectionTarget::Document(id) | ProjectionTarget::DocumentBatch { primary_id: id, .. } => {
-            ("document.sync", "document", id)
-        }
+        ProjectionTarget::Documents { primary_id: id, .. } => ("document.sync", "document", id),
     };
     record_keying_security_incident(
         storage,

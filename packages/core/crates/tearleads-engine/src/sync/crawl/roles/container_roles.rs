@@ -220,7 +220,7 @@ impl ProjectionTarget {
             Self::ContainerMetadata { container_id, .. }
                 if matches!(kind, ParsedProjectionKind::Container) =>
             {
-                Cow::Owned(Self::Container(container_id.clone()))
+                Cow::Owned(Self::container(container_id.clone()))
             }
             _ => Cow::Borrowed(self),
         }
@@ -248,17 +248,16 @@ impl ProjectionTarget {
             refusal,
             SyncError::HttpStatus(http) if matches!(http.status, 403 | 404)
         );
-        let alone = match self {
-            _ if !is_of_answer => return false,
-            Self::Document(_) | Self::Container(_) | Self::DeletedContainer(_) => return false,
-            Self::DocumentBatch { primary_id, .. } => Self::Document(std::mem::take(primary_id)),
-            Self::ContainerBatch { primary_id, .. } => Self::Container(std::mem::take(primary_id)),
-            Self::ContainerMetadata {
-                extra_containers, ..
-            } => return !std::mem::take(extra_containers).is_empty(),
-        };
-        *self = alone;
-        true
+        is_of_answer
+            && match self {
+                Self::Documents { extra_ids, .. } | Self::Containers { extra_ids, .. } => {
+                    !std::mem::take(extra_ids).is_empty()
+                }
+                Self::ContainerMetadata {
+                    extra_containers, ..
+                } => !std::mem::take(extra_containers).is_empty(),
+                Self::DeletedContainer(_) => false,
+            }
     }
 }
 

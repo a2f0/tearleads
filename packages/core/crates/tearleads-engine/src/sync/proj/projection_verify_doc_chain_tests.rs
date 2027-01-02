@@ -25,6 +25,7 @@ use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::test_support::TestRng;
+use crate::test_support::served_document;
 
 use crate::sync::SyncError;
 use crate::sync::crawl::cited_paths;
@@ -34,11 +35,8 @@ use crate::sync::mutations::{
     verify_document_writer_projection,
 };
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
-use crate::sync::proj::projections_wire::{
-    decode_document_writer_projections_batch, to_served_access_manifest_bundle,
-};
+use crate::sync::proj::projections_wire::to_served_access_manifest_bundle;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
-use crate::sync::runner::executor_trust::extract_document_projection_item;
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::steps::step_http::SyncStepProgress;
 use crate::sync::steps::step_machine_attach_security_tests::sec_deps;
@@ -159,10 +157,7 @@ fn verify_document_writer_projection_enforces_multi_step_chain_floors_and_refuse
     // doc_batches[1] serves [root_v2, mid_v2, leaf] with root_v1 & mid_v1 in history;
     // leaf's parentManifestHash is older still, so only cross-manifest lineage floors
     // forbid a successor document manifest from regressing ctr-mid back to mid_v1.
-    let decoded =
-        decode_document_writer_projections_batch(&seq.doc_batches[1], &[DOC_ID.to_owned()], &held)
-            .unwrap();
-    let base_proj = extract_document_projection_item(decoded.results, DOC_ID).unwrap();
+    let base_proj = served_document(&seq.doc_batches[1], DOC_ID, &held);
 
     let path = base_proj["authorizingContainerPaths"][0]["path"]
         .as_array()
@@ -332,9 +327,7 @@ fn verify_document_writer_projection_enforces_multi_step_chain_floors_and_refuse
             Some("missing predecessor"),
         ),
     ] {
-        let decoded =
-            decode_document_writer_projections_batch(&batch, &[DOC_ID.to_owned()], &held).unwrap();
-        let proj = extract_document_projection_item(decoded.results, DOC_ID).unwrap();
+        let proj = served_document(&batch, DOC_ID, &held);
         let direct_err = verify_document_writer_projection(
             crate::sync::mutations::projection_verify::DocumentProjectionWire::from_wire(&proj),
             &signers,
