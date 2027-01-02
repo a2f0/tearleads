@@ -71,21 +71,14 @@ test("an edit made offline waits for the access its user lost meanwhile", async 
   });
 }, 120_000);
 
-test("an edit made offline goes to where its folder moved meanwhile", async () => {
+test("an edit made offline waits for its user if its folder moved to new readers", async () => {
   await inRun(async (state, apply) => {
-    const move = {
-      actor: "alice",
-      folder: "Shared",
-      kind: "moveFolder",
-    } as const;
-    await apply(LEAVE, edit("bob"), { ...move, parent: "Aux" }, RETURN);
-    expect(lines(state)).toContain("bob");
-    await apply(VERIFY);
-  });
-}, 120_000);
-
-test("a device may not hold an edit of a note that did not move", async () => {
-  await inRun(async (state, apply) => {
+    await apply({
+      ...SHARED,
+      folder: "Aux",
+      kind: "shareWithUser",
+      user: "carol",
+    });
     await apply(LEAVE, edit("bob"), {
       actor: "alice",
       folder: "Shared",
@@ -93,11 +86,14 @@ test("a device may not hold an edit of a note that did not move", async () => {
       parent: "Aux",
     });
     const { world } = state;
+    // Without a move there is nothing to ask the user.
     const moved = spyOn(world.model, "hasMoved").mockReturnValue(false);
     await expect(applyOperation(state, RETURN)).rejects.toThrow("did not move");
+    expect(lines(state)).not.toContain("bob");
     moved.mockRestore();
     await sendRestoredEdits(world, named(state.documents, "note-1"));
     expect(lines(state)).toContain("bob");
+    await apply(VERIFY);
   });
 }, 120_000);
 
