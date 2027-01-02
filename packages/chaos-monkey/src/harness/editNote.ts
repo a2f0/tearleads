@@ -1,6 +1,6 @@
 import type { Device } from "@tearleads/bob-and-alice/harness/device";
 import {
-  readPreparedDocument,
+  openAsHeld,
   readPreparedText,
 } from "@tearleads/bob-and-alice/harness/documentReads";
 import type {
@@ -21,13 +21,13 @@ async function editOffline(
   line: string,
   device: Device,
 ): Promise<void> {
-  const store = await readPreparedDocument(device, world.documentRef(document));
-  if (!store) throw device.failure("cannot open the document");
+  const { documentId } = document;
+  const store = await openAsHeld(device, { documentId });
   const before = store.getSnapshot().text;
   const text = `${before}${line}`;
   await store.setText(text);
   if (store.getSnapshot().text !== text) return;
-  world.refusedEdits.add(device, document.documentId, before, text);
+  world.refusedEdits.add(device, documentId, before, text);
 }
 
 /**
