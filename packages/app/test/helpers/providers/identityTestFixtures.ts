@@ -193,10 +193,6 @@ function createPairingSwitchKeyPackage(signingFingerprint: string) {
 }
 
 export function createMockPairingSwitchTearleads(options: {
-  readonly finishPairing: (
-    pairingId: string,
-    callOptions?: unknown,
-  ) => Promise<unknown>;
   readonly oldFingerprint: string;
   readonly onDispose?: () => void;
   readonly onEventsClear?: () => void;
@@ -211,9 +207,6 @@ export function createMockPairingSwitchTearleads(options: {
   const restoredSessions: unknown[] = [];
 
   const tearleads = {
-    devices: {
-      finishPairing: mock(options.finishPairing),
-    },
     dispose: mock(() => {
       options.onDispose?.();
     }),

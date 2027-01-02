@@ -383,13 +383,10 @@ test("approves another device from the tray dialog and supports pairing another 
   const candidate: DevicePairingCandidate = {
     commitmentHex: "b".repeat(64),
     deviceId: "55555555-5555-4555-8555-555555555555",
-    encapsulationPublicKey: "encap",
     expiresAt: new Date(Date.now() + 180_000).toISOString(),
     pairingId: "0123456789abcdef0123456789abcdef",
-    pairingNonceHex: "fedcba9876543210fedcba9876543210",
     reportedDescriptor: { os: "macOS 15", platform: "desktop" },
     sasCode: "MNOP-6789",
-    signingPublicKey: "sign",
   };
   trackSpy(
     spyOn(enginePairingAndDevices, "inspectEngineDevicePairing"),

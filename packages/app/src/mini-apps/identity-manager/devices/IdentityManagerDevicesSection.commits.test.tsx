@@ -2,7 +2,6 @@ import { expect, spyOn, test } from "bun:test";
 import type {
   RemoveUserDeviceOutcome,
   RenameUserDeviceOutcome,
-  Tearleads,
   UserDeviceSummary,
 } from "@tearleads/client-sdk";
 import {
@@ -13,12 +12,16 @@ import {
 } from "@testing-library/react";
 import { createDeferred } from "../../../../test/helpers/deferred";
 import {
+  type DeviceAnswers,
+  stubDeviceEngine,
+} from "../../../../test/helpers/identity/deviceEngine";
+import {
   isolateIdentityRuntime,
   renderInIdentityRuntime,
 } from "../../../../test/helpers/identity/renderInIdentityRuntime";
 import { IdentityManagerDevicesSection } from "./IdentityManagerDevicesSection";
 
-isolateIdentityRuntime();
+const restores = isolateIdentityRuntime();
 
 const laptop: UserDeviceSummary = {
   addedAt: "2026-12-04T01:00:00.000Z",
@@ -29,24 +32,26 @@ const laptop: UserDeviceSummary = {
 };
 
 /**
- * Renders the section over an SDK whose list answers `listed()` and counts its
- * reads, so a test can see the list read again.
+ * Renders the section over an engine whose list answers `listed()` and counts
+ * its reads, so a test can see the list read again.
  */
 async function renderSection(
   listed: () => UserDeviceSummary[],
-  stub: (sdk: Tearleads) => void,
+  answers: Omit<DeviceAnswers, "list">,
 ) {
   const reads = { count: 0 };
+  stubDeviceEngine(restores, {
+    ...answers,
+    list: async () => {
+      reads.count += 1;
+      return listed();
+    },
+  });
   const { view } = await renderInIdentityRuntime(
     <IdentityManagerDevicesSection />,
     {
       onSdk: (sdk) => {
         spyOn(sdk, "requestWebSocketTicket").mockResolvedValue(null);
-        spyOn(sdk.devices, "list").mockImplementation(async () => {
-          reads.count += 1;
-          return listed();
-        });
-        stub(sdk);
       },
     },
   );
@@ -61,15 +66,12 @@ test("renames once per submit, only when the name changes, and rereads a removed
   let devices = [laptop];
   const renames: Array<string | null> = [];
   const pending = createDeferred<RenameUserDeviceOutcome>();
-  const { reads, view } = await renderSection(
-    () => devices,
-    (sdk) => {
-      spyOn(sdk.devices, "rename").mockImplementation((_deviceId, label) => {
-        renames.push(label);
-        return pending.promise;
-      });
+  const { reads, view } = await renderSection(() => devices, {
+    rename: (_deviceId, label) => {
+      renames.push(label);
+      return pending.promise;
     },
-  );
+  });
   await waitFor(() => {
     expect(view.getByText("Old laptop")).toBeTruthy();
   });
@@ -132,15 +134,12 @@ test("removes once per confirm and rereads a device already removed", async () =
   let devices = [laptop];
   const removals: string[] = [];
   const pending = createDeferred<RemoveUserDeviceOutcome>();
-  const { reads, view } = await renderSection(
-    () => devices,
-    (sdk) => {
-      spyOn(sdk.devices, "remove").mockImplementation((deviceId) => {
-        removals.push(deviceId);
-        return pending.promise;
-      });
+  const { reads, view } = await renderSection(() => devices, {
+    remove: (deviceId) => {
+      removals.push(deviceId);
+      return pending.promise;
     },
-  );
+  });
   await waitFor(() => {
     expect(view.getByText("Old laptop")).toBeTruthy();
   });
@@ -179,22 +178,19 @@ for (const [name, canList] of [
 ] as const) {
   test(`a removal without an answer says what happens next, ${name}`, async () => {
     let listed = () => [laptop];
-    const { view } = await renderSection(
-      () => listed(),
-      (sdk) => {
-        spyOn(sdk.devices, "remove").mockImplementation(async () => {
-          listed = () => {
-            if (!canList) throw new Error("offline");
-            return [];
-          };
-          return {
-            mayBeRemoved: true,
-            reason: "the connection was lost",
-            status: "unavailable",
-          };
-        });
+    const { view } = await renderSection(() => listed(), {
+      remove: async () => {
+        listed = () => {
+          if (!canList) throw new Error("offline");
+          return [];
+        };
+        return {
+          mayBeRemoved: true,
+          reason: "the connection was lost",
+          status: "unavailable",
+        };
       },
-    );
+    });
     await removeOldLaptop(view);
     await waitFor(() => {
       expect(view.getByRole("alert").textContent).toContain(
@@ -207,15 +203,12 @@ for (const [name, canList] of [
 
 test("a platform save that finds the device gone reads the list again", async () => {
   let devices = [laptop];
-  const { reads, view } = await renderSection(
-    () => devices,
-    (sdk) => {
-      spyOn(sdk.devices, "updateDescriptor").mockImplementation(async () => {
-        devices = [];
-        return { status: "not_active" };
-      });
+  const { reads, view } = await renderSection(() => devices, {
+    updateDescriptor: async () => {
+      devices = [];
+      return { status: "not_active" };
     },
-  );
+  });
   await waitFor(() => {
     expect(view.getByText("Old laptop")).toBeTruthy();
   });
@@ -238,12 +231,9 @@ test("a platform save that finds the device gone reads the list again", async ()
 
 test("a rename that finishes after the section unmounts changes nothing", async () => {
   const pending = createDeferred<RenameUserDeviceOutcome>();
-  const { reads, view } = await renderSection(
-    () => [laptop],
-    (sdk) => {
-      spyOn(sdk.devices, "rename").mockReturnValue(pending.promise);
-    },
-  );
+  const { reads, view } = await renderSection(() => [laptop], {
+    rename: () => pending.promise,
+  });
   await waitFor(() => {
     expect(view.getByText("Old laptop")).toBeTruthy();
   });
@@ -264,14 +254,11 @@ test("a rename that finishes after the section unmounts changes nothing", async 
 });
 
 test("a commit that throws shows why and leaves the row editable", async () => {
-  const { view } = await renderSection(
-    () => [laptop],
-    (sdk) => {
-      spyOn(sdk.devices, "remove").mockRejectedValue(new Error("Network down"));
-      // Something thrown that is not an Error reads as the generic failure.
-      spyOn(sdk.devices, "rename").mockRejectedValue("offline");
-    },
-  );
+  const { view } = await renderSection(() => [laptop], {
+    remove: () => Promise.reject(new Error("Network down")),
+    // Something thrown that is not an Error reads as the generic failure.
+    rename: () => Promise.reject("offline"),
+  });
   await removeOldLaptop(view);
   await waitFor(() => {
     expect(view.getByRole("alert").textContent).toContain("Network down");

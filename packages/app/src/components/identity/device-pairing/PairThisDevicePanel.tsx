@@ -9,9 +9,7 @@ import {
   exportEnginePairingSessionHandoff,
   type RustPairingHandoffProvider,
 } from "../../../providers/engine/enginePairingInitiator";
-import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useMiniAppDetailBackAction } from "../../mini-app/useMiniAppDetailBackAction";
 import { PairThisDeviceView } from "./PairThisDeviceView";
 import {
@@ -104,13 +102,8 @@ async function takeEnginePairingHandoff(input: {
   return exported;
 }
 
-function usePairingClientCleanup(input: {
-  readonly state: PairThisDeviceState;
-  readonly tearleadsRef: { readonly current: ReturnType<typeof useTearleads> };
-  readonly engineClientRef: { readonly current: EngineClient | null };
-}) {
-  const { engineClientRef, state, tearleadsRef } = input;
-  const pairingClientByIdRef = useRef(new Map<string, EngineClient | null>());
+function usePairingClientCleanup(state: PairThisDeviceState) {
+  const pairingClientByIdRef = useRef(new Map<string, EngineClient>());
   const ephemeralClientsRef = useRef(new Set<EngineClient>());
   const cachedHandoffByIdRef = useRef(
     new Map<string, Readonly<Record<string, unknown>>>(),
@@ -148,9 +141,8 @@ function usePairingClientCleanup(input: {
     }
   }, [closeEphemeralClients, state]);
 
-  // Read client/tearleads through refs and pin cancel to the backend that
-  // started the pairing so engine lifecycle changes never trigger the unmount
-  // cleanup effect or cancel against a different backend.
+  // Only the engine client that started the pairing can cancel it, so another
+  // engine that opens meanwhile changes nothing here.
   const cancelActive = useCallback(() => {
     const pairingId = cancellablePairingIdRef.current;
     cachedHandoffByIdRef.current.clear();
@@ -159,18 +151,16 @@ function usePairingClientCleanup(input: {
       return;
     }
     cancellablePairingIdRef.current = null;
-    const startedClient = pairingClientByIdRef.current.has(pairingId)
-      ? (pairingClientByIdRef.current.get(pairingId) ?? null)
-      : engineClientRef.current;
+    const startedClient = pairingClientByIdRef.current.get(pairingId);
     pairingClientByIdRef.current.delete(pairingId);
     void (
       startedClient
         ? cancelEngineDevicePairing(startedClient, pairingId)
-        : tearleadsRef.current.devices.cancelPairing(pairingId)
+        : Promise.resolve()
     ).finally(() => {
       closeEphemeralClients();
     });
-  }, [closeEphemeralClients, engineClientRef, tearleadsRef]);
+  }, [closeEphemeralClients]);
   useEffect(() => () => cancelActive(), [cancelActive]);
 
   return {
@@ -188,12 +178,6 @@ function usePairThisDeviceLifecycle(input: {
   readonly onCompletePairing?: CompletePairingFn | undefined;
   readonly onPaired: (result: PairedDeviceResult) => void;
 }) {
-  const tearleads = useTearleads();
-  const engineClient = useIdentityEngineClient();
-  const tearleadsRef = useRef(tearleads);
-  tearleadsRef.current = tearleads;
-  const engineClientRef = useRef(engineClient);
-  engineClientRef.current = engineClient;
   const identity = useIdentity();
   const initialRequestRef = useRef<symbol | null>(null);
   if (initialRequestRef.current === null) {
@@ -225,14 +209,14 @@ function usePairThisDeviceLifecycle(input: {
     clearCancellablePairingId,
     ephemeralClientsRef,
     pairingClientByIdRef,
-  } = usePairingClientCleanup({ engineClientRef, state, tearleadsRef });
+  } = usePairingClientCleanup(state);
 
   const createPairingHandoff = useCallback(
     (
       pairingId: string,
       rootIdentity: RootPublicIdentity,
     ): RustPairingHandoffProvider | undefined => {
-      const sourceClient = pairingClientByIdRef.current.get(pairingId) ?? null;
+      const sourceClient = pairingClientByIdRef.current.get(pairingId);
       if (!sourceClient) {
         return undefined;
       }

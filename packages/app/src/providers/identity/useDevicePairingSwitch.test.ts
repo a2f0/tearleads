@@ -1,27 +1,33 @@
 import { expect, mock, test } from "bun:test";
 import { TwoFactorLoginError } from "@tearleads/client-sdk";
-import { renderPairingAndRecoveryActions } from "../../../test/helpers/identity/renderPairingAndRecoveryActions";
+import {
+  renderPairingAndRecoveryActions,
+  stubFinishPairing,
+} from "../../../test/helpers/identity/renderPairingAndRecoveryActions";
 import { createMockPairingSwitchTearleads } from "../../../test/helpers/providers/identityTestFixtures";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import type { LocalIdentityRepository } from "./localIdentityRegistry";
+
+const restores = undoAfterEach();
 
 test("switchActiveIdentity persists the current identity, transitions cleanly, and strips the app-only option", async () => {
   const order: string[] = [];
   const oldFingerprint = "1".repeat(64);
   const newFingerprint = "2".repeat(64);
   const finishOptionsSeen: unknown[] = [];
+  stubFinishPairing(restores, async (pairingId, options) => {
+    order.push(`finish:${pairingId}`);
+    finishOptionsSeen.push(options);
+    expect(mockSdk.getLiveFingerprint()).toBeNull();
+    mockSdk.setLiveFingerprint(newFingerprint);
+    return {
+      deviceId: "dev-new",
+      signingFingerprint: newFingerprint,
+      status: "paired",
+      userId: "u-new",
+    };
+  });
   const mockSdk = createMockPairingSwitchTearleads({
-    finishPairing: async (pairingId, options) => {
-      order.push(`finish:${pairingId}`);
-      finishOptionsSeen.push(options);
-      expect(mockSdk.getLiveFingerprint()).toBeNull();
-      mockSdk.setLiveFingerprint(newFingerprint);
-      return {
-        deviceId: "dev-new",
-        signingFingerprint: newFingerprint,
-        status: "paired" as const,
-        userId: "u-new",
-      };
-    },
     oldFingerprint,
     onDispose: () => order.push("dispose"),
     onEventsClear: () => order.push("events.clear"),
@@ -98,15 +104,13 @@ test("switchActiveIdentity rolls back to the previous identity and session on Tw
   const oldFingerprint = "3".repeat(64);
   const newFingerprint = "4".repeat(64);
   let mode: "two-factor" | "unavailable" = "two-factor";
-  const mockSdk = createMockPairingSwitchTearleads({
-    finishPairing: async () => {
-      if (mode === "two-factor") {
-        throw new TwoFactorLoginError("two_factor_required");
-      }
-      return { reason: "network lost", status: "unavailable" as const };
-    },
-    oldFingerprint,
+  stubFinishPairing(restores, async () => {
+    if (mode === "two-factor") {
+      throw new TwoFactorLoginError("two_factor_required");
+    }
+    return { reason: "network lost", status: "unavailable" };
   });
+  const mockSdk = createMockPairingSwitchTearleads({ oldFingerprint });
   const listed = [
     {
       addedAt: mockSdk.previousKeyPackage.createdAt,
@@ -178,11 +182,11 @@ test("switchActiveIdentity restores the previous identity if clearing keys fails
   const newFingerprint = "6".repeat(64);
   let setKeyPairsCalls = 0;
   const readyDbs: string[] = [];
+  const finish = stubFinishPairing(restores, async () => ({
+    reason: "unexpected",
+    status: "unavailable",
+  }));
   const mockSdk = createMockPairingSwitchTearleads({
-    finishPairing: async () => ({
-      reason: "unexpected",
-      status: "unavailable" as const,
-    }),
     oldFingerprint,
     onSetKeyPairs: () => {
       setKeyPairsCalls += 1;
@@ -207,6 +211,7 @@ test("switchActiveIdentity restores the previous identity if clearing keys fails
       switchActiveIdentity: true,
     }),
   ).rejects.toThrow("Key clear failed");
+  expect(finish).not.toHaveBeenCalled();
   expect(mockSdk.getLiveFingerprint()).toBe(oldFingerprint);
   expect(readyDbs).toEqual([oldFingerprint]);
   expect(mockSdk.restoredSessions.at(-1)).toMatchObject({
@@ -220,7 +225,6 @@ test("a switch that can't store the previous session leaves that identity alone"
   const oldFingerprint = "7".repeat(64);
   const cleared = mock(() => undefined);
   const mockSdk = createMockPairingSwitchTearleads({
-    finishPairing: async () => ({ reason: "", status: "unavailable" }),
     oldFingerprint,
     onSetKeyPairs: cleared,
   });
@@ -246,8 +250,11 @@ test("a switch that can't store the previous session leaves that identity alone"
 test("a rollback stops as soon as a newer identity change has started", async () => {
   const generationIdRef = { current: 1 };
   let clears = 0;
+  stubFinishPairing(restores, async () => ({
+    reason: "",
+    status: "unavailable",
+  }));
   const mockSdk = createMockPairingSwitchTearleads({
-    finishPairing: async () => ({ reason: "", status: "unavailable" }),
     oldFingerprint: "7".repeat(64),
     onSetKeyPairs: () => {
       clears += 1;

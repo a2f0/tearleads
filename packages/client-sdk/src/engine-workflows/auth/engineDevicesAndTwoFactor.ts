@@ -1,4 +1,10 @@
 import type { UserDeviceDescriptor } from "@tearleads/crypto";
+import type {
+  RemoveUserDeviceOutcome,
+  RenameUserDeviceOutcome,
+  UpdateUserDeviceDescriptorOutcome,
+  UserDeviceSummary,
+} from "../../client/session/installDevice";
 import { errorMessage as unknownErrorMessage } from "../../data/shared/errorMessage";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
@@ -35,13 +41,6 @@ export {
   subscribeEngineTwoFactorStatus,
 } from "./engineTwoFactorWorkflow";
 
-type UserDeviceList = Awaited<ReturnType<Tearleads["devices"]["list"]>>;
-type RenameDeviceOutcome = Awaited<ReturnType<Tearleads["devices"]["rename"]>>;
-type UpdateDeviceDescriptorOutcome = Awaited<
-  ReturnType<Tearleads["devices"]["updateDescriptor"]>
->;
-type RemoveDeviceOutcome = Awaited<ReturnType<Tearleads["devices"]["remove"]>>;
-
 /**
  * With `apiBaseUrl`, signs the engine in first, for a caller that may ask before
  * sync has started: the engine refuses the read until then.
@@ -50,7 +49,7 @@ export async function listEngineDevices(
   client: EngineClient,
   tearleads: Tearleads,
   apiBaseUrl?: string,
-): Promise<UserDeviceList> {
+): Promise<UserDeviceSummary[]> {
   await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
   const userId = tearleads.session.userId;
   const identitySnapshot = tearleads.identity.snapshot;
@@ -146,7 +145,7 @@ export function renameEngineDevice(
   tearleads: Tearleads,
   deviceId: string,
   label: string | null,
-): Promise<RenameDeviceOutcome> {
+): Promise<RenameUserDeviceOutcome> {
   return runDeviceMutation(
     client,
     tearleads,
@@ -165,7 +164,7 @@ export function updateEngineDeviceDescriptor(
   tearleads: Tearleads,
   deviceId: string,
   descriptor: UserDeviceDescriptor | null,
-): Promise<UpdateDeviceDescriptorOutcome> {
+): Promise<UpdateUserDeviceDescriptorOutcome> {
   return runDeviceMutation(
     client,
     tearleads,
@@ -183,7 +182,7 @@ export async function removeEngineDevice(
   client: EngineClient,
   tearleads: Tearleads,
   deviceId: string,
-): Promise<RemoveDeviceOutcome> {
+): Promise<RemoveUserDeviceOutcome> {
   const defaultOrganizationId =
     tearleads.session.snapshot.defaultOrganizationId;
   const outcome = await runDeviceMutation(

@@ -15,9 +15,7 @@ import type { Documents } from "../documents";
 import type { Identity } from "../identity";
 import type { UserIdentities } from "../identity/userIdentities";
 import type { OrganizationMemberships, Organizations } from "../organizations";
-import type { UserDevices } from "../session/installDevice";
 import type { Session } from "../session/sessionTypes";
-import type { TwoFactor } from "../twoFactor/twoFactorTypes";
 import {
   createIdleContainerDocumentLinks,
   createIdleContainerDocumentQueries,
@@ -60,38 +58,6 @@ function shellMethodUnavailable(
 ): () => Promise<never> {
   return () =>
     Promise.reject(new Error(shellMethodUnavailableMessage(facade, method)));
-}
-
-/** Plain-object `UserDevices` facade whose own methods fail closed cleanly. */
-export function createRetiredDevicesFacade(): UserDevices {
-  const m = (name: string) => shellMethodUnavailable("devices", name);
-  return {
-    approvePairing: m("approvePairing"),
-    cancelPairing: m("cancelPairing"),
-    finishPairing: m("finishPairing"),
-    inspectPairing: m("inspectPairing"),
-    list: m("list"),
-    pollPairing: m("pollPairing"),
-    recoverWithSeedPhrase: m("recoverWithSeedPhrase"),
-    remove: m("remove"),
-    rename: m("rename"),
-    startPairing: m("startPairing"),
-    updateDescriptor: m("updateDescriptor"),
-  };
-}
-
-/** Plain-object `TwoFactor` facade whose own methods fail closed cleanly. */
-export function createRetiredTwoFactorFacade(): TwoFactor {
-  const m = (name: string) => shellMethodUnavailable("twoFactor", name);
-  return {
-    beginSetup: m("beginSetup"),
-    disable: m("disable"),
-    enable: m("enable"),
-    regenerateRecoveryCodes: m("regenerateRecoveryCodes"),
-    snapshot: null,
-    status: m("status"),
-    subscribe: NOOP_UNSUBSCRIBE,
-  };
 }
 
 function createRetiredOrganizationMemberships(): OrganizationMemberships {

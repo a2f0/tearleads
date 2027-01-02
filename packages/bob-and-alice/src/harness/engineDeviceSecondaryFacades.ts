@@ -1,6 +1,6 @@
 import type {
   Tearleads,
-  TwoFactor,
+  TwoFactorAnswer,
   TwoFactorStatus,
   UserIdentities,
 } from "@tearleads/client-sdk";
@@ -17,9 +17,8 @@ import {
 } from "@tearleads/client-sdk/engine-workflows";
 import type { EngineAuthFacadeDeps } from "./engineDeviceTypes";
 
-export function createEngineTwoFactorFacade(
-  deps: EngineAuthFacadeDeps,
-): TwoFactor {
+/** A user's own authenticator, with the status that this session last learned. */
+export function createEngineTwoFactorFacade(deps: EngineAuthFacadeDeps) {
   const { engine, origin, shell } = deps;
   let pendingSetupChallenge = "";
   let cachedStatus: TwoFactorStatus | null = null;
@@ -38,13 +37,16 @@ export function createEngineTwoFactorFacade(
       pendingSetupChallenge = started.setupChallenge;
       return started.setup;
     },
-    async disable(answer) {
+    async disable(answer: TwoFactorAnswer) {
       await ensureAuthenticatedEngineSyncSession(engine, origin, shell);
       const next = await disableEngineTwoFactor(engine, shell, answer);
       cachedStatus = next;
       emit();
     },
-    async enable(code, options) {
+    async enable(
+      code: string,
+      options?: { readonly rememberDevice?: boolean },
+    ) {
       await ensureAuthenticatedEngineSyncSession(engine, origin, shell);
       const recoveryCodes = await enableEngineTwoFactor(engine, shell, {
         code,
@@ -62,7 +64,7 @@ export function createEngineTwoFactorFacade(
       emit();
       return recoveryCodes;
     },
-    async regenerateRecoveryCodes(answer) {
+    async regenerateRecoveryCodes(answer: TwoFactorAnswer) {
       await ensureAuthenticatedEngineSyncSession(engine, origin, shell);
       const codes = await regenerateEngineTwoFactorRecoveryCodes(
         engine,
@@ -84,7 +86,7 @@ export function createEngineTwoFactorFacade(
       emit();
       return next;
     },
-    subscribe(listener) {
+    subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },

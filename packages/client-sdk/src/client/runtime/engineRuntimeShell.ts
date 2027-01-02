@@ -41,9 +41,7 @@ import { ApiVersion } from "./apiVersion";
 import { Database } from "./database";
 import { detectSealableDescriptor } from "./deviceDescriptorDetection";
 import {
-  createRetiredDevicesFacade,
   createRetiredOrganizationsFacade,
-  createRetiredTwoFactorFacade,
   createShellContainerContents,
   createShellDocuments,
   createShellInternalRuntimeBuilders,
@@ -361,7 +359,6 @@ function createShellFacades(core: ReturnType<typeof createShellCoreServices>) {
       idleDeviceFirst,
     }),
     deviceFirst,
-    devices: createRetiredDevicesFacade(),
     documents: createShellDocuments({
       documentsRuntime,
       getDomainScope: core.syncDomainScope,
@@ -380,7 +377,6 @@ function createShellFacades(core: ReturnType<typeof createShellCoreServices>) {
       },
     }),
     runtime,
-    twoFactor: createRetiredTwoFactorFacade(),
     userIdentities: createShellUserIdentities({
       identity: core.identity,
       identityTrustDomain: core.identityTrustDomain,

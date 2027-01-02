@@ -59,21 +59,13 @@ interface EngineInspectedCandidateBinding {
  * nonce in `AuthRuntimeScratch`; `exec_approve_pairing` consumes only that
  * pinned scratch entry and never re-fetches keys from the server.
  *
- * This registry ensures an engine-inspected candidate can never be handed to
- * `tearleads.devices.approvePairing` (if `EngineProvider` closes between
- * inspect and approve) or approved against a different `EngineClient` or
- * mutated candidate fields.
+ * This registry ensures an engine-inspected candidate can never be approved
+ * against a different `EngineClient` or mutated candidate fields.
  */
 const engineInspectedCandidates = new WeakMap<
   DevicePairingCandidate,
   EngineInspectedCandidateBinding
 >();
-
-export function isEnginePairingCandidate(
-  candidate: DevicePairingCandidate,
-): boolean {
-  return engineInspectedCandidates.has(candidate);
-}
 
 export type EnginePollDevicePairingOutcome =
   | PollDevicePairingOutcome
@@ -247,23 +239,17 @@ export async function inspectEngineDevicePairing(
       return { status: "invalid_token" };
     }
     // The Rust engine verified the candidate's self-signature, commitment, and
-    // SAS locally and pinned the real public keys and pairing nonce in its
-    // scratch map. Keep `signingPublicKey`, `encapsulationPublicKey`, and
-    // `pairingNonceHex` empty rather than placing fingerprints into key
-    // fields; `isEnginePairingCandidate` blocks passing this object to the
-    // shell `approvePairing` facade.
+    // SAS locally and pinned its public keys and pairing nonce in its scratch
+    // map, which is where an approval reads them.
     const candidate: DevicePairingCandidate = {
       commitmentHex,
       deviceId,
-      encapsulationPublicKey: "",
       expiresAt,
       pairingId,
-      pairingNonceHex: "",
       reportedDescriptor: parseEngineDeviceDescriptor(
         readRecordField(data, "descriptor"),
       ),
       sasCode,
-      signingPublicKey: "",
     };
     engineInspectedCandidates.set(candidate, {
       client,

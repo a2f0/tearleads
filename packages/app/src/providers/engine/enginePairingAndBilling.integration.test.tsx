@@ -102,10 +102,15 @@ function makePairingHarness(
   });
 }
 
-test("PairThisDevicePanel does not cancel pairing on engine lifecycle change and cancels via the originating backend", async () => {
-  const legacyCancelled: string[] = [];
+test("PairThisDevicePanel does not cancel pairing on engine lifecycle change and cancels via the originating engine", async () => {
+  const cancelledFresh: string[] = [];
   const cancelledA: string[] = [];
   const cancelledA2: string[] = [];
+  const freshHarness = makePairingHarness(
+    cancelledFresh,
+    "pair-origin-fresh",
+    "987-654",
+  );
   const harnessA = makePairingHarness(cancelledA, "pair-origin-a", "123-456");
   const harnessA2 = makePairingHarness(
     cancelledA2,
@@ -124,37 +129,15 @@ test("PairThisDevicePanel does not cancel pairing on engine lifecycle change and
   }
 
   const Wrapper = makeWrapper({
-    createEngineClient: async () => harnessA.client,
+    createEngineClient: async ({ dbName }) =>
+      dbName === "db-a" ? harnessA.client : freshHarness.client,
   });
 
   try {
-    // Part 1: started before engine opens (legacy backend). Opening the engine
-    // must NOT trigger unmount-cancel, and unmount cancels via legacy backend.
-    const legacyView = render(
-      <Wrapper>
-        <Probe />
-      </Wrapper>,
-    );
-    if (!captured.sdk) throw new Error("expected Tearleads");
-    const sdk1 = captured.sdk;
-    sdk1.devices.startPairing = async () => ({
-      pairing: {
-        expiresAt: "2099-01-01T00:00:00Z",
-        pairingId: "pair-origin-legacy",
-        sasCode: "987-654",
-        token: "TOKEN-ORIGIN-LEGACY",
-      },
-      status: "started",
-    });
-    sdk1.devices.pollPairing = async () => ({
-      expiresAt: "2099-01-01T00:00:00Z",
-      status: "pending",
-    });
-    sdk1.devices.cancelPairing = async (pairingId: string) => {
-      legacyCancelled.push(pairingId);
-    };
-
-    legacyView.rerender(
+    // Part 1: started on an install without an identity, which opens an engine
+    // for the pairing alone. Opening the identity's engine must NOT trigger
+    // unmount-cancel, and unmount cancels on the engine of the pairing.
+    const freshView = render(
       <Wrapper>
         <Probe />
         <PairThisDevicePanel
@@ -165,7 +148,7 @@ test("PairThisDevicePanel does not cancel pairing on engine lifecycle change and
       </Wrapper>,
     );
     await waitFor(() => {
-      expect(legacyView.container.textContent).toContain("987-654");
+      expect(freshView.container.textContent).toContain("987-654");
     });
     await act(async () => {
       await captured.host?.open({
@@ -176,11 +159,11 @@ test("PairThisDevicePanel does not cancel pairing on engine lifecycle change and
       });
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(legacyCancelled).toEqual([]);
+    expect(cancelledFresh).toEqual([]);
     expect(cancelledA).toEqual([]);
-    legacyView.unmount();
+    freshView.unmount();
     await waitFor(() => {
-      expect(legacyCancelled).toEqual(["pair-origin-legacy"]);
+      expect(cancelledFresh).toEqual(["pair-origin-fresh"]);
     });
     expect(cancelledA).toEqual([]);
 
@@ -225,6 +208,7 @@ test("PairThisDevicePanel does not cancel pairing on engine lifecycle change and
     });
     engineView.unmount();
   } finally {
+    await freshHarness.client.close();
     await harnessA.client.close();
     await harnessA2.client.close();
   }

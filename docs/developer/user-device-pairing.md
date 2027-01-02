@@ -37,33 +37,37 @@ inputs so the user confirms the approving device received the untampered keys;
 the approver's `approvalTag` proves back to the new device that the approver
 knew the out-of-band pairing nonce when binding the root identity.
 
-## SDK surface (`tearleads.devices`)
+## Functions
 
-[`UserDevices`](../../packages/client-sdk/src/client/session/installDevice.ts)
-exposes the full pairing, management, and recovery workflow:
+A host asks the engine with the functions of
+`@tearleads/client-sdk/engine-workflows`
+([`enginePairingAndDevices.ts`](../../packages/client-sdk/src/engine-workflows/auth/enginePairingAndDevices.ts),
+[`engineDevicesAndTwoFactor.ts`](../../packages/client-sdk/src/engine-workflows/auth/engineDevicesAndTwoFactor.ts)):
 
-- **Initiator (new device):** `startPairing(options)` generates random device
-  keys inside the SDK, opens the rendezvous, and returns the QR/text token and
-  8-character SAS; `pollPairing(pairingId)` polls `/status` and verifies
-  `approvalTag`; `finishPairing(pairingId, options)` authenticates with the new
-  device key, verifies the user's device chain against the authenticated root
-  public keys, unwraps every key epoch from the sealed user keyring, adopts a
-  seedless device-backed identity, and commits the session;
-  `cancelPairing(pairingId)` discards local keys and deletes the rendezvous.
-- **Approver (existing device):** `inspectPairing(rawToken)` parses the token,
+- **Initiator (new device):** `startEngineDevicePairing` generates random device
+  keys inside the engine, opens the rendezvous, and returns the QR/text token
+  and 8-character SAS; `pollEngineDevicePairing` polls `/status` and verifies
+  `approvalTag`; `finishEngineDevicePairing` authenticates with the new device
+  key, verifies the user's device chain against the authenticated root public
+  keys, unwraps every key epoch from the sealed user keyring, adopts a seedless
+  device-backed identity, and commits the session; `cancelEngineDevicePairing`
+  discards local keys and deletes the rendezvous.
+- **Approver (existing device):** `inspectEngineDevicePairing` parses the token,
   fetches `GET /auth/device-pairing/{pairingId}`, verifies the self-signature
   and out-of-band commitment, and opens the sealed descriptor;
-  `approvePairing(candidate, options)` commits the successor device state via
+  `approveEngineDevicePairing` commits the successor device state via
   `PUT /auth/device-state` (sealing the given label and the descriptor that the
   new device reported) and completes the rendezvous via
   `POST /auth/device-pairing/{pairingId}/complete`; a descriptor that the user
   corrected follows as a second `PUT /auth/device-state`.
-- **Cold recovery:** `recoverWithSeedPhrase(seedPhrase, options)` derives root
-  keys transiently from the 24-word recovery phrase, unwraps prior key epochs
-  via the root recovery key, signs a successor state adding a fresh device (and
-  optionally removing prior devices), discards the root keys from memory, and
-  opens a device-backed session. Both `finishPairing` and
-  `recoverWithSeedPhrase` pass `allowRecoveryReplacement: true` to
+- **Management:** `listEngineDevices`, `renameEngineDevice`,
+  `updateEngineDeviceDescriptor` and `removeEngineDevice`.
+- **Cold recovery:** `recoverEngineWithSeedPhrase` derives root keys transiently
+  from the 24-word recovery phrase, unwraps prior key epochs via the root
+  recovery key, signs a successor state adding a fresh device (and optionally
+  removing prior devices), discards the root keys from memory, and opens a
+  device-backed session. Both the finish of a pairing and a recovery pass
+  `allowRecoveryReplacement: true` to
   [`save_user_device_enrollment`](../../packages/core/crates/tearleads-client/src/repos/devices/device_enrollments.rs)
   so a previously `removed` install can re-enroll under a new `deviceId` (as
   `pending` at `>=` the stored `chainVersion`, or `enrolled` at a strictly
@@ -99,7 +103,8 @@ supports pairing in both directions without moving the recovery phrase:
   camera scanner active by default (requesting camera permission and falling
   back to the manual scan trigger if the camera is unavailable or denied), or
   accepts a pasted pairing code, displays the 8-character SAS and device
-  descriptor for confirmation, and calls `inspectPairing` + `approvePairing`.
+  descriptor for confirmation, and calls `inspectEngineDevicePairing` and
+  `approveEngineDevicePairing`.
 - **Pair this device:** shows a QR code and pairing code so another signed-in
   device can approve and sign this install in — whether the install is keyless,
   signed out, marked `removed`, or switching from another local identity (with
