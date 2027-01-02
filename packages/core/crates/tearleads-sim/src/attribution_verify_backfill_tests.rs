@@ -10,7 +10,6 @@ use serde_json::Value;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::document_attribution::{
     AttributionAuthorityKind, delete_document_verified_attribution,
-    list_document_verified_attribution,
 };
 use tearleads_proto::engine::v1 as pb;
 
@@ -18,8 +17,11 @@ use crate::app_device::{APP_KIND, AppDevice};
 use crate::app_mutation_tests::BOB_LAPTOP;
 use crate::app_rpc::rpc;
 use crate::app_scenario_fixture::LAPTOP;
+use crate::attribution::ledger_test_support::{ledger_of, text_blame};
 use crate::attribution_lost_ack_parity_tests::{SharedNoteWorld, setup_shared_note_world};
-use crate::attribution_parity_tests::run_verify_history;
+use crate::attribution_parity_tests::{
+    request_verify_history, run_verify_history, take_verify_report,
+};
 use crate::error::SimError;
 
 fn list_slice_revs(dev: &mut AppDevice) -> Result<BTreeMap<String, u64>, SimError> {
@@ -34,6 +36,29 @@ fn list_slice_revs(dev: &mut AppDevice) -> Result<BTreeMap<String, u64>, SimErro
         .collect())
 }
 
+fn session_of(
+    dev: &mut AppDevice,
+    local_id: &str,
+) -> Result<pb::DocumentSessionSliceState, SimError> {
+    let slice = dev.slice(pb::DocumentSessionSliceParams {
+        local_id: Some(local_id.to_owned()),
+    })?;
+    Ok(slice.state)
+}
+
+fn listed_attribution(
+    dev: &mut AppDevice,
+    local_id: &str,
+) -> Result<pb::ListDocumentAttributionResponse, SimError> {
+    dev.call(
+        rpc!(Document, ListDocumentAttribution),
+        &pb::ListDocumentAttributionRequest {
+            local_id: local_id.to_owned(),
+            app_kind: None,
+        },
+    )
+}
+
 fn clear_verified_attribution(dev: &mut AppDevice, local_id: &str) -> Result<(), SimError> {
     let db = dev.database()?;
     let _ = delete_document_verified_attribution(db, APP_KIND, local_id)?;
@@ -45,26 +70,10 @@ fn drive_verify_history_without_background_sync(
     local_id: &str,
     document_id: &str,
 ) -> Result<Value, SimError> {
-    let _ = dev.take_remote_workflow_results();
-    let mut req = pb::RemoteContainerMutationRequest::default();
-    req.operation = pb::RemoteContainerMutationOperation::VerifyDocumentHistory.into();
-    req.local_id = Some(local_id.to_owned());
-    req.document_id = Some(document_id.to_owned());
-    req.app_kind = Some(APP_KIND.to_owned());
-    let _ = dev.sync_call(rpc!(RemoteWorkflow, RemoteContainerMutation), &req)?;
+    request_verify_history(dev, local_id, document_id)?;
     for _ in 0..32 {
-        let results = dev.take_remote_workflow_results();
-        if let Some(found) = results
-            .into_iter()
-            .find(|r| r.operation == "verifyDocumentHistory")
-        {
-            assert!(
-                found.ok,
-                "verifyDocumentHistory failed: {:?}",
-                found.data_json
-            );
-            return serde_json::from_str(found.data_json.as_deref().unwrap_or(""))
-                .map_err(|e| SimError::Internal(format!("invalid verifyHistory json: {e}")));
+        if let Some(report) = take_verify_report(dev)? {
+            return Ok(report);
         }
         if dev.deliver_pending_http()?.0 == 0 {
             break;
@@ -94,22 +103,11 @@ fn verify_history_rebuilds_attribution_ledger_and_invalidates_document_slices()
 
     clear_verified_attribution(world.device(BOB_LAPTOP)?, &doc_id)?;
 
-    let before_slice = world
-        .device(BOB_LAPTOP)?
-        .slice(pb::DocumentSessionSliceParams {
-            local_id: Some(doc_id.clone()),
-        })?
-        .state;
+    let before_slice = session_of(world.device(BOB_LAPTOP)?, &doc_id)?;
     assert_eq!(before_slice.peer_writers.len(), 0);
     assert_eq!(before_slice.attribution_spans.len(), 0);
 
-    let before_listed: pb::ListDocumentAttributionResponse = world.device(BOB_LAPTOP)?.call(
-        rpc!(Document, ListDocumentAttribution),
-        &pb::ListDocumentAttributionRequest {
-            local_id: doc_id.clone(),
-            app_kind: None,
-        },
-    )?;
+    let before_listed = listed_attribution(world.device(BOB_LAPTOP)?, &doc_id)?;
     assert_eq!(before_listed.peer_writers.len(), 0);
     assert_eq!(before_listed.spans.len(), 0);
 
@@ -122,12 +120,7 @@ fn verify_history_rebuilds_attribution_ledger_and_invalidates_document_slices()
     assert!(after_revs["document-session"] > before_revs["document-session"]);
     assert!(after_revs["document-history"] > before_revs["document-history"]);
 
-    let after_slice = world
-        .device(BOB_LAPTOP)?
-        .slice(pb::DocumentSessionSliceParams {
-            local_id: Some(doc_id.clone()),
-        })?
-        .state;
+    let after_slice = session_of(world.device(BOB_LAPTOP)?, &doc_id)?;
     assert_eq!(after_slice.peer_writers.len(), 2);
     assert!(
         after_slice
@@ -142,30 +135,11 @@ fn verify_history_rebuilds_attribution_ledger_and_invalidates_document_slices()
             .any(|w| w.writer_user_id == bob_uid)
     );
 
-    let after_listed: pb::ListDocumentAttributionResponse = world.device(BOB_LAPTOP)?.call(
-        rpc!(Document, ListDocumentAttribution),
-        &pb::ListDocumentAttributionRequest {
-            local_id: doc_id.clone(),
-            app_kind: None,
-        },
-    )?;
+    let after_listed = listed_attribution(world.device(BOB_LAPTOP)?, &doc_id)?;
     assert_eq!(after_listed.peer_writers.len(), 2);
     assert_eq!(after_listed.contributors.len(), 2);
 
-    let blame: pb::InspectDocumentBlameResponse = world.device(BOB_LAPTOP)?.call(
-        rpc!(Document, InspectDocumentBlame),
-        &pb::InspectDocumentBlameRequest {
-            local_id: doc_id.clone(),
-            stop_index: None,
-            app_kind: None,
-            max_characters: None,
-        },
-    )?;
-    let text_blame = blame
-        .blame
-        .expect("missing blame report")
-        .text_blame
-        .expect("missing text blame");
+    let text_blame = text_blame(world.device(BOB_LAPTOP)?, &doc_id)?;
     assert_eq!(text_blame.unattributed_character_count, 0);
     assert_eq!(text_blame.writers.len(), 2);
     Ok(())
@@ -225,11 +199,7 @@ fn verify_history_backfill_preserves_queued_local_uncommitted_spans() -> Result<
         "queued edit must stay local while verifyHistory backfills"
     );
 
-    let persisted = list_document_verified_attribution(
-        world.device(BOB_LAPTOP)?.database()?,
-        APP_KIND,
-        &doc_id,
-    )?;
+    let persisted = ledger_of(&mut world, BOB_LAPTOP, &doc_id)?;
     assert!(persisted.iter().any(|s| {
         s.writer_user_id == alice_uid
             && s.author_user_id == alice_uid
@@ -240,12 +210,7 @@ fn verify_history_backfill_preserves_queued_local_uncommitted_spans() -> Result<
             && s.authority_kind == AttributionAuthorityKind::LocalUncommitted
     }));
 
-    let after_slice = world
-        .device(BOB_LAPTOP)?
-        .slice(pb::DocumentSessionSliceParams {
-            local_id: Some(doc_id.clone()),
-        })?
-        .state;
+    let after_slice = session_of(world.device(BOB_LAPTOP)?, &doc_id)?;
     assert_eq!(after_slice.peer_writers.len(), 2);
     Ok(())
 }

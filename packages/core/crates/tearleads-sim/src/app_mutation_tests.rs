@@ -3,6 +3,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::sync::Arc;
+
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpHeader, HttpMethod, HttpPort as _, HttpRequest};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
@@ -83,6 +85,15 @@ pub(crate) fn send_json_request(
         })
         .unwrap();
     (resp.status, serde_json::from_slice(&resp.body).unwrap())
+}
+
+/// A client that belongs to no device, for requests that the app would not send.
+pub(crate) fn probe_http(world: &AppWorld, clock_ms: u64) -> SimHttpPort {
+    SimHttpPort::new(
+        "probe".to_owned(),
+        Arc::clone(&world.server),
+        SimClock::new_root(clock_ms),
+    )
 }
 
 pub(crate) fn send_post_json(
@@ -215,11 +226,7 @@ fn server_mutation_routes_reject_forged_access_events_and_unauthorized_actors()
     };
     let alice_tok = world.device(LAPTOP)?.initial_session_token().to_owned();
     let bob_tok = world.device(BOB_LAPTOP)?.initial_session_token().to_owned();
-    let mut http = SimHttpPort::new(
-        "probe".to_owned(),
-        std::sync::Arc::clone(&world.server),
-        SimClock::new_root(200),
-    );
+    let mut http = probe_http(&world, 200);
 
     // 1. Bit-flipped ML-DSA-87 AccessEvent signature -> 400 invalid_access_event.
     let mut bad_sig_ev = alice_event.clone();
@@ -426,11 +433,7 @@ pub(crate) fn assert_unauth_and_stale_rotation_hide_owed_descendants(
     let org_id = world.device(LAPTOP)?.user.organization_id.clone();
     let alice_tok = world.device(LAPTOP)?.initial_session_token().to_owned();
     let bob_tok = world.device(BOB_LAPTOP)?.initial_session_token().to_owned();
-    let mut http = SimHttpPort::new(
-        "probe".to_owned(),
-        std::sync::Arc::clone(&world.server),
-        SimClock::new_root(485),
-    );
+    let mut http = probe_http(world, 485);
     let move_path = format!("/containers/{alpha}/move");
     let (alpha_mh, beta_mh) = {
         let srv = world.server()?;

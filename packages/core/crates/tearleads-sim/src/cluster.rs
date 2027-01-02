@@ -2,10 +2,11 @@
 //! clock skew, network partitions, crashes, conflicts, and adversarial attacks.
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use tearleads_client::ports::{ClockPort, RngPort};
 
+use crate::app_device::lock_server;
 use crate::device::{SimDevice, SimDeviceConfig};
 use crate::device_crypto::{ClusterTrustPlane, DeviceIdentityKeys};
 use crate::error::SimError;
@@ -183,6 +184,36 @@ impl SimCluster {
         })
     }
 
+    /// The shared server.
+    ///
+    /// # Errors
+    /// Returns [`SimError::Internal`] if a panic poisoned its lock.
+    pub fn server(&self) -> Result<MutexGuard<'_, SimServer>, SimError> {
+        lock_server(&self.server)
+    }
+
+    /// The device at `dev_idx`.
+    ///
+    /// # Errors
+    /// Returns [`SimError::Internal`] if there is none.
+    pub fn device(&mut self, dev_idx: usize) -> Result<&mut SimDevice, SimError> {
+        self.devices
+            .get_mut(dev_idx)
+            .ok_or_else(|| SimError::Internal(format!("no device {dev_idx}")))
+    }
+
+    /// Device `dev_idx` appends `token` to [`SIM_DOC_ID`].
+    ///
+    /// # Errors
+    /// Returns [`SimError`] on fatal failure or invariant violation.
+    pub fn edit(&mut self, dev_idx: usize, token: &str) -> Result<(), SimError> {
+        self.apply_action(SimAction::EditDocument {
+            dev_idx,
+            doc_id: SIM_DOC_ID.to_owned(),
+            token: token.to_owned(),
+        })
+    }
+
     /// Authenticates every device, loads empty pause sets, hydrates local trees,
     /// and establishes initial WebSocket sessions.
     ///
@@ -338,10 +369,7 @@ impl SimCluster {
     /// # Errors
     /// Returns [`SimError::InvariantViolation`] if any invariant fails.
     pub fn check_invariants(&mut self) -> Result<(), SimError> {
-        let srv = self
-            .server
-            .lock()
-            .map_err(|_| SimError::Internal("server lock poisoned".to_owned()))?;
+        let srv = lock_server(&self.server)?;
         assert_all_invariants(&srv, &mut self.devices, &self.expectations)
     }
 
@@ -350,10 +378,7 @@ impl SimCluster {
     /// # Errors
     /// Returns [`SimError::InvariantViolation`] on divergence or lost updates.
     pub fn assert_converged(&mut self) -> Result<(), SimError> {
-        let srv = self
-            .server
-            .lock()
-            .map_err(|_| SimError::Internal("server lock poisoned".to_owned()))?;
+        let srv = lock_server(&self.server)?;
         assert_cluster_converged(&srv, &mut self.devices, &self.expectations)
     }
 }
@@ -380,9 +405,7 @@ fn seed_server_state(
     trust: &ClusterTrustPlane,
     now_iso: &str,
 ) -> Result<(), SimError> {
-    let mut srv = server
-        .lock()
-        .map_err(|_| SimError::Internal("server lock poisoned".to_owned()))?;
+    let mut srv = lock_server(server)?;
     srv.next_seq = 2;
     for id in identities {
         let _ = srv.register_signing_key(&id.user_id, &id.signing_public_key);

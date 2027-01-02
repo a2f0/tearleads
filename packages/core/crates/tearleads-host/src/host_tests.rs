@@ -1,8 +1,8 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use tearleads_client::ports::{ClockPort, RngPort};
-use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
+use tearleads_client::repos::containers::{get_container, upsert_container};
 use tearleads_engine::blobs::BlobStorePort;
 use zeroize::Zeroizing;
 
@@ -24,33 +24,11 @@ use crate::identity_index::{
 use crate::identity_store::{IDENTITIES_SERVICE, RecoveryKeyStore};
 use crate::keychain::{KeychainBackend, MemoryKeychain};
 use crate::targets::{TargetName, is_signing_fingerprint, validate_api_origin};
+use crate::test_support::{TestDir, container_record};
 
 const FP_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const FP_B: &str = "aaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const FP_C: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
-
-struct TempDirGuard(PathBuf);
-
-impl TempDirGuard {
-    fn new(prefix: &str) -> Result<Self, std::io::Error> {
-        let mut rand = [0_u8; 8];
-        let _ = getrandom::fill(&mut rand);
-        let hex = tearleads_engine::sync::hex_lower(&rand);
-        let path = std::env::temp_dir().join(format!("tearleads-host-{prefix}-{hex}"));
-        fs::create_dir_all(&path)?;
-        Ok(Self(path))
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 #[test]
 fn target_and_origin_validation_enforces_https_except_loopback() {
@@ -321,7 +299,7 @@ fn data_dir_resolution_store_inventory_and_symlink_refusal()
         PathBuf::from("/home/alice/.local/share/tearleads/cli")
     );
 
-    let tmp = TempDirGuard::new("paths")?;
+    let tmp = TestDir::new("paths")?;
     let loc_a = store_location(tmp.path(), TargetName::Development, FP_A)?;
     let loc_c = store_location(tmp.path(), TargetName::Development, FP_C)?;
     ensure_store_directories(tmp.path(), TargetName::Development, &loc_a)?;
@@ -356,10 +334,44 @@ fn data_dir_resolution_store_inventory_and_symlink_refusal()
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn a_private_file_is_only_for_its_owner_and_replaces_nothing()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::io::ErrorKind;
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    use crate::disk_paths::create_private_file;
+
+    let tmp = TestDir::new("private-file")?;
+    let file = tmp.path().join("file");
+    drop(create_private_file(&file)?);
+    assert_eq!(fs::metadata(&file)?.permissions().mode() & 0o777, 0o600);
+    fs::write(&file, b"kept")?;
+
+    let missing = tmp.path().join("missing");
+    let link = tmp.path().join("link");
+    let dangling = tmp.path().join("dangling");
+    symlink(&file, &link)?;
+    symlink(&missing, &dangling)?;
+    for taken in [file.as_path(), &link, &dangling, tmp.path()] {
+        let refused = create_private_file(taken).map_err(|err| err.kind());
+        assert_eq!(
+            refused.err(),
+            Some(ErrorKind::AlreadyExists),
+            "{}",
+            taken.display()
+        );
+    }
+    assert_eq!(fs::read(&file)?, b"kept");
+    assert!(!missing.exists());
+    Ok(())
+}
+
 #[test]
 fn disk_blob_store_roundtrip_tamper_and_symlink_refusal() -> Result<(), Box<dyn std::error::Error>>
 {
-    let tmp = TempDirGuard::new("blobs")?;
+    let tmp = TestDir::new("blobs")?;
     let blobs_dir = tmp.path().join("raw-blobs");
     fs::create_dir_all(&blobs_dir)?;
     let name_key = Zeroizing::new([0x11_u8; 32]);
@@ -420,7 +432,7 @@ fn disk_blob_store_roundtrip_tamper_and_symlink_refusal() -> Result<(), Box<dyn 
 #[test]
 fn persistent_and_ephemeral_account_store_roundtrip_and_wrong_key_refusal()
 -> Result<(), Box<dyn std::error::Error>> {
-    let tmp = TempDirGuard::new("account")?;
+    let tmp = TestDir::new("account")?;
     let signing_key = [0x99_u8; 32];
     {
         let mut acct = NativeAccountStore::open_persistent(
@@ -432,21 +444,7 @@ fn persistent_and_ephemeral_account_store_roundtrip_and_wrong_key_refusal()
         )?;
         upsert_container(
             acct.db_mut(),
-            &ContainerRecord {
-                id: "ctr-root".to_owned(),
-                organization_id: "org-1".to_owned(),
-                parent_id: None,
-                metadata_document_id: None,
-                system_slot: None,
-                display_name: Some("Workspace".to_owned()),
-                icon: None,
-                effective_access_level: "admin".to_owned(),
-                root_lane_member: true,
-                local_created_at: "2026-01-01T00:00:00.000Z".to_owned(),
-                local_updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
-                server_created_at: None,
-                server_updated_at: None,
-            },
+            &container_record("ctr-root", None, "Workspace", "admin"),
         )?;
         acct.blobs_mut().write_blob("k1", b"blob-payload")?;
         acct.close_now();

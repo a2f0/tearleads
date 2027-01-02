@@ -1,7 +1,7 @@
 //! `tearleads provenance export` and offline `tearleads provenance verify`
 //! commands for strict-witnessed `.tlproof` v1 bundles (`#4643` Phase 5).
 
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,6 +13,7 @@ use tearleads_engine::provenance::{
     ExportDocumentProvenanceParams, VerifiedProvenanceBundleReport,
     verify_provenance_bundle_offline, verify_provenance_report_to_json,
 };
+use tearleads_host::disk_paths::create_private_file;
 use tearleads_host::keychain::KeychainBackend;
 
 use super::document_session::with_document_session;
@@ -109,17 +110,6 @@ fn sibling_temp_path(target: &Path, attempt: u64) -> PathBuf {
         .map_or_else(|| PathBuf::from(&tmp_name), |p| p.join(&tmp_name))
 }
 
-fn create_new_0600(path: &Path) -> std::io::Result<fs::File> {
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    opts.open(path)
-}
-
 /// Writes and syncs `contents` to the just-created `file`, removing `path` on failure.
 fn write_synced(mut file: fs::File, path: &Path, contents: &str) -> std::io::Result<()> {
     let write_res = file
@@ -149,7 +139,7 @@ fn bundle_write_error(path: &Path, err: &std::io::Error) -> CliError {
 fn create_sibling_temp_file(target: &Path) -> Result<(PathBuf, fs::File), CliError> {
     for attempt in 0..16_u64 {
         let candidate = sibling_temp_path(target, attempt);
-        match create_new_0600(&candidate) {
+        match create_private_file(&candidate) {
             Ok(file) => return Ok((candidate, file)),
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(err) => return Err(bundle_write_error(target, &err)),
@@ -181,7 +171,7 @@ pub(crate) fn write_bundle_file(path: &Path, contents: &str, force: bool) -> Res
                         | std::io::ErrorKind::PermissionDenied
                 ) =>
             {
-                create_new_0600(path).and_then(|file| write_synced(file, path, contents))
+                create_private_file(path).and_then(|file| write_synced(file, path, contents))
             }
             other => other,
         }
