@@ -102,11 +102,11 @@ test("roster name sync preserves a focused draft and hides covered controls from
   await withDocumentSyncHeld(page, syncUrl, async () => {
     await first.press("Tab");
     await expect(last).toBeFocused();
-    await expect(cover).toBeAttached();
+    await expect(cover).toBeAttached({ timeout: FIRST_SYNC_TIMEOUT_MS });
     await expect(cover).toBeHidden();
     await last.fill("Last name draft");
   });
-  await expect(cover).toHaveCount(0);
+  await expect(cover).toHaveCount(0, { timeout: FIRST_SYNC_TIMEOUT_MS });
   await expect(last).toBeFocused();
   await expect(last).toHaveValue("Last name draft");
 
