@@ -203,7 +203,8 @@ pub(crate) fn handle_account_route(
 ) -> Option<HttpResponse> {
     let (pathname, query) = path.split_once('?').unwrap_or((path, ""));
     if req.method == HttpMethod::Put && pathname == "/auth/device-state" {
-        return Some(commit_device_state(srv, user_id, req));
+        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        return Some(commit_device_state(srv, user_id, &body));
     }
     if req.method == HttpMethod::Put
         && let Some(rest) = pathname.strip_prefix("/organizations/")
@@ -377,11 +378,11 @@ fn list_device_states(srv: &SimServer, subject: &str, query: &str) -> HttpRespon
     json_response(200, &json!({ "head": account.chain.head, "links": links }))
 }
 
-fn commit_device_state(srv: &mut SimServer, user_id: &str, req: &HttpRequest) -> HttpResponse {
-    let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+/// Stores the next state of a user's device chain.
+pub(crate) fn commit_device_state(srv: &mut SimServer, user: &str, body: &Value) -> HttpResponse {
     let field = |name: &str| body.get(name).cloned().unwrap_or(Value::Null);
     let link = field("link");
-    let (Some(account), Some(state)) = (srv.accounts.get_mut(user_id), link.get("state")) else {
+    let (Some(account), Some(state)) = (srv.accounts.get_mut(user), link.get("state")) else {
         return not_found();
     };
     let Ok((parsed_state, state_hash)) = parse_device_state(state) else {
@@ -400,7 +401,7 @@ fn commit_device_state(srv: &mut SimServer, user_id: &str, req: &HttpRequest) ->
             &json!({ "code": "user_device_state_conflict", "error": "device chain moved" }),
         );
     }
-    let head = json!({ "userId": user_id, "version": version, "stateHash": state_hash });
+    let head = json!({ "userId": user, "version": version, "stateHash": state_hash });
     let root_fp = account
         .identity
         .get("signingKeyFingerprint")
@@ -434,14 +435,12 @@ fn commit_device_state(srv: &mut SimServer, user_id: &str, req: &HttpRequest) ->
     account.chain.sealed_user_keyring = field("sealedUserKeyring");
 
     for pk in &added_keys {
-        let _ = srv.register_signing_key(user_id, pk);
+        let _ = srv.register_signing_key(user, pk);
     }
     let stale_fps: Vec<String> = srv
         .user_by_fingerprint
         .iter()
-        .filter(|&(fp, owner)| {
-            owner == user_id && fp != &root_fp && !active_device_fps.contains(fp)
-        })
+        .filter(|&(fp, owner)| owner == user && fp != &root_fp && !active_device_fps.contains(fp))
         .map(|(fp, _)| fp.clone())
         .collect();
     for fp in stale_fps {
@@ -450,7 +449,7 @@ fn commit_device_state(srv: &mut SimServer, user_id: &str, req: &HttpRequest) ->
     }
     sync_org_directory_on_device_state(
         srv,
-        user_id,
+        user,
         &state_hash,
         new_key_epoch,
         new_enc_pk.as_deref(),

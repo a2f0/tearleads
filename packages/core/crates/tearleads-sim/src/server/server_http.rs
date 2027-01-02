@@ -8,7 +8,7 @@ use tearleads_client::ports::{
     HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError,
 };
 
-use crate::request_log::{OBJECT_STORE, SimRequestOutcome};
+use crate::request_log::logged_path;
 use crate::rng::SimClock;
 use crate::server_access::user_can_read_document;
 use crate::server_account::handle_account_route;
@@ -17,6 +17,7 @@ use crate::server_http_blobs::{handle_blob_route, handle_r2_signed_request};
 use crate::server_http_docs::{handle_document_pulls, handle_document_sync};
 use crate::server_mutations::handle_mutation_route;
 use crate::server_projections::handle_projection_route;
+use crate::server_register::handle_register;
 use crate::server_types::SimServer;
 use crate::server_verify::verify_auth_challenge_signature;
 use crate::transparency::wire::dispatch_api_with_transparency;
@@ -99,16 +100,8 @@ impl HttpPort for SimHttpPort {
             .lock()
             .map_err(|_| PortError::Io("sim server lock poisoned".to_owned()))?;
         let result = self.answer(&mut srv, req);
-        let outcome = result
-            .as_ref()
-            .map_or(SimRequestOutcome::Unreachable, |resp| {
-                SimRequestOutcome::Answered(resp.status)
-            });
-        let path = req.url.strip_prefix(SIM_API_ORIGIN).map_or_else(
-            || req.url.replacen(SIM_R2_ORIGIN, OBJECT_STORE, 1),
-            str::to_owned,
-        );
-        srv.requests.record(&self.device_id, req, &path, outcome);
+        let path = logged_path(SIM_API_ORIGIN, &req.url);
+        srv.requests.record(&self.device_id, req, &path, &result);
         result
     }
 }
@@ -182,6 +175,10 @@ pub(crate) fn route_api_request(
     path: &str,
     now_iso: &str,
 ) -> HttpResponse {
+    if req.method == HttpMethod::Post && path == "/auth/register" {
+        let body = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        return handle_register(srv, device_id, &body, now_iso);
+    }
     if req.method == HttpMethod::Post && path.starts_with("/auth/") {
         return handle_auth(srv, device_id, req, path);
     }

@@ -19,6 +19,12 @@ export const RUST_LIVE_API_SUITES: readonly RustLiveApiSuite[] = [
     targetName: "live_api_parity",
   },
   {
+    pkg: "tearleads-sim",
+    targetFlag: "--test",
+    targetKind: "test",
+    targetName: "live_server_parity",
+  },
+  {
     pkg: "tearleads-cli",
     targetFlag: "--test",
     targetKind: "test",

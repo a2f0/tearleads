@@ -34,3 +34,4 @@ zeroize.workspace = true
 [dev-dependencies]
 bolero.workspace = true
 loro.workspace = true
+tearleads-host = { path = "../tearleads-host", default-features = false }

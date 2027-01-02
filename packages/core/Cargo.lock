@@ -2509,6 +2509,7 @@ dependencies = [
  "tearleads-client",
  "tearleads-core",
  "tearleads-engine",
+ "tearleads-host",
  "tearleads-proto",
  "tearleads-runtime",
  "tearleads-sqlite",

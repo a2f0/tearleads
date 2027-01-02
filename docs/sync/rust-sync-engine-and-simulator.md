@@ -196,17 +196,40 @@ simulated clock, so a seed always gives the same run.
 
 ### Where the simulator differs from the API
 
-A budget holds only for what the simulator shares with the API. It does not
-share:
+A budget holds only for what the simulator shares with the API.
+[`live_server_parity.rs`](../../packages/core/crates/tearleads-sim/tests/live_server_parity.rs)
+checks that. It registers a user, runs the same seeded actions on their two
+devices against `SimServer` and against the real API, and compares after every
+action:
+
+- each request with its status, and its code if it was refused,
+- the folders and notes that each change listing names, and the lanes that it
+  refuses,
+- what both devices show, with the contents of files, and what they could not
+  sync.
+
+`bun run test:rust-live-api` runs it. `AppWorld::register` makes such a world,
+with `AppApi::simulated()` or `AppApi::at(origin, …)`. Its devices have no
+WebSocket, so both APIs give the same order of requests. Paths of the object
+store are not compared, because each store lays out its own.
+
+A difference is a fault of the simulator until shown otherwise. Fix it there and
+keep a test in
+[`app_register_tests.rs`](../../packages/core/crates/tearleads-sim/src/app_register_tests.rs),
+and never teach the comparison to ignore it.
+
+The simulator does not share:
 
 - **Requests that TypeScript sends.** A device sends what the engine asks for.
   The app adds the billing read, a root listing when Explorer opens or system
   folders are set up, and every workflow outside sync, so the budgets of the
   app's request-volume tests are higher.
 - **Creating, moving, sharing, and device removal.** `SimServer` serves
-  verified `POST /containers/with-metadata-document`, `POST /documents`,
+  `POST /auth/register`, where it verifies the folder and document events but
+  takes the identity proof, the device state, and the group policies as given.
+  It also serves verified `POST /containers/with-metadata-document`, `POST /documents`,
   `POST /documents/:id/link`, `POST /documents/:id/unlink`,
-  `GET /documents/:id/dek-log`,
+  `GET /documents/:id/dek-log`, `GET /containers/:id/kek-log`,
   `POST /containers/:id/{move,share,rekey,revoke,recite}` (including `409
   container_descendant_rekeys_required` carried descendant rekeys), and
   `PUT /organizations/:id/groups/:gid/policy-commit` alongside
