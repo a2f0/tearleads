@@ -345,24 +345,10 @@ fn local_intents_coalesce_with_cas_and_notices_prune_overflow() {
     let mut conn = open_db();
 
     let intent = LocalIntentRecord {
-        id: "rev-1".to_owned(),
-        lane: LocalIntentLane::ContainerMove,
-        intent_type: "container.move".to_owned(),
-        subject_id: "root-1".to_owned(),
-        local_id: None,
         target_container_id: "dest-1".to_owned(),
-        source_container_id: None,
-        replace_linked_containers: false,
-        remote_container_id: None,
-        remote_metadata_document_id: None,
-        remote_metadata_access_state_hash: None,
-        sync_status: LocalIntentSyncStatus::Pending,
-        hold: LocalIntentHold::None,
-        failure_code: None,
-        last_error: None,
-        last_attempted_at: None,
         created_at: "2026-01-01".to_owned(),
         updated_at: "2026-01-01".to_owned(),
+        ..sample_pending_intent("rev-1", LocalIntentLane::ContainerMove, "root-1")
     };
     upsert_local_intent(&mut conn, &intent).unwrap();
     let coalesced = LocalIntentRecord {
