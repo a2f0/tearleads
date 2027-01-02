@@ -7,11 +7,12 @@ use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, LocalKeyringScope, LocalSecretContext, PortError, RngPort,
     WrappedLocalSecretEnvelope, WrappingKeyHandle, WrappingKeyPort,
 };
+use tearleads_core::dates::format_epoch_ms_iso;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_engine::keyring::{
     AES_GCM_IV_BYTES, AES_GCM_WRAPPING_ALGORITHM, LOCAL_KEYRING_WIRE_VERSION,
-    WRAPPED_LOCAL_SECRET_FORMAT, assert_unwrappable_aes_gcm_envelope, format_unix_ms_iso8601,
-    normalize_scope, secret_additional_data, wrapping_key_scope_hash,
+    WRAPPED_LOCAL_SECRET_FORMAT, assert_unwrappable_aes_gcm_envelope, normalize_scope,
+    secret_additional_data, wrapping_key_scope_hash,
 };
 use zeroize::Zeroizing;
 
@@ -211,7 +212,7 @@ where
                 scope: normalize_scope(&context.scope)
                     .map_err(|err| PortError::InvalidInput(err.to_string()))?,
             },
-            wrapped_at: format_unix_ms_iso8601(self.clock.now_ms()),
+            wrapped_at: format_epoch_ms_iso(self.clock.now_ms()),
         })
     }
 

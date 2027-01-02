@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use tearleads_core::canonical::compare_canonical_strings;
-use tearleads_host::clock_rng::format_utc_iso_ms;
+use tearleads_core::dates::format_epoch_ms_iso;
 
 use crate::error::CliError;
 use crate::secrets::env_file::is_env_file_name;
@@ -283,7 +283,7 @@ fn read_secret_file(
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-    let modified_at = format_utc_iso_ms(mtime_ms);
+    let modified_at = format_epoch_ms_iso(mtime_ms);
     let content = classify_file_bytes(&name, bytes);
     Ok(Some(MatrixSecretsFile {
         name,

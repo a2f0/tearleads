@@ -9,6 +9,7 @@ use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, LocalKeyringScope, LocalSecretContext, PortError, RngPort,
     WrappedLocalSecretEnvelope, WrappingKeyHandle, WrappingKeyPort,
 };
+use tearleads_core::dates::format_epoch_ms_iso;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use zeroize::Zeroizing;
 
@@ -18,7 +19,7 @@ use super::{
     AES_GCM_IV_BYTES, KeyringError, LOCAL_KEYRING_WIRE_VERSION, WRAPPED_LOCAL_SECRET_FORMAT,
     assert_envelope_context_matches, assert_non_empty_str, assert_unwrappable_aes_gcm_envelope,
     codec::{parse_envelope, serialize_envelope},
-    context_json_value, format_unix_ms_iso8601, normalize_scope,
+    context_json_value, normalize_scope,
 };
 
 /// Provider label emitted by PIN-wrapped envelopes (`PIN_CODE_PROVIDER`).
@@ -366,7 +367,7 @@ where
                 scope: normalize_scope(&context.scope)
                     .map_err(|err| PortError::InvalidInput(err.to_string()))?,
             },
-            wrapped_at: format_unix_ms_iso8601(self.clock.now_ms()),
+            wrapped_at: format_epoch_ms_iso(self.clock.now_ms()),
         })
     }
 

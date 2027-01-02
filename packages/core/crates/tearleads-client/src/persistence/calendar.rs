@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use tearleads_core::canonical::{StringSet, compare_canonical_strings};
+use tearleads_core::dates::days_in_month;
 
 use super::projections::{cap_utf16, normalize_document_search_text};
 use super::search::trim_js_whitespace;
@@ -126,25 +127,6 @@ fn parse_digits(bytes: &[u8]) -> Option<u32> {
     Some(acc)
 }
 
-const fn is_leap_year(year: u32) -> bool {
-    (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400)
-}
-
-const fn days_in_month(year: u32, month: u32) -> u32 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            if is_leap_year(year) {
-                29
-            } else {
-                28
-            }
-        }
-        _ => 0,
-    }
-}
-
 /// Checks whether `value` is a valid ISO calendar date `YYYY-MM-DD`.
 #[must_use]
 pub fn is_valid_iso_calendar_date(value: &str) -> bool {
@@ -161,7 +143,7 @@ pub fn is_valid_iso_calendar_date(value: &str) -> bool {
     let Some(day) = bytes.get(8..10).and_then(parse_digits) else {
         return false;
     };
-    (1..=12).contains(&month) && day >= 1 && day <= days_in_month(year, month)
+    (1..=days_in_month(i64::from(year), month)).contains(&day)
 }
 
 /// Checks whether `value` is a valid 24-hour clock time `HH:MM`.

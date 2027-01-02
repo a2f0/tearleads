@@ -13,6 +13,7 @@ use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
 };
 use tearleads_client::repos::{RepoError, try_in_savepoint};
+use tearleads_core::dates::format_epoch_ms_iso;
 
 use crate::crdt::document_shape::set_document_text;
 use crate::crdt::{
@@ -22,7 +23,6 @@ use crate::crdt::{
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 
 use super::SeedError;
-use super::calendar_resolve::format_utc_iso_timestamp;
 use super::deterministic::{SYNC_REFUSALS_NAMESPACE, derive_seed_local_id, derive_seed_uuid};
 use super::refusals::{
     BlockedContainerCreateIds, OUTBOUND_DOCUMENT_REFUSALS, REFUSED_DOCUMENT_MOVES,
@@ -53,7 +53,7 @@ where
     S: StoragePort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let ts = format_utc_iso_timestamp(clock.now_ms());
+    let ts = format_epoch_ms_iso(clock.now_ms());
     let key = input.signing_private_key;
     let detached_org = derive_seed_uuid(key, SYNC_REFUSALS_NAMESPACE, "detached-former-team-org")?;
 

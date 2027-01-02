@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use tearleads_core::canonical::{CanonicalJson, StringSet};
+use tearleads_core::dates::{days_in_month, ymd_to_unix_days};
 
 use super::BackupError;
 
@@ -183,36 +184,6 @@ fn parse_ascii_digits(bytes: &[u8]) -> Option<u32> {
     Some(acc)
 }
 
-const fn is_leap_year(year: i64) -> bool {
-    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
-}
-
-const fn days_in_month(year: i64, month: u32) -> u32 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            if is_leap_year(year) {
-                29
-            } else {
-                28
-            }
-        }
-        _ => 0,
-    }
-}
-
-/// Howard Hinnant's civil-to-epoch-days conversion (1970-01-01 = 0).
-const fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let m = month as i64;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + (day as i64) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
 /// Parses an ISO-8601 date or timestamp into UTC milliseconds since Unix epoch.
 ///
 /// Accepts `YYYY-MM-DD` and `YYYY-MM-DD[T ]HH:MM(:SS(.f+))?(Z|[+-]HH:MM)`.
@@ -234,10 +205,10 @@ pub fn parse_iso_timestamp_ms(raw: &str) -> Option<i64> {
         return None;
     }
     let day = parse_ascii_digits(bytes.get(8..10)?)?;
-    if !(1..=12).contains(&month) || day < 1 || day > days_in_month(year, month) {
+    if !(1..=days_in_month(year, month)).contains(&day) {
         return None;
     }
-    let day_ms = days_from_civil(year, month, day).checked_mul(86_400_000)?;
+    let day_ms = ymd_to_unix_days(year, month, day).checked_mul(86_400_000)?;
     if bytes.len() == 10 {
         return Some(day_ms);
     }
