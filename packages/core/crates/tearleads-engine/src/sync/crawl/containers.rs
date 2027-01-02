@@ -81,30 +81,26 @@ impl ContainerLanePageStep {
         next_watermark: None,
     };
 
-    /// What follows a page that was read from `watermark` on. Another page has to start
-    /// somewhere else. `kind` says which lane it is in a refusal.
-    pub(in crate::sync) fn after_page(
+    /// Checks the step after a page that was read from `watermark` on. None follows a page
+    /// that was not applied, and another one has to start somewhere else. `kind` says which
+    /// lane it is in a refusal.
+    pub(in crate::sync) fn checked(
+        mut self,
         kind: &str,
-        (applied, has_more): (bool, bool),
         watermark: Option<&SyncWatermarkWire>,
-        next_watermark: Option<SyncWatermarkWire>,
     ) -> Result<Self, SyncError> {
-        let has_more = applied && has_more;
-        if has_more && next_watermark.is_none() {
+        self.has_more &= self.applied;
+        if self.has_more && self.next_watermark.is_none() {
             return Err(SyncError::Protocol(format!(
                 "{kind} lane returned hasMore: true without nextWatermark"
             )));
         }
-        if has_more && watermark == next_watermark.as_ref() {
+        if self.has_more && watermark == self.next_watermark.as_ref() {
             return Err(SyncError::Protocol(format!(
                 "{kind} lane watermark failed to advance across pages"
             )));
         }
-        Ok(Self {
-            applied,
-            has_more,
-            next_watermark,
-        })
+        Ok(self)
     }
 }
 
@@ -188,8 +184,12 @@ where
                 outcome,
                 &mut ignored_root_items,
             )? == PageApplication::Applied;
-            let page = (applied, has_more);
-            ContainerLanePageStep::after_page("parent", page, input.watermark, next_watermark)
+            let step = ContainerLanePageStep {
+                applied,
+                has_more,
+                next_watermark,
+            };
+            step.checked("parent", input.watermark)
         }
     }
 }
@@ -277,8 +277,12 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
             }
             validate_root_ids_page_items(&items)?;
             entry.last_page_root_items = items;
-            let (page, watermark) = ((true, has_more), entry.watermark.as_ref());
-            ContainerLanePageStep::after_page("parent", page, watermark, next_watermark)
+            let step = ContainerLanePageStep {
+                applied: true,
+                has_more,
+                next_watermark,
+            };
+            step.checked("parent", entry.watermark.as_ref())
         }
         ContainerParentLaneResult::Page {
             items,
@@ -327,8 +331,12 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
                     .unwrap_or_default()
                     .to_vec();
             }
-            let (page, watermark) = ((applied, has_more), entry.watermark.as_ref());
-            ContainerLanePageStep::after_page("parent", page, watermark, next_watermark)
+            let step = ContainerLanePageStep {
+                applied,
+                has_more,
+                next_watermark,
+            };
+            step.checked("parent", entry.watermark.as_ref())
         }
     }
 }

@@ -90,8 +90,12 @@ fn apply_document_lane_batch_result<S: StoragePort + ?Sized, R: RngPort + ?Sized
             if applied {
                 entry.outcome.applied_pages += 1;
             }
-            let (page, watermark) = ((applied, has_more), entry.watermark.as_ref());
-            ContainerLanePageStep::after_page("document", page, watermark, next_watermark)
+            let step = ContainerLanePageStep {
+                applied,
+                has_more,
+                next_watermark,
+            };
+            step.checked("document", entry.watermark.as_ref())
         }
     }
 }

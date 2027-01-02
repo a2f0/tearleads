@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::{
     TombstoneReason, get_container, get_container_tombstone,
@@ -17,9 +17,11 @@ use super::sync_document_voids_tests::{
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::sync::SyncError;
 use crate::sync::containers::{
-    ContainerDocumentLaneRequest, ContainerParentLaneRequest, crawl_container_parent_lane,
-    query_container_document_lanes, query_container_parent_lanes,
+    ContainerDocumentLaneRequest, ContainerParentLaneRequest, MAX_CONTAINER_READ_BATCH_LIMIT,
+    MAX_CONTAINER_READ_LANES, crawl_container_parent_lane, query_container_document_lanes,
+    query_container_parent_lanes,
 };
+use crate::sync::crawl::containers::rows_per_lane;
 use crate::test_support::{
     FixedClock, TempTestDir, open_chacha_db, read_document_head, seed_document_stub,
     seed_unlisted_container,
@@ -28,28 +30,52 @@ use crate::test_support::{
 #[test]
 fn container_lane_wire_refuses_pages_that_were_not_asked_for() {
     let clock = FixedClock(1_765_000_000_000);
-    let bad_ids_only = test_lane_page_resp("root", &json!([]), &json!([]));
+    let full = test_lane_page_resp("root", &json!([]), &json!([]));
+    let ids = json!({ "items": [], "hasMore": false, "nextWatermark": null });
+    let ids = json!({ "results": [{ "laneId": "root", "idsPage": ids }] });
+    let twice = json!({ "results": [full["results"][0], full["results"][0]] });
+    for (ids_only, answer, why) in [
+        (true, &full, "received full page for idsOnly parent lane"),
+        (false, &ids, "received idsPage for non-idsOnly parent lane"),
+        (
+            false,
+            &twice,
+            "duplicate laneId in parent-lanes response: root",
+        ),
+    ] {
+        let mut http = ScriptedHttp::new(vec![json_resp(200, answer)]);
+        let root = ContainerParentLaneRequest {
+            lane_id: "root".to_owned(),
+            parent_id: None,
+            watermark: None,
+            limit: Some(10),
+            ids_only,
+        };
+        let mut client = authed_client(&mut http, &clock);
+        let refused = query_container_parent_lanes(&mut client, &[root]).unwrap_err();
+        assert!(refused.to_string().contains(why), "{refused}");
+    }
+
     let mut heads = test_lane_page_resp("docs:ctr-1", &json!([]), &json!([]));
     heads["results"][0]["page"]["heads"] = json!([]);
-    let mut http = ScriptedHttp::new(vec![json_resp(200, &bad_ids_only), json_resp(200, &heads)]);
-    let mut client = authed_client(&mut http, &clock);
-
-    assert!(matches!(
-        query_container_parent_lanes(
-            &mut client,
-            &[ContainerParentLaneRequest {
-                lane_id: "root".to_owned(),
-                parent_id: None,
-                watermark: None,
-                limit: Some(10),
-                ids_only: true,
-            }],
-        ),
-        Err(SyncError::Protocol(_))
-    ));
+    let mut http = ScriptedHttp::new(vec![json_resp(200, &heads)]);
     let lanes = [document_lane("docs:ctr-1", "ctr-1")];
+    let mut client = authed_client(&mut http, &clock);
     let refused = query_container_document_lanes(&mut client, &lanes).unwrap_err();
     assert!(refused.to_string().contains("must not return heads"));
+}
+
+/// The server refuses a request for more rows than that.
+#[test]
+fn the_lanes_of_one_request_share_its_rows() {
+    for lanes in 1..=MAX_CONTAINER_READ_LANES {
+        let rows = rows_per_lane(lanes);
+        let all = u32::try_from(lanes).unwrap() * rows;
+        assert!(
+            rows >= 1 && all <= MAX_CONTAINER_READ_BATCH_LIMIT,
+            "{lanes}"
+        );
+    }
 }
 
 #[test]
@@ -179,6 +205,58 @@ fn lane_tombstones_and_pull_batch_refuse_cross_lane_and_unrequested_ids() {
         crawl_notes(&mut db, &mut client, "ctr-1", "2026-04-01T00:00:00Z"),
         Err(SyncError::Protocol(_))
     ));
+}
+
+/// Otherwise a crawl would never end, or would miss what follows.
+#[test]
+fn a_lane_refuses_another_page_that_starts_nowhere_or_at_the_same_place() {
+    let dir = TempTestDir::new("lane-paging");
+    let mut db = open_chacha_db(&dir, "lane-p.db", 0x5a);
+    let clock = FixedClock(1_765_000_000_000);
+    let now = "2026-04-01T00:00:00Z";
+    let mut crawl = |kind: &str, pages: [(bool, &Value); 2]| {
+        let lane = if kind == "parent" {
+            "parent:parent-a"
+        } else {
+            "docs:ctr-1"
+        };
+        let pages = pages.map(|(has_more, mark)| {
+            let mut answer = test_lane_page_resp(lane, &json!([]), &json!([]));
+            answer["results"][0]["page"]["hasMore"] = json!(has_more);
+            answer["results"][0]["page"]["nextWatermark"] = mark.clone();
+            json_resp(200, &answer)
+        });
+        let mut http = ScriptedHttp::new(pages.into());
+        let mut client = authed_client(&mut http, &clock);
+        if kind == "parent" {
+            crawl_container_parent_lane(&mut db, &mut client, Some("parent-a"), "r1", now)
+                .map(|crawled| crawled.pages_fetched)
+        } else {
+            crawl_notes(&mut db, &mut client, "ctr-1", now).map(|crawled| crawled.pages_fetched)
+        }
+    };
+    for (kind, id) in [("parent", "ctr-9"), ("document", "doc-9")] {
+        let mark = json!({ "id": id, "updatedAt": now });
+        let mut refused = |pages| crawl(kind, pages).unwrap_err().to_string();
+        let nowhere = refused([(true, &Value::Null), (false, &Value::Null)]);
+        assert!(
+            nowhere.contains(&format!(
+                "{kind} lane returned hasMore: true without nextWatermark"
+            )),
+            "{nowhere}"
+        );
+        let same = refused([(true, &mark), (true, &mark)]);
+        assert!(
+            same.contains(&format!(
+                "{kind} lane watermark failed to advance across pages"
+            )),
+            "{same}"
+        );
+    }
+    // The last page may name the place again, as no other one is read from there.
+    let mark = json!({ "id": "doc-10", "updatedAt": "2026-04-01T00:00:01Z" });
+    let pages = crawl("document", [(true, &mark), (false, &mark)]).unwrap();
+    assert_eq!(pages, 2);
 }
 
 /// The first page of the documents of a folder.
