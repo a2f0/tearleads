@@ -6,30 +6,20 @@ import { useCompactRoutedMode } from "@tearleads/windowing";
 import {
   type ChangeEvent,
   type RefObject,
-  type UIEvent,
-  useCallback,
-  useContext,
   useId,
   useMemo,
   useRef,
 } from "react";
 import { classNames } from "../../components/shared/classNames";
-import {
-  DocumentContext,
-  useDocument,
-} from "../../stores/documents/DocumentsProvider";
+import { useDocument } from "../../stores/documents/DocumentsProvider";
 import { DocumentFind } from "../shared/find/DocumentFind";
-import type { DocumentFindCloseReason } from "../shared/find/DocumentFindBar";
 import {
   HighlightedTextSpans,
-  readElementSelectionText,
   useScrollToActiveFindMatch,
 } from "../shared/find/HighlightedTextContent";
-import type { TextMatchRange } from "../shared/find/textMatchRanges";
-import {
-  type TextDocumentFindModel,
-  useTextDocumentFind,
-} from "../shared/find/useTextDocumentFind";
+import { useEditorFindBackdrop } from "../shared/find/useEditorFindBackdrop";
+import { useEditorTextFind } from "../shared/find/useEditorTextFind";
+import type { TextDocumentFindModel } from "../shared/find/useTextDocumentFind";
 import {
   StructuredDocument,
   StructuredDocumentField,
@@ -124,26 +114,11 @@ function JsonFileEditFields(params: {
     ready,
   } = params;
   const fileName = fields.fileName ?? "";
-  const backdropRef = useRef<HTMLDivElement>(null);
-  const showBackdrop = find.isOpen && find.matches.length > 0;
-
-  const handleScroll = useCallback((event: UIEvent<HTMLTextAreaElement>) => {
-    const backdrop = backdropRef.current;
-    if (!backdrop) {
-      return;
-    }
-    backdrop.scrollTop = event.currentTarget.scrollTop;
-    backdrop.scrollLeft = event.currentTarget.scrollLeft;
-  }, []);
-
-  useScrollToActiveFindMatch({
-    isOpen: find.isOpen,
-    matchHostRef: backdropRef,
-    mirrorContainerRef: backdropRef,
-    scrollContainerRef: editorRef,
-    scrollRevision: find.scrollRevision,
-    showHighlights: showBackdrop,
-    syncKey: draftText,
+  const { backdrop, handleScroll } = useEditorFindBackdrop({
+    className: "json-file-content-backdrop",
+    editorRef,
+    find,
+    text: draftText,
   });
 
   return (
@@ -175,20 +150,7 @@ function JsonFileEditFields(params: {
         )}
         <DocumentFind className="json-file-find-bar" find={find} />
         <div className="json-file-content-stage">
-          {showBackdrop ? (
-            <div
-              aria-hidden="true"
-              className="json-file-content-backdrop document-find-backdrop"
-              ref={backdropRef}
-            >
-              <HighlightedTextSpans
-                activeIndex={find.activeIndex}
-                matches={find.matches}
-                text={draftText}
-                trailingNewlineSentinel
-              />
-            </div>
-          ) : null}
+          {backdrop}
           <textarea
             id={contentInputId}
             aria-label="JSON content"
@@ -208,68 +170,6 @@ function JsonFileEditFields(params: {
       </div>
     </div>
   );
-}
-
-function useJsonFileFindController(params: {
-  readonly containerRef: RefObject<HTMLDivElement | null>;
-  readonly editorRef: RefObject<HTMLTextAreaElement | null>;
-  readonly isEditing: boolean;
-  readonly preRef: RefObject<HTMLPreElement | null>;
-  readonly ready: boolean;
-  readonly searchableText: string;
-}): TextDocumentFindModel {
-  const { containerRef, editorRef, isEditing, preRef, ready, searchableText } =
-    params;
-  const activeDocument = useContext(DocumentContext);
-
-  const getSelectedText = useCallback((): string | null => {
-    if (!isEditing) {
-      return readElementSelectionText(preRef.current);
-    }
-    const editor = editorRef.current;
-    if (!editor || document.activeElement !== editor) {
-      return null;
-    }
-    const start = editor.selectionStart ?? 0;
-    const end = editor.selectionEnd ?? 0;
-    return end > start ? editor.value.slice(start, end) : null;
-  }, [editorRef, isEditing, preRef]);
-
-  const handleClose = useCallback(
-    (closingMatch: TextMatchRange | null, reason: DocumentFindCloseReason) => {
-      if (reason === "editor-escape" || reason === "toolbar-toggle") {
-        return;
-      }
-      if (!isEditing) {
-        (preRef.current ?? containerRef.current)?.focus();
-        return;
-      }
-      const editor = editorRef.current;
-      if (!editor || editor.disabled) {
-        return;
-      }
-      editor.focus();
-      if (
-        reason === "bar-escape" &&
-        closingMatch &&
-        closingMatch.start >= 0 &&
-        closingMatch.end <= editor.value.length
-      ) {
-        editor.setSelectionRange(closingMatch.start, closingMatch.end);
-      }
-    },
-    [containerRef, editorRef, isEditing, preRef],
-  );
-
-  return useTextDocumentFind({
-    containerRef,
-    disabled: !ready,
-    documentKey: activeDocument,
-    getSelectedText,
-    onClose: handleClose,
-    text: searchableText,
-    toolbarActionId: "json-file-document-find",
-  });
 }
 
 export function JsonFileFields(params: {
@@ -317,13 +217,14 @@ export function JsonFileFields(params: {
     onChangeText,
     text: safeText,
   });
-  const find = useJsonFileFindController({
+  const find = useEditorTextFind({
     containerRef,
     editorRef,
     isEditing,
-    preRef,
+    readTextRef: preRef,
     ready,
-    searchableText: isEditing ? draftText : safeText,
+    text: isEditing ? draftText : safeText,
+    toolbarActionId: "json-file-document-find",
   });
 
   return (

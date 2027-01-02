@@ -6,8 +6,8 @@ import {
   useMemo,
   useReducer,
   useRef,
-  useState,
 } from "react";
+import type { DocumentFindBarModel } from "./DocumentFind";
 import type { DocumentFindCloseReason } from "./DocumentFindBar";
 import { usePendingInitialFindQuery } from "./DocumentFindInitialQuery";
 import { useDocumentFindSuppressed } from "./DocumentFindScope";
@@ -26,29 +26,14 @@ import {
   type TextMatchRange,
 } from "./textMatchRanges";
 import { useDocumentFindShortcut } from "./useDocumentFindShortcut";
+import { useResetFindOnDocumentSwitch } from "./useDocumentFindState";
 import { useDocumentFindToolbarAction } from "./useDocumentFindToolbarAction";
 
-export interface TextDocumentFindModel {
-  readonly activeIndex: number;
+export interface TextDocumentFindModel extends DocumentFindBarModel {
   readonly activeMatch: TextMatchRange | null;
-  readonly available: boolean;
-  readonly close: (reason?: DocumentFindCloseReason) => void;
-  readonly focusRevision: number;
-  readonly isOpen: boolean;
-  readonly matchCase: boolean;
-  readonly matchCount: number;
   readonly matches: ReadonlyArray<TextMatchRange>;
-  readonly next: () => void;
-  readonly open: (
-    initialQuery?: string,
-    options?: DocumentFindOpenOptions,
-  ) => void;
-  readonly previous: () => void;
-  readonly query: string;
   readonly scrollRevision: number;
-  readonly setQuery: (query: string) => void;
   readonly toggle: () => void;
-  readonly toggleMatchCase: () => void;
   readonly truncated: boolean;
 }
 
@@ -275,19 +260,6 @@ interface UseTextDocumentFindParams {
   readonly registerToolbarAction?: boolean | undefined;
   readonly text: string;
   readonly toolbarActionId?: string | undefined;
-}
-
-// Adjust state during render so a switched note drops Find in the same commit
-// without flashing the Find bar or suppressing the new note's auto-focus.
-function useResetFindOnDocumentSwitch(
-  documentKey: unknown,
-  dispatch: Dispatch<DocumentFindEvent>,
-): void {
-  const [trackedDocumentKey, setTrackedDocumentKey] = useState(documentKey);
-  if (!Object.is(trackedDocumentKey, documentKey)) {
-    setTrackedDocumentKey(documentKey);
-    dispatch({ type: "document-switched" });
-  }
 }
 
 function useApplyInitialTextFindQuery(params: {

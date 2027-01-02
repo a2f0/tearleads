@@ -54,3 +54,12 @@ export function transitionContainerViewResource<T>(
       };
   }
 }
+
+/** What was last loaded, also while it refreshes; undefined when nothing was. */
+export function containerViewValue<T>(
+  resource: ContainerViewResource<T>,
+): T | undefined {
+  return resource.status === "ready" || resource.status === "refreshing"
+    ? resource.value
+    : undefined;
+}

@@ -45,6 +45,23 @@ afterEach(cleanup);
 
 const noopLogError = () => undefined;
 
+/** Previews the held image, and lists what was logged. */
+function renderPreview(blobStore: BlobStore) {
+  const logged: [string | Error, unknown][] = [];
+  const logError = (message: string | Error, cause?: unknown) => {
+    logged.push([message, cause]);
+  };
+  const hook = renderHook(() =>
+    useFileDocumentPreview({
+      attachments: [attachment],
+      attachmentStorageKeyBySlotId: { "image-slot": "held-image" },
+      blobStore,
+      logError,
+    }),
+  );
+  return { hook, logged };
+}
+
 function rejectingBlobStore(failure: Error): BlobStore {
   return {
     deleteBytes: async () => undefined,
@@ -62,14 +79,7 @@ test("an oversized held attachment is not read for the automatic preview", async
   const { blobStore, calls } = createBlobStore(
     AUTOMATIC_BLOB_PREVIEW_MAX_BYTES + 1,
   );
-  const hook = renderHook(() =>
-    useFileDocumentPreview({
-      attachments: [attachment],
-      attachmentStorageKeyBySlotId: { "image-slot": "held-image" },
-      blobStore,
-      logError: noopLogError,
-    }),
-  );
+  const { hook } = renderPreview(blobStore);
   expect(hook.result.current?.content).toEqual({ status: "loading" });
   await waitFor(() =>
     expect(hook.result.current?.content).toEqual({ status: "unavailable" }),
@@ -81,14 +91,7 @@ test("an oversized held attachment is not read for the automatic preview", async
 
 test("a held attachment within the limit is read for the automatic preview", async () => {
   const { blobStore, calls } = createBlobStore(4);
-  renderHook(() =>
-    useFileDocumentPreview({
-      attachments: [attachment],
-      attachmentStorageKeyBySlotId: { "image-slot": "held-image" },
-      blobStore,
-      logError: noopLogError,
-    }),
-  );
+  renderPreview(blobStore);
   await waitFor(() => expect(calls.read).toBe(1));
   expect(calls.readBytes).toBe(0);
 });
@@ -96,17 +99,7 @@ test("a held attachment within the limit is read for the automatic preview", asy
 test("a failed preview read is reported with its original error", async () => {
   const failure = new Error("corrupt local bytes");
   const blobStore = rejectingBlobStore(failure);
-  const logged: [string | Error, unknown][] = [];
-  const hook = renderHook(() =>
-    useFileDocumentPreview({
-      attachments: [attachment],
-      attachmentStorageKeyBySlotId: { "image-slot": "held-image" },
-      blobStore,
-      logError: (message, cause) => {
-        logged.push([message, cause]);
-      },
-    }),
-  );
+  const { hook, logged } = renderPreview(blobStore);
   await waitFor(() =>
     expect(logged).toEqual([["Failed to load file preview", failure]]),
   );
@@ -117,17 +110,7 @@ test("a preview read that lost its database is not reported", async () => {
   // The runtime is rebooted underneath in-flight reads on an identity switch
   // or Explorer retry; that is a benign outcome, not a defect.
   const blobStore = rejectingBlobStore(new Error("DB has been closed."));
-  const logged: [string | Error, unknown][] = [];
-  const hook = renderHook(() =>
-    useFileDocumentPreview({
-      attachments: [attachment],
-      attachmentStorageKeyBySlotId: { "image-slot": "held-image" },
-      blobStore,
-      logError: (message, cause) => {
-        logged.push([message, cause]);
-      },
-    }),
-  );
+  const { hook, logged } = renderPreview(blobStore);
   await waitFor(() =>
     expect(hook.result.current?.content).toEqual({ status: "unavailable" }),
   );

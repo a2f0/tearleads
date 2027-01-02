@@ -1,10 +1,8 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import {
-  type ContainerDocumentQueries,
   type ContainerNode,
   createDomainScope,
   type DocumentSummary,
-  syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
 import {
   act,
@@ -14,52 +12,31 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
+import {
+  listedDocument,
+  personContact,
+  personFolder,
+  personFolderProps,
+} from "../../../test/helpers/explorer/containerDocuments";
 import { ContainerPrimaryDocumentField } from "./ContainerPrimaryDocumentField";
 
 afterEach(cleanup);
-const node: ContainerNode = {
-  id: "folder",
-  kind: "container",
-  name: "Person",
-  parentId: null,
-  organizationId: "org",
-  effectiveAccessLevel: "admin",
-  syncState: syncedContainerDocumentObjectSyncState,
-  primaryDocumentId: "remote-current",
-};
-const summary: DocumentSummary = {
-  id: "local-current",
-  documentId: "remote-current",
-  documentKind: "contact",
-  containerId: "folder",
-  title: "Current contact",
-  updatedAt: "now",
-};
+
 function setup() {
   return {
-    node,
-    scope: createDomainScope(),
-    revision: 0,
-    readOnly: false,
+    ...personFolderProps(),
     logError: mock(() => {}),
     setPrimary: mock(
       async (
         _id: string,
         _documentId: string | null,
-      ): Promise<ContainerNode | null> => node,
+      ): Promise<ContainerNode | null> => personFolder,
     ),
-    documentQueries: {
-      loadContainerDocumentSummary: async () => summary,
-      listContainerDocumentSidebarWindow: async () => ({
-        rows: [],
-        totalCount: 0,
-      }),
-    } as unknown as ContainerDocumentQueries,
   };
 }
 async function clearPrimary(view: RenderResult) {
   await waitFor(() =>
-    expect(view.getByRole("combobox").textContent).toContain("Current contact"),
+    expect(view.getByRole("combobox").textContent).toContain("Ada"),
   );
   fireEvent.click(view.getByRole("combobox", { name: "Primary document" }));
   fireEvent.click(view.getByRole("option", { name: "None" }));
@@ -84,7 +61,7 @@ test("a pending save disables repeated selection; failure remains visible and pe
   expect(trigger.disabled).toBe(false);
   expect(p.logError).toHaveBeenCalledTimes(1);
   p.setPrimary.mockImplementation(async () => ({
-    ...node,
+    ...personFolder,
     primaryDocumentId: null,
   }));
   await clearPrimary(view);
@@ -102,7 +79,7 @@ test("an SDK refusal reports failure rather than claiming the selection saved", 
       "Primary document was not saved",
     ),
   );
-  expect(view.getByRole("combobox").textContent).toContain("Current contact");
+  expect(view.getByRole("combobox").textContent).toContain("Ada");
   expect(p.logError).toHaveBeenCalledTimes(1);
 });
 
@@ -116,7 +93,10 @@ for (const boundary of ["container", "scope"] as const) {
       const view = render(<ContainerPrimaryDocumentField {...p} />);
       await clearPrimary(view);
       const next = setup();
-      next.node = boundary === "container" ? { ...node, id: "other" } : node;
+      next.node =
+        boundary === "container"
+          ? { ...personFolder, id: "other" }
+          : personFolder;
       next.scope = boundary === "scope" ? createDomainScope() : p.scope;
       const pending = Promise.withResolvers<ContainerNode | null>();
       next.setPrimary = mock(() => pending.promise);
@@ -125,7 +105,7 @@ for (const boundary of ["container", "scope"] as const) {
       expect(next.setPrimary).toHaveBeenCalledWith(next.node.id, null);
       await act(async () => {
         if (outcome === "failure") old.reject(new Error("Old save failure"));
-        else old.resolve({ ...node, primaryDocumentId: null });
+        else old.resolve({ ...personFolder, primaryDocumentId: null });
       });
       expect(view.queryByRole("alert")).toBeNull();
       expect((view.getByRole("combobox") as HTMLButtonElement).disabled).toBe(
@@ -153,24 +133,17 @@ for (const boundary of ["container", "scope"] as const) {
       oldRows.promise;
     const view = render(<ContainerPrimaryDocumentField {...p} />);
     const next = setup();
-    next.node = boundary === "container" ? { ...node, id: "other" } : node;
+    next.node =
+      boundary === "container"
+        ? { ...personFolder, id: "other" }
+        : personFolder;
     next.scope = boundary === "scope" ? createDomainScope() : p.scope;
     next.documentQueries.loadContainerDocumentSummary = async () => ({
-      ...summary,
+      ...personContact,
       title: "New contact",
     });
     next.documentQueries.listContainerDocumentSidebarWindow = async () => ({
-      rows: [
-        {
-          localId: "new-local",
-          documentId: "new-remote",
-          documentKind: "contact",
-          containerId: next.node.id,
-          title: "New candidate",
-          updatedAt: null,
-          syncState: syncedContainerDocumentObjectSyncState,
-        },
-      ],
+      rows: [listedDocument("contact", 1)],
       totalCount: 1,
     });
     view.rerender(<ContainerPrimaryDocumentField {...next} />);
@@ -178,15 +151,13 @@ for (const boundary of ["container", "scope"] as const) {
       expect(view.getByRole("combobox").textContent).toContain("New contact"),
     );
     await act(async () => {
-      oldSummary.resolve(summary);
+      oldSummary.resolve(personContact);
       oldRows.resolve({ rows: [], totalCount: 0 });
     });
     expect(view.getByRole("combobox").textContent).toContain("New contact");
     fireEvent.click(view.getByRole("combobox"));
-    expect(
-      await view.findByRole("option", { name: "New candidate" }),
-    ).toBeTruthy();
-    expect(view.queryByRole("option", { name: "Current contact" })).toBeNull();
+    expect(await view.findByRole("option", { name: "Contact 1" })).toBeTruthy();
+    expect(view.queryByRole("option", { name: "Ada" })).toBeNull();
     expect(next.setPrimary).not.toHaveBeenCalled();
   });
 }

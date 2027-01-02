@@ -33,7 +33,31 @@ function createBlobStore(value: Uint8Array<ArrayBuffer> | null): BlobStore {
 
 afterEach(cleanup);
 
-const noopLogError = () => undefined;
+/** Previews the PDF held under `storageKey`, and lists what was logged. */
+function renderPdfPreview(
+  blobStore: BlobStore,
+  {
+    fileViewer = null,
+    storageKey: initialKey = "local-pdf",
+  }: { fileViewer?: FileViewer | null; storageKey?: string } = {},
+) {
+  const logged: [string | Error, unknown][] = [];
+  const logError = (message: string | Error, cause?: unknown) => {
+    logged.push([message, cause]);
+  };
+  const hook = renderHook(
+    ({ storageKey }) =>
+      useFileDocumentPdfPreview({
+        attachments: [attachment],
+        attachmentStorageKeyBySlotId: { "pdf-slot": storageKey },
+        blobStore,
+        fileViewer,
+        logError,
+      }),
+    { initialProps: { storageKey: initialKey } },
+  );
+  return { hook, logged };
+}
 
 test("loads local PDF bytes without a click and keeps external opening optional", async () => {
   const requests: ViewFileRequest[] = [];
@@ -43,15 +67,7 @@ test("loads local PDF bytes without a click and keeps external opening optional"
       requests.push(request);
     },
   };
-  const hook = renderHook(() =>
-    useFileDocumentPdfPreview({
-      attachments: [attachment],
-      attachmentStorageKeyBySlotId: { "pdf-slot": "local-pdf" },
-      blobStore,
-      fileViewer,
-      logError: noopLogError,
-    }),
-  );
+  const { hook } = renderPdfPreview(blobStore, { fileViewer });
 
   await waitFor(() => expect(hook.result.current?.bytes).toEqual(bytes));
   expect(requests).toEqual([]);
@@ -73,15 +89,7 @@ test("ignores a PDF read that resolves after unmount", async () => {
     new Promise((resolve) => {
       resolveSource = resolve;
     });
-  const hook = renderHook(() =>
-    useFileDocumentPdfPreview({
-      attachments: [attachment],
-      attachmentStorageKeyBySlotId: { "pdf-slot": "local-pdf" },
-      blobStore,
-      fileViewer: null,
-      logError: noopLogError,
-    }),
-  );
+  const { hook } = renderPdfPreview(blobStore);
 
   expect(hook.result.current?.loading).toBe(true);
   hook.unmount();
@@ -103,17 +111,7 @@ test("does not show one PDF's bytes while switching to another", async () => {
         value.slice(offset, offset + length),
     };
   };
-  const hook = renderHook(
-    ({ storageKey }) =>
-      useFileDocumentPdfPreview({
-        attachments: [attachment],
-        attachmentStorageKeyBySlotId: { "pdf-slot": storageKey },
-        blobStore,
-        fileViewer: null,
-        logError: noopLogError,
-      }),
-    { initialProps: { storageKey: "first" } },
-  );
+  const { hook } = renderPdfPreview(blobStore, { storageKey: "first" });
 
   await waitFor(() => expect(hook.result.current?.bytes).toEqual(bytes));
   hook.rerender({ storageKey: "second" });
@@ -122,19 +120,8 @@ test("does not show one PDF's bytes while switching to another", async () => {
 });
 
 test("reports PDFs whose local bytes are unavailable", async () => {
-  const logged: [string | Error, unknown][] = [];
   const blobStore = createBlobStore(null);
-  const hook = renderHook(() =>
-    useFileDocumentPdfPreview({
-      attachments: [attachment],
-      attachmentStorageKeyBySlotId: { "pdf-slot": "local-pdf" },
-      blobStore,
-      fileViewer: null,
-      logError: (message, cause) => {
-        logged.push([message, cause]);
-      },
-    }),
-  );
+  const { hook, logged } = renderPdfPreview(blobStore);
 
   await waitFor(() =>
     expect(hook.result.current?.error).toBe(
@@ -144,6 +131,7 @@ test("reports PDFs whose local bytes are unavailable", async () => {
   expect(logged).toEqual([]);
 });
 
+// The intent's size is small; the held bytes are not.
 test("oversized held PDFs never read into automatic preview memory", async () => {
   let readCount = 0;
   const blobStore = createBlobStore(bytes);
@@ -157,15 +145,7 @@ test("oversized held PDFs never read into automatic preview memory", async () =>
   blobStore.readBytes = async () => {
     throw new Error("unbounded readBytes must not be used for PDF preview");
   };
-  const hook = renderHook(() =>
-    useFileDocumentPdfPreview({
-      attachments: [attachment], // Intent size is small; held bytes are not.
-      attachmentStorageKeyBySlotId: { "pdf-slot": "oversized" },
-      blobStore,
-      fileViewer: null,
-      logError: noopLogError,
-    }),
-  );
+  const { hook } = renderPdfPreview(blobStore);
   await waitFor(() =>
     expect(hook.result.current?.error).toBe(
       "PDF preview is unavailable or over 5 MiB. You can still download it.",
@@ -176,21 +156,10 @@ test("oversized held PDFs never read into automatic preview memory", async () =>
 });
 
 test("a PDF read that lost its database shows the error without reporting", async () => {
-  const logged: [string | Error, unknown][] = [];
   const blobStore = createBlobStore(bytes);
   blobStore.openByteSource = () =>
     Promise.reject(new Error("Database client is unavailable."));
-  const hook = renderHook(() =>
-    useFileDocumentPdfPreview({
-      attachments: [attachment],
-      attachmentStorageKeyBySlotId: { "pdf-slot": "local-pdf" },
-      blobStore,
-      fileViewer: null,
-      logError: (message, cause) => {
-        logged.push([message, cause]);
-      },
-    }),
-  );
+  const { hook, logged } = renderPdfPreview(blobStore);
 
   await waitFor(() =>
     expect(hook.result.current?.error).toBe(
@@ -213,17 +182,10 @@ test("a stale external-open failure keeps the next PDF's load failure", async ()
     if (key === "second") throw new Error("read failed");
     return { byteLength: bytes.byteLength, read: async () => bytes };
   };
-  const hook = renderHook(
-    ({ storageKey }) =>
-      useFileDocumentPdfPreview({
-        attachments: [attachment],
-        attachmentStorageKeyBySlotId: { "pdf-slot": storageKey },
-        blobStore,
-        fileViewer,
-        logError: noopLogError,
-      }),
-    { initialProps: { storageKey: "first" } },
-  );
+  const { hook } = renderPdfPreview(blobStore, {
+    fileViewer,
+    storageKey: "first",
+  });
   await waitFor(() => expect(hook.result.current?.bytes).toEqual(bytes));
   act(() => hook.result.current?.onOpenExternal?.());
   hook.rerender({ storageKey: "second" });

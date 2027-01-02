@@ -3,47 +3,31 @@ import {
   type RefObject,
   useCallback,
   useEffect,
-  useReducer,
   useRef,
-  useState,
 } from "react";
+import type { DocumentFindBarModel } from "../find/DocumentFind";
 import type { DocumentFindCloseReason } from "../find/DocumentFindBar";
 import { useDocumentFindInitialQuery } from "../find/DocumentFindInitialQuery";
-import { useDocumentFindSuppressed } from "../find/DocumentFindScope";
-import {
-  type DocumentFindEvent,
-  type DocumentFindOpenOptions,
-  type DocumentFindState,
-  INITIAL_DOCUMENT_FIND_STATE,
-  transitionDocumentFind,
+import type {
+  DocumentFindEvent,
+  DocumentFindOpenOptions,
+  DocumentFindState,
 } from "../find/documentFindMachine";
 import { readElementSelectionText } from "../find/HighlightedTextContent";
 import { useDocumentFindShortcut } from "../find/useDocumentFindShortcut";
+import {
+  useFocusAfterFind,
+  useViewerFindState,
+  viewerFindModel,
+} from "../find/useDocumentFindState";
 import {
   dispatchPdfFindCommand,
   type PdfFindEventBus,
   type PdfFindMatchesUpdate,
 } from "./pdfFindBridge";
 
-export interface PdfDocumentFindModel {
-  readonly activeIndex: number;
-  readonly available: boolean;
-  readonly close: (reason?: DocumentFindCloseReason) => void;
-  readonly focusRevision: number;
-  readonly isOpen: boolean;
-  readonly matchCase: boolean;
-  readonly matchCount: number;
-  readonly next: () => void;
-  readonly open: (
-    initialQuery?: string,
-    options?: DocumentFindOpenOptions,
-  ) => void;
-  readonly pending: boolean;
-  readonly previous: () => void;
-  readonly query: string;
-  readonly setQuery: (query: string) => void;
+export interface PdfDocumentFindModel extends DocumentFindBarModel {
   readonly toggle: () => void;
-  readonly toggleMatchCase: () => void;
 }
 
 function usePdfFindNavigationActions(params: {
@@ -226,32 +210,13 @@ export function usePdfDocumentFind(params: {
 } {
   const { containerRef, disabled, documentKey, eventBusRef, viewportRef } =
     params;
-  const suppressed = useDocumentFindSuppressed();
-  const findEnabled = !disabled && !suppressed;
-  const [state, dispatch] = useReducer(
-    transitionDocumentFind,
-    INITIAL_DOCUMENT_FIND_STATE,
-  );
-  const [trackedDocumentKey, setTrackedDocumentKey] = useState(documentKey);
-  if (!Object.is(trackedDocumentKey, documentKey)) {
-    setTrackedDocumentKey(documentKey);
-    dispatch({ type: "document-switched" });
-  }
-  if (!findEnabled && state.status === "open") {
-    dispatch({ type: "closed" });
-  }
-
-  const stateRef = useRef(state);
-  stateRef.current = state;
-
-  const onCloseRestoreFocus = useCallback(
-    (reason: DocumentFindCloseReason) => {
-      if (reason === "bar-escape" || reason === "bar-close") {
-        viewportRef.current?.focus();
-      }
-    },
-    [viewportRef],
-  );
+  const {
+    available: findEnabled,
+    dispatch,
+    state,
+    stateRef,
+  } = useViewerFindState({ documentKey, enabled: !disabled });
+  const onCloseRestoreFocus = useFocusAfterFind(viewportRef);
 
   const actions = usePdfFindActions({
     dispatch,
@@ -281,7 +246,7 @@ export function usePdfDocumentFind(params: {
         type: "matches-synced",
       });
     },
-    [],
+    [dispatch, stateRef],
   );
 
   const getSelectedText = useCallback(
@@ -289,12 +254,12 @@ export function usePdfDocumentFind(params: {
     [params.pagesRef],
   );
 
-  const isOpen = findEnabled && state.status === "open";
+  const find = viewerFindModel(state, findEnabled);
   useDocumentFindShortcut({
     containerRef,
     enabled: findEnabled,
     getSelectedText,
-    isOpen,
+    isOpen: find.isOpen,
     onClose: actions.close,
     onNext: actions.next,
     onOpen: actions.open,
@@ -302,17 +267,7 @@ export function usePdfDocumentFind(params: {
   });
 
   return {
-    find: {
-      ...actions,
-      activeIndex: isOpen ? state.activeIndex : -1,
-      available: findEnabled,
-      focusRevision: isOpen ? state.focusRevision : 0,
-      isOpen,
-      matchCase: state.matchCase,
-      matchCount: isOpen ? state.matchCount : 0,
-      pending: isOpen ? state.pending : false,
-      query: isOpen ? state.query : "",
-    },
+    find: { ...actions, ...find },
     handleFindMatchesUpdate,
   };
 }
