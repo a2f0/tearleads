@@ -4,13 +4,13 @@
 
 use serde_json::Value;
 
+use crate::admin::policy_types::PrincipalHeadRef;
 use crate::sync::SyncError;
 use crate::sync::mutations::ContainerProjectionWire;
 use crate::sync::mutations::stale_levels::{container_id, path_states};
 use crate::sync::runner::executor::projection_org_id;
 use crate::sync::transport::fields_parse::req_str;
 use crate::sync::trust::parse::trust_projection_parse::named_devices;
-use crate::sync::trust::principal_sync::ExpectedPrincipalHead;
 
 /// Neutral borrowed view over a container writer projection JSON object used
 /// before or after signature verification (for grant/org inspection and
@@ -199,12 +199,12 @@ fn bundle_grants_direct_write(bundle: &Value, author: &str) -> bool {
 #[repr(transparent)]
 pub(super) struct StageChunkBodyWire<'a>(pub(super) &'a Value);
 
-/// Parses a cited `"group"` [`ExpectedPrincipalHead`] from a wire JSON object.
+/// Parses a cited `"group"` [`PrincipalHeadRef`] from a wire JSON object.
 #[must_use]
-pub(in crate::sync) fn parse_group_head(head: &Value) -> Option<ExpectedPrincipalHead> {
+pub(in crate::sync) fn parse_group_head(head: &Value) -> Option<PrincipalHeadRef> {
     let text = |name| head.get(name).and_then(Value::as_str).map(str::to_owned);
     let number = |name| head.get(name).and_then(Value::as_u64);
-    Some(ExpectedPrincipalHead {
+    Some(PrincipalHeadRef {
         principal_type: text("principalType").filter(|kind| kind == "group")?,
         principal_id: text("principalId")?,
         version: number("version")?,

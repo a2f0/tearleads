@@ -14,12 +14,13 @@ use super::policy_history::{VerifiedPolicyAuthority, authority_state_of_entry};
 use super::policy_history_bundle::verify_and_build_current_bundle;
 use super::policy_history_persist::assert_no_checkpoint_rollback;
 use super::policy_history_walk::{
-    HistoryWalkState, VerifiedPageSlice, WalkPageContext, checkpoint_to_json, walk_and_verify_page,
+    HistoryWalkState, VerifiedPageSlice, WalkPageContext, walk_and_verify_page,
 };
 use super::policy_types::PrincipalHeadRef;
 use super::roster_vouching_cache::{StagedAdmissionCache, populate_staged_signers_for_entries};
 pub(super) use super::roster_vouching_history::{RosterVouching, record_refused_user};
 use super::wire::push_query_param;
+use crate::sync::checkpoint_pin_to_json;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::principal_sync::{
     MemberEnvelopesResponseWire, PrincipalPolicySignerKey,
@@ -371,7 +372,7 @@ where
         get_principal_policy_checkpoint(env.storage, query.principal_type, query.principal_id)?;
     let cp_json = checkpoint
         .as_ref()
-        .and_then(|cp| checkpoint_to_json(&cp.pin));
+        .and_then(|cp| checkpoint_pin_to_json(&cp.pin));
     let mut walk = HistoryWalkState::new();
     let mut after_version: u64 = 0;
     let mut active_pin = query.pinned_state_hash.map(str::to_owned);

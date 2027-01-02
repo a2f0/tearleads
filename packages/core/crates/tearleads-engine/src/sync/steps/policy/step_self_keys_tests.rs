@@ -12,6 +12,7 @@ use tearleads_core::identity::user_identity_bundle_fingerprint;
 use zeroize::Zeroizing;
 
 use crate::admin::policy_mutations_ops::{InitialGroupPolicyInput, build_initial_group_policy};
+use crate::admin::policy_types::PrincipalHeadRef;
 use crate::admin::policy_types::{
     MemberEncryptionTarget, PrincipalProjectionEntry, PrincipalSigner,
 };
@@ -29,7 +30,6 @@ use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::hex_lower;
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::mutations::{CallerUnwrapKeys, ContainerMutationAuthor};
-use crate::sync::principal_sync::ExpectedPrincipalHead;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::runner::executor_principal_signers::ReferencedGroupTarget;
@@ -171,7 +171,7 @@ fn a_forged_link_of_the_own_chain_is_no_incident_of_the_group() {
         state: HistoricalEnvelopeState {
             target: ReferencedGroupTarget {
                 organization_id: ORG_ID.to_owned(),
-                head: ExpectedPrincipalHead {
+                head: PrincipalHeadRef {
                     principal_type: "group".to_owned(),
                     principal_id: GRP_ID.to_owned(),
                     version: group.version,

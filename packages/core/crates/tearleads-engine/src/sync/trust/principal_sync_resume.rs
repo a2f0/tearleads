@@ -2,33 +2,23 @@
 //! [`crate::sync::steps::policy::step_policy_warmup::GroupPolicyWarmupStep`].
 
 use tearleads_client::repos::checkpoints::{PrincipalPolicyCheckpoint, PrincipalPolicyPin};
-use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::principal::history::{
-    HistoryPageFailure, HistoryPageInput, verify_history_page,
-};
-use tearleads_core::keying::principal::policy::PolicyChainPrincipal;
-use tearleads_core::keying::{
-    JsValue, KeyingRefusal, KeyingVerificationCode, Obligations, read_artifacts,
-};
 
-use crate::admin::policy_history::VerifiedPolicyAuthority;
 use crate::admin::policy_history::parse::{CurrentBundlePartsWire, WireHistoryEntriesRef};
 use crate::admin::policy_history_bundle::verify_and_build_current_bundle;
 use crate::admin::policy_history_resume::{
     ResumedVerifiedHistory, checkpoint_allows_resume, citations_allowed_by_authority,
 };
+use crate::admin::policy_history_walk::{HistoryRun, verify_history_run};
 use crate::admin::policy_types::PrincipalHeadRef;
 use crate::sync::trust::organization_admins::OrganizationAdmins;
 use crate::sync::trust::parse::principal_policy_parse::PolicyBundleWire;
 use crate::sync::trust::parse::principal_policy_wire::{
-    PolicyDeltaEntriesWire, checkpoint_pin_to_json, expected_reference_to_json, opt_artifact_json,
-    resumed_entry_matches_expected_head, signers_to_json,
+    check_signer_fingerprints, checkpoint_pin_to_json, resumed_entry_matches_expected_head,
 };
 use crate::sync::trust::principal_sync::{
-    ExpectedPrincipalHead, PrincipalPolicySignerKey, VerifiedPrincipalPolicyHead,
-    verify_principal_policy_bundle_json,
+    PrincipalPolicySignerKey, VerifiedPrincipalPolicyHead, verify_principal_policy_bundle_json,
 };
-use crate::sync::{SyncError, artifact_from_json, hex_lower, verify_obligations};
+use crate::sync::{SyncError, verify_obligations};
 
 /// Verifies a principal policy bundle incrementally when `resumed` holds a
 /// cryptographically Merkle-verified prefix of `resp`, verifying only the delta
@@ -39,7 +29,7 @@ pub(in crate::sync) fn verify_principal_policy_bundle_with_resume(
     resp: PolicyBundleWire<'_>,
     signers: &[PrincipalPolicySignerKey],
     admins: Option<&OrganizationAdmins>,
-    expected_reference: Option<&ExpectedPrincipalHead>,
+    expected_reference: Option<&PrincipalHeadRef>,
     existing_cp: &PrincipalPolicyCheckpoint,
     resumed: Option<&ResumedVerifiedHistory>,
 ) -> Result<VerifiedPrincipalPolicyHead, SyncError> {
@@ -61,7 +51,7 @@ pub(in crate::sync) fn verify_principal_policy_bundle_with_resume(
 fn check_incremental_head_preconditions(
     head: &PrincipalHeadRef,
     entry_count: usize,
-    expected_reference: Option<&ExpectedPrincipalHead>,
+    expected_reference: Option<&PrincipalHeadRef>,
     existing_cp: &PrincipalPolicyCheckpoint,
     res: &ResumedVerifiedHistory,
 ) -> Option<()> {
@@ -105,17 +95,12 @@ fn try_verify_bundle_incrementally(
     resp: PolicyBundleWire<'_>,
     signers: &[PrincipalPolicySignerKey],
     admins: Option<&OrganizationAdmins>,
-    expected_reference: Option<&ExpectedPrincipalHead>,
+    expected_reference: Option<&PrincipalHeadRef>,
     existing_cp: &PrincipalPolicyCheckpoint,
     res: &ResumedVerifiedHistory,
 ) -> Option<Result<VerifiedPrincipalPolicyHead, SyncError>> {
-    for signer in signers {
-        if hex_lower(&sha256_bytes(&signer.signing_public_key)) != signer.signing_key_fingerprint {
-            return Some(Err(SyncError::Crypto(format!(
-                "principal policy signer {} fingerprint does not match signing_public_key",
-                signer.user_id
-            ))));
-        }
+    if let Err(err) = check_signer_fingerprints(signers) {
+        return Some(Err(err));
     }
     let parts = resp.extract_incremental_parts()?;
     let k = res.leaf_entries.len();
@@ -139,15 +124,21 @@ fn try_verify_bundle_incrementally(
         res,
     )?;
     if parts.entries.len() > k {
-        let delta = PolicyDeltaEntriesWire::from_wire(parts.entries.get(k..)?);
-        let ctx = DeltaVerifyContext {
-            res,
+        let checkpoint = checkpoint_pin_to_json(&existing_cp.pin);
+        let verified = verify_bundle_delta(HistoryRun {
+            principal_type: &res.head.principal_type,
+            principal_id: &res.head.principal_id,
+            previous: res.leaf_entries.last().map(|(_, entry)| entry),
+            latest_authority: res.latest_authority.as_ref(),
+            entries: parts.entries.get(k..)?,
             signers,
             external_authority: ext_auth,
-            expected_reference,
-            existing_cp,
-        };
-        if let Err(err) = verify_delta_entries_for_bundle(&ctx, delta) {
+            references: expected_reference.map_or(&[], std::slice::from_ref),
+            checkpoint: checkpoint.as_ref(),
+            index: None,
+            more: false,
+        });
+        if let Err(err) = verified {
             return Some(Err(err));
         }
     }
@@ -170,99 +161,11 @@ fn try_verify_bundle_incrementally(
     }))
 }
 
-struct DeltaVerifyContext<'a> {
-    res: &'a ResumedVerifiedHistory,
-    signers: &'a [PrincipalPolicySignerKey],
-    external_authority: Option<&'a VerifiedPolicyAuthority>,
-    expected_reference: Option<&'a ExpectedPrincipalHead>,
-    existing_cp: &'a PrincipalPolicyCheckpoint,
-}
-
-fn verify_delta_entries_for_bundle(
-    ctx: &DeltaVerifyContext<'_>,
-    delta_entries: PolicyDeltaEntriesWire<'_>,
-) -> Result<(), SyncError> {
-    let previous_entry = &ctx
-        .res
-        .leaf_entries
-        .last()
-        .ok_or_else(|| SyncError::protocol("resumed policy history has no leaves"))?
-        .1;
-    let latest_auth_json = ctx
-        .res
-        .latest_authority
-        .as_ref()
-        .map(PrincipalHeadRef::to_json);
-    let prev_art = artifact_from_json(previous_entry)?;
-    let auth_art = opt_artifact_json(latest_auth_json.as_ref())?;
-    let entries_art = delta_entries.to_artifact()?;
-    let signers_art = artifact_from_json(&signers_to_json(ctx.signers))?;
-    let ext_art = opt_artifact_json(
-        ctx.external_authority
-            .map(VerifiedPolicyAuthority::as_value),
-    )?;
-    let refs_val = ctx.expected_reference.map(expected_reference_to_json);
-    let refs_art = opt_artifact_json(refs_val.as_ref())?;
-    let cp_json = checkpoint_pin_to_json(&ctx.existing_cp.pin);
-    let cp_art = opt_artifact_json(cp_json.as_ref())?;
-    let pks: Vec<Vec<u8>> = ctx
-        .signers
-        .iter()
-        .map(|s| s.signing_public_key.clone())
-        .collect();
-    let mut obligations = Obligations::new();
-    let page_result = read_artifacts(
-        [
-            (Some(&prev_art), "previous"),
-            (Some(&auth_art), "latestAuthority"),
-            (Some(&entries_art), "entries"),
-            (Some(&signers_art), "signers"),
-            (Some(&ext_art), "externalAuthority"),
-            (Some(&refs_art), "references"),
-            (Some(&cp_art), "checkpoint"),
-        ],
-        |[
-            prev_js,
-            auth_js,
-            entries_js,
-            signers_js,
-            ext_js,
-            refs_js,
-            cp_js,
-        ]| {
-            let entry_vec: Vec<JsValue<'_>> = entries_js
-                .as_array()
-                .map(|arr| arr.iter().collect())
-                .unwrap_or_default();
-            let input = HistoryPageInput {
-                principal: PolicyChainPrincipal {
-                    principal_type: Some(&ctx.res.head.principal_type),
-                    principal_id: Some(&ctx.res.head.principal_id),
-                },
-                previous: Some(prev_js),
-                latest_authority: latest_auth_json.is_some().then_some(auth_js),
-                entries: Some(&entry_vec),
-                signers: signers_js,
-                signer_public_keys: &pks,
-                detached_signer_keys: None,
-                external_authority: ext_js,
-                references: refs_js,
-                checkpoint: cp_json.is_some().then_some(cp_js),
-                index: None,
-                more: false,
-            };
-            verify_history_page(&input, &mut obligations).map_err(|err| match err {
-                HistoryPageFailure::Malformed(m) => KeyingRefusal::verification(
-                    KeyingVerificationCode::InvalidShape,
-                    format!("malformed history state: {}", m.0),
-                ),
-                HistoryPageFailure::Refused(r) => r.refusal,
-            })
-        },
-    )?;
-    // Settle ML-DSA-87 signature obligations BEFORE returning inner checkpoint/
-    // structural refusals, matching `verify_principal_policy_bundle_json`.
+/// Settles the signatures before it reports any other refusal, as
+/// [`verify_principal_policy_bundle_json`] does.
+fn verify_bundle_delta(delta: HistoryRun<'_>) -> Result<(), SyncError> {
+    let (obligations, accepted) = verify_history_run(delta)?;
     verify_obligations(&obligations)?;
-    let _accepted = page_result?;
+    let _accepted = accepted?;
     Ok(())
 }

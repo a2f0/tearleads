@@ -10,8 +10,8 @@ use tearleads_proto::v1::ArtifactJson;
 use super::principal_policy_parse::PolicyBundleWire;
 use crate::admin::policy_types::PrincipalHeadRef;
 use crate::sync::trust::organization_admins::OrganizationAdmins;
-use crate::sync::trust::principal_sync::{ExpectedPrincipalHead, PrincipalPolicySignerKey};
-use crate::sync::{SyncError, artifact_from_json, artifact_undefined, hex_lower};
+use crate::sync::trust::principal_sync::PrincipalPolicySignerKey;
+use crate::sync::{SyncError, artifact_from_json, hex_lower};
 
 /// Extracted parts of a policy bundle for incremental prefix-resume verification.
 pub(in crate::sync) struct IncrementalBundleParts<'a> {
@@ -94,30 +94,12 @@ impl<'a> PolicyBundleWire<'a> {
         self,
         signers: &[PrincipalPolicySignerKey],
         admins: Option<&OrganizationAdmins>,
-        expected_reference: Option<&ExpectedPrincipalHead>,
+        expected_reference: Option<&PrincipalHeadRef>,
         existing_cp: &PrincipalPolicyCheckpoint,
     ) -> Result<PolicyBundleArtifacts, SyncError> {
-        for signer in signers {
-            if hex_lower(&sha256_bytes(&signer.signing_public_key))
-                != signer.signing_key_fingerprint
-            {
-                return Err(SyncError::Crypto(format!(
-                    "principal policy signer {} fingerprint does not match signing_public_key",
-                    signer.user_id
-                )));
-            }
-        }
+        check_signer_fingerprints(signers)?;
         let signers_json = signers_to_json(signers);
-        let exp_ref_json = expected_reference.map_or(Value::Null, |r| {
-            crate::json_obj! {
-                "principalType": &r.principal_type,
-                "principalId": &r.principal_id,
-                "version": r.version,
-                "keyEpoch": r.key_epoch,
-                "keyFingerprint": &r.key_fingerprint,
-                "stateHash": &r.state_hash,
-            }
-        });
+        let exp_ref_json = expected_reference.map_or(Value::Null, PrincipalHeadRef::to_json);
         let cp_json = match &existing_cp.pin {
             PrincipalPolicyPin::OwnerOnly => Value::Null,
             PrincipalPolicyPin::Pinned {
@@ -231,32 +213,11 @@ impl<'a> MemberEnvelopesResponseWire<'a> {
     }
 }
 
-/// Borrowed slice of delta history entries for incremental policy bundle verification.
-#[derive(Debug, Clone, Copy)]
-#[repr(transparent)]
-pub(in crate::sync) struct PolicyDeltaEntriesWire<'a>(&'a [Value]);
-
-impl<'a> PolicyDeltaEntriesWire<'a> {
-    /// Wraps a slice of delta history entry JSON objects.
-    #[must_use]
-    pub(in crate::sync) const fn from_wire(entries: &'a [Value]) -> Self {
-        Self(entries)
-    }
-
-    /// Encodes the delta entries as a JSON array artifact.
-    ///
-    /// # Errors
-    /// Returns [`SyncError`] if artifact serialization fails.
-    pub(in crate::sync) fn to_artifact(self) -> Result<ArtifactJson, SyncError> {
-        artifact_from_json(&Value::Array(self.0.to_vec()))
-    }
-}
-
 /// Returns `true` when `entry`'s `state` matches `exp`'s `stateHash`, `keyEpoch`, and `keyFingerprint`.
 #[must_use]
 pub(in crate::sync) fn resumed_entry_matches_expected_head(
     entry: &Value,
-    exp: &ExpectedPrincipalHead,
+    exp: &PrincipalHeadRef,
 ) -> bool {
     let Some(entry_state) = entry.get("state") else {
         return false;
@@ -267,14 +228,23 @@ pub(in crate::sync) fn resumed_entry_matches_expected_head(
             == Some(exp.key_fingerprint.as_str())
 }
 
-pub(in crate::sync) fn opt_artifact_json(value: Option<&Value>) -> Result<ArtifactJson, SyncError> {
-    match value {
-        Some(v) => artifact_from_json(v),
-        None => Ok(artifact_undefined()),
+/// # Errors
+/// Returns [`SyncError::Crypto`] if a signer's key is not the one that its fingerprint names.
+pub(in crate::sync) fn check_signer_fingerprints(
+    signers: &[PrincipalPolicySignerKey],
+) -> Result<(), SyncError> {
+    for signer in signers {
+        if hex_lower(&sha256_bytes(&signer.signing_public_key)) != signer.signing_key_fingerprint {
+            return Err(SyncError::Crypto(format!(
+                "principal policy signer {} fingerprint does not match signing_public_key",
+                signer.user_id
+            )));
+        }
     }
+    Ok(())
 }
 
-pub(in crate::sync) fn signers_to_json(signers: &[PrincipalPolicySignerKey]) -> Value {
+pub(crate) fn signers_to_json(signers: &[PrincipalPolicySignerKey]) -> Value {
     Value::Array(
         signers
             .iter()
@@ -288,18 +258,8 @@ pub(in crate::sync) fn signers_to_json(signers: &[PrincipalPolicySignerKey]) -> 
     )
 }
 
-pub(in crate::sync) fn expected_reference_to_json(r: &ExpectedPrincipalHead) -> Value {
-    Value::Array(vec![crate::json_obj! {
-        "principalType": &r.principal_type,
-        "principalId": &r.principal_id,
-        "version": r.version,
-        "keyEpoch": r.key_epoch,
-        "stateHash": &r.state_hash,
-        "keyFingerprint": &r.key_fingerprint,
-    }])
-}
-
-pub(in crate::sync) fn checkpoint_pin_to_json(pin: &PrincipalPolicyPin) -> Option<Value> {
+/// The version and the state that `pin` holds, if it holds any.
+pub(crate) fn checkpoint_pin_to_json(pin: &PrincipalPolicyPin) -> Option<Value> {
     match pin {
         PrincipalPolicyPin::Pinned {
             version,

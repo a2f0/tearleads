@@ -21,7 +21,7 @@ use super::super::cited_paths::{
     collect_document_chain_since, reconstruct_cited_container_paths, record_document_chain_floors,
     select_target_container_path,
 };
-use super::super::{SyncError, artifact_from_json, artifact_undefined, hex_lower};
+use super::super::{SyncError, artifact_from_json, artifact_undefined, hex_lower, opt_artifact};
 use super::author::{
     build_referenced_principal_policies_json, derive_document_link_set_manifest_from_state,
 };
@@ -304,10 +304,7 @@ fn resolve_event_container_paths(
 fn invoke_core_document_verifier(input: &CoreDocumentVerifyInput<'_>) -> Result<Value, SyncError> {
     let body_art = artifact_from_json(input.raw_body.as_raw())?;
     let evi_art = artifact_from_json(input.evidence_json)?;
-    let paths_art = match input.paths_json {
-        Some(ref p) => artifact_from_json(p)?,
-        None => artifact_undefined(),
-    };
+    let paths_art = opt_artifact(input.paths_json.as_ref())?;
     let path_hashes_art = artifact_undefined();
     let manifest_art = artifact_from_json(input.raw_manifest.as_raw())?;
 

@@ -121,7 +121,7 @@ impl PrincipalMemberEnvelope {
 }
 
 /// Referenced signed principal policy head (`ReferencedPrincipalStateResponse`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PrincipalHeadRef {
     /// `"group"` or `"organization"`.
     pub principal_type: String,
@@ -131,10 +131,10 @@ pub struct PrincipalHeadRef {
     pub version: u64,
     /// Key epoch (`>= 1`).
     pub key_epoch: u64,
-    /// 64-char hex policy state hash.
-    pub state_hash: String,
     /// 64-char hex ML-KEM public key fingerprint.
     pub key_fingerprint: String,
+    /// 64-char hex policy state hash.
+    pub state_hash: String,
 }
 
 impl PrincipalHeadRef {
@@ -188,8 +188,8 @@ impl PrincipalHeadRef {
             principal_id,
             version,
             key_epoch,
-            state_hash,
             key_fingerprint,
+            state_hash,
         })
     }
 }

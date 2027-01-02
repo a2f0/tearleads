@@ -3,6 +3,7 @@
 
 use tearleads_core::canonical::{ArtifactSigner, StringMap, parse_artifact_signer};
 
+use crate::admin::policy_types::PrincipalHeadRef;
 use crate::sync::SyncError;
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::runner::executor_chains::TrustedUserChainHistory;
@@ -10,12 +11,12 @@ use crate::sync::runner::parse::policy_parse::parse_ordered_policy_signers;
 pub(in crate::sync) use crate::sync::runner::parse::trust_parse::collect_bundle_group_refs;
 pub(crate) use crate::sync::runner::parse::trust_parse::collect_projection_group_refs;
 use crate::sync::trust::parse::principal_policy_parse::PolicyBundleWire;
-use crate::sync::trust::principal_sync::{ExpectedPrincipalHead, PrincipalPolicySignerKey};
+use crate::sync::trust::principal_sync::PrincipalPolicySignerKey;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReferencedGroupTarget {
     pub(crate) organization_id: String,
-    pub(crate) head: ExpectedPrincipalHead,
+    pub(crate) head: PrincipalHeadRef,
 }
 
 /// Resolves and validates the exact per-state [`PrincipalPolicySignerKey`] set

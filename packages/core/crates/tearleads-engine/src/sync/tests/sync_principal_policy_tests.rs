@@ -13,11 +13,11 @@ use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode, read_art
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_dsa87_sign, ml_kem1024_keygen};
 
 use super::sync_transport_tests::{ScriptedHttp, json_resp};
+use crate::admin::policy_types::PrincipalHeadRef;
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::principal_sync::{
-    ExpectedPrincipalHead, MemberEnvelopesResponseWire, PrincipalPolicySignerKey,
-    PrincipalPolicySyncOutcome, PrincipalPolicySyncRequest, sync_principal_policy,
-    verify_principal_member_envelopes_response,
+    MemberEnvelopesResponseWire, PrincipalPolicySignerKey, PrincipalPolicySyncOutcome,
+    PrincipalPolicySyncRequest, sync_principal_policy, verify_principal_member_envelopes_response,
 };
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
@@ -345,7 +345,7 @@ fn principal_policy_expected_reference_enforces_head_and_refuses_unconditional_u
         .set_session(make_policy_session(fx.admin_id))
         .unwrap();
 
-    let run_with_ref = |conn: &mut _, client: &mut _, expected: Option<&ExpectedPrincipalHead>| {
+    let run_with_ref = |conn: &mut _, client: &mut _, expected: Option<&PrincipalHeadRef>| {
         sync_principal_policy(
             conn,
             client,
@@ -362,7 +362,7 @@ fn principal_policy_expected_reference_enforces_head_and_refuses_unconditional_u
 
     run_with_ref(&mut conn, &mut client, None).unwrap();
 
-    let expected_v2 = ExpectedPrincipalHead {
+    let expected_v2 = PrincipalHeadRef {
         principal_type: "organization".to_owned(),
         principal_id: fx.org_id.to_owned(),
         version: 2,
@@ -381,7 +381,7 @@ fn principal_policy_expected_reference_enforces_head_and_refuses_unconditional_u
     assert!(matches!(ok, PrincipalPolicySyncOutcome::Updated { .. }));
 
     // Bundle disagreeing with expected_reference refuses with HashMismatch.
-    let mismatched_ref = ExpectedPrincipalHead {
+    let mismatched_ref = PrincipalHeadRef {
         state_hash: "f".repeat(64),
         ..expected_v2
     };

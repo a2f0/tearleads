@@ -17,11 +17,11 @@ use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
+use crate::admin::policy_types::PrincipalHeadRef;
 use crate::admin::policy_types::PrincipalProjectionEntry;
 use crate::sync::SyncError;
 use crate::sync::mutations::{GroupPrincipalPolicyRef, UserEncryptionTarget};
 use crate::sync::runner::executor_chains::TrustedUserChainHistory;
-use crate::sync::trust::principal_sync::ExpectedPrincipalHead;
 
 /// Someone a key is wrapped for, or whose policy the next one follows.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -31,7 +31,7 @@ pub enum Recipient {
     /// A group, by `principalId`.
     Group(String),
     /// A group, by the state in which a folder cites it.
-    CitedGroup(Box<ExpectedPrincipalHead>),
+    CitedGroup(Box<PrincipalHeadRef>),
     /// An organization, by `principalId`.
     Organization(String),
     /// A folder, by `containerId`, that this device has not verified yet, or has
