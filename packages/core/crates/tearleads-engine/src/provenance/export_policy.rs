@@ -9,7 +9,10 @@ use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_core::keying::enums::ManagedPrincipalKind;
 use tearleads_core::provenance::ProvenancePrincipalPolicy;
 
-use super::export_bundle::{ExportWork, canonical_json_of_value, encode_log_id_segment};
+use super::export_bundle::{ExportWork, encode_log_id_segment};
+use super::export_read::{
+    canonical_json_of_value, cite_user, filled_text, list, number, required, text,
+};
 use crate::sync::SyncError;
 use crate::sync::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 
@@ -35,37 +38,25 @@ fn parse_one_source(
     raw: &Value,
     default_org_id: &str,
 ) -> Result<Option<(u64, PendingPolicySource)>, SyncError> {
-    let Some(obj) = raw.as_object() else {
+    let Some(grant) = filled_text(raw, "grant") else {
         return Ok(None);
     };
-    let Some(grant) = obj
-        .get("grant")
-        .and_then(Value::as_str)
-        .filter(|g| !g.is_empty())
-    else {
-        return Ok(None);
-    };
-    let head = obj
-        .get("head")
-        .and_then(Value::as_object)
-        .ok_or_else(|| SyncError::protocol("policyEvidence source missing head"))?;
-    let kind_str = head
-        .get("principalType")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::protocol("policyEvidence head missing principalType"))?;
-    let principal_type = ManagedPrincipalKind::parse(kind_str)
-        .ok_or_else(|| SyncError::protocol("policyEvidence head invalid principalType"))?;
-    let principal_id = head
-        .get("principalId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::protocol("policyEvidence head missing principalId"))?;
-    let organization_id = head
-        .get("organizationId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(default_org_id);
-    let head_version = head.get("version").and_then(Value::as_u64).unwrap_or(1);
+    let head = raw.get("head").filter(|head| head.is_object());
+    let head = required(head, "policyEvidence source missing head")?;
+    let kind = required(
+        text(head, "principalType"),
+        "policyEvidence head missing principalType",
+    )?;
+    let principal_type = required(
+        ManagedPrincipalKind::parse(kind),
+        "policyEvidence head invalid principalType",
+    )?;
+    let principal_id = required(
+        filled_text(head, "principalId"),
+        "policyEvidence head missing principalId",
+    )?;
+    let organization_id = filled_text(head, "organizationId").unwrap_or(default_org_id);
+    let head_version = number(head, "version").unwrap_or(1);
     Ok(Some((
         head_version,
         PendingPolicySource {
@@ -85,22 +76,13 @@ pub(super) fn extract_policy_history_sources(
     doc_projection: &Value,
     default_org_id: &str,
 ) -> Result<VecDeque<PendingPolicySource>, SyncError> {
-    let Some(ev) = doc_projection
-        .get("policyEvidence")
-        .and_then(Value::as_object)
-    else {
+    let Some(ev) = doc_projection.get("policyEvidence") else {
         return Ok(VecDeque::new());
     };
     let mut best: BTreeMap<(String, &'static str, String), (u64, PendingPolicySource)> =
         BTreeMap::new();
-    let mut raw_sources: Vec<&Value> = Vec::new();
-    if let Some(org_src) = ev.get("organization") {
-        raw_sources.push(org_src);
-    }
-    if let Some(groups) = ev.get("groups").and_then(Value::as_array) {
-        raw_sources.extend(groups.iter());
-    }
-    for raw in raw_sources {
+    let groups = list(ev, "groups").unwrap_or_default();
+    for raw in ev.get("organization").into_iter().chain(groups) {
         let Some((ver, src)) = parse_one_source(raw, default_org_id)? else {
             continue;
         };
@@ -137,16 +119,11 @@ fn record_policy_state(
     states_by_version: &mut BTreeMap<u64, String>,
     cited_user_ids: &mut BTreeSet<String>,
 ) -> Result<(), SyncError> {
-    let ver = state
-        .get("version")
-        .and_then(Value::as_u64)
-        .filter(|&v| v > 0)
-        .ok_or_else(|| SyncError::protocol("principal policy state missing positive version"))?;
-    if let Some(uid) = state.get("signerUserId").and_then(Value::as_str)
-        && !uid.is_empty()
-    {
-        cited_user_ids.insert(uid.to_owned());
-    }
+    let ver = required(
+        number(state, "version").filter(|&version| version > 0),
+        "principal policy state missing positive version",
+    )?;
+    cite_user(cited_user_ids, state, "signerUserId");
     let canonical = canonical_json_of_value(state)?;
     let _ = states_by_version.entry(ver).or_insert(canonical);
     Ok(())
@@ -159,19 +136,16 @@ pub(super) fn ingest_policy_history_page(
     resp: &Value,
     cited_user_ids: &mut BTreeSet<String>,
 ) -> Result<Option<ProvenancePrincipalPolicy>, SyncError> {
-    if let Some(prev_arr) = resp.get("previousStates").and_then(Value::as_array) {
-        for entry in prev_arr {
-            let state = entry.get("state").unwrap_or(entry);
-            record_policy_state(state, &mut active.states_by_version, cited_user_ids)?;
-        }
+    for entry in list(resp, "previousStates").unwrap_or_default() {
+        let state = entry.get("state").unwrap_or(entry);
+        record_policy_state(state, &mut active.states_by_version, cited_user_ids)?;
     }
     if let Some(cur) = resp.get("currentState").filter(|v| v.is_object()) {
         record_policy_state(cur, &mut active.states_by_version, cited_user_ids)?;
     }
     let next_after = resp
         .get("historyPage")
-        .and_then(|p| p.get("nextAfterVersion"))
-        .and_then(Value::as_u64);
+        .and_then(|page| number(page, "nextAfterVersion"));
     if let Some(next_ver) = next_after {
         if next_ver <= active.after_version {
             return Err(SyncError::protocol(
@@ -207,10 +181,10 @@ pub(super) fn advance_policy_history_step<P: StepPorts>(
     incoming: Option<Result<HttpResponse, PortError>>,
 ) -> Result<Option<HttpRequest>, SyncError> {
     if let Some(http_res) = incoming {
-        let mut active = work
-            .active_policy
-            .take()
-            .ok_or_else(|| SyncError::protocol("unexpected principal history response"))?;
+        let mut active = required(
+            work.active_policy.take(),
+            "unexpected principal history response",
+        )?;
         let resp = match decode_step_json_response(http_res) {
             Ok(v) => v,
             Err(SyncError::PreparationExhausted(ex)) => {

@@ -4,7 +4,7 @@
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
 use tearleads_core::canonical::StringSet;
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_core::provenance::{MAX_PROVENANCE_UPDATES, serialize_provenance_bundle};
 use tearleads_core::transparency::{
     TransparencyTrustManifest, parse_transparency_trust_manifest,
@@ -23,6 +23,7 @@ use super::export_http::{
 };
 use super::export_leaves::{CollectLeavesInput, queue_required_leaves_for_export};
 use super::export_policy::advance_policy_history_step;
+use super::export_read::{cite_user, list, required, text};
 use super::report::verify_provenance_report_to_json;
 use super::verify::verify_provenance_bundle_offline;
 use crate::sync::ids::DocumentId;
@@ -102,10 +103,10 @@ impl ExportProvenanceBundleStepMachine {
         } else if let Some(ref pinned) = deps.exec.transparency_manifest {
             pinned.clone()
         } else {
-            return Err(SyncError::Keying(KeyingRefusal::verification(
+            return Err(SyncError::refused(
                 KeyingVerificationCode::MissingDependency,
                 "no transparency trust manifest configured for strict .tlproof export",
-            )));
+            ));
         };
         self.trust_manifest = Some(manifest.clone());
         Ok(manifest)
@@ -117,7 +118,7 @@ impl ExportProvenanceBundleStepMachine {
         mut work: Box<ExportWork>,
         resp: &Value,
     ) -> Result<ExportPhase, SyncError> {
-        if let Some(bundles) = resp.get("contentKeyBundles").and_then(Value::as_array) {
+        if let Some(bundles) = list(resp, "contentKeyBundles") {
             for b in bundles {
                 record_signed_content_key_bundle(
                     b,
@@ -153,37 +154,27 @@ impl ExportProvenanceBundleStepMachine {
                 }
             }
         }
-        if let Some(updates) = resp.get("updates").and_then(Value::as_array) {
+        if let Some(updates) = list(resp, "updates") {
             if work.raw_updates.len().saturating_add(updates.len()) > MAX_PROVENANCE_UPDATES {
                 return Err(SyncError::protocol(
                     "document exceeds maximum update count for .tlproof export",
                 ));
             }
-            for u in updates {
-                if let Some(uid) = u
-                    .get("writeHeader")
-                    .and_then(|h| h.get("writerUserId"))
-                    .and_then(Value::as_str)
-                    && !uid.is_empty()
-                {
-                    work.proj.cited_user_ids.insert(uid.to_owned());
-                }
-                work.raw_updates.push(u.clone());
+            for header in updates
+                .iter()
+                .filter_map(|update| update.get("writeHeader"))
+            {
+                cite_user(&mut work.proj.cited_user_ids, header, "writerUserId");
             }
+            work.raw_updates.extend_from_slice(updates);
         }
-        let has_more = resp
-            .get("pullPage")
-            .and_then(|p| p.get("hasMore"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let next_cursor = resp
-            .get("pullPage")
-            .and_then(|p| p.get("nextCursor"))
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned);
-        if has_more {
-            let cursor = next_cursor
-                .ok_or_else(|| SyncError::protocol("pullPage.hasMore true without nextCursor"))?;
+        let page = resp.get("pullPage").unwrap_or(&Value::Null);
+        if page.get("hasMore").and_then(Value::as_bool) == Some(true) {
+            let cursor = required(
+                text(page, "nextCursor"),
+                "pullPage.hasMore true without nextCursor",
+            )?
+            .to_owned();
             if !work.seen_cursors.insert(cursor.clone()) {
                 return Err(SyncError::protocol(
                     "server repeated pull pagination cursor",

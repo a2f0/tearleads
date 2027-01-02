@@ -5,17 +5,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use loro::{ContainerID, ContainerType, JsonMapOp, JsonOpContent, LoroDoc, LoroValue};
+use loro::LoroDoc;
 use tearleads_client::repos::document_attribution::{
     AttributionAuthorityKind, IncomingAttributionSpan, IncomingAttributionUpdate,
     TransparencyProofCoords, VerifiedAttributionSpan, apply_reduction_plan_in_memory,
     reduce_verified_attribution_spans,
 };
+use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_core::keying::document::peer_claim::{
-    PEER_CLAIM_METADATA_KEY_PREFIX, SignedDocumentPeerClaim, parse_signed_document_peer_claim,
-    verify_document_peer_claim,
+    SignedDocumentPeerClaim, parse_signed_document_peer_claim, verify_document_peer_claim,
 };
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::provenance::{
     ProvenanceVerifyOptions, VerifiedCoreProvenance, VerifiedUpdateCrypto, parse_provenance_bundle,
     verify_provenance_bundle_crypto,
@@ -24,10 +23,10 @@ use tearleads_core::transparency::{
     compute_committed_version_vector_hash, parse_transparency_trust_manifest,
 };
 
+use super::export_read::own_peer_claims;
 use super::report::{
     ProvenanceContributorSummary, VerifiedProvenanceBundleReport, VerifiedProvenanceUpdateReport,
 };
-use crate::crdt::document_shape::DOCUMENT_METADATA_MAP_KEY;
 use crate::crdt::{
     decode_version_vector, get_import_blob_metadata, import_update_slice, list_version_vector_spans,
 };
@@ -40,10 +39,10 @@ fn verify_peer_claim_strict(
     core: &VerifiedCoreProvenance,
 ) -> Result<SignedDocumentPeerClaim, SyncError> {
     let claim = parse_signed_document_peer_claim(raw).map_err(|_| {
-        SyncError::Keying(KeyingRefusal::verification(
+        SyncError::refused(
             KeyingVerificationCode::InvalidShape,
             format!("malformed PeerClaim metadata entry for peer {expected_peer_id}"),
-        ))
+        )
     })?;
     let signer = core
         .resolve_authorized_signer(
@@ -59,10 +58,7 @@ fn verify_peer_claim_strict(
         &signer.signing_public_key,
     )
     .map_err(|err| {
-        SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::SignatureMismatch,
-            err.to_string(),
-        ))
+        SyncError::refused(KeyingVerificationCode::SignatureMismatch, err.to_string())
     })?;
     Ok(claim)
 }
@@ -71,44 +67,11 @@ fn extract_and_verify_peer_claims(
     doc: &LoroDoc,
     core: &VerifiedCoreProvenance,
 ) -> Result<BTreeMap<String, SignedDocumentPeerClaim>, SyncError> {
-    // Inspect each peer's OWN `peerClaim:<self>` MapSet ops directly in the
-    // Loro oplog (matching online `peer_claim_resolve.rs`). Ignoring foreign
-    // writes to `peerClaim:<other>` prevents a collaborator from DoS'ing
-    // verification by overwriting another peer's metadata entry with garbage,
-    // while remaining strictly fail-closed on any peer's own malformed,
-    // forged, or revoked claim.
+    // Any malformed, forged or revoked claim of a peer about itself refuses the whole proof.
     let mut verified = BTreeMap::new();
-    let end_vv = doc.oplog_vv();
-    let empty_vv = loro::VersionVector::new();
-    let schema = doc
-        .export_json_updates_without_peer_compression(&empty_vv, &end_vv)
-        .map_err(|err| {
-            SyncError::Keying(KeyingRefusal::verification(
-                KeyingVerificationCode::InvalidShape,
-                format!("failed to export Loro oplog for PeerClaim verification: {err}"),
-            ))
-        })?;
-    let meta_root = ContainerID::new_root(DOCUMENT_METADATA_MAP_KEY, ContainerType::Map);
-    for change in &schema.changes {
-        let change_peer = change.id.peer.to_string();
-        let expected_key = format!("{PEER_CLAIM_METADATA_KEY_PREFIX}{change_peer}");
-        for op in &change.ops {
-            if op.container != meta_root {
-                continue;
-            }
-            if let JsonOpContent::Map(JsonMapOp::Insert { key, value }) = &op.content
-                && key.as_str() == expected_key
-            {
-                let LoroValue::String(raw) = value else {
-                    return Err(SyncError::Keying(KeyingRefusal::verification(
-                        KeyingVerificationCode::InvalidShape,
-                        format!("non-string PeerClaim op authored by peer {change_peer}"),
-                    )));
-                };
-                let claim = verify_peer_claim_strict(raw, &change_peer, core)?;
-                verified.entry(change_peer.clone()).or_insert(claim);
-            }
-        }
+    for (peer_id, raw) in own_peer_claims(doc)? {
+        let claim = verify_peer_claim_strict(&raw, &peer_id, core)?;
+        verified.entry(peer_id).or_insert(claim);
     }
     Ok(verified)
 }
@@ -126,13 +89,13 @@ fn verify_update_blob_and_cvv(
     frontier: &mut BTreeMap<String, u32>,
 ) -> Result<(), SyncError> {
     let blob_meta = get_import_blob_metadata(&upd.plaintext_bytes).map_err(|err| {
-        SyncError::Keying(KeyingRefusal::verification(
+        SyncError::refused(
             KeyingVerificationCode::InvalidShape,
             format!(
                 "Loro blob metadata decode failed for {}: {err}",
                 upd.update_id
             ),
-        ))
+        )
     })?;
     let bounds_ok = blob_meta.has_bounds(
         &upd.partial_start_version_vector,
@@ -140,25 +103,25 @@ fn verify_update_blob_and_cvv(
         &upd.dependency_version_vector,
     );
     if !bounds_ok {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
+        return Err(SyncError::refused(
             KeyingVerificationCode::HashMismatch,
             format!(
                 "decoded Loro update version vectors disagree with signed WriteHeader bounds for {}",
                 upd.update_id
             ),
-        )));
+        ));
     }
     import_update_slice(doc, &upd.plaintext_bytes).map_err(|err| {
-        SyncError::Keying(KeyingRefusal::verification(
+        SyncError::refused(
             KeyingVerificationCode::InvalidShape,
             format!("Loro replay failed for {}: {err}", upd.update_id),
-        ))
+        )
     })?;
     let end_vv = decode_version_vector(Some(&upd.partial_end_version_vector)).map_err(|err| {
-        SyncError::Keying(KeyingRefusal::verification(
+        SyncError::refused(
             KeyingVerificationCode::InvalidShape,
             format!("invalid partialEndVersionVector: {err}"),
-        ))
+        )
     })?;
     for (&peer, &counter) in end_vv.iter() {
         if counter > 0 {
@@ -174,13 +137,13 @@ fn verify_update_blob_and_cvv(
         compute_committed_version_vector_hash(organization_id, document_id, &frontier_refs)
             .map_err(SyncError::Keying)?;
     if computed_cvv_hash != upd.content_head.committed_version_vector_hash {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
+        return Err(SyncError::refused(
             KeyingVerificationCode::HashMismatch,
             format!(
                 "replayed cumulative version vector hash disagrees with witnessed document_content_head for {}",
                 upd.update_id
             ),
-        )));
+        ));
     }
     Ok(())
 }
@@ -204,10 +167,10 @@ fn replay_updates_and_verify_loro(
 
         let dep_vv =
             decode_version_vector(Some(&upd.dependency_version_vector)).map_err(|err| {
-                SyncError::Keying(KeyingRefusal::verification(
+                SyncError::refused(
                     KeyingVerificationCode::InvalidShape,
                     format!("invalid dependencyVersionVector: {err}"),
-                ))
+                )
             })?;
         let mut dep_ids = BTreeSet::new();
         for (&peer, &dep_end) in dep_vv.iter() {
@@ -229,10 +192,10 @@ fn replay_updates_and_verify_loro(
             &upd.partial_end_version_vector,
         )
         .map_err(|err| {
-            SyncError::Keying(KeyingRefusal::verification(
+            SyncError::refused(
                 KeyingVerificationCode::InvalidShape,
                 format!("failed to compute update spans: {err}"),
-            ))
+            )
         })?;
         let mut spans = Vec::with_capacity(raw_spans.len());
         for sp in raw_spans {
@@ -362,10 +325,10 @@ pub fn verify_provenance_bundle_offline(
         )
     } else {
         let embedded = bundle.trust_manifest.clone().ok_or_else(|| {
-            SyncError::Keying(KeyingRefusal::verification(
+            SyncError::refused(
                 KeyingVerificationCode::MissingDependency,
                 "no trust manifest provided and provenance bundle has no embedded trustManifest",
-            ))
+            )
         })?;
         (embedded, true)
     };

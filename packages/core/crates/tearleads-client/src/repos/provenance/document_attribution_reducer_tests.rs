@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::repos::document_attribution::overlay_local_uncommitted_spans;
+use AttributionAuthorityKind::{Direct, LocalUncommitted};
 
 fn direct_update(
     update_id: &str,
@@ -26,25 +27,58 @@ fn direct_update(
     }
 }
 
+/// Changes of this device that the server has not confirmed. Nobody is named if `writer` is empty.
 fn local_update(
     update_id: &str,
     writer: &str,
     spans: Vec<(&str, i32, i32)>,
 ) -> IncomingAttributionUpdate {
+    let named = |text: &str| if writer.is_empty() { "" } else { text }.to_owned();
     IncomingAttributionUpdate {
-        update_id: update_id.to_owned(),
-        writer_user_id: writer.to_owned(),
-        writer_device_id: "dev-local".to_owned(),
-        writer_key_fingerprint: "fp-local".to_owned(),
+        writer_device_id: named("dev-local"),
+        writer_key_fingerprint: named("fp-local"),
         authority_kind: AttributionAuthorityKind::LocalUncommitted,
         signed_at: String::new(),
         server_created_at: String::new(),
-        transparency: TransparencyProofCoords::default(),
-        spans: spans
-            .into_iter()
-            .map(|(p, s, e)| IncomingAttributionSpan::plain(p.to_owned(), s, e))
-            .collect(),
+        ..direct_update(update_id, writer, "", spans)
     }
+}
+
+fn alice() -> LocalUncommittedAuthor {
+    LocalUncommittedAuthor {
+        writer_user_id: "alice".to_owned(),
+        writer_device_id: "dev-a".to_owned(),
+        writer_key_fingerprint: "fp-a".to_owned(),
+    }
+}
+
+fn coords(log_id: &str, tree_size: i64, leaf_index: i64) -> TransparencyProofCoords {
+    TransparencyProofCoords {
+        log_id: Some(log_id.to_owned()),
+        tree_size: Some(tree_size),
+        leaf_index: Some(leaf_index),
+    }
+}
+
+/// The peer and the counters of each span, and what vouches for it.
+fn extents(rows: &[VerifiedAttributionSpan]) -> Vec<(&str, i32, i32, AttributionAuthorityKind)> {
+    rows.iter()
+        .map(|row| {
+            (
+                row.peer_id.as_str(),
+                row.start_counter,
+                row.end_counter,
+                row.authority_kind,
+            )
+        })
+        .collect()
+}
+
+/// The update that each span is credited to, and its place in the order of receipt.
+fn credits(rows: &[VerifiedAttributionSpan]) -> Vec<(&str, i64)> {
+    rows.iter()
+        .map(|row| (row.update_id.as_str(), row.receive_order))
+        .collect()
 }
 
 #[test]
@@ -54,26 +88,19 @@ fn earliest_accepted_verified_span_wins_and_later_overlap_gets_only_gaps() {
     let plan = reduce_verified_attribution_spans(&[], &[u1.clone(), u2.clone()]);
     assert_eq!(plan.delete_keys, Vec::<(String, i32)>::new());
     let state = apply_reduction_plan_in_memory(&[], &plan);
-    assert_eq!(state.len(), 4);
-    assert_eq!(state[0].peer_id, "2");
-    assert_eq!((state[0].start_counter, state[0].end_counter), (0, 3));
-    assert_eq!(state[0].update_id, "u1");
-    assert_eq!(state[0].receive_order, 1);
-
-    assert_eq!(state[1].peer_id, "10");
-    assert_eq!((state[1].start_counter, state[1].end_counter), (0, 5));
-    assert_eq!(state[1].update_id, "u1");
-    assert_eq!(state[1].receive_order, 1);
-
-    assert_eq!(state[2].peer_id, "10");
-    assert_eq!((state[2].start_counter, state[2].end_counter), (5, 8));
-    assert_eq!(state[2].update_id, "u2");
-    assert_eq!(state[2].receive_order, 2);
-
-    assert_eq!(state[3].peer_id, "10");
-    assert_eq!((state[3].start_counter, state[3].end_counter), (10, 12));
-    assert_eq!(state[3].update_id, "u2");
-    assert_eq!(state[3].receive_order, 2);
+    assert_eq!(
+        extents(&state),
+        [
+            ("2", 0, 3, Direct),
+            ("10", 0, 5, Direct),
+            ("10", 5, 8, Direct),
+            ("10", 10, 12, Direct)
+        ]
+    );
+    assert_eq!(
+        credits(&state),
+        [("u1", 1), ("u1", 1), ("u2", 2), ("u2", 2)]
+    );
 
     // Idempotent re-application produces an empty plan.
     let replay = reduce_verified_attribution_spans(&state, &[u1, u2]);
@@ -83,16 +110,8 @@ fn earliest_accepted_verified_span_wins_and_later_overlap_gets_only_gaps() {
     let u3 = direct_update("u3", "carol", "dev-c", vec![("10", 0, 12)]);
     let gap_plan = reduce_verified_attribution_spans(&state, &[u3]);
     assert_eq!(gap_plan.delete_keys, Vec::<(String, i32)>::new());
-    assert_eq!(gap_plan.insert_rows.len(), 1);
-    assert_eq!(
-        (
-            gap_plan.insert_rows[0].start_counter,
-            gap_plan.insert_rows[0].end_counter,
-            gap_plan.insert_rows[0].receive_order,
-            gap_plan.insert_rows[0].update_id.as_str(),
-        ),
-        (8, 10, 3, "u3")
-    );
+    assert_eq!(extents(&gap_plan.insert_rows), [("10", 8, 10, Direct)]);
+    assert_eq!(credits(&gap_plan.insert_rows), [("u3", 3)]);
 }
 
 #[test]
@@ -100,36 +119,23 @@ fn verified_span_upgrades_splits_and_replaces_local_uncommitted_spans() {
     let local = local_update("local-1", "alice", vec![("42", 0, 10)]);
     let p0 = reduce_verified_attribution_spans(&[], &[local]);
     let s0 = apply_reduction_plan_in_memory(&[], &p0);
-    assert_eq!(s0.len(), 1);
-    assert_eq!(
-        s0[0].authority_kind,
-        AttributionAuthorityKind::LocalUncommitted
-    );
-    assert_eq!(s0[0].receive_order, 0);
+    assert_eq!(extents(&s0), [("42", 0, 10, LocalUncommitted)]);
+    assert_eq!(credits(&s0), [("local-1", 0)]);
 
     // Verified middle slice [3, 7) splits uncommitted into [0, 3) and [7, 10).
     let mid = direct_update("u-mid", "alice", "dev-a", vec![("42", 3, 7)]);
     let p1 = reduce_verified_attribution_spans(&s0, &[mid]);
     assert_eq!(p1.delete_keys, vec![("42".to_owned(), 0)]);
     let s1 = apply_reduction_plan_in_memory(&s0, &p1);
-    assert_eq!(s1.len(), 3);
     assert_eq!(
-        (s1[0].start_counter, s1[0].end_counter, s1[0].authority_kind),
-        (0, 3, AttributionAuthorityKind::LocalUncommitted)
+        extents(&s1),
+        [
+            ("42", 0, 3, LocalUncommitted),
+            ("42", 3, 7, Direct),
+            ("42", 7, 10, LocalUncommitted)
+        ]
     );
-    assert_eq!(
-        (
-            s1[1].start_counter,
-            s1[1].end_counter,
-            s1[1].authority_kind,
-            s1[1].receive_order
-        ),
-        (3, 7, AttributionAuthorityKind::Direct, 1)
-    );
-    assert_eq!(
-        (s1[2].start_counter, s1[2].end_counter, s1[2].authority_kind),
-        (7, 10, AttributionAuthorityKind::LocalUncommitted)
-    );
+    assert_eq!(credits(&s1), [("local-1", 0), ("u-mid", 1), ("local-1", 0)]);
 
     // Verified push-ack covering [0, 10) upgrades remaining gaps [0, 3) and [7, 10),
     // never overwriting earlier verified [3, 7).
@@ -140,91 +146,47 @@ fn verified_span_upgrades_splits_and_replaces_local_uncommitted_spans() {
         vec![("42".to_owned(), 0), ("42".to_owned(), 7)]
     );
     let s2 = apply_reduction_plan_in_memory(&s1, &p2);
-    assert_eq!(s2.len(), 3);
-    assert!(
-        s2.iter()
-            .all(|r| r.authority_kind == AttributionAuthorityKind::Direct)
+    assert_eq!(
+        extents(&s2),
+        [
+            ("42", 0, 3, Direct),
+            ("42", 3, 7, Direct),
+            ("42", 7, 10, Direct)
+        ]
     );
-    assert_eq!(s2[0].update_id, "u-full");
-    assert_eq!(s2[1].update_id, "u-mid");
-    assert_eq!(s2[2].update_id, "u-full");
+    assert_eq!(credits(&s2), [("u-full", 2), ("u-mid", 1), ("u-full", 2)]);
 
     // A subsequent local_uncommitted attempt over [0, 12) only fills [10, 12).
     let later_local = local_update("local-2", "alice", vec![("42", 0, 12)]);
     let p3 = reduce_verified_attribution_spans(&s2, &[later_local]);
     let s3 = apply_reduction_plan_in_memory(&s2, &p3);
     assert_eq!(s3.len(), 4);
-    assert_eq!(
-        (s3[3].start_counter, s3[3].end_counter, s3[3].authority_kind),
-        (10, 12, AttributionAuthorityKind::LocalUncommitted)
-    );
+    assert_eq!(extents(&s3[3..]), [("42", 10, 12, LocalUncommitted)]);
 }
 
 #[test]
 fn overlay_local_uncommitted_synthesizes_gaps_and_hydrates_blank_author() {
     let verified = direct_update("u1", "alice", "dev-a", vec![("7", 0, 4)]);
-    let blank_local = IncomingAttributionUpdate {
-        update_id: "q-1".to_owned(),
-        writer_user_id: String::new(),
-        writer_device_id: String::new(),
-        writer_key_fingerprint: String::new(),
-        authority_kind: AttributionAuthorityKind::LocalUncommitted,
-        signed_at: String::new(),
-        server_created_at: String::new(),
-        transparency: TransparencyProofCoords::default(),
-        spans: vec![IncomingAttributionSpan::plain("7".to_owned(), 4, 6)],
-    };
+    let blank_local = local_update("q-1", "", vec![("7", 4, 6)]);
     let plan = reduce_verified_attribution_spans(&[], &[verified, blank_local]);
     let persisted = apply_reduction_plan_in_memory(&[], &plan);
 
-    let author = LocalUncommittedAuthor {
-        writer_user_id: "alice".to_owned(),
-        writer_device_id: "dev-a".to_owned(),
-        writer_key_fingerprint: "fp-a".to_owned(),
-    };
     let effective = overlay_local_uncommitted_spans(
         &persisted,
         &[],
         &[("7".to_owned(), 9), ("99".to_owned(), 2)],
-        &author,
-    );
-    assert_eq!(effective.len(), 4);
-    assert_eq!(
-        (
-            effective[0].peer_id.as_str(),
-            effective[0].start_counter,
-            effective[0].end_counter,
-            effective[0].authority_kind
-        ),
-        ("7", 0, 4, AttributionAuthorityKind::Direct)
+        &alice(),
     );
     assert_eq!(
-        (
-            effective[1].peer_id.as_str(),
-            effective[1].start_counter,
-            effective[1].end_counter,
-            effective[1].writer_user_id.as_str()
-        ),
-        ("7", 4, 6, "alice")
+        extents(&effective),
+        [
+            ("7", 0, 4, Direct),
+            ("7", 4, 6, LocalUncommitted),
+            ("7", 6, 9, LocalUncommitted),
+            ("99", 0, 2, LocalUncommitted)
+        ]
     );
-    assert_eq!(
-        (
-            effective[2].peer_id.as_str(),
-            effective[2].start_counter,
-            effective[2].end_counter,
-            effective[2].authority_kind
-        ),
-        ("7", 6, 9, AttributionAuthorityKind::LocalUncommitted)
-    );
-    assert_eq!(
-        (
-            effective[3].peer_id.as_str(),
-            effective[3].start_counter,
-            effective[3].end_counter,
-            effective[3].authority_kind
-        ),
-        ("99", 0, 2, AttributionAuthorityKind::LocalUncommitted)
-    );
+    assert!(effective.iter().all(|row| row.writer_user_id == "alice"));
 }
 
 #[test]
@@ -233,33 +195,15 @@ fn baseline_blocks_pre_ledger_overlap_and_backfills_blank_server_created_at() {
     let overlapping = direct_update("u-later", "mallory", "dev-m", vec![("10", 0, 8)]);
     let plan = reduce_verified_attribution_spans_with_baseline(&[], &baseline, &[overlapping]);
     let rows = apply_reduction_plan_in_memory(&[], &plan);
-    assert_eq!(rows.len(), 1);
-    assert_eq!((rows[0].start_counter, rows[0].end_counter), (5, 8));
-    assert_eq!(rows[0].update_id, "u-later");
+    assert_eq!(extents(&rows), [("10", 5, 8, Direct)]);
+    assert_eq!(credits(&rows), [("u-later", 1)]);
 
     // Already-committed counters in `baseline` are NOT labeled `local_uncommitted`.
-    let author = LocalUncommittedAuthor {
-        writer_user_id: "alice".to_owned(),
-        writer_device_id: "dev-a".to_owned(),
-        writer_key_fingerprint: "fp-a".to_owned(),
-    };
-    let view = overlay_local_uncommitted_spans(&rows, &baseline, &[("10".to_owned(), 10)], &author);
-    assert_eq!(view.len(), 2);
+    let view =
+        overlay_local_uncommitted_spans(&rows, &baseline, &[("10".to_owned(), 10)], &alice());
     assert_eq!(
-        (
-            view[0].start_counter,
-            view[0].end_counter,
-            view[0].authority_kind
-        ),
-        (5, 8, AttributionAuthorityKind::Direct)
-    );
-    assert_eq!(
-        (
-            view[1].start_counter,
-            view[1].end_counter,
-            view[1].authority_kind
-        ),
-        (8, 10, AttributionAuthorityKind::LocalUncommitted)
+        extents(&view),
+        [("10", 5, 8, Direct), ("10", 8, 10, LocalUncommitted)]
     );
 
     // Blank `server_created_at` on a verified push-ack row is backfilled once the
@@ -283,11 +227,7 @@ fn baseline_blocks_pre_ledger_overlap_and_backfills_blank_server_created_at() {
     // once the same update_id is observed with verified proof coords, without
     // overwriting already-populated coords or changing ownership.
     let mut with_coords = direct_update("u-push", "alice", "dev-a", vec![("20", 0, 4)]);
-    with_coords.transparency = TransparencyProofCoords {
-        log_id: Some("transparency.tearleads.com/v1/local".to_owned()),
-        tree_size: Some(42),
-        leaf_index: Some(17),
-    };
+    with_coords.transparency = coords("transparency.tearleads.com/v1/local", 42, 17);
     let p2 = reduce_verified_attribution_spans(&s1, &[with_coords.clone()]);
     assert_eq!(
         p2.backfill_transparency,
@@ -298,30 +238,18 @@ fn baseline_blocks_pre_ledger_overlap_and_backfills_blank_server_created_at() {
 
     // Once populated, a later conflicting cross-log or lower-index coord update must NOT overwrite.
     let mut other_coords = direct_update("u-push", "mallory", "dev-m", vec![("20", 0, 4)]);
-    other_coords.transparency = TransparencyProofCoords {
-        log_id: Some("other-log".to_owned()),
-        tree_size: Some(99),
-        leaf_index: Some(98),
-    };
+    other_coords.transparency = coords("other-log", 99, 98);
     let p3 = reduce_verified_attribution_spans(&s2, &[other_coords]);
     assert!(p3.is_empty());
 
     // Same-log earlier leaf_index (e.g., DEK fallback) must NOT downgrade an existing content_head.
     let mut downgrade_coords = direct_update("u-push", "alice", "dev-a", vec![("20", 0, 4)]);
-    downgrade_coords.transparency = TransparencyProofCoords {
-        log_id: Some("transparency.tearleads.com/v1/local".to_owned()),
-        tree_size: Some(42),
-        leaf_index: Some(9),
-    };
+    downgrade_coords.transparency = coords("transparency.tearleads.com/v1/local", 42, 9);
     assert!(reduce_verified_attribution_spans(&s2, &[downgrade_coords]).is_empty());
 
     // Same-log higher leaf_index (e.g., DEK leaf -> document_content_head leaf) DOES upgrade.
     let mut upgrade_coords = direct_update("u-push", "alice", "dev-a", vec![("20", 0, 4)]);
-    upgrade_coords.transparency = TransparencyProofCoords {
-        log_id: Some("transparency.tearleads.com/v1/local".to_owned()),
-        tree_size: Some(50),
-        leaf_index: Some(25),
-    };
+    upgrade_coords.transparency = coords("transparency.tearleads.com/v1/local", 50, 25);
     let p4 = reduce_verified_attribution_spans(&s2, &[upgrade_coords.clone()]);
     assert_eq!(
         p4.backfill_transparency,
