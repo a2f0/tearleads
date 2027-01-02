@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -87,6 +87,7 @@ fn derive_blob_path(
 
 #[cfg(unix)]
 fn open_read_nofollow(path: &Path) -> std::io::Result<File> {
+    use std::fs::OpenOptions;
     use std::os::unix::fs::OpenOptionsExt as _;
     OpenOptions::new()
         .read(true)
