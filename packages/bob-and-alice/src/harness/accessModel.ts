@@ -25,6 +25,8 @@ interface ModelDocument {
    * history, so any of them may have it.
    */
   readonly versions: { text: string; observers: Set<string> }[];
+  /** Who learns that the document was purged, if it was. */
+  purgedFor?: ReadonlySet<string>;
 }
 
 const LEVEL_RANK: Record<AccessLevel, number> = { read: 1, write: 2, admin: 3 };
@@ -100,18 +102,67 @@ export class AccessModel {
 
   linkDocument(documentId: string, containerId: string): void {
     this.requireContainer(containerId);
-    this.requireDocument(documentId).containerIds.add(containerId);
+    const document = this.requireDocument(documentId);
+    if (document.purgedFor) throw new Error(`${documentId} is purged already`);
+    document.containerIds.add(containerId);
     this.moved.add(documentId);
     this.observeCurrentAccess();
   }
 
   unlinkDocument(documentId: string, containerId: string): void {
-    const containerIds = this.requireDocument(documentId).containerIds;
+    const { containerIds, purgedFor } = this.requireDocument(documentId);
+    if (purgedFor) throw new Error(`${documentId} is purged already`);
     if (containerIds.size === 1 && containerIds.has(containerId)) {
       throw new Error("A document keeps at least one link");
     }
     containerIds.delete(containerId);
     this.moved.add(documentId);
+  }
+
+  /**
+   * Deletes the document for good. Nobody can read or write it any more. It is
+   * taken out of all its containers but one first, in any order, and only who can
+   * read that one learns of the purge: surely those who can read each of them.
+   */
+  purgeDocument(documentId: string): void {
+    const document = this.requireDocument(documentId);
+    if (document.purgedFor) throw new Error(`${documentId} is purged already`);
+    const places = [...document.containerIds];
+    document.purgedFor = new Set(
+      [...this.users].filter((userId) =>
+        places.every((id) => this.containerLevel(userId, id) !== null),
+      ),
+    );
+    document.containerIds.clear();
+  }
+
+  /**
+   * Deletes the container and all that is in it for good. A document that is in
+   * another one too stays there.
+   */
+  purgeContainer(containerId: string): void {
+    this.requireContainer(containerId);
+    const gone = new Set(
+      [...this.containers.keys()].filter((id) =>
+        this.containerPath(id).includes(containerId),
+      ),
+    );
+    for (const [documentId, { containerIds }] of this.documents) {
+      const inside = [...containerIds].filter((id) => gone.has(id));
+      if (inside.length === 0) continue;
+      if (inside.length === containerIds.size) this.purgeDocument(documentId);
+      else for (const id of inside) this.unlinkDocument(documentId, id);
+    }
+    for (const id of gone) this.containers.delete(id);
+  }
+
+  hasContainer(containerId: string): boolean {
+    return this.containers.has(containerId);
+  }
+
+  /** Who learns that the document was purged, or null if it was not. */
+  purgedFor(documentId: string): ReadonlySet<string> | null {
+    return this.requireDocument(documentId).purgedFor ?? null;
   }
 
   /** Whether the container ever moved, or the document changed containers. */

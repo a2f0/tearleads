@@ -113,6 +113,11 @@ admin of the organization. [`src/harness/actors.ts`](src/harness/actors.ts) asks
 chosen. An actor first waits until their device shows the folder with the access
 that they now have.
 
+An admin also deletes for good: a folder with all that is in it, or a note that
+is in one folder only. Every device whose user could read a purged note must then
+lose its copy. One that has an unsent edit of it keeps the text, and may never
+send it. A run always keeps a note and a folder to go on with.
+
 Devices also lose their network and get it back, except Alice's first one, which
 manages the organization and makes the faults. An offline device can only edit
 and restart. Nobody waits for it: a check reads what it still has, and nobody
@@ -181,7 +186,7 @@ to be read and compared: a replay does not enforce it.
 | `cursorHmacRotation` | Rotating `DOCUMENT_SYNC_CURSOR_HMAC_KEY` mid-pull fails the next page with `409 document_sync_state_stale`, restarts pagination under the new key without a restart or incident, and transparently re-verifies and re-stamps `access_manifests.verification_mac` markers. Rotating `drizzle.discovery_cursor_key` right after a database restore recovers existing readers from discovery rewind without fresh installs. |
 | `splitView` | Per-device update omission corrupts no local plaintext, records no false incident, and converges on CRDT merge once honest serving resumes. Per-device pre-revocation manifest replay is caught with `rollback` by a checkpointed device (refusing to write to the rolled-back grant and recovering without a restart once honest); an uncheckpointed fresh install cannot detect replay by design, corrupts nothing, and converges once honest. |
 | `staleLinkAfterRevoke` | Linking (or unlinking/moving) an unedited document — with or without active attachments — after a revocation rotated its folder's KEK heals the stale content-key bundle (`epoch 1 -> 2`) cleanly during `document.link` with zero security incidents, shares both text and attachments into the newly linked folder, and excludes the revoked user from post-heal edits. |
-| `seededFaultRunner` | Deterministic seeded fuzzer in which every user acts, interleaving random shares, revokes, groups, folder moves, links, edits, restarts, offline periods, and recoverable faults (KV wipe, cursor HMAC rotation, hub restart, update tampering + repair, lost-edit DB restore) against `AccessModel`. |
+| `seededFaultRunner` | Deterministic seeded fuzzer in which every user acts, interleaving random shares, revokes, groups, folder moves, links, purges, edits, restarts, offline periods, and recoverable faults (KV wipe, cursor HMAC rotation, hub restart, update tampering + repair, lost-edit DB restore) against `AccessModel`. |
 | `replays` | Every committed record in `replays/` still ends with every device showing what the access model says: a refused edit that is sent once its writer has access again, a live device that meets an update while it is damaged, a link into a folder that changes while the server answers, an unlink of a note that is also in a folder its writer cannot see, and a new folder in one that somebody else has just moved. |
 
 ## Running

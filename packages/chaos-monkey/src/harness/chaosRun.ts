@@ -38,9 +38,12 @@ function createIdNames(state: ChaosState): (text: string) => string {
     names.set(user.userId, user.name);
     names.set(state.world.root(user).id, `${user.name}-root`);
   }
-  for (const [name, { id }] of state.folders) names.set(id, name);
+  const { documents, folders } = state.purged;
+  for (const [name, { id }] of [...state.folders, ...folders]) {
+    names.set(id, name);
+  }
   for (const [name, { group }] of state.groups) names.set(group.id, name);
-  for (const [name, { documentId }] of state.documents) {
+  for (const [name, { documentId }] of [...state.documents, ...documents]) {
     names.set(documentId, name);
   }
   let unknown = 0;

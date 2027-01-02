@@ -23,6 +23,11 @@ export interface ChaosState {
   readonly folders: Map<string, Folder>;
   readonly groups: Map<string, TrackedGroup>;
   readonly documents: Map<string, SharedDocument>;
+  /** What was deleted for good. Nothing else gets one of these names. */
+  readonly purged: {
+    readonly documents: Map<string, SharedDocument>;
+    readonly folders: Map<string, Folder>;
+  };
   /** Grants in force, by `grantKey`. */
   readonly directGrants: Set<string>;
   readonly groupGrants: Set<string>;
@@ -63,9 +68,19 @@ export async function createChaosState(
     groupGrants: new Set(),
     groups: new Map(),
     peers: [bob, carol],
+    purged: { documents: new Map(), folders: new Map() },
     users: [alice, bob, carol],
     world,
   };
+}
+
+/** The folders that `document` is in, or none if the run has no such note. */
+export function placesOf(
+  { documents, world }: ChaosState,
+  document: string,
+): readonly string[] {
+  const note = documents.get(document);
+  return note ? world.model.documentContainers(note.documentId) : [];
 }
 
 /** The install called `label` now, and whose it is. */

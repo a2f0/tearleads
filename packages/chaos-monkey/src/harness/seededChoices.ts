@@ -6,7 +6,9 @@ import {
   canOpenNote,
   isOffline,
   offlineDevices,
+  placesOf,
 } from "./chaosState";
+import { foldersIn } from "./purgeHandlers";
 
 /** Deterministic 32-bit PRNG (Mulberry32) so any seed replays identically. */
 function createSeededRng(seed: number): () => number {
@@ -73,8 +75,9 @@ function noteChoices(turn: Turn): readonly Choice[] {
     ...deed,
     document,
   }));
-  const folder = `Folder-${folders.length + 1}`;
-  const document = `note-${documents.length + 1}`;
+  const { purged } = state;
+  const folder = `Folder-${folders.length + purged.folders.size + 1}`;
+  const document = `note-${documents.length + purged.documents.size + 1}`;
   const lists: readonly (readonly [number, readonly ChaosOperation[]])[] = [
     [
       folders.length < MAX_FOLDERS ? 1 : 0,
@@ -101,6 +104,41 @@ function noteChoices(turn: Turn): readonly Choice[] {
   return lists.flatMap(([weight, operations]) =>
     weight > 0 ? oneOf(turn, weight, operations) : [],
   );
+}
+
+/** Deletes for good, but leaves a note and a folder for the rest of the run. */
+function purgeChoices(turn: Turn): readonly Choice[] {
+  const { state } = turn;
+  const users = state.users.map(({ name }) => name);
+  const documents = [...state.documents.keys()];
+  const folders = [...state.folders.keys()].filter((folder) => {
+    const inside = foldersIn(state, folder).map(
+      (name) => state.folders.get(name)?.id,
+    );
+    return documents.some((document) =>
+      placesOf(state, document).some((id) => !inside.includes(id)),
+    );
+  });
+  return [
+    ...oneOf(
+      turn,
+      1,
+      pairs(
+        users,
+        documents.length > 1 ? documents : [],
+        (actor, document) => ({ actor, document, kind: "purgeDocument" }),
+      ),
+    ),
+    ...oneOf(
+      turn,
+      1,
+      pairs(users, folders, (actor, folder) => ({
+        actor,
+        folder,
+        kind: "purgeFolder",
+      })),
+    ),
+  ];
 }
 
 function shareChoices(turn: Turn): readonly Choice[] {
@@ -323,6 +361,7 @@ export function createSeededChooser(
     }
     const choices = [
       ...noteChoices(turn),
+      ...purgeChoices(turn),
       ...shareChoices(turn),
       ...groupChoices(turn),
       ...deviceChoices(turn),

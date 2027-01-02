@@ -17,6 +17,8 @@ const OPERATION_FIELDS = {
   linkDocument: ["actor", "document", "folder"],
   moveFolder: ["actor", "folder", "parent"],
   newDevice: ["user"],
+  purgeDocument: ["actor", "document"],
+  purgeFolder: ["actor", "folder"],
   removeFromGroup: ["group", "user"],
   restartDevice: ["device"],
   restoreLostEdit: ["document", "lostLine", "resentLine"],
