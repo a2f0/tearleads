@@ -13,8 +13,6 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::search::upsert_container_search_entry;
-use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{
     ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES, ml_kem1024_is_valid_public_key,
 };
@@ -24,7 +22,6 @@ use tearleads_engine::crdt::{
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::derive_record_peer_id as engine_derive_record_peer_id;
 use tearleads_engine::sync::document_write::random_uuid_v4;
-use tearleads_engine::sync::hex_lower;
 use zeroize::Zeroize as _;
 
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
@@ -198,19 +195,14 @@ pub(crate) fn set_identity_account_binding_core<H: EngineHostCallbacks>(
     }
     let now_iso = format_epoch_ms_iso(host.now_ms());
     let first_seen = first_seen_at.unwrap_or(&now_iso);
-    let pin = TrustedUserIdentityPin {
-        identity_trust_domain: trust_domain.to_owned(),
-        user_id: user_id.to_owned(),
-        format_version: 1,
-        signing_suite: "ML-DSA-87".to_owned(),
-        signing_public_key: encode_canonical_base64(signing_pk),
-        signing_key_fingerprint: hex_lower(&sha256_bytes(signing_pk)),
-        encapsulation_suite: "ML-KEM-1024".to_owned(),
-        encapsulation_public_key: encode_canonical_base64(enc_pk),
-        encapsulation_key_fingerprint: hex_lower(&sha256_bytes(enc_pk)),
-        first_seen_at: first_seen.to_owned(),
+    let pin = TrustedUserIdentityPin::of_root_keys(
+        trust_domain,
+        user_id,
+        signing_pk,
+        enc_pk,
         provenance,
-    };
+        first_seen,
+    );
     let mut storage = HostStoragePort::new(host);
     upsert_trusted_user_identity_pin(&mut storage, &pin).map_err(|e| match e {
         RepoError::EquivocationDetected(_) => ("equivocation_detected", e.to_string()),

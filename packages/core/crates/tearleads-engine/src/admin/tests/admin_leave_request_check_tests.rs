@@ -21,14 +21,13 @@ use crate::admin::policy_types::PrincipalSigner;
 use crate::auth::device_enrollment::{
     DeviceEnrollmentOutcome, EnrollUserDeviceInput, enroll_user_device,
 };
-use crate::auth::device_management::{
-    DeviceMutationActor, RemoveUserDeviceInput, remove_user_device,
-};
+use crate::auth::device_management::{DeviceMutationActor, remove_user_device};
 use crate::auth::tests::auth_device_enrollment_tests::StatefulDeviceChainHttp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
+use crate::test_support::device_list_change;
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
 
 const NOBODY: [&str; 0] = [];
@@ -265,14 +264,12 @@ fn a_request_from_a_paired_device_is_shown_until_that_device_is_removed() {
         &world.dave.pin(IdentityPinProvenance::SelfPin),
     )
     .unwrap();
-    let remove_in = RemoveUserDeviceInput {
-        user_id: DAVE,
-        root_signing_public_key: &world.dave.root.signing_public_key,
-        root_recovery_public_key: &world.dave.root.recovery_public_key,
-        actor: DeviceMutationActor::Root(&world.dave.root),
-        target_device_id: &paired.0.device_id,
-        now_iso: NOW_ISO,
-    };
+    let change = device_list_change(
+        DAVE,
+        &world.dave.root,
+        DeviceMutationActor::Root(&world.dave.root),
+        NOW_ISO,
+    );
     let mut client = SyncHttpClient::new(ORIGIN, &mut chain, &clock).unwrap();
     client.set_session(session(DAVE)).unwrap();
     let _ = remove_user_device(
@@ -280,7 +277,8 @@ fn a_request_from_a_paired_device_is_shown_until_that_device_is_removed() {
         &mut client,
         &PureRustBulkCrypto,
         &mut world.rng,
-        &remove_in,
+        &change,
+        &paired.0.device_id,
     )
     .unwrap();
     drop(client);
@@ -340,7 +338,7 @@ fn a_forged_policy_chain_from_an_unpinned_founder_shows_nobody() {
     assert_eq!(world.unchecked(), 1);
 
     // A pinned founder that disagrees with the served org genesis is refused.
-    let alice_root_fp = world.alice.root_key_strings().1;
+    let alice_root_fp = world.alice.root_key_fingerprint();
     pin_founder(&mut world, alice_root_fp.clone(), "f".repeat(64));
     assert!(matches!(world.check(), Err(SyncError::Keying(_))));
     assert_eq!(world.shown(), NOBODY);
@@ -473,7 +471,7 @@ fn a_device_signed_founder_org_and_members_chain_anchors_leave_checks() {
     world.list_in_directory(DAVE, &request);
 
     // 1. Founder pinned by root signing key fingerprint (organizations.rs contract).
-    let root_fp = world.alice.root_key_strings().1;
+    let root_fp = world.alice.root_key_fingerprint();
     pin_founder(&mut world, root_fp, org_genesis.clone());
     assert_eq!(world.check().unwrap().settled, 1);
     assert_eq!(world.shown(), [DAVE]);

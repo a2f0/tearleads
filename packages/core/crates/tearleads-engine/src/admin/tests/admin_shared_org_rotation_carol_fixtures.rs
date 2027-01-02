@@ -20,13 +20,12 @@ use super::admin_shared_org_rotation_folder_fixtures::actor;
 use crate::auth::device_enrollment::{
     DeviceEnrollmentOutcome, EnrollUserDeviceInput, decode_enrollment_keys, enroll_user_device,
 };
-use crate::auth::device_management::{
-    DeviceMutationActor, RemoveUserDeviceInput, remove_user_device,
-};
+use crate::auth::device_management::{DeviceMutationActor, remove_user_device};
 use crate::auth::tests::auth_device_enrollment_tests::StatefulDeviceChainHttp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::tests::sync_container_test_helpers::UserActor;
 use crate::sync::{artifact_from_json, hex_lower};
+use crate::test_support::device_list_change;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 /// Carol's devices before and after she adds a tablet, and the tablet, which makes folders
@@ -142,19 +141,18 @@ impl CarolWithTwoDevices {
             &mut client,
             &PureRustBulkCrypto,
             rng,
-            &RemoveUserDeviceInput {
-                user_id: CAROL,
-                root_signing_public_key: &self.carol.root.signing_public_key,
-                root_recovery_public_key: &self.carol.root.recovery_public_key,
-                actor: DeviceMutationActor::Device {
+            &device_list_change(
+                CAROL,
+                &self.carol.root,
+                DeviceMutationActor::Device {
                     device_id: &device_id,
                     signing_secret_key: &signing_key,
                     encapsulation_secret_key: &decryption_key,
                     root_key: None,
                 },
-                target_device_id: &phone_id,
-                now_iso: NOW_ISO,
-            },
+                NOW_ISO,
+            ),
+            &phone_id,
         )
         .unwrap();
         assert_eq!(removed.key_epoch, 2);

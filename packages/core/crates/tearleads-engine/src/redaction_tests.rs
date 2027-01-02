@@ -433,11 +433,8 @@ fn sync_attachment_and_coordinator_types_redact_debug_output() {
 fn auth_device_input_types_redact_debug_output() {
     use crate::auth::{
         device_enrollment::{EnrollUserDeviceInput, RootKeyMaterial},
-        device_management::{
-            DeviceFieldUpdate, DeviceMutationActor, ListUserDevicesInput, RemoveUserDeviceInput,
-            RotateUserDeviceKeyEpochInput, UpdateUserDeviceFieldInput,
-        },
-        device_pairing::{ApproveDevicePairingInput, DevicePairingCandidate},
+        device_management::{DeviceListChange, DeviceMutationActor, ListUserDevicesInput},
+        device_pairing::DevicePairingCandidate,
     };
     use zeroize::Zeroizing;
 
@@ -453,9 +450,8 @@ fn auth_device_input_types_redact_debug_output() {
         encapsulation_secret_key: &[0xad_u8; 16],
         root_key: Some(&root),
     };
-    let (u, d, spk, rpk, now) = (
+    let (u, spk, rpk, now) = (
         "u-auth",
-        "dev-2",
         root.signing_public_key.as_slice(),
         root.recovery_public_key.as_slice(),
         "2026-04-01T00:00:00Z",
@@ -475,25 +471,7 @@ fn auth_device_input_types_redact_debug_output() {
         root_keys: &root,
         now_iso: now,
     };
-    let remove_in = RemoveUserDeviceInput {
-        user_id: u,
-        target_device_id: d,
-        root_signing_public_key: spk,
-        root_recovery_public_key: rpk,
-        actor,
-        now_iso: now,
-    };
-    let update = DeviceFieldUpdate::Label(Some("Renamed".to_owned()));
-    let update_in = UpdateUserDeviceFieldInput {
-        user_id: u,
-        target_device_id: d,
-        update: &update,
-        root_signing_public_key: spk,
-        root_recovery_public_key: rpk,
-        actor,
-        now_iso: now,
-    };
-    let rotate_in = RotateUserDeviceKeyEpochInput {
+    let change = DeviceListChange {
         user_id: u,
         root_signing_public_key: spk,
         root_recovery_public_key: rpk,
@@ -511,18 +489,9 @@ fn auth_device_input_types_redact_debug_output() {
         descriptor: None,
         expires_at: "2026-04-01T01:00:00Z".to_owned(),
     };
-    let approve_in = ApproveDevicePairingInput {
-        user_id: u,
-        candidate: &candidate,
-        label: Some("Phone"),
-        root_signing_public_key: spk,
-        root_recovery_public_key: rpk,
-        actor,
-        now_iso: now,
-    };
     let out = [
         format!("{list_in:?}\n{list_in:#?}\n{enroll_in:?}\n{enroll_in:#?}"),
-        format!("{remove_in:?}\n{update_in:?}\n{rotate_in:?}\n{approve_in:?}\n{approve_in:#?}"),
+        format!("{change:?}\n{change:#?}\n{candidate:?}\n{candidate:#?}"),
     ]
     .join("\n");
     let secrets = ["122, 122", "139, 139", "156, 156", "173, 173", "190, 190"];
@@ -530,7 +499,7 @@ fn auth_device_input_types_redact_debug_output() {
     assert_debug_redacts(
         &out,
         &["SECRET_PAIRING_NONCE_999"],
-        "ApproveDevicePairingInput {\n",
+        "DevicePairingCandidate {\n",
     );
 }
 
@@ -597,6 +566,7 @@ fn stored_and_authored_device_keys_redact_debug_output() {
         DeviceEnrollmentStatus, UserDeviceEnrollment,
     };
     use tearleads_core::envelope::dek::DekRecipient;
+    use zeroize::Zeroizing;
 
     use crate::auth::device_keys::{AuthorDeviceStateInput, DeviceStateSigner};
 
@@ -621,9 +591,8 @@ fn stored_and_authored_device_keys_redact_debug_output() {
         previous: None,
         add_devices: &[],
         remove_device_ids: &["device-2"],
-        update_device_labels: &StringMap::new(),
-        update_device_descriptors: &StringMap::new(),
-        key_epoch_secrets: &[[0x6e_u8; 32]],
+        update_field: None,
+        key_epoch_secrets: &[Zeroizing::new([0x6e_u8; 32])],
         signer: DeviceStateSigner::Root {
             signing_secret_key: &[0x6e_u8; 4],
         },

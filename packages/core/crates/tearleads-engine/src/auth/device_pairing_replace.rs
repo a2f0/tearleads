@@ -11,7 +11,7 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::progress::UserDeviceChain;
 
-use super::device_management::{DeviceMutationActor, RemoveUserDeviceInput, remove_user_device};
+use super::device_management::{DeviceListChange, DeviceMutationActor, remove_user_device};
 use super::device_pairing_types::{ApprovedPairingPayload, InitiatorPairingSession};
 use super::send_unauthenticated_json;
 use crate::sync::http::SyncHttpClient;
@@ -110,19 +110,14 @@ where
         client,
         crypto,
         rng,
-        &RemoveUserDeviceInput {
+        &DeviceListChange {
             user_id: &approved.user_id,
             root_signing_public_key: &approved.root_signing_public_key,
             root_recovery_public_key: &approved.root_recovery_public_key,
-            actor: DeviceMutationActor::Device {
-                device_id: &device.device_id,
-                signing_secret_key: &device.signing_secret_key,
-                encapsulation_secret_key: &device.encapsulation_secret_key,
-                root_key: None,
-            },
-            target_device_id: &device.device_id,
+            actor: DeviceMutationActor::device(device, None),
             now_iso,
         },
+        &device.device_id,
     )
     .map(|_| ())
 }

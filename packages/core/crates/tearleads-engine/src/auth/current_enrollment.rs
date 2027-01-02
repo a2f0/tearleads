@@ -8,9 +8,9 @@ use tearleads_client::repos::device_enrollments::{
     save_user_device_enrollment,
 };
 use tearleads_core::keying::device::progress::UserDeviceChain;
-use zeroize::Zeroizing;
 
 use super::device_chain_pins::pinned_root_keys;
+use super::device_change::EpochSecrets;
 use super::device_enrollment::{
     decode_enrollment_keys, decode_key_epoch_secrets, encode_key_epoch_secrets,
 };
@@ -27,9 +27,6 @@ use crate::sync::{OwnDeviceFault, SyncError, f64_to_u64};
 
 const NOT_ENROLLED: &str = "this requires an enrolled user device encryption key";
 const REMOVED: &str = "this device was removed from the user's devices";
-
-/// A user's key epoch secrets, the oldest first.
-type KeyEpochSecrets = Zeroizing<Vec<[u8; 32]>>;
 
 /// The enrollment row of a device that `synced` no longer lists as active.
 pub(crate) fn removed_enrollment(
@@ -88,14 +85,14 @@ pub(crate) fn enrollment_with_epochs(
     synced: &SyncedUserDeviceChain,
     recovered: &RecoveredUserKeyEpochs,
     now_iso: &str,
-) -> Result<(UserDeviceEnrollment, KeyEpochSecrets), SyncError> {
-    let mut secrets = Zeroizing::new(Vec::with_capacity(recovered.secrets_by_epoch.len()));
+) -> Result<(UserDeviceEnrollment, EpochSecrets), SyncError> {
+    let mut secrets = Vec::with_capacity(recovered.secrets_by_epoch.len());
     for epoch in 1..=recovered.head_key_epoch {
         let secret = recovered
             .secrets_by_epoch
             .get(&epoch)
             .ok_or_else(|| SyncError::crypto("recovered user key epochs are incomplete"))?;
-        secrets.push(**secret);
+        secrets.push(secret.clone());
     }
     let mut updated = at_head(enrollment, synced, now_iso);
     updated.key_epoch_secrets = encode_key_epoch_secrets(&secrets)?;

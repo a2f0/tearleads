@@ -73,7 +73,7 @@ pub fn install_user_key_epochs_into_executor(
     exec: &mut DefaultSyncLaneExecutor,
     user_id: &str,
     head_state_hash: &str,
-    ordered_secrets: &[[u8; 32]],
+    ordered_secrets: &[Zeroizing<[u8; 32]>],
 ) -> Result<bool, SyncError> {
     let mut added_any = false;
     let mut latest: Option<(u32, Vec<u8>, String)> = None;
@@ -178,15 +178,13 @@ impl SelfKeyEpochRefreshStep {
         let stored_secrets =
             decode_key_epoch_secrets(&state.enrollment.key_epoch_secrets).unwrap_or_default();
         if let Some(head_state) = synced.advance.head.as_ref() {
-            let secret_refs: Vec<&[u8; 32]> =
-                stored_secrets.iter().map(std::ops::Deref::deref).collect();
             let _ = crate::sync::documents::peer_claim::cache_own_device_labels_from_entries(
                 deps.storage,
                 deps.crypto,
                 deps.env.api_origin,
                 &state.user_id,
                 &head_state.devices,
-                &secret_refs,
+                &stored_secrets,
                 deps.env.now_iso,
             );
         }
@@ -233,14 +231,13 @@ impl SelfKeyEpochRefreshStep {
         )?;
         let _ = save_user_device_enrollment(deps.storage, &updated, false)?;
         if let Some(head_state) = state.synced.advance.head.as_ref() {
-            let secret_refs: Vec<&[u8; 32]> = secrets.iter().collect();
             let _ = crate::sync::documents::peer_claim::cache_own_device_labels_from_entries(
                 deps.storage,
                 deps.crypto,
                 deps.env.api_origin,
                 &state.user_id,
                 &head_state.devices,
-                &secret_refs,
+                &secrets,
                 deps.env.now_iso,
             );
         }

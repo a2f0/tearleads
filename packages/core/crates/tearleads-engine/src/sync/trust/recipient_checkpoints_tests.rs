@@ -12,7 +12,6 @@ use tearleads_client::repos::identity_pins::{
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::admin::policy_mutations::wrap_principal_secret_for_members;
@@ -197,22 +196,16 @@ impl World {
             &self.bob.author.signer_public_key,
             &self.bob.target.public_key,
         ];
-        let [signing_key, recovery_key] = keys.map(|key| encode_canonical_base64(key));
         let [signing_key_fingerprint, recovery_key_fingerprint] =
             keys.map(|key| hex_lower(&sha256_bytes(key)));
-        let pin = TrustedUserIdentityPin {
-            identity_trust_domain: API.to_owned(),
-            user_id: "bob".to_owned(),
-            format_version: 1,
-            signing_suite: "ML-DSA-87".to_owned(),
-            signing_public_key: signing_key,
-            signing_key_fingerprint: signing_key_fingerprint.clone(),
-            encapsulation_suite: "ML-KEM-1024".to_owned(),
-            encapsulation_public_key: recovery_key,
-            encapsulation_key_fingerprint: recovery_key_fingerprint.clone(),
-            first_seen_at: NOW.to_owned(),
-            provenance: IdentityPinProvenance::Observed,
-        };
+        let pin = TrustedUserIdentityPin::of_root_keys(
+            API,
+            "bob",
+            keys[0],
+            keys[1],
+            IdentityPinProvenance::Observed,
+            NOW,
+        );
         let _ = upsert_trusted_user_identity_pin(&mut storage, &pin).unwrap();
         let bob = UserDeviceChainCheckpoint {
             identity_trust_domain: API.to_owned(),

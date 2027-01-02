@@ -8,26 +8,24 @@ use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, UserDeviceChainCheckpoint, device_chain_scope,
     get_trusted_user_identity_pin, upsert_trusted_user_identity_pin,
 };
-use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{
     ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES, ml_kem1024_is_valid_public_key,
 };
 
 use crate::sync::{SyncError, hex_lower};
 
-/// Policy governing how [`verify_root_identity_pin`] treats an absent
-/// `trusted_user_identity_pins` row.
+/// What a read of a device chain asks of the stored pin of the user's root keys, and
+/// whether it stores what it verified.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RootPinPolicy {
-    /// Fail closed unless `(api_origin, user_id)` already has a matching pin
-    /// (matching `sync/trust/device_chain.rs` so alternate root keys cannot silently
-    /// reset rollback/equivocation protection).
+    /// The root keys have to match a stored pin, so that other keys cannot take away the
+    /// protection against an older or second history. The verified head is stored.
     RequirePinned,
-    /// Used exclusively by `finish_device_pairing` on a fresh device before
-    /// persisting its pin atomically inside a `SAVEPOINT`: an absent pin is
-    /// permitted, while any *existing* pin must still match (refusing equivocation).
-    AllowUnpinnedForPairing,
+    /// For a device that is about to join, by pairing or from a seed phrase. A pin may be
+    /// missing, but one that exists has to match. Nothing is stored: the caller commits the
+    /// pin, the checkpoint and its enrollment in one step.
+    BeforeJoining,
 }
 
 /// Validates root ML-DSA-87 + ML-KEM-1024 public keys and upserts a
@@ -55,19 +53,14 @@ pub fn self_pin_root_identity<S: StoragePort + ?Sized>(
             "root recovery public key is not a valid ML-KEM-1024 public key",
         ));
     }
-    let pin = TrustedUserIdentityPin {
-        identity_trust_domain: api_origin.to_owned(),
-        user_id: user_id.to_owned(),
-        format_version: 1,
-        signing_suite: "ML-DSA-87".to_owned(),
-        signing_public_key: encode_canonical_base64(root_signing_public_key),
-        signing_key_fingerprint: hex_lower(&sha256_bytes(root_signing_public_key)),
-        encapsulation_suite: "ML-KEM-1024".to_owned(),
-        encapsulation_public_key: encode_canonical_base64(root_recovery_public_key),
-        encapsulation_key_fingerprint: hex_lower(&sha256_bytes(root_recovery_public_key)),
-        first_seen_at: now_iso.to_owned(),
-        provenance: IdentityPinProvenance::SelfPin,
-    };
+    let pin = TrustedUserIdentityPin::of_root_keys(
+        api_origin,
+        user_id,
+        root_signing_public_key,
+        root_recovery_public_key,
+        IdentityPinProvenance::SelfPin,
+        now_iso,
+    );
     Ok(upsert_trusted_user_identity_pin(storage, &pin)?)
 }
 
@@ -91,8 +84,6 @@ pub fn pinned_root_keys<S: StoragePort + ?Sized>(
 
 /// Verifies caller-supplied root key fingerprints against
 /// `trusted_user_identity_pins` before reading checkpoints or fetching links.
-/// Mirrors `sync/trust/device_chain.rs::verify_root_identity_pin` (`sync/` is kept
-/// untouched in this PR to preserve module non-overlap).
 pub(super) fn verify_root_identity_pin<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
@@ -103,7 +94,7 @@ pub(super) fn verify_root_identity_pin<S: StoragePort + ?Sized>(
 ) -> Result<(), SyncError> {
     let Some(pin) = get_trusted_user_identity_pin(storage, api_origin, user_id)? else {
         return match policy {
-            RootPinPolicy::AllowUnpinnedForPairing => Ok(()),
+            RootPinPolicy::BeforeJoining => Ok(()),
             RootPinPolicy::RequirePinned => Err(SyncError::Protocol(format!(
                 "user root identity for {user_id} is not pinned in trusted_user_identity_pins; pin identity before syncing device chain"
             ))),

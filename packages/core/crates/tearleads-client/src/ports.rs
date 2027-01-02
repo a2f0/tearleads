@@ -17,13 +17,8 @@ pub use http::{HttpHeader, HttpMethod, HttpRequest, HttpResponse};
 pub use sql_columns::{SqlColumns, SqlRowLayout};
 pub use sql_value::SqlValue;
 
-pub use crate::ports_keyring::{
-    CreateManifestResult, KeyringManifestStorePort, LocalKeyringManifest, LocalKeyringScope,
-    LocalSecretContext, WrappedLocalSecretEnvelope, WrappingKeyHandle, WrappingKeyPort,
-};
-
-/// Canonical names of the nine I/O ports exposed by the client engine.
-pub const SUPPORTED_PORT_NAMES: [&str; 9] = [
+/// Canonical names of the seven I/O ports exposed by the client engine.
+pub const SUPPORTED_PORT_NAMES: [&str; 7] = [
     "StoragePort",
     "HttpPort",
     "WebSocketPort",
@@ -31,8 +26,6 @@ pub const SUPPORTED_PORT_NAMES: [&str; 9] = [
     "RngPort",
     "BulkCryptoPort",
     "HostCapabilityPort",
-    "WrappingKeyPort",
-    "KeyringManifestStorePort",
 ];
 
 /// Errors returned by host I/O port implementations.

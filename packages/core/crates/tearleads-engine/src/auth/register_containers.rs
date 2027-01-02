@@ -49,81 +49,92 @@ impl BuiltContainerPlan {
     }
 }
 
-/// Builds a signed root container (`parentContainerId: null`) granted to `admin_group`
-/// and optionally read-granted to `member_group` (for independent `Organization Metadata`).
-pub(super) fn build_root_container_plan(
+/// A container that a new organization starts with.
+pub(super) struct FoundingContainer<'a> {
+    pub(super) container_id: &'a str,
+    pub(super) metadata_document_id: &'a str,
+    pub(super) system_slot: Option<&'a str>,
+    /// The folder that it goes into and takes its access from. The admins get a grant of
+    /// their own in a container without one.
+    pub(super) parent: Option<&'a BuiltContainerPlan>,
+    /// The members, if they can read a container without a parent.
+    pub(super) readers: Option<&'a BuiltPrincipalPolicy>,
+}
+
+/// Builds and signs the request that creates `new`.
+pub(super) fn build_container_plan(
     rng: &mut dyn RngPort,
     ctx: &RegistrationAuthorContext<'_>,
-    container_id: &str,
-    metadata_document_id: &str,
-    system_slot: Option<&str>,
+    new: &FoundingContainer<'_>,
     admin_group: &BuiltPrincipalPolicy,
-    member_group: Option<&BuiltPrincipalPolicy>,
 ) -> Result<BuiltContainerPlan, SyncError> {
+    let (container_id, parent) = (new.container_id, new.parent);
     let mut kek = Zeroizing::new([0_u8; 32]);
     rng.fill_bytes(&mut *kek)?;
     let key_epoch_id = compute_container_kek_material_id(container_id, 1, &kek)?;
     let wrap_pair = derive_container_kek_wrapping_key_pair(container_id, &kek)?;
-    let container_pk_b64 = encode_canonical_base64(&wrap_pair.public_key);
 
-    let (direct_grants, principal_heads, policy_refs) =
-        build_root_grant_inputs(admin_group, member_group);
-
+    let (direct_grants, principal_heads, policy_refs) = match parent {
+        None => build_root_grant_inputs(admin_group, new.readers),
+        Some(_) => (Vec::new(), Vec::new(), vec![admin_group.policy_ref_json()]),
+    };
     let body_json = json_obj! {
         "eventType": "container.create",
-        "parentContainerId": Value::Null,
-        "parentManifestHash": Value::Null,
+        "parentContainerId": parent.map(|p| p.container_id.as_str()),
+        "parentManifestHash": parent.map(|p| p.manifest_hash.as_str()),
         "containerKeyEpochId": &key_epoch_id,
-        "containerKeyPublicKey": &container_pk_b64,
-        "systemSlot": system_slot,
-        "metadataDocumentId": metadata_document_id,
-        "directGrants": &direct_grants,
-        "referencedPrincipalHeads": &principal_heads,
+        "containerKeyPublicKey": encode_canonical_base64(&wrap_pair.public_key),
+        "systemSlot": new.system_slot,
+        "metadataDocumentId": new.metadata_document_id,
+        "directGrants": direct_grants,
+        "referencedPrincipalHeads": principal_heads,
         "referencedUserDeviceHeads": json_arr![],
     };
+    let dependencies: Vec<String> = parent.iter().map(|p| p.manifest_hash.clone()).collect();
     let (event_json, event_hash) = sign_access_event(
         rng,
         ctx,
         "container.create",
         "container",
         container_id,
-        &[],
+        &dependencies,
         &body_json,
     )?;
-    let manifest_hash = derive_container_manifest_hash(&InitialContainerManifestInput {
-        organization_id: ctx.organization_id,
-        container_id,
-        event_hash: &event_hash,
-        parent: None,
-        container_key_epoch_id: &key_epoch_id,
-        container_key_public_key: &container_pk_b64,
-        system_slot,
-        metadata_document_id,
-        direct_grants: &direct_grants,
-        referenced_principal_heads: &principal_heads,
-    })?;
+    let first_state =
+        first_container_state(ctx.organization_id, container_id, &event_hash, &body_json);
+    let manifest_hash = container_manifest_hash(&first_state)?;
     let (key_epoch_json, key_epoch_hash) = build_key_epoch_json(
         container_id,
         &key_epoch_id,
         &manifest_hash,
         &event_hash,
-        None,
+        parent.map(|p| p.container_key_epoch_id.as_str()),
     )?;
-    let wraps = build_root_group_wraps(
-        rng,
-        &kek,
-        &key_epoch_id,
-        &manifest_hash,
-        admin_group,
-        member_group,
-    )?;
+    let wraps = match parent {
+        None => build_root_group_wraps(
+            rng,
+            &kek,
+            &key_epoch_id,
+            &manifest_hash,
+            admin_group,
+            new.readers,
+        )?,
+        Some(parent) => vec![wrap_kek_for_parent(
+            rng,
+            &kek,
+            &key_epoch_id,
+            &manifest_hash,
+            parent,
+        )?],
+    };
 
-    let request_json = json_obj! {
+    let parent_refs: Vec<Value> = parent.iter().map(|p| p.manifest_ref_json()).collect();
+    let mut request_json = json_obj! {
         "event": event_json,
         "body": body_json,
         "expectedManifestHash": &manifest_hash,
         "previousManifestRef": Value::Null,
-        "parentContainerPathRefs": json_arr![],
+        "parentContainerPathRefs": parent_refs,
         "principalPolicyRefs": policy_refs,
         "keyEpoch": key_epoch_json,
         "predecessorBridge": Value::Null,
@@ -131,16 +142,48 @@ pub(super) fn build_root_container_plan(
         "wraps": wraps,
         "userRecipientKeys": json_arr![],
     };
+    if let (Some(parent), Some(request)) = (parent, request_json.as_object_mut()) {
+        let _ = request.insert(
+            "parentKekRef".to_owned(),
+            json_obj! {
+                "containerId": &parent.container_id,
+                "containerKeyEpochId": &parent.container_key_epoch_id,
+                "keyEpochHash": &parent.key_epoch_hash,
+            },
+        );
+    }
     Ok(BuiltContainerPlan {
         container_id: container_id.to_owned(),
-        parent_container_id: None,
-        system_slot: system_slot.map(str::to_owned),
+        parent_container_id: parent.map(|p| p.container_id.clone()),
+        system_slot: new.system_slot.map(str::to_owned),
         container_kek: kek,
         container_key_epoch_id: key_epoch_id,
         manifest_hash,
         key_epoch_hash,
         request_json,
     })
+}
+
+/// The first manifest state of a container, which its create event with `body` makes.
+pub(super) fn first_container_state(
+    organization_id: &str,
+    container_id: &str,
+    event_hash: &str,
+    body: &Value,
+) -> Value {
+    let mut state = json_obj! {
+        "version": 1,
+        "containerId": container_id,
+        "organizationId": organization_id,
+        "epoch": 1,
+        "previousManifestHash": Value::Null,
+        "eventHash": event_hash,
+    };
+    if let (Some(state), Some(body)) = (state.as_object_mut(), body.as_object()) {
+        let fields = body.iter().filter(|(name, _)| *name != "eventType");
+        state.extend(fields.map(|(name, value)| (name.clone(), value.clone())));
+    }
+    state
 }
 
 #[inline(never)]
@@ -213,74 +256,16 @@ fn build_root_group_wraps(
     Ok(wraps)
 }
 
-/// Builds a signed child system container under `parent` (inheriting parent's KEK).
-pub(super) fn build_child_system_container_plan(
+#[inline(never)]
+fn wrap_kek_for_parent(
     rng: &mut dyn RngPort,
-    ctx: &RegistrationAuthorContext<'_>,
-    container_id: &str,
-    system_slot: &str,
+    kek: &[u8; 32],
+    key_epoch_id: &str,
+    manifest_hash: &str,
     parent: &BuiltContainerPlan,
-    admin_group: &BuiltPrincipalPolicy,
-) -> Result<BuiltContainerPlan, SyncError> {
-    let mut kek = Zeroizing::new([0_u8; 32]);
-    rng.fill_bytes(&mut *kek)?;
-    let key_epoch_id = compute_container_kek_material_id(container_id, 1, &kek)?;
-    let wrap_pair = derive_container_kek_wrapping_key_pair(container_id, &kek)?;
-    let container_pk_b64 = encode_canonical_base64(&wrap_pair.public_key);
-
-    let body_json = json_obj! {
-        "eventType": "container.create",
-        "parentContainerId": &parent.container_id,
-        "parentManifestHash": &parent.manifest_hash,
-        "containerKeyEpochId": &key_epoch_id,
-        "containerKeyPublicKey": &container_pk_b64,
-        "systemSlot": system_slot,
-        "metadataDocumentId": container_id,
-        "directGrants": json_arr![],
-        "referencedPrincipalHeads": json_arr![],
-        "referencedUserDeviceHeads": json_arr![],
-    };
-    let deps = [parent.manifest_hash.clone()];
-    let (event_json, event_hash) = sign_access_event(
-        rng,
-        ctx,
-        "container.create",
-        "container",
-        container_id,
-        &deps,
-        &body_json,
-    )?;
-    let manifest_hash = derive_container_manifest_hash(&InitialContainerManifestInput {
-        organization_id: ctx.organization_id,
-        container_id,
-        event_hash: &event_hash,
-        parent: Some((&parent.container_id, &parent.manifest_hash)),
-        container_key_epoch_id: &key_epoch_id,
-        container_key_public_key: &container_pk_b64,
-        system_slot: Some(system_slot),
-        metadata_document_id: container_id,
-        direct_grants: &[],
-        referenced_principal_heads: &[],
-    })?;
-    let (key_epoch_json, key_epoch_hash) = build_key_epoch_json(
-        container_id,
-        &key_epoch_id,
-        &manifest_hash,
-        &event_hash,
-        Some(&parent.container_key_epoch_id),
-    )?;
-    let (kem_ct_b64, wrapped_b64) =
-        wrap_container_kek_for_parent(rng, &parent.container_id, &parent.container_kek, &kek)?;
-    let parent_wrap = json_obj! {
-        "containerKeyEpochId": &key_epoch_id,
-        "recipientKind": "container",
-        "recipientId": &parent.container_id,
-        "recipientKeyEpochId": &parent.container_key_epoch_id,
-        "recipientKeyFingerprint": &parent.key_epoch_hash,
-        "kemCipherText": kem_ct_b64,
-        "wrappedKey": wrapped_b64,
-        "wrapManifestHash": &manifest_hash,
-    };
+) -> Result<Value, SyncError> {
+    let (kem_cipher_text, wrapped_key) =
+        wrap_container_kek_for_parent(rng, &parent.container_id, &parent.container_kek, kek)?;
     let target_check = json_arr![json_obj! {
         "recipientKind": "container",
         "recipientId": &parent.container_id,
@@ -292,34 +277,15 @@ pub(super) fn build_child_system_container_plan(
         "recipientTargets",
         container_kek_recipient_target_hash,
     )??;
-
-    let request_json = json_obj! {
-        "event": event_json,
-        "body": body_json,
-        "expectedManifestHash": &manifest_hash,
-        "previousManifestRef": Value::Null,
-        "parentContainerPathRefs": json_arr![parent.manifest_ref_json()],
-        "principalPolicyRefs": json_arr![admin_group.policy_ref_json()],
-        "keyEpoch": key_epoch_json,
-        "predecessorBridge": Value::Null,
-        "keyring": Value::Null,
-        "wraps": json_arr![parent_wrap],
-        "userRecipientKeys": json_arr![],
-        "parentKekRef": json_obj! {
-            "containerId": &parent.container_id,
-            "containerKeyEpochId": &parent.container_key_epoch_id,
-            "keyEpochHash": &parent.key_epoch_hash,
-        },
-    };
-    Ok(BuiltContainerPlan {
-        container_id: container_id.to_owned(),
-        parent_container_id: Some(parent.container_id.clone()),
-        system_slot: Some(system_slot.to_owned()),
-        container_kek: kek,
-        container_key_epoch_id: key_epoch_id,
-        manifest_hash,
-        key_epoch_hash,
-        request_json,
+    Ok(json_obj! {
+        "containerKeyEpochId": key_epoch_id,
+        "recipientKind": "container",
+        "recipientId": &parent.container_id,
+        "recipientKeyEpochId": &parent.container_key_epoch_id,
+        "recipientKeyFingerprint": &parent.key_epoch_hash,
+        "kemCipherText": kem_cipher_text,
+        "wrappedKey": wrapped_key,
+        "wrapManifestHash": manifest_hash,
     })
 }
 
@@ -356,42 +322,9 @@ pub(super) fn sign_access_event(
     Ok((signed.event, signed.event_hash))
 }
 
-struct InitialContainerManifestInput<'a> {
-    organization_id: &'a str,
-    container_id: &'a str,
-    event_hash: &'a str,
-    parent: Option<(&'a str, &'a str)>,
-    container_key_epoch_id: &'a str,
-    container_key_public_key: &'a str,
-    system_slot: Option<&'a str>,
-    metadata_document_id: &'a str,
-    direct_grants: &'a [Value],
-    referenced_principal_heads: &'a [Value],
-}
-
 #[inline(never)]
-fn derive_container_manifest_hash(
-    input: &InitialContainerManifestInput<'_>,
-) -> Result<String, SyncError> {
-    let (parent_container_id, parent_manifest_hash) = input.parent.unzip();
-    let state_json = json_obj! {
-        "version": 1,
-        "containerId": input.container_id,
-        "organizationId": input.organization_id,
-        "epoch": 1,
-        "previousManifestHash": Value::Null,
-        "eventHash": input.event_hash,
-        "parentContainerId": parent_container_id,
-        "parentManifestHash": parent_manifest_hash,
-        "containerKeyEpochId": input.container_key_epoch_id,
-        "containerKeyPublicKey": input.container_key_public_key,
-        "systemSlot": input.system_slot,
-        "metadataDocumentId": input.metadata_document_id,
-        "directGrants": input.direct_grants,
-        "referencedPrincipalHeads": input.referenced_principal_heads,
-        "referencedUserDeviceHeads": json_arr![],
-    };
-    let art = artifact_from_json(&state_json)?;
+fn container_manifest_hash(state: &Value) -> Result<String, SyncError> {
+    let art = artifact_from_json(state)?;
     read_artifact(Some(&art), "containerAccessManifestState", |v| {
         let derived = ContainerAccessManifestState::normalize(v)?.derive()?;
         let hashed = hash_access_manifest(derived.manifest(), None)?;

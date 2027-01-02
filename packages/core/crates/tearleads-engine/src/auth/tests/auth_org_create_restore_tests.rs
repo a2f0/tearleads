@@ -17,7 +17,9 @@ use super::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys
 use crate::admin::org_create::remove_native_restore_provisioning_attempt;
 use crate::auth::derive_registration_organization_id;
 use crate::auth::device_enrollment::{DeviceEnrollmentOutcome, EnrollUserDeviceInput};
-use crate::auth::register::{ProvisionOrganizationInput, provision_organization};
+use crate::auth::register::{
+    ProvisionOrganizationInput, ProvisionedOrganization, provision_organization,
+};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, authed_mock_client};
@@ -102,6 +104,21 @@ fn setup(
     (dir, db, server)
 }
 
+fn provision(
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
+    server: &mut RestoreOrgServer,
+    seed: u64,
+    input: &ProvisionOrganizationInput<'_>,
+) -> Result<ProvisionedOrganization, SyncError> {
+    provision_organization(
+        db,
+        &mut authed_mock_client(server, &CLOCK),
+        &PureRustBulkCrypto,
+        &mut SplitMixRng(seed),
+        input,
+    )
+}
+
 #[test]
 fn ordinary_provision_omits_restore_flag_and_clears_attempt_on_success() {
     let (_dir, mut db, mut server) = setup("org-provision-ordinary");
@@ -174,13 +191,7 @@ fn native_restore_provision_replays_until_removed_then_starts_fresh() {
 
     // 1. Transient 503 retains the durable attempt with nativeSubscriptionRestore: true.
     server.fail_next = true;
-    let first_err = provision_organization(
-        &mut db,
-        &mut authed_mock_client(&mut server, &CLOCK),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(101),
-        &input,
-    );
+    let first_err = provision(&mut db, &mut server, 101, &input);
     assert!(matches!(
         first_err, Err(SyncError::HttpStatus(http)) if http.status == 503));
     assert_eq!(server.requests[0]["nativeSubscriptionRestore"], true);
@@ -191,14 +202,7 @@ fn native_restore_provision_replays_until_removed_then_starts_fresh() {
 
     // 2. Retry with different RNG seed replays the exact same org and STILL retains
     //    the attempt until server claim confirmation triggers removal.
-    let second = provision_organization(
-        &mut db,
-        &mut authed_mock_client(&mut server, &CLOCK),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(202),
-        &input,
-    )
-    .unwrap();
+    let second = provision(&mut db, &mut server, 202, &input).unwrap();
     assert_eq!(second.organization_id, stored.organization_id);
     assert_eq!(server.requests[1]["organizationId"], stored.organization_id);
     assert_eq!(server.requests[1]["nativeSubscriptionRestore"], true);
@@ -210,14 +214,7 @@ fn native_restore_provision_replays_until_removed_then_starts_fresh() {
     );
 
     // 3. A third call before removal (e.g. claim failed) still returns the same org.
-    let third = provision_organization(
-        &mut db,
-        &mut authed_mock_client(&mut server, &CLOCK),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(303),
-        &input,
-    )
-    .unwrap();
+    let third = provision(&mut db, &mut server, 303, &input).unwrap();
     assert_eq!(third.organization_id, stored.organization_id);
     assert_eq!(server.requests[2]["organizationId"], stored.organization_id);
 
@@ -245,14 +242,7 @@ fn native_restore_provision_replays_until_removed_then_starts_fresh() {
             .unwrap()
             .is_none()
     );
-    let next = provision_organization(
-        &mut db,
-        &mut authed_mock_client(&mut server, &CLOCK),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(404),
-        &input,
-    )
-    .unwrap();
+    let next = provision(&mut db, &mut server, 404, &input).unwrap();
     assert_ne!(next.organization_id, stored.organization_id);
     assert_eq!(server.requests[3]["nativeSubscriptionRestore"], true);
 }
@@ -270,14 +260,7 @@ fn a_replacement_of_the_personal_organization_derives_its_id_from_the_root() {
         native_subscription_restore: false,
         now_iso: NOW,
     };
-    let created = provision_organization(
-        &mut db,
-        &mut authed_mock_client(&mut server, &CLOCK),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(606),
-        &input,
-    )
-    .unwrap();
+    let created = provision(&mut db, &mut server, 606, &input).unwrap();
     assert_eq!(
         created.organization_id,
         derive_registration_organization_id(&created.root_container_id)
@@ -300,14 +283,7 @@ fn native_restore_cannot_combine_with_purged_replacement() {
         native_subscription_restore: true,
         now_iso: NOW,
     };
-    let err = provision_organization(
-        &mut db,
-        &mut authed_mock_client(&mut server, &CLOCK),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(505),
-        &input,
-    )
-    .unwrap_err();
+    let err = provision(&mut db, &mut server, 505, &input).unwrap_err();
     assert!(
         err.to_string()
             .contains("nativeSubscriptionRestore cannot be combined"),
