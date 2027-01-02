@@ -13,7 +13,6 @@ use tearleads_engine::sync::auth::fetch_and_pin_user_identity;
 use tearleads_engine::sync::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
-use tearleads_host::targets::TargetName;
 
 use crate::error::CliError;
 use crate::online_sync_keys::CliSyncSession;
@@ -27,6 +26,7 @@ use crate::online_sync_mock_crypto::{
 };
 use crate::online_sync_mock_policy::self_founded_org_policy_response;
 use crate::online_sync_refusals::is_item_verification_refusal;
+use crate::test_support::memory_store;
 
 fn setup_root_session(
     fill: u8,
@@ -40,11 +40,7 @@ fn setup_root_session(
         fill.wrapping_add(1),
         "Vault",
     )?;
-    let store = NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        &fx.root_sign_fp,
-        1_775_044_800_000,
-    )?;
+    let store = memory_store(&fx.root_sign_fp, 1_775_044_800_000)?;
     let session = make_session_for_fixture(fill, &fx);
     Ok((root, store, session))
 }
@@ -180,11 +176,7 @@ fn sibling_warmup_failure_after_peer_commit_retries_primary_alone() -> Result<()
     let root = build_container(&fx, CTR_ROOT, ORG_PERSONAL, None, 0x7A, "Vault")?;
     let sib_peer = build_container(&fx, "ctr-sib-peer", ORG_PERSONAL, None, 0x7B, "Peer")?;
     let sib_bad = build_container(&fx, "ctr-sib-bad", ORG_PERSONAL, None, 0x7C, "Bad")?;
-    let mut store = NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        &fx.root_sign_fp,
-        1_775_044_800_000,
-    )?;
+    let mut store = memory_store(&fx.root_sign_fp, 1_775_044_800_000)?;
     let mut session = make_session_for_fixture(0x79, &fx);
     let peer = build_three_step_chain(0x81);
     let clock = NativeClock;
@@ -286,11 +278,7 @@ fn container_metadata_sync_handles_unsettled_and_reversed_deletion_checks() -> R
     let fill = 0x79;
     let fx = CryptoFixture::from_entropy(fill)?;
     let root = build_container(&fx, CTR_ROOT, ORG_PERSONAL, None, fill + 1, "Vault")?;
-    let mut store = NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        &fx.root_sign_fp,
-        1_775_044_800_000,
-    )?;
+    let mut store = memory_store(&fx.root_sign_fp, 1_775_044_800_000)?;
     let mut session = make_session_for_fixture(fill, &fx);
     let policy_resp =
         self_founded_org_policy_response(&mut store, fill, &fx, "https://api.example.test")?;

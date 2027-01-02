@@ -1,4 +1,3 @@
-use std::fs;
 use std::sync::atomic::Ordering;
 
 use tearleads_client::repos::attachments::{
@@ -19,8 +18,10 @@ use crate::io_ctx::CliEnv;
 use crate::online_sync_keys::DOCUMENTS_APP_KIND;
 use crate::online_sync_mock_crypto::{CTR_ROOT, DOC_NOTE, NOW, ORG_TEAM};
 use crate::online_sync_mock_server::OnlineSyncMockServer;
-use crate::runner::{NativeHttpFactory, run_cli};
-use crate::test_support::{MockIo, TempDirGuard, argv, empty_env, make_identity};
+use crate::runner::NativeHttpFactory;
+use crate::test_support::{
+    TempDirGuard, empty_env, make_identity, memory_store, run_stdout, run_with_secret,
+};
 
 fn run_backup_expect_err(
     tmp: &TempDirGuard,
@@ -31,18 +32,17 @@ fn run_backup_expect_err(
 ) -> Option<CliError> {
     let tbu = tmp.path().join(filename);
     let tbu_s = tbu.to_string_lossy().into_owned();
-    let mut io = MockIo::with_secret(phrase);
-    let err = run_cli(
-        &argv(&[
+    let err = run_with_secret(
+        env,
+        phrase,
+        &[
             "backup",
             &tbu_s,
             "--key-stdin",
             "--api-url",
             origin,
             "--no-password",
-        ]),
-        env,
-        &mut io,
+        ],
     )
     .err();
     assert!(
@@ -85,11 +85,10 @@ fn online_sync_fails_closed_on_container_and_document_projection_failures() -> R
         .counters
         .fail_container_projection
         .store(true, Ordering::Relaxed);
-    let mut ls_io = MockIo::with_secret(&id.phrase);
-    let ls_err = run_cli(
-        &argv(&["ls", "--key-stdin", "--api-url", &server.origin]),
+    let ls_err = run_with_secret(
         &mut env,
-        &mut ls_io,
+        &id.phrase,
+        &["ls", "--key-stdin", "--api-url", &server.origin],
     )
     .err();
     assert!(
@@ -111,59 +110,36 @@ fn online_sync_fails_closed_on_container_and_document_projection_failures() -> R
 fn online_ls_persistent_store_prunes_out_of_scope_roots_and_resets_watermark()
 -> Result<(), CliError> {
     let fill = 0x54_u8;
-    let server =
-        OnlineSyncMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
-    let tmp = TempDirGuard::new("ls-persist")?;
-    let data_dir = tmp.path().join("data");
-    fs::create_dir_all(&data_dir)?;
-    let (mut env, _) = make_loopback_env(Some(data_dir), &server, fill)?;
+    let server = OnlineSyncMockServer::start_development(fill)?;
+    let (_tmp, data_dir) = TempDirGuard::with_data_dir("ls-persist")?;
+    let (mut env, _) = make_loopback_env(Some(data_dir), &server.origin, fill)?;
 
     // 1. Online `ls --org org-team` against a persistent store writes ONLY Team Space
     // and prunes out-of-scope `ctr-root` + resets the root parent-lane watermark.
-    let mut team_io = MockIo::new();
-    run_cli(
-        &argv(&["ls", "--org", ORG_TEAM, "--env", "development"]),
-        &mut env,
-        &mut team_io,
-    )?;
-    assert!(team_io.stdout_str().contains("Team Space  (ctr-team)"));
-    assert!(!team_io.stdout_str().contains("ctr-root"));
+    let team_out = run_stdout(&mut env, &["ls", "--org", ORG_TEAM, "--env", "development"])?;
+    assert!(team_out.contains("Team Space  (ctr-team)"));
+    assert!(!team_out.contains("ctr-root"));
 
     // Confirm offline read of the persistent store does NOT contain pruned `ctr-root`.
     server.reset_counters();
-    let mut off_team_io = MockIo::new();
-    run_cli(
-        &argv(&["ls", "--offline", "--env", "development"]),
-        &mut env,
-        &mut off_team_io,
-    )?;
+    let off_team_out = run_stdout(&mut env, &["ls", "--offline", "--env", "development"])?;
     assert_eq!(server.counters.total_requests.load(Ordering::Relaxed), 0);
-    assert!(off_team_io.stdout_str().contains("Team Space  (ctr-team)"));
-    assert!(!off_team_io.stdout_str().contains("ctr-root"));
+    assert!(off_team_out.contains("Team Space  (ctr-team)"));
+    assert!(!off_team_out.contains("ctr-root"));
 
     // 2. Subsequent unfiltered online `ls` on the SAME persistent store still discovers
     // `ctr-root` and `ctr-child` (proving watermark reset worked) and persists names!
-    let mut full_io = MockIo::new();
-    run_cli(
-        &argv(&["ls", "--env", "development"]),
-        &mut env,
-        &mut full_io,
-    )?;
-    assert!(full_io.stdout_str().contains("My Vault  (ctr-root)"));
-    assert!(full_io.stdout_str().contains("  Projects  (ctr-child)"));
-    assert!(full_io.stdout_str().contains("Team Space  (ctr-team)"));
+    let full_out = run_stdout(&mut env, &["ls", "--env", "development"])?;
+    assert!(full_out.contains("My Vault  (ctr-root)"));
+    assert!(full_out.contains("  Projects  (ctr-child)"));
+    assert!(full_out.contains("Team Space  (ctr-team)"));
 
     server.reset_counters();
-    let mut off_full_io = MockIo::new();
-    run_cli(
-        &argv(&["ls", "--offline", "--env", "development"]),
-        &mut env,
-        &mut off_full_io,
-    )?;
+    let off_full_out = run_stdout(&mut env, &["ls", "--offline", "--env", "development"])?;
     assert_eq!(server.counters.total_requests.load(Ordering::Relaxed), 0);
-    assert!(off_full_io.stdout_str().contains("My Vault  (ctr-root)"));
-    assert!(off_full_io.stdout_str().contains("  Projects  (ctr-child)"));
-    assert!(off_full_io.stdout_str().contains("Team Space  (ctr-team)"));
+    assert!(off_full_out.contains("My Vault  (ctr-root)"));
+    assert!(off_full_out.contains("  Projects  (ctr-child)"));
+    assert!(off_full_out.contains("Team Space  (ctr-team)"));
     Ok(())
 }
 
@@ -181,7 +157,6 @@ fn crawl_target_container_tree_prunes_out_of_scope_roots_when_fallback_fails()
         save_container_sync_watermark,
     };
     use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
-    use tearleads_host::account_store::NativeAccountStore;
 
     struct ScriptedHttp(VecDeque<HttpResponse>);
     impl HttpPort for ScriptedHttp {
@@ -192,11 +167,7 @@ fn crawl_target_container_tree_prunes_out_of_scope_roots_when_fallback_fails()
         }
     }
 
-    let mut store = NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        "a".repeat(64),
-        1_765_000_000_000,
-    )?;
+    let mut store = memory_store(&"a".repeat(64), 1_765_000_000_000)?;
     let db = store.db_mut();
     let t0 = "2026-04-01T00:00:00.000Z";
     let t1 = "2026-04-01T00:01:00.000Z";
@@ -210,7 +181,7 @@ fn crawl_target_container_tree_prunes_out_of_scope_roots_when_fallback_fails()
                 .to_owned(),
             bindings: vec![SqlValue::Text(t0.to_owned())],
         })
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+        .map_err(CliError::runtime)?;
     let _ = save_container_sync_watermark(
         db,
         &ContainerSyncLane::Parent(None),
@@ -269,11 +240,11 @@ fn crawl_target_container_tree_prunes_out_of_scope_roots_when_fallback_fails()
 }
 
 fn seed_unsent_local_edits_and_attachment(store: &mut NativeAccountStore) -> Result<(), CliError> {
-    let empty_doc = tearleads_engine::crdt::create_document_with_peer_id(77)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    let empty_doc =
+        tearleads_engine::crdt::create_document_with_peer_id(77).map_err(CliError::runtime)?;
     let valid_loro_b64 = tearleads_engine::crdt::encode_base64(
         &tearleads_engine::crdt::export_updates_since(&empty_doc, None)
-            .map_err(|e| CliError::Runtime(e.to_string()))?,
+            .map_err(CliError::runtime)?,
     );
     append_history_updates(
         store.db_mut(),
@@ -327,53 +298,34 @@ fn backup_and_ls_are_pull_and_hydrate_only_with_queued_edits_and_pending_attachm
 -> Result<(), CliError> {
     let fill = 0x58_u8;
     let id = make_identity(fill)?;
-    let server =
-        OnlineSyncMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
-    let tmp = TempDirGuard::new("pull-only")?;
-    let data_dir = tmp.path().join("data");
-    fs::create_dir_all(&data_dir)?;
-    let (mut env, _) = make_loopback_env(Some(data_dir.clone()), &server, fill)?;
+    let server = OnlineSyncMockServer::start_development(fill)?;
+    let (tmp, data_dir) = TempDirGuard::with_data_dir("pull-only")?;
+    let (mut env, _) = make_loopback_env(Some(data_dir.clone()), &server.origin, fill)?;
 
     let tbu1 = tmp.path().join("first.tbu");
     let tbu1_s = tbu1.to_string_lossy().into_owned();
-    let mut io1 = MockIo::new();
-    run_cli(
-        &argv(&["backup", &tbu1_s, "--env", "development", "--no-password"]),
+    let _ = run_stdout(
         &mut env,
-        &mut io1,
+        &["backup", &tbu1_s, "--env", "development", "--no-password"],
     )?;
 
-    let mut store = NativeAccountStore::open_persistent(
-        &data_dir,
-        TargetName::Development,
-        &id.fingerprint,
-        &id.secret_key,
-        1_775_044_800_000,
-    )?;
+    let mut store = id.open_store_at(&data_dir, TargetName::Development, 1_775_044_800_000)?;
     seed_unsent_local_edits_and_attachment(&mut store)?;
     store.close_now();
 
-    let mut ls_io = MockIo::new();
-    run_cli(&argv(&["ls", "--env", "development"]), &mut env, &mut ls_io)?;
-    assert!(ls_io.stdout_str().contains("My Vault  (ctr-root)"));
+    let ls_out = run_stdout(&mut env, &["ls", "--env", "development"])?;
+    assert!(ls_out.contains("My Vault  (ctr-root)"));
 
     let tbu2 = tmp.path().join("second.tbu");
     let tbu2_s = tbu2.to_string_lossy().into_owned();
-    let mut bkp_io = MockIo::new();
-    run_cli(
-        &argv(&["backup", &tbu2_s, "--env", "development", "--no-password"]),
+    let _ = run_stdout(
         &mut env,
-        &mut bkp_io,
+        &["backup", &tbu2_s, "--env", "development", "--no-password"],
     )?;
     assert!(tbu2.exists());
 
-    let mut verify_store = NativeAccountStore::open_persistent(
-        &data_dir,
-        TargetName::Development,
-        &id.fingerprint,
-        &id.secret_key,
-        1_775_044_800_000,
-    )?;
+    let mut verify_store =
+        id.open_store_at(&data_dir, TargetName::Development, 1_775_044_800_000)?;
     assert_eq!(
         list_queued_history_updates(verify_store.db_mut(), DOCUMENTS_APP_KIND, DOC_NOTE)?.len(),
         1,

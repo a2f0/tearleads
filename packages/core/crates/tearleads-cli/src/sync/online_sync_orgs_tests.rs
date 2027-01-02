@@ -25,9 +25,7 @@ use tearleads_core::keying::principal::{
 use tearleads_core::keying::{KeyingRefusal, read_artifact};
 use tearleads_core::pqc::{ml_dsa87_sign, ml_kem1024_keygen};
 use tearleads_engine::sync::{SyncError, artifact_from_json, hex_lower};
-use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::NativeClock;
-use tearleads_host::targets::TargetName;
 
 use crate::error::CliError;
 use crate::online_sync_keys::CliSyncSession;
@@ -38,6 +36,7 @@ use crate::online_sync_keys_tests::{
 use crate::online_sync_orgs::sync_principal_and_unwrap;
 use crate::online_sync_orgs::sync_principal_and_unwrap_with_refusals;
 use crate::online_sync_refusals::{RefusedItemKind, RefusedSyncItem};
+use crate::test_support::memory_store;
 
 const ORG_ID: &str = "org-device-policy";
 
@@ -152,9 +151,7 @@ fn run_policy_sync_routes_inner(
     Vec<RefusedSyncItem>,
     bool,
 ) {
-    let mut store =
-        NativeAccountStore::open_ephemeral(TargetName::Development, root_fp, 1_775_520_000_000)
-            .unwrap();
+    let mut store = memory_store(root_fp, 1_775_520_000_000).unwrap();
     let mut keys = CliSyncSession::empty_for_test();
     let mut http = ScriptedHttp {
         routes,
@@ -304,9 +301,7 @@ fn sync_principal_and_unwrap_refreshes_prewarmed_peer_chain_for_newer_device_pol
     let (bundle, _, state_hash) =
         sign_policy_bundle(1, None, &fx.signer(D2_ID, 1), d2, &fx, &org_kem_v1);
     let dev_route = format!("/auth/device-states/{PEER_UID}");
-    let mut store =
-        NativeAccountStore::open_ephemeral(TargetName::Development, &fx.root_fp, 1_775_520_000_000)
-            .unwrap();
+    let mut store = memory_store(&fx.root_fp, 1_775_520_000_000).unwrap();
     let mut keys = CliSyncSession::empty_for_test();
     let mut http = ScriptedHttp {
         routes: BTreeMap::from([
@@ -365,9 +360,7 @@ fn sync_principal_and_unwrap_refetches_unconditionally_when_checkpoint_lacks_cac
     let fx = build_three_step_chain(0x41);
     let (org_kem_v1, _) = ml_kem1024_keygen(&[0x81; 64]).unwrap();
     let (bundle, _, state_hash) = sign_v1_d1(&fx, &org_kem_v1, None);
-    let mut store =
-        NativeAccountStore::open_ephemeral(TargetName::Development, &fx.root_fp, 1_775_520_000_000)
-            .unwrap();
+    let mut store = memory_store(&fx.root_fp, 1_775_520_000_000).unwrap();
     // Simulate GroupPolicyWarmupStep or clearRemoteSyncState: checkpoint is pinned,
     // but `principal_policy_bundles` has no cached row for this principal.
     let _ = pin_principal_policy_owner(store.db_mut(), "organization", ORG_ID, ORG_ID).unwrap();

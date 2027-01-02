@@ -5,7 +5,7 @@ use crate::error::CliError;
 use crate::test_support::MockIo;
 
 /// Writes a folder with a secret file and a subfolder to restore, and returns its path.
-fn write_nested_secrets(bench: &TransferBench) -> Result<String, CliError> {
+pub(crate) fn write_nested_secrets(bench: &TransferBench) -> Result<String, CliError> {
     let src = bench.tmp.path().join("src");
     fs::create_dir_all(src.join("nested"))?;
     fs::write(src.join("app.env"), "FOO=bar\n")?;

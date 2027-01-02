@@ -224,11 +224,7 @@ fn seed_collaborator_share<F: HttpPortFactory, I: CliIo>(
         params.tracer,
         io,
         |collab_client, collab_auth, rng, _io| {
-            let mut collab_store = NativeAccountStore::open_ephemeral(
-                params.target_env,
-                &collab_derived.signing_fingerprint,
-                now_ms,
-            )?;
+            let mut collab_store = collab_derived.open_memory_store(params.target_env, now_ms)?;
             let res = run_collaborator_admit_and_share(
                 http_factory,
                 &mut collab_store,

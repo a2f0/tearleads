@@ -8,8 +8,11 @@ import {
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import invariant from "invariant";
+import { serveRealtimeSocketsForTest } from "../../src/appTestRuntime";
 import { createIsLiveUserSession } from "../../src/middleware/session";
 import { createRealtimeGateway } from "../../src/realtime/realtimeGateway";
+import { resolveWebSocketUpgrade } from "../../src/realtime/websocketUpgrade";
+import type { WebSocketTicketIdentity } from "../../src/realtime/wsIdentity";
 import { createWebSocketTicketConsumer } from "../../src/realtime/wsTicket";
 import { createRouteApp } from "../../src/routeApp";
 import { getDefaultApiServiceRuntime } from "../../src/services/runtime";
@@ -25,11 +28,6 @@ import { RFC6962_EMPTY_TREE_HASH } from "../../src/workflows/transparency/tileEn
 import { servedDeviceChain } from "./auth/servedDeviceChain";
 import { submitAddOrganizationMember } from "./organizations/organizationGroupPolicyCommit";
 import { registerAndAuthenticateWithOrganization } from "./registerUser";
-
-interface WsSocketData {
-  readonly sessionId: string;
-  readonly userId: string;
-}
 
 interface ProvisionedDeviceJson {
   readonly deviceId: string;
@@ -210,32 +208,21 @@ async function main(): Promise<void> {
     defaultRuntime.keyValueStore.get,
   );
   const consumeTicket = createWebSocketTicketConsumer(isLiveSession);
-  const openSockets = new Set<Bun.ServerWebSocket<WsSocketData>>();
   const realtimeGateway = createRealtimeGateway({
     validateSession: isLiveSession,
   });
   realtimeGateway.start();
+  const { openSockets, websocket } = serveRealtimeSocketsForTest(
+    () => realtimeGateway,
+  );
 
-  const server = Bun.serve<WsSocketData>({
+  const server = Bun.serve<WebSocketTicketIdentity>({
     hostname: "127.0.0.1",
     port: 0,
     idleTimeout: 120,
     fetch: async (request, bunServer) => {
       if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
-        const url = new URL(request.url);
-        if (url.pathname !== "/events") {
-          return new Response("WebSocket endpoint not found", { status: 404 });
-        }
-        const identity = await consumeTicket(
-          url.searchParams.get("ticket") ?? "",
-        );
-        if (!identity) {
-          return new Response("WebSocket ticket required", { status: 401 });
-        }
-        if (bunServer.upgrade(request, { data: identity })) {
-          return undefined;
-        }
-        return new Response("WebSocket upgrade failed", { status: 400 });
+        return resolveWebSocketUpgrade(request, bunServer, consumeTicket);
       }
       if (
         request.method === "GET" &&
@@ -253,22 +240,7 @@ async function main(): Promise<void> {
       }
       return app.fetch(request);
     },
-    websocket: {
-      get maxPayloadLength() {
-        return realtimeGateway.websocket.maxPayloadLength;
-      },
-      open(ws) {
-        openSockets.add(ws);
-        realtimeGateway.websocket.open(ws);
-      },
-      message(ws, message) {
-        return realtimeGateway.websocket.message(ws, message);
-      },
-      close(ws) {
-        openSockets.delete(ws);
-        realtimeGateway.websocket.close(ws);
-      },
-    },
+    websocket,
   });
 
   const apiOrigin = server.url.origin;

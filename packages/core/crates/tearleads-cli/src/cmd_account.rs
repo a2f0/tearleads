@@ -11,8 +11,9 @@ use crate::io_ctx::{
     CliEnv, CliIo, HttpPortFactory, open_account_store, open_sync_account_store, printable,
     resolve_api_origin, resolve_credential, with_authenticated_session,
 };
-use crate::online_sync::{OnlineSyncMode, OnlineSyncParams, sync_account_online};
+use crate::online_sync::{OnlineSyncMode, sync_account_online};
 use crate::online_sync_orgs::{OrganizationMembership, fetch_organization_memberships};
+use crate::store_session::with_store_session;
 use crate::trace::Tracer;
 
 /// `tearleads whoami`.
@@ -162,30 +163,16 @@ pub(crate) fn run_ls<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         store.close_now();
         (containers, Vec::new())
     } else {
-        let api_origin = resolve_api_origin(env, global).to_owned();
-        let now_iso = env.clock.now_iso();
-        let mut store = open_sync_account_store(env, global, &cred)?;
-        let res = with_authenticated_session(
+        with_store_session(
             env,
-            &api_origin,
-            &cred.derived,
-            cred.user_id(),
+            global,
+            &cred,
+            open_sync_account_store,
             tracer,
             io,
-            |client, auth, rng| {
-                let summary = sync_account_online(
-                    &mut store,
-                    client,
-                    rng,
-                    &OnlineSyncParams {
-                        user_id: &auth.session.user_id,
-                        derived: &cred.derived,
-                        requested_org_id: global.org.as_deref(),
-                        mode: OnlineSyncMode::ContainersOnly,
-                        now_iso: &now_iso,
-                    },
-                    tracer,
-                )?;
+            |store, client, rng, session| {
+                let params = session.sync_params(OnlineSyncMode::ContainersOnly);
+                let summary = sync_account_online(store, client, rng, &params, tracer)?;
                 tracer.event(&format!(
                     "synced {} org(s), {} container(s)",
                     summary.organization_count, summary.container_count
@@ -193,9 +180,7 @@ pub(crate) fn run_ls<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
                 let containers = list_all_containers(store.db_mut())?;
                 Ok((containers, summary.skipped_paused_organization_ids))
             },
-        );
-        store.close_now();
-        res?
+        )?
     };
 
     let skipped_set: BTreeSet<&str> = skipped_paused.iter().map(String::as_str).collect();

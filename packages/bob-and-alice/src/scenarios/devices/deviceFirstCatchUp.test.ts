@@ -152,15 +152,16 @@ test("a cut-short boot leaves an owed shared folder lane that converges after re
     folder,
   } = await openSharedDocumentForBob(world, "from alice");
 
-  const fresh = await world.newDevice(bob);
   let blockDocumentListings = true;
-  fresh.transport.overrideResponses(
-    ({ method, path }) =>
-      method === "POST" && path === "/containers/documents/query",
-    () =>
-      blockDocumentListings
-        ? new Response("Cut short before document listing", { status: 503 })
-        : null,
+  const [fresh] = await world.newPreparedDevice(bob, ({ transport }) =>
+    transport.overrideResponses(
+      ({ method, path }) =>
+        method === "POST" && path === "/containers/documents/query",
+      () =>
+        blockDocumentListings
+          ? new Response("Cut short before document listing", { status: 503 })
+          : null,
+    ),
   );
   // The tree holds the shared folder, but its document lane is cut short with
   // 503 before applying any documents.

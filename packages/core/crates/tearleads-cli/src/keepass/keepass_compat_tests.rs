@@ -6,10 +6,8 @@ use crate::keepass::crypto::Argon2KdfInput;
 use crate::keepass::kdbx_format::DecryptedKdbx;
 use crate::keepass::kdbx_xml::parse_kdbx_xml;
 use crate::keepass::streams::{InnerStreamCipher, Salsa20Stream};
-use crate::keepass::{
-    KeepassAttachment, KeepassCredentials, KeepassCustomField, KeepassSkipped,
-    read_keepass_database,
-};
+use crate::keepass::{KeepassAttachment, KeepassSkipped};
+use crate::keepass_tests::{custom_field, first, open_with};
 use crate::secrets::{MatrixSecretsFileContent, MatrixSecretsOutputContent};
 
 /// Real KDBX 3.1 database produced by `KeePassXC` 2.7.4 (`keepassxc-cli import`).
@@ -142,14 +140,7 @@ fn decrypts_real_keepassxc_274_kdbx31_fixture_with_all_fields_and_recycle_bin()
 -> Result<(), CliError> {
     let bytes = decode_canonical_base64(KEEPASSXC_274_KDBX31_B64)
         .ok_or_else(|| CliError::Runtime("invalid KeePassXC fixture base64".to_owned()))?;
-    let db = read_keepass_database(
-        &bytes,
-        &KeepassCredentials {
-            password: Some("fixture-pass"),
-            key_file: None,
-        },
-    )
-    .map_err(|e| CliError::Runtime(e.to_string()))?;
+    let db = open_with(&bytes, "fixture-pass", None).map_err(CliError::runtime)?;
 
     assert_eq!(db.name, "Family Vault");
     assert_eq!(db.root.name, "Family Vault");
@@ -160,11 +151,7 @@ fn decrypts_real_keepassxc_274_kdbx31_fixture_with_all_fields_and_recycle_bin()
             recycled_groups: 2,
         }
     );
-    let bank = db
-        .root
-        .entries
-        .first()
-        .ok_or_else(|| CliError::Runtime("missing Bank entry".to_owned()))?;
+    let bank = first(&db.root.entries, "Bank entry")?;
     assert_eq!(bank.id, "YmFua2VudHJ5dXVpZDAwMQ==");
     assert_eq!(bank.title, "Bank");
     assert_eq!(bank.username, "root");
@@ -178,21 +165,11 @@ fn decrypts_real_keepassxc_274_kdbx31_fixture_with_all_fields_and_recycle_bin()
     assert_eq!(bank.expires_at, None);
 
     assert_eq!(db.root.groups.len(), 1);
-    let email = db
-        .root
-        .groups
-        .first()
-        .ok_or_else(|| CliError::Runtime("missing Email group".to_owned()))?;
+    let email = first(&db.root.groups, "Email group")?;
     assert_eq!(email.name, "Email");
-    let work = email
-        .groups
-        .first()
-        .ok_or_else(|| CliError::Runtime("missing Work group".to_owned()))?;
+    let work = first(&email.groups, "Work group")?;
     assert_eq!(work.name, "Work");
-    let mail = work
-        .entries
-        .first()
-        .ok_or_else(|| CliError::Runtime("missing Mail entry".to_owned()))?;
+    let mail = first(&work.entries, "Mail entry")?;
     assert_eq!(mail.title, "Mail");
     assert_eq!(mail.history_count, 1);
     assert_eq!(
@@ -205,21 +182,13 @@ fn decrypts_real_keepassxc_274_kdbx31_fixture_with_all_fields_and_recycle_bin()
     assert_eq!(
         mail.custom_fields,
         vec![
-            KeepassCustomField {
-                name: "Account number".to_owned(),
-                value: "12-34".to_owned(),
-                protected: false,
-            },
-            KeepassCustomField {
-                name: "PIN".to_owned(),
-                value: "4321".to_owned(),
-                protected: true,
-            },
-            KeepassCustomField {
-                name: "otp".to_owned(),
-                value: "otpauth://totp/Mail:alice?secret=JBSWY3DPEHPK3PXP&issuer=Mail".to_owned(),
-                protected: true,
-            },
+            custom_field("Account number", "12-34", false),
+            custom_field("PIN", "4321", true),
+            custom_field(
+                "otp",
+                "otpauth://totp/Mail:alice?secret=JBSWY3DPEHPK3PXP&issuer=Mail",
+                true
+            ),
         ]
     );
     Ok(())
@@ -230,49 +199,25 @@ fn decrypts_real_kdbxweb_kdbx4_aes_argon2id_and_chacha20_argon2d_fixtures() -> R
 {
     let aes_bytes = decode_canonical_base64(KDBXWEB_KDBX4_AES_ARGON2ID_B64)
         .ok_or_else(|| CliError::Runtime("invalid kdbxweb AES fixture base64".to_owned()))?;
-    let aes_db = read_keepass_database(
-        &aes_bytes,
-        &KeepassCredentials {
-            password: Some("kdbx4-aes-pass"),
-            key_file: None,
-        },
-    )
-    .map_err(|e| CliError::Runtime(e.to_string()))?;
+    let aes_db = open_with(&aes_bytes, "kdbx4-aes-pass", None).map_err(CliError::runtime)?;
     assert_eq!(aes_db.name, "Kdbx4 Aes");
-    let app = aes_db
-        .root
-        .entries
-        .first()
-        .ok_or_else(|| CliError::Runtime("missing App Login entry".to_owned()))?;
+    let app = first(&aes_db.root.entries, "App Login entry")?;
     assert_eq!(app.title, "App Login");
     assert_eq!(app.username, "alice");
     assert_eq!(app.password, "aes-argon2id-pw!");
     assert_eq!(app.tags, vec!["prod".to_owned()]);
-    assert_eq!(
-        app.custom_fields,
-        vec![KeepassCustomField {
-            name: "PIN".to_owned(),
-            value: "9876".to_owned(),
-            protected: true,
-        }]
-    );
+    assert_eq!(app.custom_fields, vec![custom_field("PIN", "9876", true)]);
 
     let chacha_bytes = decode_canonical_base64(KDBXWEB_KDBX4_CHACHA_ARGON2D_B64)
         .ok_or_else(|| CliError::Runtime("invalid kdbxweb ChaCha fixture base64".to_owned()))?;
-    let chacha_db = read_keepass_database(
+    let chacha_db = open_with(
         &chacha_bytes,
-        &KeepassCredentials {
-            password: Some("kdbx4-chacha-pass"),
-            key_file: Some(KDBXWEB_XML_V2_KEYFILE.as_bytes()),
-        },
+        "kdbx4-chacha-pass",
+        Some(KDBXWEB_XML_V2_KEYFILE.as_bytes()),
     )
-    .map_err(|e| CliError::Runtime(e.to_string()))?;
+    .map_err(CliError::runtime)?;
     assert_eq!(chacha_db.name, "Kdbx4 ChaCha");
-    let chacha_entry = chacha_db
-        .root
-        .entries
-        .first()
-        .ok_or_else(|| CliError::Runtime("missing ChaCha Entry".to_owned()))?;
+    let chacha_entry = first(&chacha_db.root.entries, "ChaCha Entry")?;
     assert_eq!(chacha_entry.title, "ChaCha Entry");
     assert_eq!(chacha_entry.password, "chacha-argon2d-secret");
     Ok(())
@@ -298,8 +243,7 @@ fn salsa20_matches_estream_set1_vector0_and_binary_protected_values_preserve_str
     // <Binary><Value Protected="True"> holding non-UTF-8 bytes must advance the
     // inner stream without failing UTF-8 decoding, keeping later <String> values intact.
     let stream_key = [0x99_u8; 32];
-    let mut enc =
-        InnerStreamCipher::new(2, &stream_key).map_err(|e| CliError::Runtime(e.to_string()))?;
+    let mut enc = InnerStreamCipher::new(2, &stream_key).map_err(CliError::runtime)?;
     let mut meta_bin = vec![0x80_u8, 0xFF, 0x00, 0xC1, 0xC2, 0xFE, 0x99];
     enc.apply_keystream(&mut meta_bin);
     let enc_meta_bin_b64 = encode_canonical_base64(&meta_bin);
@@ -322,8 +266,7 @@ fn salsa20_matches_estream_set1_vector0_and_binary_protected_values_preserve_str
          <String><Key>Password</Key><Value Protected=\"True\">{enc_pw_b64}</Value></String>\
          </Entry></Group></Root></KeePassFile>"
     );
-    let dec =
-        InnerStreamCipher::new(2, &stream_key).map_err(|e| CliError::Runtime(e.to_string()))?;
+    let dec = InnerStreamCipher::new(2, &stream_key).map_err(CliError::runtime)?;
     let db = parse_kdbx_xml(DecryptedKdbx {
         major_version: 3,
         header_sha256: [0_u8; 32],
@@ -331,12 +274,8 @@ fn salsa20_matches_estream_set1_vector0_and_binary_protected_values_preserve_str
         inner_binary_lengths: Vec::new(),
         xml: zeroize::Zeroizing::new(xml),
     })
-    .map_err(|e| CliError::Runtime(e.to_string()))?;
-    let entry = db
-        .root
-        .entries
-        .first()
-        .ok_or_else(|| CliError::Runtime("missing WithBin entry".to_owned()))?;
+    .map_err(CliError::runtime)?;
+    let entry = first(&db.root.entries, "WithBin entry")?;
     assert_eq!(entry.password, "after-binary-pw");
     assert_eq!(
         entry.attachments,

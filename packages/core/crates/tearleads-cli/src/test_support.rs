@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,12 +11,16 @@ use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::{derive_identity_key_pairs, seed_phrase_from_entropy};
 use tearleads_engine::sync::hex_lower;
+use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::http_port::{NativeHttpConfig, NativeHttpPort};
+use tearleads_host::identity_index::SavedIdentity;
 use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::{KeychainBackend, MemoryKeychain};
+use tearleads_host::targets::TargetName;
 use zeroize::Zeroizing;
 
+use crate::args::parse_cli_args;
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, CliIo, HttpPortFactory};
 use crate::mock_http::{
@@ -24,6 +28,7 @@ use crate::mock_http::{
     sign_in_answer, sign_in_fingerprint,
 };
 use crate::runner::run_cli;
+use crate::sync_transfer_doc_read::PulledDocumentSnapshot;
 
 pub(crate) struct MockIo {
     pub(crate) secrets: VecDeque<String>,
@@ -52,6 +57,16 @@ impl MockIo {
         let mut io = Self::new();
         io.secrets.push_back(secret.to_owned());
         io
+    }
+
+    /// A terminal whose user answers the prompts with `secrets` and `lines`.
+    pub(crate) fn on_terminal(secrets: &[&str], lines: &[&str]) -> Self {
+        Self {
+            secrets: secrets.iter().map(|s| (*s).to_owned()).collect(),
+            lines: lines.iter().map(|s| (*s).to_owned()).collect(),
+            is_tty: true,
+            ..Self::new()
+        }
     }
 
     pub(crate) fn stdout_str(&self) -> String {
@@ -98,14 +113,32 @@ impl CliIo for MockIo {
     }
 }
 
+/// Runs the CLI with `args` on `io`, which holds any secrets, and returns `io` with what was
+/// written to it.
+pub(crate) fn run_on<K: KeychainBackend, F: HttpPortFactory>(
+    env: &mut CliEnv<K, F>,
+    mut io: MockIo,
+    args: &[&str],
+) -> Result<MockIo, CliError> {
+    run_cli(&argv(args), env, &mut io)?;
+    Ok(io)
+}
+
+/// [`run_on`] input that is no terminal and answers the first prompt with `secret`.
+pub(crate) fn run_with_secret<K: KeychainBackend, F: HttpPortFactory>(
+    env: &mut CliEnv<K, F>,
+    secret: &str,
+    args: &[&str],
+) -> Result<MockIo, CliError> {
+    run_on(env, MockIo::with_secret(secret), args)
+}
+
 /// Runs the CLI with `args` and returns what it wrote to stdout.
 pub(crate) fn run_stdout<K: KeychainBackend, F: HttpPortFactory>(
     env: &mut CliEnv<K, F>,
     args: &[&str],
 ) -> Result<String, CliError> {
-    let mut io = MockIo::new();
-    run_cli(&argv(args), env, &mut io)?;
-    Ok(io.stdout_str())
+    Ok(run_on(env, MockIo::new(), args)?.stdout_str())
 }
 
 /// Runs the CLI with `args` and parses its stdout as JSON.
@@ -113,7 +146,7 @@ pub(crate) fn run_json<K: KeychainBackend, F: HttpPortFactory>(
     env: &mut CliEnv<K, F>,
     args: &[&str],
 ) -> Result<Value, CliError> {
-    serde_json::from_str(&run_stdout(env, args)?).map_err(|e| CliError::Runtime(e.to_string()))
+    serde_json::from_str(&run_stdout(env, args)?).map_err(CliError::runtime)
 }
 
 pub(crate) struct TempDirGuard(pub(crate) PathBuf);
@@ -122,11 +155,18 @@ impl TempDirGuard {
     pub(crate) fn new(prefix: &str) -> Result<Self, CliError> {
         let mut rand = [0_u8; 8];
         let mut rng = NativeRng;
-        rng.fill_bytes(&mut rand)
-            .map_err(|e| CliError::Runtime(e.to_string()))?;
+        rng.fill_bytes(&mut rand).map_err(CliError::runtime)?;
         let dir = std::env::temp_dir().join(format!("tearleads-cli-{prefix}-{}", hex_lower(&rand)));
         std::fs::create_dir_all(&dir)?;
         Ok(Self(dir))
+    }
+
+    /// A new directory, and the empty data directory that it holds.
+    pub(crate) fn with_data_dir(prefix: &str) -> Result<(Self, PathBuf), CliError> {
+        let dir = Self::new(prefix)?;
+        let data_dir = dir.path().join("data");
+        fs::create_dir_all(&data_dir)?;
+        Ok((dir, data_dir))
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -145,6 +185,101 @@ pub(crate) struct TestIdentity {
     pub(crate) fingerprint: String,
     pub(crate) public_key: Vec<u8>,
     pub(crate) secret_key: Zeroizing<Vec<u8>>,
+}
+
+impl TestIdentity {
+    /// Saves this identity under `label`, as signing in does.
+    pub(crate) fn save_in(
+        &self,
+        key_store: &RecoveryKeyStore<MemoryKeychain>,
+        target: TargetName,
+        user_id: &str,
+        label: &str,
+    ) -> Result<(), CliError> {
+        let saved = SavedIdentity {
+            signing_fingerprint: self.fingerprint.clone(),
+            user_id: user_id.to_owned(),
+            label: Some(label.to_owned()),
+        };
+        let _ = key_store.save_identity(target, saved, &Zeroizing::new(self.phrase.clone()))?;
+        Ok(())
+    }
+
+    /// Opens this identity's store in `data_dir`.
+    pub(crate) fn open_store(
+        &self,
+        data_dir: &Path,
+        target: TargetName,
+    ) -> Result<NativeAccountStore, CliError> {
+        self.open_store_at(data_dir, target, 1_700_000_000_000)
+    }
+
+    pub(crate) fn open_store_at(
+        &self,
+        data_dir: &Path,
+        target: TargetName,
+        now_ms: i64,
+    ) -> Result<NativeAccountStore, CliError> {
+        Ok(NativeAccountStore::open_persistent(
+            data_dir,
+            target,
+            &self.fingerprint,
+            &self.secret_key,
+            now_ms,
+        )?)
+    }
+}
+
+/// An in-memory store of the account that `fingerprint` names.
+pub(crate) fn memory_store(fingerprint: &str, now_ms: i64) -> Result<NativeAccountStore, CliError> {
+    Ok(NativeAccountStore::open_ephemeral(
+        TargetName::Development,
+        fingerprint,
+        now_ms,
+    )?)
+}
+
+/// A document to export, without attachments.
+pub(crate) fn pulled_document(
+    kind: &str,
+    title: &str,
+    fields: BTreeMap<String, String>,
+    rows: Vec<BTreeMap<String, String>>,
+) -> PulledDocumentSnapshot {
+    PulledDocumentSnapshot {
+        document_id: String::new(),
+        kind: kind.to_owned(),
+        title: title.to_owned(),
+        fields,
+        rows,
+        attachment_count: 0,
+    }
+}
+
+/// Checks that a command failed with a message that contains `text`.
+#[track_caller]
+pub(crate) fn assert_refused(err: Option<&CliError>, text: &str) {
+    assert!(
+        matches!(err, Some(CliError::Runtime(message)) if message.contains(text)),
+        "expected a refusal that says {text:?}, got {err:?}"
+    );
+}
+
+/// Checks that `args` are refused with exit code 2 and a message that contains `text`.
+#[track_caller]
+pub(crate) fn assert_usage_err(args: &[&str], text: &str) {
+    let err = parse_cli_args(&argv(args)).err();
+    assert!(
+        matches!(err, Some(CliError::Usage(_))),
+        "expected a usage error for {args:?}, got {err:?}"
+    );
+    if let Some(err) = err {
+        assert_eq!(err.exit_code(), 2);
+        assert!(
+            err.to_string().contains(text),
+            "expected an error that says {text:?}, got: {err}"
+        );
+    }
 }
 
 pub(crate) fn make_identity(fill: u8) -> Result<TestIdentity, CliError> {
@@ -378,9 +513,7 @@ pub(crate) fn local_document(
 
 /// Writes `seed` to `dir` as a dataset with no expectations and a valid manifest.
 pub(crate) fn write_seed_dataset(dir: &Path, seed: &Value) -> Result<(), CliError> {
-    let json_bytes = |value: &Value| {
-        serde_json::to_vec_pretty(value).map_err(|e| CliError::Runtime(e.to_string()))
-    };
+    let json_bytes = |value: &Value| serde_json::to_vec_pretty(value).map_err(CliError::runtime);
     let seed_bytes = json_bytes(seed)?;
     let expectations_bytes = b"{}\n";
     fs::create_dir_all(dir.join("tearleads"))?;

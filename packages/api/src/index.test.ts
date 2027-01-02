@@ -1,9 +1,6 @@
 import { expect, test } from "bun:test";
-import {
-  createRouteRequestBindings,
-  resolveApiHost,
-  resolveWebSocketUpgrade,
-} from "./index";
+import { createRouteRequestBindings, resolveApiHost } from "./index";
+import { resolveWebSocketUpgrade } from "./realtime/websocketUpgrade";
 import type { WebSocketTicketIdentity } from "./realtime/wsIdentity";
 import {
   createWebSocketTicketConsumer,

@@ -108,8 +108,7 @@ fn try_parse_xml_key_file(text: &str) -> Result<Option<Zeroizing<[u8; 32]>>, Kee
         .and_then(|m| m.child_text("Version"))
         .map_or("1.0", str::trim);
     let Some(data_el) = root.child("Key").and_then(|k| k.child("Data")) else {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Corrupt,
+        return Err(KeepassError::corrupt(
             "The key file XML is missing <Key><Data>.",
         ));
     };
@@ -120,23 +119,16 @@ fn try_parse_xml_key_file(text: &str) -> Result<Option<Zeroizing<[u8; 32]>>, Kee
         .collect();
     if version.starts_with("2.") {
         let key_bytes = decode_hex_32(compact.as_bytes()).ok_or_else(|| {
-            KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                "The XML v2 key file does not contain a 64-character hex key.",
-            )
+            KeepassError::corrupt("The XML v2 key file does not contain a 64-character hex key.")
         })?;
         if let Some(expected_hex) = data_el.attr("Hash") {
             let expected = decode_hex_4(expected_hex.trim().as_bytes()).ok_or_else(|| {
-                KeepassError::new(
-                    KeepassErrorKind::Corrupt,
-                    "The XML v2 key file carries an invalid Hash attribute.",
-                )
+                KeepassError::corrupt("The XML v2 key file carries an invalid Hash attribute.")
             })?;
             let actual = Sha256::digest(key_bytes.as_slice());
             let actual_prefix = actual.get(..4).unwrap_or(&[]);
             if !bool::from(actual_prefix.ct_eq(&expected)) {
-                return Err(KeepassError::new(
-                    KeepassErrorKind::Corrupt,
+                return Err(KeepassError::corrupt(
                     "The XML v2 key file hash check failed.",
                 ));
             }
@@ -144,14 +136,10 @@ fn try_parse_xml_key_file(text: &str) -> Result<Option<Zeroizing<[u8; 32]>>, Kee
         return Ok(Some(key_bytes));
     }
     let decoded = decode_canonical_base64(&compact).ok_or_else(|| {
-        KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            "The XML v1 key file does not contain valid base64.",
-        )
+        KeepassError::corrupt("The XML v1 key file does not contain valid base64.")
     })?;
     if decoded.len() != 32 {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Corrupt,
+        return Err(KeepassError::corrupt(
             "The XML v1 key file must decode to 32 bytes.",
         ));
     }
@@ -199,14 +187,10 @@ pub(crate) fn derive_aes_kdf(
     rounds: u64,
 ) -> Result<Zeroizing<[u8; 32]>, KeepassError> {
     if seed.len() != 32 {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            "The database could not be read: AES-KDF seed must be 32 bytes.",
-        ));
+        return Err(KeepassError::unreadable("AES-KDF seed must be 32 bytes"));
     }
     if rounds > MAX_AES_KDF_ROUNDS {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Unsupported,
+        return Err(KeepassError::unsupported(
             "This database uses more AES-KDF rounds than the safety limit allows.",
         ));
     }
@@ -271,8 +255,7 @@ pub(crate) fn derive_argon2_kdf(
         || !input.memory_bytes.is_multiple_of(1024)
         || input.memory_bytes > MAX_ARGON2_MEMORY_BYTES
     {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Unsupported,
+        return Err(KeepassError::unsupported(
             "This database uses unsupported Argon2 memory parameters.",
         ));
     }
@@ -280,14 +263,12 @@ pub(crate) fn derive_argon2_kdf(
         || input.iterations > MAX_ARGON2_ITERATIONS
         || input.memory_bytes.saturating_mul(input.iterations) > MAX_ARGON2_WORK_BYTES_ITERS
     {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Unsupported,
+        return Err(KeepassError::unsupported(
             "This database uses unsupported Argon2 iteration parameters.",
         ));
     }
     if input.parallelism == 0 || input.parallelism > MAX_ARGON2_PARALLELISM {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Unsupported,
+        return Err(KeepassError::unsupported(
             "This database uses unsupported Argon2 parallelism parameters.",
         ));
     }
@@ -295,24 +276,15 @@ pub(crate) fn derive_argon2_kdf(
         0x10 => Version::V0x10,
         0x13 => Version::V0x13,
         other => {
-            return Err(KeepassError::new(
-                KeepassErrorKind::Unsupported,
-                format!("This database uses unsupported Argon2 version 0x{other:x}."),
-            ));
+            return Err(KeepassError::unsupported(format!(
+                "This database uses unsupported Argon2 version 0x{other:x}."
+            )));
         }
     };
-    let m_kib = u32::try_from(input.memory_bytes / 1024).map_err(|_| {
-        KeepassError::new(
-            KeepassErrorKind::Unsupported,
-            "Argon2 memory exceeds 32-bit KiB range.",
-        )
-    })?;
-    let t_cost = u32::try_from(input.iterations).map_err(|_| {
-        KeepassError::new(
-            KeepassErrorKind::Unsupported,
-            "Argon2 iterations exceed u32.",
-        )
-    })?;
+    let m_kib = u32::try_from(input.memory_bytes / 1024)
+        .map_err(|_| KeepassError::unsupported("Argon2 memory exceeds 32-bit KiB range."))?;
+    let t_cost = u32::try_from(input.iterations)
+        .map_err(|_| KeepassError::unsupported("Argon2 iterations exceed u32."))?;
 
     let mut builder = ParamsBuilder::new();
     let _ = builder
@@ -324,38 +296,23 @@ pub(crate) fn derive_argon2_kdf(
         && !ad.is_empty()
     {
         let assoc = AssociatedData::new(ad).map_err(|_| {
-            KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                "The database Argon2 associated data exceeds maximum length.",
-            )
+            KeepassError::corrupt("The database Argon2 associated data exceeds maximum length.")
         })?;
         let _ = builder.data(assoc);
     }
-    let params = builder.build().map_err(|err| {
-        KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            format!("Invalid Argon2 parameters: {err}."),
-        )
-    })?;
+    let params = builder
+        .build()
+        .map_err(|err| KeepassError::corrupt(format!("Invalid Argon2 parameters: {err}.")))?;
     let argon2 = if let Some(secret) = input.secret_key.filter(|s| !s.is_empty()) {
-        Argon2::new_with_secret(secret, input.algorithm, version, params).map_err(|err| {
-            KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                format!("Invalid Argon2 secret key: {err}."),
-            )
-        })?
+        Argon2::new_with_secret(secret, input.algorithm, version, params)
+            .map_err(|err| KeepassError::corrupt(format!("Invalid Argon2 secret key: {err}.")))?
     } else {
         Argon2::new(input.algorithm, version, params)
     };
     let mut out = Zeroizing::new([0_u8; 32]);
     argon2
         .hash_password_into(composite_key, input.salt, &mut *out)
-        .map_err(|err| {
-            KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                format!("Argon2 key derivation failed: {err}."),
-            )
-        })?;
+        .map_err(|err| KeepassError::corrupt(format!("Argon2 key derivation failed: {err}.")))?;
     Ok(out)
 }
 
@@ -393,31 +350,18 @@ pub(crate) fn decrypt_outer_payload(
     match cipher {
         OuterCipher::Aes256Cbc => {
             if iv.len() != 16 {
-                return Err(KeepassError::new(
-                    KeepassErrorKind::Corrupt,
-                    "The database could not be read: AES-256 IV must be 16 bytes.",
-                ));
+                return Err(KeepassError::unreadable("AES-256 IV must be 16 bytes"));
             }
-            let dec = Aes256CbcDec::new_from_slices(master_key, iv).map_err(|_| {
-                KeepassError::new(
-                    KeepassErrorKind::Corrupt,
-                    "Invalid AES-256-CBC key/IV parameters.",
-                )
-            })?;
-            let plain = dec.decrypt_padded_vec::<Pkcs7>(ciphertext).map_err(|_| {
-                KeepassError::new(
-                    KeepassErrorKind::WrongKey,
-                    "The master password or key file is wrong.",
-                )
-            })?;
+            let dec = Aes256CbcDec::new_from_slices(master_key, iv)
+                .map_err(|_| KeepassError::corrupt("Invalid AES-256-CBC key/IV parameters."))?;
+            let plain = dec
+                .decrypt_padded_vec::<Pkcs7>(ciphertext)
+                .map_err(|_| KeepassError::wrong_key())?;
             Ok(Zeroizing::new(plain))
         }
         OuterCipher::ChaCha20 => {
             if iv.len() != 12 {
-                return Err(KeepassError::new(
-                    KeepassErrorKind::Corrupt,
-                    "The database could not be read: ChaCha20 IV must be 12 bytes.",
-                ));
+                return Err(KeepassError::unreadable("ChaCha20 IV must be 12 bytes"));
             }
             let mut nonce = [0_u8; 12];
             nonce.copy_from_slice(iv);
@@ -435,11 +379,7 @@ pub(crate) fn encrypt_outer_aes256_cbc(
     iv: &[u8; 16],
     plaintext: &[u8],
 ) -> Result<Vec<u8>, KeepassError> {
-    let enc = Aes256CbcEnc::new_from_slices(master_key, iv).map_err(|_| {
-        KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            "Invalid AES-256-CBC key/IV parameters.",
-        )
-    })?;
+    let enc = Aes256CbcEnc::new_from_slices(master_key, iv)
+        .map_err(|_| KeepassError::corrupt("Invalid AES-256-CBC key/IV parameters."))?;
     Ok(enc.encrypt_padded_vec::<Pkcs7>(plaintext))
 }

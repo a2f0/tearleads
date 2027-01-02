@@ -19,7 +19,6 @@ use tearleads_engine::seed::roster::{MemberRegistrar, RegisteredSeedMember};
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
 use tearleads_engine::sync::mutations::GroupPrincipalPolicyRef;
-use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::NativeRng;
 use tearleads_host::targets::TargetName;
 
@@ -146,12 +145,10 @@ fn bootstrap_co_admin_session_pins_members_before_policy_sync_blocking_forged_ep
     // root + epoch-2 chain is rejected immediately without trusting `/auth/user-identity`.
     let mut http = ScriptedHttp::ok_routes(routes.clone());
     let mut client = open_scripted_co_admin_client(&mut http, &clock);
-    let mut store = NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        &admin_fx.derived.signing_fingerprint,
-        1,
-    )
-    .unwrap();
+    let mut store = admin_fx
+        .derived
+        .open_memory_store(TargetName::Development, 1)
+        .unwrap();
     let pinned_scope = make_delegated_scope(
         &admin_fx,
         &registered_members,
@@ -171,12 +168,10 @@ fn bootstrap_co_admin_session_pins_members_before_policy_sync_blocking_forged_ep
     // policy sync, proving why pre-policy pinning is required.
     let mut unpinned_http = ScriptedHttp::ok_routes(routes);
     let mut unpinned_client = open_scripted_co_admin_client(&mut unpinned_http, &clock);
-    let mut unpinned_store = NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        &admin_fx.derived.signing_fingerprint,
-        2,
-    )
-    .unwrap();
+    let mut unpinned_store = admin_fx
+        .derived
+        .open_memory_store(TargetName::Development, 2)
+        .unwrap();
     let empty_members = StringMap::new();
     let unpinned_scope =
         make_delegated_scope(&admin_fx, &empty_members, &empty_groups, &empty_folders);
@@ -236,12 +231,10 @@ fn carried_rekey_stage_stale_skips_strangers_and_user_key_epoch_stale_recognizes
     let crypto = PureRustBulkCrypto;
     let mut http = ScriptedHttp::ok_routes(routes);
     let mut client = open_scripted_co_admin_client(&mut http, &clock);
-    let mut store = NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        &admin_fx.derived.signing_fingerprint,
-        3,
-    )
-    .unwrap();
+    let mut store = admin_fx
+        .derived
+        .open_memory_store(TargetName::Development, 3)
+        .unwrap();
     let mut sync = CliSyncSession::bootstrap(
         store.db_mut(),
         &mut client,
@@ -345,12 +338,10 @@ fn registrar_pins_registered_members_across_failed_seed_and_preserves_stale_erro
     let phrase =
         derive_member_recovery_key(&admin_fx.derived.keys.signing_secret_key, "sam").unwrap();
     let member = registrar.register_member(&phrase).unwrap();
-    let mut store = NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        &admin_fx.derived.signing_fingerprint,
-        4,
-    )
-    .unwrap();
+    let mut store = admin_fx
+        .derived
+        .open_memory_store(TargetName::Development, 4)
+        .unwrap();
 
     // Even when seeding returns a retryable stale error, `finalize_seed_engine_result`
     // persists the registrar's `SelfPin` and returns the original stale error unchanged.
