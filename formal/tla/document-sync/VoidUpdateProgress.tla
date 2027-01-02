@@ -50,20 +50,19 @@ EXTENDS FiniteSets, Naturals, Sequences
 (* accepted history in a window that counts as a pull's does; it is left   *)
 (* out (VoidUpdateProgress.md).                                            *)
 (*                                                                         *)
-(* An update whose import always fails the runtime without ending the     *)
-(* process (Trappers) holds the device once its lifetime has failed: only *)
-(* the first failure counts. The app then asks its user to reload, and    *)
-(* the reload (Recycle) starts a lifetime whose failure counts again, so  *)
-(* the update is a final void after MaxAttempts reloads.                  *)
+(* An update whose import always fails the runtime without ending the      *)
+(* process (Trappers) holds the device once its lifetime has failed: only  *)
+(* the first failure counts. The host then replaces the engine's worker    *)
+(* (Recycle), which starts a lifetime whose failure counts again, so the   *)
+(* update is a final void after MaxAttempts such restarts.                 *)
 (*                                                                         *)
 (* Readers are devices with no local writes; writers are outside actors.  *)
 (* Commits, decoder upgrades, state replacement, runtime failures,         *)
 (* restarts, and deaths have no fairness; only server delivery (Pull) and  *)
-(* the device's own steps do: processing (Process), starting a new        *)
-(* lifetime (Start), dying on a killer (Kill with KillerPending), failing *)
-(* on a trapper (RuntimeFailure with TrapperPending), and its user's      *)
-(* reload after a failure (Recycle), which the app asks for and only the  *)
-(* user starts.                                                           *)
+(* the device's own steps do: processing (Process), starting a new         *)
+(* lifetime (Start), dying on a killer (Kill with KillerPending), failing  *)
+(* on a trapper (RuntimeFailure with TrapperPending), and its host's       *)
+(* restart of the engine after a failure (Recycle).                        *)
 (* Other deaths, hidden or not, are bounded (MaxDeaths): a device whose   *)
 (* user hides the app at every death never counts a killer, the accepted  *)
 (* residual. Restarts are bounded too (MaxRestarts).                       *)
@@ -93,8 +92,8 @@ EXTENDS FiniteSets, Naturals, Sequences
 (*                        while visible                                    *)
 (*   KeepAttemptsOnCleanRead  a window the process outlived leaves the     *)
 (*                        attempts of the updates it read                  *)
-(*   RecycleRuntime       FALSE: the app asks for no reload, so a trapper  *)
-(*                        holds the device until an unfair restart         *)
+(*   RecycleRuntime       FALSE: no host replaces a failed engine, so a    *)
+(*                        trapper holds the device until an unfair restart *)
 (***************************************************************************)
 
 CONSTANTS Devices, MaxUpdates, MaxDecoder, MaxReplacements,
@@ -423,11 +422,10 @@ Restart(d) ==
                   replacements, attempts, finalVoid, strikes >>
   /\ UNCHANGED KillVars
 
-(* The user reloads the app after a runtime failure, which the app asks    *)
-(* for (`prepareRuntimeRestart`): it drains the read windows first, so a   *)
-(* pull it cut short applies nothing and leaves no window, and the new     *)
-(* lifetime's first failure counts again. RecycleRuntime FALSE leaves only *)
-(* the bounded, unfair Restart.                                            *)
+(* The host replaces the engine after a runtime failure (WORKER_FAILED in  *)
+(* `engineWorkerLeaderMachine.ts`): a pull that the failure cut short      *)
+(* applies nothing, and the new lifetime's first failure counts again.     *)
+(* RecycleRuntime FALSE leaves only the bounded, unfair Restart.           *)
 Recycle(d) ==
   /\ RecycleRuntime
   /\ failedInLife[d]
@@ -545,10 +543,10 @@ Next ==
        \/ Upgrade(d)
        \/ Replace(d)
 
-(* Dying on a killer is the device's own processing outcome, so it is fair; *)
-(* every other death is not. Failing on a trapper is its own step too. A   *)
-(* reload after a failure is the device's user answering the app's notice: *)
-(* their own step, never another device's.                                 *)
+(* Dying on a killer is the device's own processing outcome, so it is      *)
+(* fair; every other death is not. Failing on a trapper is its own step    *)
+(* too. So is the restart of a failed engine: the device's host does it,   *)
+(* and waits for no other device.                                          *)
 Fairness ==
   \A d \in Devices :
     /\ WF_vars(Pull(d)) /\ WF_vars(Process(d)) /\ WF_vars(Start(d))

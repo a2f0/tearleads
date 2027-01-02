@@ -29,10 +29,9 @@ lifetimes on one device is void there and nowhere else, which is the accepted
 residual, so agreement and currency are stated for devices with equal final
 voids. An update whose import always fails the runtime without ending the
 process is a trapper (`Trappers`, `TrapperPending`): once the lifetime has
-failed, it holds the device, since later failures count nothing. The app then
-asks its user to reload, and the reload (`Recycle`) starts a lifetime whose
-first failure counts again, so a trapper is a final void after `MaxAttempts`
-reloads.
+failed, it holds the device, since later failures count nothing. The host then
+replaces the engine (`Recycle`), which starts a lifetime whose first failure
+counts again, so a trapper is a final void after `MaxAttempts` such restarts.
 
 The process can also die while it reads a pull (#3194): a payload that kills
 it, or any other death. Its reads run inside a durable window naming the
@@ -69,12 +68,11 @@ state replacement, runtime failures, restarts, and deaths have no fairness.
 Only server delivery (`Pull`) and the device's own steps are fair: processing
 (`Process`), starting a new lifetime (`Start`), dying on a killer (`Kill`
 while `KillerPending`), failing on a trapper (`RuntimeFailure` while
-`TrapperPending`), and the user's reload after a failure (`Recycle`), which
-the app asks for and only that device's user starts. So no device waits on
-another. A user who never reloads keeps the hold until the app next starts.
-Every configuration keeps `Recycle` fair, so each result assumes a user who
-eventually reloads a page whose runtime failed; the trapper configuration's
-negative control (`RecycleRuntime = FALSE`) shows that its result needs it.
+`TrapperPending`), and the restart of a failed engine by the device's own host
+(`Recycle`). So no device waits on another. Every configuration keeps `Recycle`
+fair, so each result assumes a host that eventually restarts an engine that
+failed; the trapper configuration's negative control (`RecycleRuntime = FALSE`)
+shows that its result needs it.
 Deaths other than a killer's are bounded (`MaxDeaths`): a device whose user
 hides the app at every death on a killer never counts it, which is the
 accepted residual.
@@ -91,7 +89,7 @@ The abstraction maps to production at these seams:
 | `Judge` / `Accepts` | [`judge_pulled_updates_on_scratch`](../../../packages/core/crates/tearleads-engine/src/sync/documents/document_pull_judge.rs) and [`judge_decrypted_update_on_scratch`](../../../packages/core/crates/tearleads-engine/src/sync/documents/document_pull_judge.rs), which check the decoded Loro metadata against the signed span before the scratch import, after [`decrypt_document_loro_update_typed`](../../../packages/core/crates/tearleads-engine/src/sync/keys/crypto_records.rs) checks the plaintext hash |
 | `RuntimeFailure` / `attempts` | [`isLoroRuntimeFailure`](../../../packages/loro/src/runtimeFailure.ts) and [`DocumentVoidStage.LoroRuntime`](../../../packages/core/crates/tearleads-client/src/repos/verdicts_types.rs) (`loro_runtime`) recorded through [`record_document_sync_verdicts`](../../../packages/core/crates/tearleads-client/src/repos/verdicts.rs) and [`record_loro_runtime_attempt`](../../../packages/core/crates/tearleads-client/src/repos/document_loro.rs) with lifetime attempt counts while [`mark_loro_windows_not_counting`](../../../packages/core/crates/tearleads-client/src/repos/document_loro.rs) stops the lifetime's windows counting |
 | `failedInLife` / `Restart` / `lifeAttempts` | [`EngineWasmTrappedError`](../../../packages/core/src/engine-wasm/engineWasmState.ts) ending the browser worker lifetime immediately in [`createCoLocatedRustEngineWorkerHost`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorker.ts) (`handleEngineTrap`, and abort-on-panic ending native release processes), [`mark_loro_windows_not_counting`](../../../packages/core/crates/tearleads-client/src/repos/document_loro.rs) stopping concurrent open windows from counting, and [`judge_orphan_window`](../../../packages/core/crates/tearleads-client/src/subsystems/loro.rs) isolating non-counting rows (`OrphanVerdict.Isolate`) instead of charging a second attempt in that lifetime |
-| `TrapperPending` / `Recycle` | [`transition_loro_runtime_health`](../../../packages/core/crates/tearleads-client/src/subsystems/loro.rs) moving [`LoroRuntimeHealth.Healthy`](../../../packages/core/crates/tearleads-client/src/subsystems/loro.rs) to `LoroRuntimeHealth.RestartRequired`, and [`transition_loro_window_drain`](../../../packages/core/crates/tearleads-client/src/subsystems/loro.rs) (`LoroWindowDrain`) draining open read windows before reload and holding briefly before reopening if the user stays on the page |
+| `TrapperPending` / `Recycle` | [`CoLocatedRustEngineWorkerHostImpl.handleEngineTrap`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorker.ts) closing the trapped engine and its database, and [`onWorkerFailed`](../../../packages/client-sdk/src/sqlite/engine-worker/engineWorkerLeaderMachine.ts) ending the worker and scheduling a new one, which runs as a new lifetime |
 | `Die` / `Pending` | [`LoroWindowPolicy`](../../../packages/core/crates/tearleads-engine/src/sync/documents/document_loro_lifetime.rs) (`LoroWindowPolicy.Disabled` on CLI, `LoroWindowPolicy.IsolateOnly` fallback when markers are unavailable, `LoroWindowPolicy.CountVisibleDeaths` enabled via [`createLoroHostLifetimeTracker`](../../../packages/client-sdk/src/sqlite/engine-worker/loro-lifetime/loroHostLifetime.ts) and [`parse_loro_lifetime_config`](../../../packages/core/crates/tearleads-runtime/src/sync/recovery/sync_loro_lifetime.rs)), [`write_loro_window`](../../../packages/core/crates/tearleads-client/src/repos/document_loro.rs) invoked from [`judge_and_apply_pulled_document_page_in_window`](../../../packages/core/crates/tearleads-engine/src/sync/documents/document_pull.rs) committing a `document_loro_windows` row for unsettled updates and [`delete_own_loro_window`](../../../packages/core/crates/tearleads-client/src/repos/document_loro.rs) CAS-deleting only that window's own row; `mark_loro_windows_not_counting` stops a lifetime's open windows from counting once a second opens, and [`VerifyDocumentHistoryStepMachine`](../../../packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_verify.rs) (`open_verify_history_window`) skips final `LoroRuntime` voids and wraps each remaining page in a non-counting `History` window |
 | `Kill` / `Start` | [`claim_foreign_loro_windows_for_exec`](../../../packages/core/crates/tearleads-engine/src/sync/documents/document_loro_isolation.rs) and [`claim_foreign_loro_windows_with_policy`](../../../packages/core/crates/tearleads-engine/src/sync/documents/document_loro_isolation.rs) calling [`list_foreign_loro_windows`](../../../packages/core/crates/tearleads-client/src/repos/document_loro.rs) and `judge_orphan_window` in the next lifetime to classify ended-lifetime rows into [`OrphanVerdict.Count`](../../../packages/core/crates/tearleads-client/src/subsystems/loro.rs), `OrphanVerdict.Isolate`, or [`OrphanVerdict.Discard`](../../../packages/core/crates/tearleads-client/src/subsystems/loro.rs); `write_loro_window` keeps [`LoroWindowKind.History`](../../../packages/core/crates/tearleads-client/src/repos/document_loro.rs) windows from clobbering [`LoroWindowKind.Read`](../../../packages/core/crates/tearleads-client/src/repos/document_loro.rs) scope rows, and `judge_orphan_window` discards history orphans without charging attempts or suspects |
 | `HiddenKill` | [`createLoroHostLifetimeTracker`](../../../packages/client-sdk/src/sqlite/engine-worker/loro-lifetime/loroHostLifetime.ts) ([`transitionLoroHostLifetime`](../../../packages/client-sdk/src/sqlite/engine-worker/loro-lifetime/loroHostLifetimeMachine.ts)) maintaining a positive visibility marker only while synced and visible (removing it on hide, pagehide, or clean exit, and detaching without removing it on worker trap or native crash), [`reconcile_loro_lifetimes_in_storage`](../../../packages/core/crates/tearleads-runtime/src/sync/recovery/sync_loro_lifetime.rs) discarding unconfirmed foreign windows via [`delete_loro_windows_for_lifetime`](../../../packages/core/crates/tearleads-client/src/repos/document_loro.rs) (and [`clear_own_loro_windows_on_clean_close`](../../../packages/core/crates/tearleads-runtime/src/sync/recovery/sync_loro_lifetime.rs) on clean native handle close), and `claim_foreign_loro_windows_for_exec` refusing to charge foreign windows under `LoroWindowPolicy.IsolateOnly` so hosts without working markers count nothing |
@@ -181,8 +179,8 @@ asserts the named violation on every run:
   the process outlived read. Failures on an update far apart, with a clean
   read of it between them, add up to a void:
   `VoidOnlyAfterUninterruptedAttempts` fails.
-- `RecycleRuntime = FALSE` leaves only the bounded, unfair `Restart`: the app
-  never asks for a reload, so after one counted failure a trapper holds the
+- `RecycleRuntime = FALSE` leaves only the bounded, unfair `Restart`: no host
+  replaces a failed engine, so after one counted failure a trapper holds the
   device for good: `DeviceEventuallyCurrent` fails.
 
 Outside the model: AEAD failures and content keys, which
@@ -241,7 +239,7 @@ The configuration bounds two devices, two updates, two decoder versions, one
 state replacement, and two attempts over two process lifetimes on one device
 whose runtime can fail (`FaultyDevices`); the other device stands for readers
 whose runtime never fails. TLC explores 2,579,790 generated and 741,916
-distinct states at depth 30 in about 2.5 minutes with one worker, reloads after
+distinct states at depth 30 in about 2.5 minutes with one worker, restarts after
 a failure included (360,786 distinct without them); clearing the attempts of a
 read update merges states the count kept apart before. Before runtime failures
 the same bounds explored 51,547 distinct states, and three updates also passed
@@ -253,7 +251,7 @@ update and two other deaths, hidden or not. TLC explores 233,306 generated and
 81,689 distinct states at depth 24 in about 12 seconds; the four death controls
 run against it. [`VoidUpdateProgressTraps.cfg`](./VoidUpdateProgressTraps.cfg)
 checks a trapper at the first update with one decoder, no replacement, and no
-restart but reloads: 7,689 generated and 2,940 distinct states at depth 19, in
-about a second; the reload control runs against it. The main configuration has
+restart but those: 7,689 generated and 2,940 distinct states at depth 19, in
+about a second; the restart control runs against it. The main configuration has
 no killer, trapper, or other death, so its state space is the one above. This
 is exhaustive bounded model checking, not an unbounded proof.
