@@ -179,11 +179,9 @@ fn assert_write_header_binds_update_record(
             != Some(update.id.as_str())
         || !header_epoch_valid
     {
-        return Err(SyncError::Keying(
-            tearleads_core::keying::KeyingRefusal::verification(
-                tearleads_core::keying::KeyingVerificationCode::InvalidShape,
-                "writeHeader does not bind update record hashes/epoch",
-            ),
+        return Err(SyncError::refused(
+            tearleads_core::keying::KeyingVerificationCode::InvalidShape,
+            "writeHeader does not bind update record hashes/epoch",
         ));
     }
     Ok(())

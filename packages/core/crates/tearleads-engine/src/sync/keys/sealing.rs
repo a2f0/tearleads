@@ -5,7 +5,6 @@ use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::canonical::StringSet;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use zeroize::Zeroizing;
 
 use crate::sync::SyncError;
@@ -146,11 +145,6 @@ pub(crate) struct SealBridgeInput<'a> {
     pub object_id: &'a str,
     pub predecessor: EpochKey<'a>,
     pub successor: EpochKey<'a>,
-}
-
-/// A refusal to seal, with the code that callers match on.
-pub(super) fn refused(code: KeyingVerificationCode, reason: impl Into<String>) -> SyncError {
-    SyncError::Keying(KeyingRefusal::verification(code, reason))
 }
 
 /// Seals under a fresh IV. Returns the IV and the ciphertext as canonical base64.

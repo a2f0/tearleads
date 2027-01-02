@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 use tearleads_core::canonical::canonicalize_json;
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_proto::v1::{ArtifactJson, JsValueKind, JsValueNote};
 
 use crate::sync::SyncError;
@@ -17,12 +17,8 @@ use crate::sync::SyncError;
 pub fn artifact_from_json(value: &Value) -> Result<ArtifactJson, SyncError> {
     let raw = serde_json::to_string(value)
         .map_err(|err| SyncError::Protocol(format!("failed to serialize JSON artifact: {err}")))?;
-    let canonical = canonicalize_json(&raw).map_err(|err| {
-        SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::InvalidShape,
-            err.to_string(),
-        ))
-    })?;
+    let canonical = canonicalize_json(&raw)
+        .map_err(|err| SyncError::refused(KeyingVerificationCode::InvalidShape, err.to_string()))?;
     Ok(ArtifactJson {
         json: canonical,
         notes: Vec::new(),

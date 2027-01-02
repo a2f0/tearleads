@@ -5,7 +5,7 @@ use tearleads_client::ports::PortError;
 use tearleads_client::repos::RepoError;
 use tearleads_core::CoreError;
 use tearleads_core::canonical::StringMap;
-use tearleads_core::keying::KeyingRefusal;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use thiserror::Error;
 
 use crate::blobs::BlobError;
@@ -398,6 +398,12 @@ impl SyncError {
     #[must_use]
     pub fn crypto(msg: &str) -> Self {
         Self::Crypto(msg.to_owned())
+    }
+
+    /// A refusal of something signed or sealed, with the code that callers match on.
+    #[must_use]
+    pub(crate) fn refused(code: KeyingVerificationCode, reason: impl Into<String>) -> Self {
+        Self::Keying(KeyingRefusal::verification(code, reason))
     }
 
     /// Returns `true` when this error is an HTTP status error with `status`.
