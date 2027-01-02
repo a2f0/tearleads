@@ -179,33 +179,10 @@ const ORGANIZATION_SYNC_PAUSES: TableDefinition = TableDefinition {
     required_columns: &[],
 };
 
-/// Organizations resumed from a local sync pause that still owe one completed
-/// full-tree remote container crawl so watermarks advanced while paused cannot
-/// hide containers created or moved during the pause. Keyed by a per-resume
-/// nonce so a crawl that started before a newer pause/resume cycle cannot clear
-/// the newer cycle's owed reset.
-///
-/// Columns:
-/// - `organization_id`: Resumed organization that still owes the full-tree crawl.
-/// - `resume_nonce`: Random UUID minted when sync resumed. A finished crawl deletes the
-///   row only while this still matches the nonce it started under.
-const ORGANIZATION_SYNC_RESUME_RESETS: TableDefinition = TableDefinition {
-    name: "organization_sync_resume_resets",
-    kind: TableKind::Table,
-    category: TableCategory::ClientSdk,
-    create_sql: r#"CREATE TABLE IF NOT EXISTS "organization_sync_resume_resets" (
-  "organization_id" TEXT NOT NULL PRIMARY KEY,
-  "resume_nonce" TEXT NOT NULL
-)"#,
-    indexes: &[],
-    required_columns: &[],
-};
-
 pub(super) const TABLES: &[TableDefinition] = &[
     ORGANIZATION_DATA_USAGE_SNAPSHOTS,
     ORGANIZATION_FOUNDERS,
     ORGANIZATION_KEY_LOOKS,
     ORGANIZATION_PROVISIONING_ATTEMPTS,
     ORGANIZATION_SYNC_PAUSES,
-    ORGANIZATION_SYNC_RESUME_RESETS,
 ];

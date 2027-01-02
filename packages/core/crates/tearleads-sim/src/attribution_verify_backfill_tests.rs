@@ -207,7 +207,6 @@ fn verify_history_backfill_preserves_queued_local_uncommitted_spans() -> Result<
         &pb::SetOrgSyncPauseRequest {
             organization_id: org_id,
             paused: true,
-            resume_nonce: None,
         },
     )?;
 

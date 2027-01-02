@@ -1,7 +1,6 @@
 //! Document creation (`POST /documents`) for the sync executor.
 
 use loro::LoroDoc;
-use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
@@ -16,7 +15,6 @@ use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::verified_manifests::{
     VerifiedAccessManifestBundle, write_verified_manifest_bundles,
 };
-use tearleads_core::canonical::compare_canonical_strings;
 use zeroize::Zeroizing;
 
 use crate::crdt::{encode_base64, encode_version_vector, export_updates_since};
@@ -24,36 +22,14 @@ use crate::materializer::{DocumentMaterializationInput, materialize_document_pro
 
 use crate::sync::SyncError;
 use crate::sync::crawl::refuted_roles::fetch_and_verify_destination;
-use crate::sync::documents::document_write::{
-    DocumentCreatePlanExpectation, create_document_on_server, random_uuid_v4,
-};
+use crate::sync::documents::document_write::{create_document_on_server, random_uuid_v4};
 use crate::sync::folders::folder_key_currency::new_document::{
-    FolderForNewDocument, VerifiedTargetContainer, target_for_new_document,
+    FolderForNewDocument, target_for_new_document,
 };
-use crate::sync::keys::crypto_dek::derive_document_content_key_commitment;
-use crate::sync::keys::crypto_dek_wrap::{
-    DocumentDekWrapTarget, compute_document_content_key_target_hash,
-    sign_document_content_key_bundle, wrap_document_dek_for_container,
-};
-use crate::sync::mutations::author::{
-    AccessEventSignInput, ContainerMutationAuthor, derive_document_link_set_manifest_from_state,
-    sign_access_event,
-};
+use crate::sync::mutations::build_new_document_plan;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::{CreatedDocumentResult, DefaultSyncLaneExecutor};
-use crate::sync::runner::parse::doc_wire::{CreatePlanAssemblyInput, assemble_create_plan_request};
 use crate::sync::transport::http::SyncHttpClient;
-
-pub(in crate::sync) struct SignedDocumentCreatePlan {
-    pub(in crate::sync) document_id: String,
-    pub(in crate::sync) document_dek: Zeroizing<[u8; 32]>,
-    pub(in crate::sync) event_hash: String,
-    pub(in crate::sync) manifest_hash: String,
-    pub(in crate::sync) target_hash: String,
-    pub(in crate::sync) bundle_digest: String,
-    pub(in crate::sync) served_bundle: Value,
-    pub(in crate::sync) request: Value,
-}
 
 /// Parameters for [`DefaultSyncLaneExecutor::create_document`].
 #[derive(Debug, Clone, Copy)]
@@ -126,35 +102,14 @@ where
         ctr_proj,
         now_iso,
     )?;
-    let plan = build_document_create_plan_with_id(
-        rng,
-        exec.author(),
-        container_id,
-        &target,
-        None,
-        now_iso,
-    )?;
+    let plan = build_new_document_plan(rng, exec.author(), &target, None, now_iso)?;
     // Prepare all fallible local payloads BEFORE sending `POST /documents` so only a SQLite
     // write error can occur after server acceptance (and even then, the server already holds
     // epoch-1 DEK wrapped to the folder's KEK, so the next crawl recovers `document_id`).
     let served_str = serde_json::to_string(&plan.served_bundle)
         .map_err(|e| SyncError::Protocol(format!("failed to serialize doc served bundle: {e}")))?;
     let staged_initial = PreparedInitialDoc::prepare(rng, initial_doc)?;
-    let ack = create_document_on_server(
-        storage,
-        client,
-        &plan.request,
-        &DocumentCreatePlanExpectation {
-            expected_document_id: &plan.document_id,
-            expected_content_key_epoch: 1,
-            expected_bundle_digest: &plan.bundle_digest,
-            expected_event_hash: &plan.event_hash,
-            expected_manifest_hash: &plan.manifest_hash,
-            expected_target_hash: &plan.target_hash,
-            expected_seed_update_id: None,
-        },
-        None,
-    )?;
+    let ack = create_document_on_server(storage, client, &plan.request, &plan.expectation(), None)?;
     let attr_record = crate::sync::provenance::access_records::extract_access_event_from_bundle(
         &plan.served_bundle,
         tearleads_client::repos::container_attribution::VerifiedAccessObjectKind::Document,
@@ -190,109 +145,6 @@ where
         document_dek: plan.document_dek,
         organization_id: target.org_id,
         container_id: container_id.to_owned(),
-    })
-}
-
-pub(in crate::sync) fn build_document_create_plan_with_id<R: RngPort + ?Sized>(
-    rng: &mut R,
-    author: &ContainerMutationAuthor,
-    container_id: &str,
-    target: &VerifiedTargetContainer,
-    document_id_override: Option<String>,
-    now_iso: &str,
-) -> Result<SignedDocumentCreatePlan, SyncError> {
-    let document_id = match document_id_override {
-        Some(id) if !id.is_empty() => id,
-        _ => random_uuid_v4(rng)?,
-    };
-    let mut document_dek = Zeroizing::new([0_u8; 32]);
-    rng.fill_bytes(&mut *document_dek)?;
-    let commitment = derive_document_content_key_commitment(&document_id, 1, &document_dek)?;
-    let env = wrap_document_dek_for_container(
-        rng,
-        &DocumentDekWrapTarget {
-            document_id: &document_id,
-            content_key_epoch: 1,
-            container_id,
-            container_manifest_hash: &target.ctr_mh,
-            container_key_epoch_id: &target.ctr_ke_id,
-            container_key_epoch: target.ctr_ke,
-            container_public_key_b64: target.public_key.for_wrapping()?,
-        },
-        &document_dek,
-    )?;
-    let target_hash =
-        compute_document_content_key_target_hash(&Value::Array(vec![env.target_ref_json()]))?;
-    let body = crate::json_obj! {
-        "blobRewraps": crate::json_arr![],
-        "eventType": "document.link",
-        "containerId": container_id,
-        "containerManifestHash": &target.ctr_mh,
-    };
-    let event_id = random_uuid_v4(rng)?;
-    let signed = sign_access_event(
-        rng,
-        &AccessEventSignInput {
-            object_kind: "document",
-            object_id: &document_id,
-            organization_id: &target.org_id,
-            event_type: "document.link",
-            previous_manifest_hash: None,
-            dependency_manifest_hashes: &target.dep_hashes,
-            body: &body,
-            event_id: &event_id,
-            signed_at: now_iso,
-        },
-        author,
-    )?;
-    let derived = derive_document_link_set_manifest_from_state(&crate::json_obj! {
-        "version": 1,
-        "documentId": &document_id,
-        "organizationId": &target.org_id,
-        "epoch": 1,
-        "previousManifestHash": Value::Null,
-        "eventHash": &signed.event_hash,
-        "linkedContainerIds": crate::json_arr![container_id],
-    })?;
-    let mut sorted_deps = target.dep_hashes.clone();
-    // Canonical UTF-16 code-unit order matching `compareCanonicalStrings` in
-    // `packages/crypto/src/primitives/canonicalOrdering.ts`.
-    tearleads_core::canonical::sort_stable_by(&mut sorted_deps, |a, b| {
-        compare_canonical_strings(a, b)
-    });
-    sorted_deps.dedup();
-    let signed_bundle = sign_document_content_key_bundle(
-        rng,
-        &crate::json_obj! {
-            "version": 1,
-            "documentId": &document_id,
-            "organizationId": &target.org_id,
-            "linkSetManifestHash": &derived.manifest_hash,
-            "openingContainerManifestHashes": crate::json_arr![&target.ctr_mh],
-            "authorizingManifestHashes": sorted_deps,
-            "contentKeyEpoch": 1,
-            "contentKeyCommitment": &commitment,
-            "predecessorBridgeHash": Value::Null,
-            "sealedKeyringHash": Value::Null,
-            "signerUserId": &author.signer_user_id,
-            "signerDeviceId": &author.signer_device_id,
-            "signerKeyFingerprint": author.signer_key_fingerprint(),
-            "signedAt": now_iso,
-        },
-        &author.signer_secret_key,
-    )?;
-    let envelope_json = env.to_json();
-    assemble_create_plan_request(CreatePlanAssemblyInput {
-        document_id,
-        document_dek,
-        commitment: &commitment,
-        target_hash,
-        envelope_json: &envelope_json,
-        body: &body,
-        signed: &signed,
-        derived: &derived,
-        signed_bundle: &signed_bundle.signed_bundle,
-        target_path_refs: &target.target_path_refs,
     })
 }
 

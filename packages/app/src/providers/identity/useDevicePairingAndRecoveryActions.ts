@@ -1,5 +1,4 @@
 import type {
-  EngineClient,
   EngineIdentityKeys,
   FinishDevicePairingOptions,
   FinishDevicePairingOutcome,
@@ -8,23 +7,20 @@ import type {
 } from "@tearleads/client-sdk";
 import { runRustEngineSeedPhraseRecovery } from "@tearleads/client-sdk/engine-workflows";
 import { validateIdentitySeedPhrase } from "@tearleads/crypto";
-import { type MutableRefObject, useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import {
   completeRustEngineDevicePairing,
   type RustPairingHandoffProvider,
 } from "../engine/enginePairingInitiator";
 import { useDetectDeviceDescriptor } from "../host/useDetectDeviceDescriptor";
-import type { useTearleads } from "../sdk/TearleadsProvider";
 import {
   capturePreviousIdentity,
   clearPreviousIdentity,
   type PreviousPairingIdentity,
   rollbackPreviousIdentity,
 } from "./identityPairingRollback";
-import type {
-  LocalIdentityRepository,
-  LocalIdentitySummary,
-} from "./localIdentityRegistry";
+import { useIdentitySwitchDependencies } from "./localIdentitySwitching";
+import type { IdentitySwitchDependencies } from "./localIdentityTransition";
 
 export interface CompleteDevicePairingOptions
   extends FinishDevicePairingOptions {
@@ -41,29 +37,10 @@ export interface CompleteDevicePairingOptions
   readonly switchActiveIdentity?: boolean | undefined;
 }
 
-interface DevicePairingActionsInput {
+interface DevicePairingActionsInput extends IdentitySwitchDependencies {
   readonly apiBaseUrl?: string | undefined;
-  readonly clearDatabase?: (() => void) | undefined;
-  readonly ensureIdentityDatabaseReady: (
-    signingFingerprint: string,
-  ) => Promise<void>;
-  readonly generationIdRef: MutableRefObject<number>;
-  readonly generationInFlight: MutableRefObject<boolean>;
-  readonly getEngineClient?:
-    | ((expectedSigningFingerprint?: string) => EngineClient | null)
-    | undefined;
-  readonly localPersistence?: LocalIdentityRepository | null | undefined;
-  readonly onIdentitiesChanged?:
-    | ((identities: readonly LocalIdentitySummary[]) => void)
-    | undefined;
   readonly persistLocalIdentity: () => Promise<void>;
-  readonly persistSessionBeforeIdentityTransition?:
-    | (() => Promise<void>)
-    | undefined;
   readonly rustEngineBacked?: boolean | undefined;
-  readonly setTransitionInFlight: (inFlight: boolean) => void;
-  readonly tearleads: ReturnType<typeof useTearleads>;
-  readonly transitionInFlightRef: MutableRefObject<boolean>;
 }
 
 interface DevicePairingAndRecoveryActionsInput
@@ -118,19 +95,9 @@ async function runCompleteDevicePairing(input: {
   deps.transitionInFlightRef.current = true;
   deps.setTransitionInFlight(true);
   let previous: PreviousPairingIdentity | null = null;
-  let tornDown = false;
   const restore = () =>
-    previous && tornDown
-      ? rollbackPreviousIdentity({
-          clearDatabase: deps.clearDatabase,
-          ensureIdentityDatabaseReady: deps.ensureIdentityDatabaseReady,
-          generationId,
-          generationIdRef: deps.generationIdRef,
-          localPersistence: deps.localPersistence,
-          onIdentitiesChanged: deps.onIdentitiesChanged,
-          previous,
-          tearleads: deps.tearleads,
-        })
+    previous
+      ? rollbackPreviousIdentity({ ...deps, generationId, previous })
       : Promise.resolve();
   try {
     // Export any Rust pairing session handoff BEFORE clearing the previous
@@ -141,20 +108,11 @@ async function runCompleteDevicePairing(input: {
         : null;
     if (previousSigningFingerprint !== null) {
       previous = await capturePreviousIdentity({
+        ...deps,
         generationId,
-        generationIdRef: deps.generationIdRef,
-        localPersistence: deps.localPersistence,
-        onIdentitiesChanged: deps.onIdentitiesChanged,
-        persistSessionBeforeIdentityTransition:
-          deps.persistSessionBeforeIdentityTransition,
         previousSigningFingerprint,
-        tearleads: deps.tearleads,
       });
-      tornDown = true;
-      await clearPreviousIdentity({
-        clearDatabase: deps.clearDatabase,
-        tearleads: deps.tearleads,
-      });
+      await clearPreviousIdentity(deps);
     }
     const finishOptions: FinishDevicePairingOptions | undefined =
       options?.twoFactor ? { twoFactor: options.twoFactor } : undefined;
@@ -187,36 +145,41 @@ async function runCompleteDevicePairing(input: {
   }
 }
 
-function useCompleteDevicePairingAction(input: DevicePairingActionsInput) {
-  const {
-    apiBaseUrl,
-    clearDatabase,
-    ensureIdentityDatabaseReady,
-    generationIdRef,
-    generationInFlight,
-    getEngineClient,
-    localPersistence,
-    onIdentitiesChanged,
-    persistLocalIdentity,
-    persistSessionBeforeIdentityTransition,
-    rustEngineBacked,
-    setTransitionInFlight,
-    tearleads,
-    transitionInFlightRef,
-  } = input;
+/** One object for as long as nothing in it changes, as for a switch. */
+function useDevicePairingDependencies(
+  input: DevicePairingActionsInput,
+): DevicePairingActionsInput {
+  const dependencies = useIdentitySwitchDependencies(input);
+  const { apiBaseUrl, persistLocalIdentity, rustEngineBacked } = input;
+  return useMemo(
+    () => ({
+      ...dependencies,
+      apiBaseUrl,
+      persistLocalIdentity,
+      rustEngineBacked,
+    }),
+    [apiBaseUrl, dependencies, persistLocalIdentity, rustEngineBacked],
+  );
+}
+
+function isIdentityChangeInFlight(deps: DevicePairingActionsInput): boolean {
+  return deps.generationInFlight.current || deps.transitionInFlightRef.current;
+}
+
+function useCompleteDevicePairingAction(deps: DevicePairingActionsInput) {
   return useCallback(
     async (
       pairingId: string,
       signingFingerprint: string,
       options?: CompleteDevicePairingOptions,
     ): Promise<FinishDevicePairingOutcome> => {
-      if (generationInFlight.current || transitionInFlightRef.current) {
+      if (isIdentityChangeInFlight(deps)) {
         return {
           reason: "Another identity change is already in progress.",
           status: "unavailable",
         };
       }
-      const currentFingerprint = tearleads.identity.signingFingerprint;
+      const currentFingerprint = deps.tearleads.identity.signingFingerprint;
       const switching =
         currentFingerprint !== null &&
         currentFingerprint !== signingFingerprint;
@@ -228,62 +191,26 @@ function useCompleteDevicePairingAction(input: DevicePairingActionsInput) {
         };
       }
       return runCompleteDevicePairing({
-        deps: {
-          apiBaseUrl,
-          clearDatabase,
-          ensureIdentityDatabaseReady,
-          generationIdRef,
-          generationInFlight,
-          getEngineClient,
-          localPersistence,
-          onIdentitiesChanged,
-          persistLocalIdentity,
-          persistSessionBeforeIdentityTransition,
-          rustEngineBacked,
-          setTransitionInFlight,
-          tearleads,
-          transitionInFlightRef,
-        },
+        deps,
         options,
         pairingId,
         previousSigningFingerprint: switching ? currentFingerprint : null,
         signingFingerprint,
       });
     },
-    [
-      apiBaseUrl,
-      clearDatabase,
-      ensureIdentityDatabaseReady,
-      generationIdRef,
-      generationInFlight,
-      getEngineClient,
-      localPersistence,
-      onIdentitiesChanged,
-      persistLocalIdentity,
-      persistSessionBeforeIdentityTransition,
-      rustEngineBacked,
-      setTransitionInFlight,
-      tearleads,
-      transitionInFlightRef,
-    ],
+    [deps],
   );
 }
 
 async function runSeedPhraseRecovery(input: {
-  readonly apiBaseUrl: string | undefined;
-  readonly clearDatabase?: (() => void) | undefined;
+  readonly deps: DevicePairingActionsInput;
   readonly detectDeviceDescriptor: ReturnType<typeof useDetectDeviceDescriptor>;
-  readonly ensureIdentityDatabaseReady: DevicePairingAndRecoveryActionsInput["ensureIdentityDatabaseReady"];
-  readonly generationIdRef: DevicePairingAndRecoveryActionsInput["generationIdRef"];
-  readonly getEngineClient: DevicePairingAndRecoveryActionsInput["getEngineClient"];
   readonly identityKeys: EngineIdentityKeys;
   readonly options?: RecoverWithSeedPhraseOptions | undefined;
-  readonly persistLocalIdentity: DevicePairingAndRecoveryActionsInput["persistLocalIdentity"];
-  readonly rustEngineBacked?: boolean | undefined;
   readonly seedPhrase: string;
-  readonly tearleads: DevicePairingAndRecoveryActionsInput["tearleads"];
 }): Promise<RecoverWithSeedPhraseOutcome> {
-  const { options, seedPhrase, tearleads } = input;
+  const { deps, options, seedPhrase } = input;
+  const { tearleads } = deps;
   const rootIdentity = await input.identityKeys.derivePublic(seedPhrase);
   const fingerprint = rootIdentity.signingFingerprint;
   const currentFingerprint = tearleads.identity.signingFingerprint;
@@ -294,7 +221,7 @@ async function runSeedPhraseRecovery(input: {
       status: "unavailable",
     };
   }
-  input.generationIdRef.current += 1;
+  deps.generationIdRef.current += 1;
   const recoveryOptions: RecoverWithSeedPhraseOptions = {
     ...options,
     // An explicit null records no descriptor; only an omitted one is detected.
@@ -304,26 +231,26 @@ async function runSeedPhraseRecovery(input: {
         : await input.detectDeviceDescriptor(),
   };
   let outcome: RecoverWithSeedPhraseOutcome;
-  if (input.rustEngineBacked) {
+  if (deps.rustEngineBacked) {
     outcome = await runRustEngineSeedPhraseRecovery({
-      apiBaseUrl: input.apiBaseUrl,
-      clearDatabase: input.clearDatabase,
-      ensureIdentityDatabaseReady: input.ensureIdentityDatabaseReady,
-      getEngineClient: input.getEngineClient,
+      apiBaseUrl: deps.apiBaseUrl,
+      clearDatabase: deps.clearDatabase,
+      ensureIdentityDatabaseReady: deps.ensureIdentityDatabaseReady,
+      getEngineClient: deps.getEngineClient,
       options: recoveryOptions,
       rootIdentity,
       seedPhrase,
       tearleads,
     });
   } else {
-    await input.ensureIdentityDatabaseReady(fingerprint);
+    await deps.ensureIdentityDatabaseReady(fingerprint);
     outcome = await tearleads.devices.recoverWithSeedPhrase(
       seedPhrase,
       recoveryOptions,
     );
   }
   if (outcome.status === "recovered") {
-    await input.persistLocalIdentity().catch((error: unknown) => {
+    await deps.persistLocalIdentity().catch((error: unknown) => {
       tearleads.logError("Failed to persist recovered local identity", error);
     });
   }
@@ -331,22 +258,9 @@ async function runSeedPhraseRecovery(input: {
 }
 
 function useRecoverWithSeedPhraseAction(
-  input: DevicePairingAndRecoveryActionsInput,
+  deps: DevicePairingActionsInput,
+  identityKeys: EngineIdentityKeys,
 ) {
-  const {
-    apiBaseUrl,
-    clearDatabase,
-    ensureIdentityDatabaseReady,
-    generationIdRef,
-    generationInFlight,
-    getEngineClient,
-    identityKeys,
-    persistLocalIdentity,
-    rustEngineBacked,
-    setTransitionInFlight,
-    tearleads,
-    transitionInFlightRef,
-  } = input;
   const detectDeviceDescriptor = useDetectDeviceDescriptor();
   return useCallback(
     async (
@@ -356,56 +270,39 @@ function useRecoverWithSeedPhraseAction(
       if (!validateIdentitySeedPhrase(seedPhrase)) {
         return { status: "invalid_seed_phrase" };
       }
-      if (generationInFlight.current || transitionInFlightRef.current) {
+      if (isIdentityChangeInFlight(deps)) {
         return {
           reason: "Another identity change is already in progress.",
           status: "unavailable",
         };
       }
-      transitionInFlightRef.current = true;
-      setTransitionInFlight(true);
+      deps.transitionInFlightRef.current = true;
+      deps.setTransitionInFlight(true);
       try {
         return await runSeedPhraseRecovery({
-          apiBaseUrl,
-          clearDatabase,
+          deps,
           detectDeviceDescriptor,
-          ensureIdentityDatabaseReady,
-          generationIdRef,
-          getEngineClient,
           identityKeys,
           options,
-          persistLocalIdentity,
-          rustEngineBacked,
           seedPhrase,
-          tearleads,
         });
       } finally {
-        transitionInFlightRef.current = false;
-        setTransitionInFlight(false);
+        deps.transitionInFlightRef.current = false;
+        deps.setTransitionInFlight(false);
       }
     },
-    [
-      apiBaseUrl,
-      clearDatabase,
-      detectDeviceDescriptor,
-      ensureIdentityDatabaseReady,
-      generationIdRef,
-      generationInFlight,
-      getEngineClient,
-      identityKeys,
-      persistLocalIdentity,
-      rustEngineBacked,
-      setTransitionInFlight,
-      tearleads,
-      transitionInFlightRef,
-    ],
+    [deps, detectDeviceDescriptor, identityKeys],
   );
 }
 
 export function useDevicePairingAndRecoveryActions(
   input: DevicePairingAndRecoveryActionsInput,
 ) {
-  const completeDevicePairing = useCompleteDevicePairingAction(input);
-  const recoverWithSeedPhrase = useRecoverWithSeedPhraseAction(input);
+  const deps = useDevicePairingDependencies(input);
+  const completeDevicePairing = useCompleteDevicePairingAction(deps);
+  const recoverWithSeedPhrase = useRecoverWithSeedPhraseAction(
+    deps,
+    input.identityKeys,
+  );
   return { completeDevicePairing, recoverWithSeedPhrase };
 }

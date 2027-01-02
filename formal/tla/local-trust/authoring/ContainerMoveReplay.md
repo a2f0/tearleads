@@ -23,7 +23,7 @@ waiting for a reload.
 | `SettleOnLocalClaim` | a rejected design that settles on the local placement; `build_container_move_plan` instead compares the destination with the verified head |
 | `NoRedundantRotation` | `build_container_move_plan` returns `AlreadyApplied` before signing when the verified head already sits under the destination |
 | `SettleHasEvidence` | `settle_move_outcome` runs only on [`MovedContainerOutcome.Moved`](../../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move_recite.rs) or [`AppliedContainerMove`](../../../../packages/core/crates/tearleads-engine/src/sync/mutations/plan_move_recite.rs) |
-| `ReplayFails`, `ResumeAcceptedRetry` | a replay that fails before reaching the server leaves the intent queued or parked via [`park_or_propagate_move_error`](../../../../packages/core/crates/tearleads-engine/src/sync/mutations/move_intent_replay.rs), and [`start_local_intents_lane`](../../../../packages/core/crates/tearleads-runtime/src/sync/intents/sync_intent_lanes.rs) retries pending intents on backoff |
+| `ReplayFails`, `ResumeAcceptedRetry` | a replay that fails before reaching the server leaves the intent queued or parked via [`park_or_propagate_intent_http_error`](../../../../packages/core/crates/tearleads-engine/src/sync/mutations/wire_types.rs), and [`start_local_intents_lane`](../../../../packages/core/crates/tearleads-runtime/src/sync/intents/sync_intent_lanes.rs) retries pending intents on backoff |
 | `AcceptedMovesSettle` | `advance_intent_replay` re-arms pending move intents through `fail_live_lane` retry, so no other pass is assumed |
 
 Bounds are three parents, two local moves, one remote move, and one failed

@@ -33,9 +33,7 @@ use crate::sync::document_push::DocumentPushOutcome;
 use crate::sync::document_stale_heal::{StaleHealPushSpec, push_queued_document_updates_with_heal};
 use crate::sync::document_sync_wire::{DocumentPullFrontier, WriterKeyMap};
 use crate::sync::ids::DocumentId;
-use crate::sync::mutations::{
-    ContainerMutationContext, ContainerRotationPlan, MetadataDocumentCreatePlan,
-};
+use crate::sync::mutations::{ContainerMutationContext, ContainerRotationPlan, DocumentCreatePlan};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::test_support::{FixedClock, seed_founder};
 
@@ -281,7 +279,7 @@ pub(crate) fn assert_corrupt_inline_keyring_fails_hard(
     clock: &FixedClock,
     alice: &UserActor,
     (doc_plan, root_v3, healed2): (
-        &MetadataDocumentCreatePlan,
+        &DocumentCreatePlan,
         &ContainerRotationPlan,
         &CapturedHealedBundle,
     ),

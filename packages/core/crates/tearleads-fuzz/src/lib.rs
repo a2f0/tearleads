@@ -38,7 +38,7 @@ pub mod kani_proofs_placements;
 /// (settlement and reconciliation).
 pub mod kani_proofs_sync;
 /// Direct Kani proof predicates and harnesses for sync lane run/request
-/// scheduling and fail-closed organization sync pause reads.
+/// scheduling.
 pub mod kani_proofs_sync_lanes;
 /// Direct Kani proof predicates and harnesses for transparency verifiers and
 /// hex digest wire normalization (`tearleads-core::transparency`).

@@ -1,4 +1,4 @@
-import { expect, spyOn } from "bun:test";
+import { spyOn } from "bun:test";
 import type { Tearleads } from "@tearleads/client-sdk";
 import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
 import { WindowMenuProvider, WindowToolBar } from "@tearleads/windowing";
@@ -6,17 +6,14 @@ import {
   act,
   fireEvent,
   type RenderResult,
-  render,
-  waitFor,
   within,
 } from "@testing-library/react";
-import type { ReactNode } from "react";
 import { Root } from "../../../src/mini-apps/root/Root";
 import {
   createIdentityManagerHostConfig,
-  IdentityManagerTestRuntime,
   TestWebSocket,
 } from "../identity/identityManagerTestRuntime";
+import { renderInIdentityRuntime } from "../identity/renderInIdentityRuntime";
 
 /**
  * Renders the root console for a logged-in session, root or not, under the
@@ -34,29 +31,12 @@ export async function renderRootWithSession(isRoot: boolean): Promise<{
 }> {
   const originalWebSocket = globalThis.WebSocket;
   Reflect.set(globalThis, "WebSocket", TestWebSocket);
-  const hostConfig = createIdentityManagerHostConfig().withOverrides({
-    createEngineClient: undefined,
-    deleteEngineDatabase: undefined,
+  const { tearleads, view } = await renderInIdentityRuntime(null, {
+    hostConfig: createIdentityManagerHostConfig().withOverrides({
+      createEngineClient: undefined,
+      deleteEngineDatabase: undefined,
+    }),
   });
-  const tearleadsRef: { current: Tearleads | null } = { current: null };
-  const runtimeElement = (children?: ReactNode) => (
-    <IdentityManagerTestRuntime
-      hostConfig={hostConfig}
-      onTearleadsReady={(sdk) => {
-        tearleadsRef.current = sdk;
-      }}
-    >
-      {children}
-    </IdentityManagerTestRuntime>
-  );
-  const view = render(runtimeElement());
-  await waitFor(() => {
-    expect(tearleadsRef.current).toBeTruthy();
-  });
-  const tearleads = tearleadsRef.current;
-  if (!tearleads) {
-    throw new Error("Expected Tearleads SDK to be available after render.");
-  }
   spyOn(tearleads, "requestWebSocketTicket").mockResolvedValue(null);
   await act(async () => {
     // Root standing is bound to the signing identity that logged in, so the
@@ -76,12 +56,10 @@ export async function renderRootWithSession(isRoot: boolean): Promise<{
     });
   });
   view.rerender(
-    runtimeElement(
-      <WindowMenuProvider>
-        <WindowToolBar />
-        <Root />
-      </WindowMenuProvider>,
-    ),
+    <WindowMenuProvider>
+      <WindowToolBar />
+      <Root />
+    </WindowMenuProvider>,
   );
   return {
     tearleads,

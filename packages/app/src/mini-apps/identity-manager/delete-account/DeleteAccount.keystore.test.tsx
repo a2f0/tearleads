@@ -1,13 +1,14 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   createIdentityKeyPackage,
   createLocalKeyring,
   createMemoryLocalKeyringManifestStore,
   createMemoryWrappingKeyKeystore,
 } from "@tearleads/client-sdk";
-import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, waitFor } from "@testing-library/react";
 import { createDeferred } from "../../../../test/helpers/deferred";
-import { createFakeIndexedDb } from "../../../../test/helpers/fakeIndexedDb";
+import { testEngineIdentityKeys } from "../../../../test/helpers/engine/testEngineIdentityKeys";
+import { installIndexedDb } from "../../../../test/helpers/fakeIndexedDb";
 import {
   authenticateDeleteAccountSession,
   BASE_ACCOUNT_DELETION_STATUS,
@@ -16,15 +17,11 @@ import {
   openAndSubmitAccountDeletion,
   renderToggleableDeleteAccountRuntime,
 } from "../../../../test/helpers/identity/deleteAccountTestHarness";
+import { createIdentityManagerHostConfig } from "../../../../test/helpers/identity/identityManagerTestRuntime";
 import {
-  cleanupIdentityManagerTestEnvironment,
-  createIdentityManagerHostConfig,
-  IdentityManagerTestRuntime,
-  TestWebSocket,
-} from "../../../../test/helpers/identity/identityManagerTestRuntime";
-import "../../../../test/helpers/msw/server";
-import { testEngineIdentityKeys } from "../../../../test/helpers/engine/testEngineIdentityKeys";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
+  isolateIdentityRuntime,
+  renderInIdentityRuntime,
+} from "../../../../test/helpers/identity/renderInIdentityRuntime";
 import { PANE_LONG_ASYNC_TEST_TIMEOUT_MS } from "../../../../test/helpers/pane/paneTestUtils";
 import * as deviceReset from "../../../providers/device-reset/deviceReset";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
@@ -39,16 +36,12 @@ import { getOrCreateDeleteAccountStore } from "./deleteAccountRuntime";
 const KEYSTORE_WAIT_OPTIONS = { timeout: 10_000 } as const;
 const KEYSTORE_TEST_TIMEOUT_MS = PANE_LONG_ASYNC_TEST_TIMEOUT_MS;
 
-afterEach(async () => {
-  await cleanupIdentityManagerTestEnvironment();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+const restores = isolateIdentityRuntime();
 
 test(
   "Locking the keyring mid-delete while Identity Manager unmounts preserves other identities and skips clearNativeCache on retry",
   async () => {
-    const originalIndexedDB = globalThis.indexedDB;
-    const hadIndexedDB = "indexedDB" in globalThis;
-    Reflect.set(globalThis, "indexedDB", createFakeIndexedDb());
+    installIndexedDb(restores);
     let clearNativeCacheCalls = 0;
     const deleteGate = createDeferred<typeof BASE_DELETE_ACCOUNT_RESULT>();
     const { identityRef, lockRef, restore, tearleads, view } =
@@ -142,8 +135,6 @@ test(
     } finally {
       deleteGate.resolve(BASE_DELETE_ACCOUNT_RESULT);
       restore();
-      if (hadIndexedDB) Reflect.set(globalThis, "indexedDB", originalIndexedDB);
-      else Reflect.deleteProperty(globalThis, "indexedDB");
     }
   },
   KEYSTORE_TEST_TIMEOUT_MS,
@@ -411,11 +402,7 @@ test(
 test(
   "PIN Lock disables set/clear during account deletion lock while keeping unlock available",
   async () => {
-    const originalIndexedDB = globalThis.indexedDB;
-    const hadIndexedDB = "indexedDB" in globalThis;
-    const originalWebSocket = globalThis.WebSocket;
-    Reflect.set(globalThis, "indexedDB", createFakeIndexedDb());
-    Reflect.set(globalThis, "WebSocket", TestWebSocket);
+    installIndexedDb(restores);
     const handles: {
       identity: ReturnType<typeof useIdentity> | null;
       lock: ReturnType<typeof useLocalKeyringLock> | null;
@@ -425,60 +412,52 @@ test(
       handles.lock = useLocalKeyringLock();
       return null;
     }
-    try {
-      const hostConfig = createIdentityManagerHostConfig({
-        browserManagedKeyring: true,
-      }).withOverrides({
-        localIdentityNamespace: "delete-account-pin-lock-test",
-      });
-      const view = render(
-        <IdentityManagerTestRuntime
-          hostConfig={hostConfig}
-          onTearleadsReady={() => {}}
-        >
-          <PinProbe />
-          <IdentityManagerPinCodeSection locked />
-        </IdentityManagerTestRuntime>,
-      );
-      await waitFor(
-        () => expect(handles.lock?.canManagePinCode).toBe(true),
-        KEYSTORE_WAIT_OPTIONS,
-      );
-      await act(async () => {
-        expect(await handles.identity?.generateKey()).toBe(true);
-      });
-      await act(async () => {
-        expect(await handles.lock?.setPinCode("824913")).toBe(true);
-      });
-      expect(
-        view.getByText(/Finish account deletion cleanup before changing PIN/u),
-      ).toBeTruthy();
-      expect(
-        (view.getByRole("button", { name: "Change PIN" }) as HTMLButtonElement)
-          .disabled,
-      ).toBe(true);
-      expect(
-        (view.getByRole("button", { name: "Clear PIN" }) as HTMLButtonElement)
-          .disabled,
-      ).toBe(true);
+    const hostConfig = createIdentityManagerHostConfig({
+      browserManagedKeyring: true,
+    }).withOverrides({
+      localIdentityNamespace: "delete-account-pin-lock-test",
+    });
+    const { view } = await renderInIdentityRuntime(
+      <>
+        <PinProbe />
+        <IdentityManagerPinCodeSection locked />
+      </>,
+      { hostConfig },
+    );
+    await waitFor(
+      () => expect(handles.lock?.canManagePinCode).toBe(true),
+      KEYSTORE_WAIT_OPTIONS,
+    );
+    await act(async () => {
+      expect(await handles.identity?.generateKey()).toBe(true);
+    });
+    await act(async () => {
+      expect(await handles.lock?.setPinCode("824913")).toBe(true);
+    });
+    expect(
+      view.getByText(/Finish account deletion cleanup before changing PIN/u),
+    ).toBeTruthy();
+    expect(
+      (view.getByRole("button", { name: "Change PIN" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (view.getByRole("button", { name: "Clear PIN" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
 
-      act(() => {
-        expect(handles.lock?.lock()).toBe(true);
-      });
-      expect(
-        (
-          (await view.findByRole(
-            "button",
-            { name: "Unlock" },
-            KEYSTORE_WAIT_OPTIONS,
-          )) as HTMLButtonElement
-        ).disabled,
-      ).toBe(false);
-    } finally {
-      Reflect.set(globalThis, "WebSocket", originalWebSocket);
-      if (hadIndexedDB) Reflect.set(globalThis, "indexedDB", originalIndexedDB);
-      else Reflect.deleteProperty(globalThis, "indexedDB");
-    }
+    act(() => {
+      expect(handles.lock?.lock()).toBe(true);
+    });
+    expect(
+      (
+        (await view.findByRole(
+          "button",
+          { name: "Unlock" },
+          KEYSTORE_WAIT_OPTIONS,
+        )) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
   },
   KEYSTORE_TEST_TIMEOUT_MS,
 );

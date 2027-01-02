@@ -89,7 +89,6 @@ export interface EngineContactSummary {
 
 export interface EngineOrgSyncPausesResult {
   readonly pausedOrganizationIds: ReadonlyArray<string>;
-  readonly resumeResets: Readonly<Record<string, string>>;
 }
 
 export interface EngineOrgStateSummary {
@@ -351,7 +350,6 @@ export interface EngineDomainMethods
   setOrgSyncPause(
     organizationId: string,
     paused: boolean,
-    resumeNonce?: string,
   ): {
     readonly organizationId: string;
     readonly paused: boolean;

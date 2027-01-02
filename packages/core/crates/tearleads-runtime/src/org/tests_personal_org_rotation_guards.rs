@@ -4,21 +4,22 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpRequest};
-use tearleads_client::repos::device_enrollments::{
-    clear_pending_personal_org_rotation, mark_pending_personal_org_rotation,
-};
+use tearleads_client::repos::device_enrollments::mark_pending_personal_org_rotation;
 use tearleads_client::repos::incidents::list_security_incidents;
 
 use super::super::MAX_QUIET_WAIT_MS;
 use super::runtime_tests::{
     ORIGIN, PERSONAL_ORG, advance_to_next_put, advance_to_principal_policy_get,
-    deliver_memberships, held_epochs, marker_of, reopen_with_org, set_online, start_removal_to_put,
+    assert_crawls_roots, assert_reads_device_chain, deliver_memberships, held_epochs,
+    laptop_at_epoch_two, laptop_at_epoch_two_without_marker, marker_of,
+    remove_and_refuse_policy_for_good, reopen_with_org, set_online, start_removal_to_put,
     start_removal_with_org, two_devices, waiting_at_ms,
 };
 use crate::auth::tests_remote_auth_ops::{deliver_json, sync_step_json};
-use crate::auth::tests_remote_pairing_fixtures::{TEST_USER_ID, drive_workflow, serve_request};
+use crate::auth::tests_remote_pairing_fixtures::{TEST_USER_ID, serve_request};
 use crate::host_bridge::HostStoragePort;
-use crate::org::tests_remote_unanswered_rotation::{Install, pending};
+use crate::org::tests_leave_request_check::unsigned_policy_of;
+use crate::org::tests_remote_unanswered_rotation::pending;
 use crate::remote::remote_tape::RemoteWorkflowOpState;
 use crate::sync::sync_effects::PendingHttpOp;
 use crate::test_host::{
@@ -31,35 +32,9 @@ use crate::test_host::{
 /// `securityIncidentGuidance.ts`).
 #[test]
 fn inline_rotation_keying_refusal_records_principal_group_rotate_incident() {
-    let (keys, mut server, mut laptop, phone_id) = two_devices();
-    let started = start_removal_with_org(&mut laptop, &keys, &phone_id);
-    let (_, req, _) = advance_to_principal_policy_get(&mut laptop, &mut server, started);
-
-    // Delivering a malformed policy state (valid 64-hex stateHash, missing
-    // signed fields) triggers `SyncError::Keying` during principal-policy
-    // verification.
-    let forged_policy = json!({
-        "currentState": {
-            "principalType": "organization",
-            "principalId": PERSONAL_ORG,
-            "version": 1,
-            "stateHash": "a".repeat(64),
-        },
-        "currentProjection": [],
-        "currentGrants": [],
-        "previousStates": [],
-        "historyPage": { "afterVersion": 0, "nextAfterVersion": null },
-    });
-    let done = deliver_json(&laptop.host, &mut laptop.state, req.id, 200, &forged_policy);
-    let res = &done["lastWorkflowResult"];
-    assert_eq!(res["ok"], true, "{done}");
-    assert_eq!(res["data"]["personalOrgRotated"], false, "{res}");
-    assert_eq!(held_epochs(&laptop), 2);
-    assert_eq!(
-        waiting_at_ms(&laptop),
-        None,
-        "keying refusal should not arm infinite background retries"
-    );
+    // Delivering a malformed policy state triggers `SyncError::Keying` during
+    // principal-policy verification.
+    let laptop = remove_and_refuse_policy_for_good(200, &unsigned_policy_of(PERSONAL_ORG));
 
     let mut storage = HostStoragePort::new(&laptop.host);
     let incidents = list_security_incidents(&mut storage, 20).unwrap();
@@ -201,23 +176,9 @@ fn conflict_409_then_offline_during_retry_put_keeps_marker_and_reads_chain() {
     );
 }
 
-fn laptop_at_epoch_two() -> (Install, String) {
-    let (keys, mut server, mut laptop, phone_id) = two_devices();
-    let device_id = laptop.row().device_id;
-    let started = laptop.start_removal(&keys, &phone_id);
-    let done = drive_workflow(&laptop.host, &mut laptop.state, &mut server, started);
-    assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
-    assert_eq!(held_epochs(&laptop), 2);
-    (laptop, device_id)
-}
-
 #[test]
 fn quiet_personal_org_waiting_check_does_not_drain_foreground_read() {
-    let (mut laptop, device_id) = laptop_at_epoch_two();
-    {
-        let mut storage = HostStoragePort::new(&laptop.host);
-        clear_pending_personal_org_rotation(&mut storage, ORIGIN, TEST_USER_ID, 2).unwrap();
-    }
+    let (mut laptop, device_id) = laptop_at_epoch_two_without_marker();
     laptop.state = reopen_with_org(&laptop.host, &device_id);
     let acked = acknowledge_ws_proto(&laptop.host, &mut laptop.state);
     let mem_req = find_send_http_effect(&acked).expect("memberships");
@@ -231,11 +192,7 @@ fn quiet_personal_org_waiting_check_does_not_drain_foreground_read() {
     );
     let after_read = laptop.deliver_transient_error(fg_read_id);
     let check_req = pending(&after_read).expect("personal-org check must start once read ends");
-    assert!(
-        check_req.url.contains("/auth/device-states/"),
-        "{}",
-        check_req.url
-    );
+    assert_reads_device_chain(&check_req.url);
 
     // Overdue path (`BusySlot::Drain`): advancing past `MAX_QUIET_WAIT_MS` while a
     // foreground read stays open MUST take a drain lease and run once the read ends.
@@ -255,11 +212,7 @@ fn quiet_personal_org_waiting_check_does_not_drain_foreground_read() {
     let after_overdue = laptop.deliver_transient_error(fg_overdue_id);
     let overdue_req =
         pending(&after_overdue).expect("overdue personal-org check must claim slot after read");
-    assert!(
-        overdue_req.url.contains("/auth/device-states/"),
-        "{}",
-        overdue_req.url
-    );
+    assert_reads_device_chain(&overdue_req.url);
 }
 
 #[test]
@@ -305,17 +258,9 @@ fn marked_personal_org_pending_check_does_not_drain_foreground_read() {
     let _ = laptop.deliver_transient_error(fg_read_id);
     let after_mem = deliver_memberships(&mut laptop, mem_req_id);
     let crawl_req = pending(&after_mem).expect("startup root crawl after memberships");
-    assert!(
-        crawl_req.url.contains("/containers/parent-lanes/query"),
-        "{}",
-        crawl_req.url
-    );
+    assert_crawls_roots(&crawl_req.url);
     let after_crawl = laptop.deliver_empty_root_crawl(crawl_req.id);
     let check_req = pending(&after_crawl)
         .expect("marked rotation must start once foreground read and startup sync end");
-    assert!(
-        check_req.url.contains("/auth/device-states/"),
-        "{}",
-        check_req.url
-    );
+    assert_reads_device_chain(&check_req.url);
 }

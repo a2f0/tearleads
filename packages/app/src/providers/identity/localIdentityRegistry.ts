@@ -9,6 +9,7 @@ import { isPlainObject } from "@tearleads/validators/isPlainObject";
 import {
   decryptLocalIdentityPayload,
   encryptLocalIdentityPayload,
+  readStringProperty,
 } from "./localIdentityPackageCrypto";
 
 const LOCAL_IDENTITY_REGISTRY_FORMAT = "tearleads.app.local-identity-registry";
@@ -50,18 +51,6 @@ const EMPTY_REGISTRY: LocalIdentityRegistry = {
   version: 1,
 };
 
-function readRequiredString(
-  value: object,
-  property: string,
-  label: string,
-): string {
-  const propertyValue = Reflect.get(value, property);
-  if (typeof propertyValue !== "string" || propertyValue.length === 0) {
-    throw new Error(`${label} must be a non-empty string.`);
-  }
-  return propertyValue;
-}
-
 function readIdentityKeyPackage(value: unknown): IdentityKeyPackage {
   if (
     !isPlainObject(value) ||
@@ -73,23 +62,23 @@ function readIdentityKeyPackage(value: unknown): IdentityKeyPackage {
   const version = Reflect.get(value, "version");
   if (version === 2) {
     return {
-      createdAt: readRequiredString(
+      createdAt: readStringProperty(
         value,
         "createdAt",
         "Identity key package createdAt",
       ),
       format: IDENTITY_KEY_PACKAGE_FORMAT,
-      rootRecoveryPublicKey: readRequiredString(
+      rootRecoveryPublicKey: readStringProperty(
         value,
         "rootRecoveryPublicKey",
         "Identity root recovery public key",
       ),
-      rootSigningPublicKey: readRequiredString(
+      rootSigningPublicKey: readStringProperty(
         value,
         "rootSigningPublicKey",
         "Identity root signing public key",
       ),
-      signingFingerprint: readRequiredString(
+      signingFingerprint: readStringProperty(
         value,
         "signingFingerprint",
         "Identity key package signingFingerprint",
@@ -112,18 +101,18 @@ function readIdentityKeyPackage(value: unknown): IdentityKeyPackage {
   }
 
   return {
-    createdAt: readRequiredString(
+    createdAt: readStringProperty(
       value,
       "createdAt",
       "Identity key package createdAt",
     ),
     encapsulationKeyPair: {
-      publicKey: readRequiredString(
+      publicKey: readStringProperty(
         encapsulationKeyPair,
         "publicKey",
         "Identity encapsulation public key",
       ),
-      secretKey: readRequiredString(
+      secretKey: readStringProperty(
         encapsulationKeyPair,
         "secretKey",
         "Identity encapsulation secret key",
@@ -131,18 +120,18 @@ function readIdentityKeyPackage(value: unknown): IdentityKeyPackage {
     },
     format: IDENTITY_KEY_PACKAGE_FORMAT,
     ...(seedPhrase ? { seedPhrase } : {}),
-    signingFingerprint: readRequiredString(
+    signingFingerprint: readStringProperty(
       value,
       "signingFingerprint",
       "Identity key package signingFingerprint",
     ),
     signingKeyPair: {
-      signingPrivateKey: readRequiredString(
+      signingPrivateKey: readStringProperty(
         signingKeyPair,
         "signingPrivateKey",
         "Identity signing private key",
       ),
-      signingPublicKey: readRequiredString(
+      signingPublicKey: readStringProperty(
         signingKeyPair,
         "signingPublicKey",
         "Identity signing public key",
@@ -158,7 +147,7 @@ function readStoredIdentity(value: unknown): StoredLocalIdentity {
   }
 
   const keyPackage = readIdentityKeyPackage(Reflect.get(value, "keyPackage"));
-  const signingFingerprint = readRequiredString(
+  const signingFingerprint = readStringProperty(
     value,
     "signingFingerprint",
     "Local identity signingFingerprint",
@@ -170,7 +159,7 @@ function readStoredIdentity(value: unknown): StoredLocalIdentity {
   }
 
   return {
-    addedAt: readRequiredString(value, "addedAt", "Local identity addedAt"),
+    addedAt: readStringProperty(value, "addedAt", "Local identity addedAt"),
     keyPackage,
     signingFingerprint,
   };

@@ -1,20 +1,16 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { DevicePairingCandidate } from "@tearleads/client-sdk";
 import * as enginePairingAndDevices from "@tearleads/client-sdk/engine-workflows";
 import { fireEvent, waitFor, within } from "@testing-library/react";
-import {
-  cleanupIdentityManagerTestEnvironment,
-  TestWebSocket,
-} from "../../../test/helpers/identity/identityManagerTestRuntime";
-import "../../../test/helpers/msw/server";
 import {
   openPairDeviceDialog,
   renderPairDeviceInRuntime,
 } from "../../../test/helpers/identity/pairDeviceTestKit";
 import { installRecoveryQrCamera } from "../../../test/helpers/identity/recoveryQrCameraTestKit";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
+import { isolateIdentityRuntime } from "../../../test/helpers/identity/renderInIdentityRuntime";
 import { PairDeviceTrayApp } from "./PairDeviceTrayApp";
 
+const restores = isolateIdentityRuntime();
 const VALID_QR_TOKEN = `tearleads-pair:v1:${"a".repeat(32)}:${"b".repeat(32)}:${"c".repeat(64)}`;
 
 function makeCandidate(
@@ -35,7 +31,7 @@ function makeCandidate(
 }
 
 function stubSelfPairing(pairingId: string, sasCode: string) {
-  spies.push(
+  restores.push(
     spyOn(
       enginePairingAndDevices,
       "startEngineDevicePairing",
@@ -55,21 +51,15 @@ function stubSelfPairing(pairingId: string, sasCode: string) {
   );
 }
 
-const originalWebSocket = globalThis.WebSocket;
-let camera: ReturnType<typeof installRecoveryQrCamera> | undefined;
-const spies: Array<{ mockRestore(): void }> = [];
-
-beforeEach(() => Reflect.set(globalThis, "WebSocket", TestWebSocket));
-afterEach(async () => {
-  camera?.restore();
-  camera = undefined;
-  while (spies.length > 0) spies.pop()?.mockRestore();
-  await cleanupIdentityManagerTestEnvironment();
-  Reflect.set(globalThis, "WebSocket", originalWebSocket);
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+/** Points the device at a camera that sees this code. */
+function startCamera(code: string) {
+  const camera = installRecoveryQrCamera(code);
+  restores.push(camera.restore);
+  return camera;
+}
 
 test("starts the camera immediately when opening the tray app and scans a pairing QR code", async () => {
-  camera = installRecoveryQrCamera(VALID_QR_TOKEN);
+  const camera = startCamera(VALID_QR_TOKEN);
   const candidate = makeCandidate(
     "SCAN-1234",
     "66666666-6666-4666-8666-666666666666",
@@ -78,7 +68,7 @@ test("starts the camera immediately when opening the tray app and scans a pairin
     enginePairingAndDevices,
     "inspectEngineDevicePairing",
   ).mockResolvedValue({ candidate, status: "ready" });
-  spies.push(inspectSpy);
+  restores.push(inspectSpy);
 
   const { view } = await renderPairDeviceInRuntime(PairDeviceTrayApp, 0x51);
   openPairDeviceDialog(view);
@@ -110,7 +100,7 @@ test("starts the camera immediately when opening the tray app and scans a pairin
 });
 
 test("stops the default camera on cancel, tab switch, and close, and restarts on returning to approve", async () => {
-  camera = installRecoveryQrCamera("unrelated");
+  const camera = startCamera("unrelated");
   camera.clearFrame();
   stubSelfPairing("pairing-cam-1", "CAM1-2345");
 
@@ -164,7 +154,7 @@ test("stops the default camera on cancel, tab switch, and close, and restarts on
 });
 
 test("does not start the camera when opening the tray app unauthenticated", async () => {
-  camera = installRecoveryQrCamera("unrelated");
+  const camera = startCamera("unrelated");
   stubSelfPairing("pairing-cam-unauth", "UNAU-1234");
 
   const { view } = await renderPairDeviceInRuntime(PairDeviceTrayApp);
@@ -177,7 +167,7 @@ test("does not start the camera when opening the tray app unauthenticated", asyn
 });
 
 test("falls back to the scan button with a neutral hint when auto-started camera fails", async () => {
-  camera = installRecoveryQrCamera("unrelated");
+  const camera = startCamera("unrelated");
   camera.getUserMedia.mockRejectedValue(
     new DOMException("missing", "NotFoundError"),
   );
@@ -206,12 +196,12 @@ test("falls back to the scan button with a neutral hint when auto-started camera
 });
 
 test("restarts the camera automatically after clicking Pair another device from the approved screen", async () => {
-  camera = installRecoveryQrCamera(VALID_QR_TOKEN);
+  const camera = startCamera(VALID_QR_TOKEN);
   const candidate = makeCandidate(
     "NEXT-9999",
     "77777777-7777-4777-8777-777777777777",
   );
-  spies.push(
+  restores.push(
     spyOn(
       enginePairingAndDevices,
       "inspectEngineDevicePairing",

@@ -9,14 +9,12 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1::{
     AddAttachmentsSessionEdit, ApplyDocumentSessionEditRequest, ApplyDocumentSessionEditResponse,
-    ApplySessionEditOperation, BatchSessionEdit, BlobEncryptionOverride,
-    CloseDocumentSessionRequest, CloseDocumentSessionResponse, DocumentAttachmentCopy,
-    DocumentAttachmentEditInput, DocumentAttachmentInfo, DocumentSessionAction,
-    DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionWriteAccess,
-    InspectDocumentHistoryRequest, InspectDocumentHistoryResponse, NullableStringValue,
-    OpenDocumentSessionRequest, OpenDocumentSessionResponse, PatchFieldsSessionEdit,
-    ReadBlobRequest, ReadBlobResponse, RemoveAttachmentsSessionEdit, ReplaceAttachmentSessionEdit,
-    SaveDocumentRequest, SetFieldSessionEdit, SetIconSessionEdit, SetTextSessionEdit,
+    ApplySessionEditOperation, BlobEncryptionOverride, CloseDocumentSessionRequest,
+    CloseDocumentSessionResponse, DocumentAttachmentCopy, DocumentAttachmentEditInput,
+    DocumentAttachmentInfo, DocumentSessionAction, DocumentSessionCommitMode, DocumentSessionEdit,
+    DocumentSessionWriteAccess, InspectDocumentHistoryRequest, InspectDocumentHistoryResponse,
+    OpenDocumentSessionRequest, OpenDocumentSessionResponse, ReadBlobRequest, ReadBlobResponse,
+    ReplaceAttachmentSessionEdit, SaveDocumentRequest, SetFieldSessionEdit, SetIconSessionEdit,
     SpliceTextSessionEdit, TextSpliceEncoding, UpsertRowSessionEdit,
     apply_document_session_edit_request, document_session_edit,
 };
@@ -24,6 +22,7 @@ use tearleads_proto::v1::ErrorCode;
 
 use crate::containers::tests_proto_containers::{TestRes, boot_root, create_child};
 use crate::documents::tests_proto_documents::doc_rpc;
+use crate::test_host::{batch_edit, patch_fields_edit, remove_attachments_edit, set_text_edit};
 use crate::tests_proto_dispatch::ProtoHarness;
 
 pub(crate) fn sess_rpc(op: &str) -> String {
@@ -189,58 +188,25 @@ fn proto_sessions_open_edit_stage_flush_and_close() -> TestRes {
 }
 
 fn build_sample_batch_edit() -> DocumentSessionEdit {
-    let mut patch = HashMap::new();
-    patch.insert(
-        "firstName".to_owned(),
-        NullableStringValue {
-            value: Some("Grace".to_owned()),
-        },
-    );
-    patch.insert(
-        "lastName".to_owned(),
-        NullableStringValue {
-            value: Some("Hopper".to_owned()),
-        },
-    );
-    let mut row_fields = HashMap::new();
-    row_fields.insert("k".to_owned(), "v".to_owned());
     DocumentSessionEdit {
-        edit: Some(document_session_edit::Edit::Batch(BatchSessionEdit {
-            edits: vec![
-                DocumentSessionEdit {
-                    edit: Some(document_session_edit::Edit::SetText(SetTextSessionEdit {
-                        text: "second body".to_owned(),
-                    })),
-                },
-                DocumentSessionEdit {
-                    edit: Some(document_session_edit::Edit::PatchFields(
-                        PatchFieldsSessionEdit { patch },
-                    )),
-                },
-                DocumentSessionEdit {
-                    edit: Some(document_session_edit::Edit::SetField(SetFieldSessionEdit {
-                        key: "nickname".to_owned(),
-                        value: Some("proto".to_owned()),
-                    })),
-                },
-                DocumentSessionEdit {
-                    edit: Some(document_session_edit::Edit::SetIcon(SetIconSessionEdit {
-                        icon: Some("lucide:book".to_owned()),
-                    })),
-                },
-                DocumentSessionEdit {
-                    edit: Some(document_session_edit::Edit::UpsertRow(
-                        UpsertRowSessionEdit {
-                            row_id: "r1".to_owned(),
-                            fields: row_fields,
-                            replace_all_fields: true,
-                            user_id: Some("u-1".to_owned()),
-                            at: None,
-                        },
-                    )),
-                },
-            ],
-        })),
+        edit: Some(batch_edit(vec![
+            set_text_edit("second body"),
+            patch_fields_edit(&[("firstName", Some("Grace")), ("lastName", Some("Hopper"))]),
+            document_session_edit::Edit::SetField(SetFieldSessionEdit {
+                key: "nickname".to_owned(),
+                value: Some("proto".to_owned()),
+            }),
+            document_session_edit::Edit::SetIcon(SetIconSessionEdit {
+                icon: Some("lucide:book".to_owned()),
+            }),
+            document_session_edit::Edit::UpsertRow(UpsertRowSessionEdit {
+                row_id: "r1".to_owned(),
+                fields: HashMap::from([("k".to_owned(), "v".to_owned())]),
+                replace_all_fields: true,
+                user_id: Some("u-1".to_owned()),
+                at: None,
+            }),
+        ])),
     }
 }
 
@@ -446,37 +412,17 @@ fn proto_sessions_attachments_override_and_batch_depth() -> TestRes {
 
     let removed: ApplyDocumentSessionEditResponse = h.call(
         &sess_rpc("ApplyDocumentSessionEdit"),
-        &edit_req(
-            "sess-att",
-            document_session_edit::Edit::RemoveAttachments(RemoveAttachmentsSessionEdit {
-                slot_ids: vec!["s1".to_owned()],
-            }),
-            None,
-        ),
+        &edit_req("sess-att", remove_attachments_edit(&["s1"]), None),
     )?;
     assert_eq!(removed.snapshot.ok_or("missing")?.attachments.len(), 0);
 
-    let mut nested = DocumentSessionEdit {
-        edit: Some(document_session_edit::Edit::SetText(SetTextSessionEdit {
-            text: "leaf".to_owned(),
-        })),
-    };
-    for _ in 0..34 {
-        nested = DocumentSessionEdit {
-            edit: Some(document_session_edit::Edit::Batch(BatchSessionEdit {
-                edits: vec![nested],
-            })),
-        };
+    let mut nested = set_text_edit("leaf");
+    for _ in 0..35 {
+        nested = batch_edit(vec![nested]);
     }
     let depth_err = h.expect_err_message(
         &sess_rpc("ApplyDocumentSessionEdit"),
-        &edit_req(
-            "sess-att",
-            document_session_edit::Edit::Batch(BatchSessionEdit {
-                edits: vec![nested],
-            }),
-            None,
-        ),
+        &edit_req("sess-att", nested, None),
         ErrorCode::InvalidArgument,
     )?;
     assert!(depth_err.contains("depth"), "got: {depth_err}");

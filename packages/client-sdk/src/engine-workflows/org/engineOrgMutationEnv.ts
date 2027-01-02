@@ -17,8 +17,8 @@ import {
 import {
   EngineRemoteWorkflowError,
   isPlainRecord,
-  readNonEmptyString,
   readRecordField,
+  readTextField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
 import { showEngineDirectoryAndGroups } from "./engineGroupNames";
@@ -129,7 +129,7 @@ export function assertJournalCommitted(
     const response = readRecordField(outcome, "response");
     if (isPlainRecord(response)) return response;
   }
-  const errMsg = readNonEmptyString(readRecordField(outcome, "error"));
+  const errMsg = readTextField(outcome, "error");
   if (
     readRecordField(outcome, "outcome") === "outcome_unknown" ||
     readRecordField(outcome, "serverMayHaveCommitted") === true
@@ -140,7 +140,7 @@ export function assertJournalCommitted(
   }
   const status = readRecordField(outcome, "status");
   throw new EngineRemoteWorkflowError(errMsg ?? fallbackMessage, {
-    errorCode: readNonEmptyString(readRecordField(outcome, "errorCode")),
+    errorCode: readTextField(outcome, "errorCode"),
     operation,
     status: typeof status === "number" ? status : null,
   });

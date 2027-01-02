@@ -13,7 +13,6 @@ use tearleads_client::repos::{
     run_in_savepoint,
     verified_manifests::{VerifiedAccessManifestBundle, write_verified_manifest_bundles},
 };
-use tearleads_core::canonical::{compare_canonical_strings, sort_stable_by};
 
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_doc_adopt::AdoptConflictedDocInput;
@@ -25,7 +24,6 @@ use super::executor_doc_adopt_move::{
     AdoptedLinksSpec, apply_adopted_links_and_optional_move,
     build_primed_doc_projection_from_create, resolve_local_move_target,
 };
-use super::executor_doc_ops::{SignedDocumentCreatePlan, build_document_create_plan_with_id};
 use crate::auth::derive_stable_document_id;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
@@ -38,10 +36,11 @@ use crate::sync::documents::document_push_seed::{
     CommittedSeedSettlement, FrozenSeedOverride, PreparedInitialSeedUpdate,
 };
 use crate::sync::documents::document_write::{
-    DocumentCreateAck, DocumentCreatePlanExpectation, create_document_on_server, random_uuid_v4,
+    DocumentCreateAck, create_document_on_server, random_uuid_v4,
 };
 use crate::sync::folders::folder_key_currency::new_document::FolderForNewDocument;
 use crate::sync::ids::{ContainerId, DocumentId};
+use crate::sync::mutations::{DocumentCreatePlan, build_new_document_plan};
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::provenance::access_records::{
     extract_access_event_from_bundle, record_verified_access_event,
@@ -103,7 +102,7 @@ struct PromoteDocTarget<'a> {
 pub(in crate::sync) struct PreparedPromoteAttempt {
     pub(in crate::sync) folder: FolderForNewDocument,
     pub(in crate::sync) used_primed: bool,
-    pub(in crate::sync) plan: SignedDocumentCreatePlan,
+    pub(in crate::sync) plan: DocumentCreatePlan,
     pub(in crate::sync) seed: Option<PreparedInitialSeedUpdate>,
     pub(in crate::sync) served_str: String,
 }
@@ -190,17 +189,13 @@ where
     else {
         return Ok(None);
     };
-    let mut plan = build_document_create_plan_with_id(
+    let mut plan = build_new_document_plan(
         rng,
         exec.author(),
-        doc_spec.input.container_id,
         &folder.target,
-        Some(doc_spec.planned_document_id.to_owned()),
+        Some(doc_spec.planned_document_id),
         doc_spec.input.now_iso,
     )?;
-    let mut sorted_deps = folder.target.dep_hashes.clone();
-    sort_stable_by(&mut sorted_deps, |a, b| compare_canonical_strings(a, b));
-    sorted_deps.dedup();
     let create_req_bytes = serde_json::to_vec(&plan.request)
         .map_err(|e| SyncError::Protocol(format!("failed to serialize doc create: {e}")))?
         .len();
@@ -216,15 +211,15 @@ where
             document_dek: &plan.document_dek,
             link_set_manifest_hash: &plan.manifest_hash,
             target_hash: &plan.target_hash,
-            dependency_manifest_hashes: &sorted_deps,
+            dependency_manifest_hashes: &folder.target.dep_hashes,
             author: exec.author(),
             now_iso: doc_spec.input.now_iso,
             create_request_bytes: create_req_bytes,
             frozen_seed: doc_spec.input.frozen_seed,
         },
     )?;
-    if let (Some(s), Some(obj)) = (&seed, plan.request.as_object_mut()) {
-        obj.insert("initialSync".to_owned(), s.to_initial_sync_json());
+    if let Some(seed) = &seed {
+        plan.set_initial_sync(&seed.update_id, seed.to_initial_sync_json());
     }
     let served_str = serde_json::to_string(&plan.served_bundle)
         .map_err(|e| SyncError::Protocol(format!("failed to serialize doc served bundle: {e}")))?;
@@ -348,15 +343,7 @@ impl DefaultSyncLaneExecutor {
                 storage,
                 client,
                 &prepared.plan.request,
-                &DocumentCreatePlanExpectation {
-                    expected_document_id: &prepared.plan.document_id,
-                    expected_content_key_epoch: 1,
-                    expected_bundle_digest: &prepared.plan.bundle_digest,
-                    expected_event_hash: &prepared.plan.event_hash,
-                    expected_manifest_hash: &prepared.plan.manifest_hash,
-                    expected_target_hash: &prepared.plan.target_hash,
-                    expected_seed_update_id: prepared.seed.as_ref().map(|s| s.update_id.as_str()),
-                },
+                &prepared.plan.expectation(),
                 None,
             ) {
                 Ok(ack) => {

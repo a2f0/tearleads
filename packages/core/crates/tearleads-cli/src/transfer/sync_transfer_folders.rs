@@ -174,13 +174,13 @@ where
     };
     save_committed_name(
         env.store.db_mut(),
-        &created.ack.container.container_id,
+        &created.ack.container.head.container_id,
         folder_name,
         &named,
         env.now_iso,
     )?;
 
-    let child_id = created.ack.container.container_id.clone();
+    let child_id = created.ack.container.head.container_id.clone();
     let _ = env
         .known_keks
         .insert(created.container_key_epoch_id, created.container_kek);

@@ -5,6 +5,7 @@ use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::v1::ErrorCode;
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::queries::tests_query_ops::{container_req, folder_scope, note_req, query};
 use crate::session_state::WasmEngineState;
 use crate::test_host::{
     NativeCallbackHost, assert_proto_cmd_err_tag, call_proto, call_proto_err, get_container_proto,
@@ -89,25 +90,13 @@ fn bootstrap_local_root_honors_org_and_explicit_id_and_refuses_conflicts() {
     // Seed a synced org root + child + system-slot container.
     for req in [
         pb::UpsertContainerRequest {
-            id: "ctr-org-1".to_owned(),
-            organization_id: "org-1".to_owned(),
-            display_name: Some("Org 1 Root".to_owned()),
             server_created_at: Some("2026-04-01T00:00:00.000Z".to_owned()),
-            ..Default::default()
+            ..container_req("ctr-org-1", None, "org-1", "Org 1 Root")
         },
+        container_req("ctr-child", Some("ctr-org-1"), "org-1", "Child"),
         pb::UpsertContainerRequest {
-            id: "ctr-child".to_owned(),
-            parent_id: Some("ctr-org-1".to_owned()),
-            organization_id: "org-1".to_owned(),
-            display_name: Some("Child".to_owned()),
-            ..Default::default()
-        },
-        pb::UpsertContainerRequest {
-            id: "ctr-trash".to_owned(),
-            organization_id: "org-1".to_owned(),
-            display_name: Some("Trash".to_owned()),
             system_slot: Some("trash".to_owned()),
-            ..Default::default()
+            ..container_req("ctr-trash", None, "org-1", "Trash")
         },
     ] {
         upsert_container_req_proto(&host, &mut state, &req);
@@ -146,19 +135,21 @@ fn bootstrap_local_root_honors_org_and_explicit_id_and_refuses_conflicts() {
     }
 }
 
+fn primary_document_of(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    container_id: &str,
+) -> Option<String> {
+    let container = get_container_proto(host, state, container_id).unwrap();
+    container.primary_document_id
+}
+
 #[test]
 fn encode_container_summaries_caches_primary_doc_and_propagates_storage_errors() {
     let (inner, mut state) = setup_migrated_host();
     upsert_container_proto(&inner, &mut state, "ctr-1", "org-1", Some("Root"));
     for (lid, did) in [("doc-1", "srv-doc-1"), ("doc-2", "srv-doc-2")] {
-        let mut req = save_doc_proto_req(
-            lid,
-            "seed-1",
-            Some("ctr-1"),
-            Some("org-1"),
-            Some("note"),
-            Some(lid),
-        );
+        let mut req = note_req(lid, "seed-1", "ctr-1", lid);
         req.document_id = Some(did.to_owned());
         let _ = save_document_proto(&inner, &mut state, &req);
     }
@@ -167,10 +158,7 @@ fn encode_container_summaries_caches_primary_doc_and_propagates_storage_errors()
 
     // Repeated reads hit primary-doc cache, then reflect updates immediately.
     assert_eq!(
-        get_container_proto(&inner, &mut state, "ctr-1")
-            .unwrap()
-            .primary_document_id
-            .as_deref(),
+        primary_document_of(&inner, &mut state, "ctr-1").as_deref(),
         Some("srv-doc-1")
     );
     let list_method = "tearleads.engine.v1.EngineContainerService/ListContainers";
@@ -191,10 +179,7 @@ fn encode_container_summaries_caches_primary_doc_and_propagates_storage_errors()
     let _ =
         set_container_primary_doc_proto(&inner, &mut state, "ctr-1", Some("srv-doc-2"), "seed-1");
     assert_eq!(
-        get_container_proto(&inner, &mut state, "ctr-1")
-            .unwrap()
-            .primary_document_id
-            .as_deref(),
+        primary_document_of(&inner, &mut state, "ctr-1").as_deref(),
         Some("srv-doc-2")
     );
 
@@ -221,19 +206,10 @@ fn scope_filter_rejects_malformed_scope_fields_and_hides_slot_descendants() {
     upsert_container_proto(&host, &mut state, "ctr-vis", "org-1", Some("Visible"));
     for req in [
         pb::UpsertContainerRequest {
-            id: "ctr-slot".to_owned(),
-            organization_id: "org-1".to_owned(),
-            display_name: Some("Hidden Slot".to_owned()),
             system_slot: Some("sys_v1_hidden".to_owned()),
-            ..Default::default()
+            ..container_req("ctr-slot", None, "org-1", "Hidden Slot")
         },
-        pb::UpsertContainerRequest {
-            id: "ctr-slot-child".to_owned(),
-            parent_id: Some("ctr-slot".to_owned()),
-            organization_id: "org-1".to_owned(),
-            display_name: Some("Hidden Nested".to_owned()),
-            ..Default::default()
-        },
+        container_req("ctr-slot-child", Some("ctr-slot"), "org-1", "Hidden Nested"),
     ] {
         upsert_container_req_proto(&host, &mut state, &req);
     }
@@ -241,18 +217,7 @@ fn scope_filter_rejects_malformed_scope_fields_and_hides_slot_descendants() {
         ("doc-vis", "ctr-vis", "Beacon visible"),
         ("doc-hidden-child", "ctr-slot-child", "Beacon nested hidden"),
     ] {
-        let _ = save_document_proto(
-            &host,
-            &mut state,
-            &save_doc_proto_req(
-                lid,
-                "s1",
-                Some(cid),
-                Some("org-1"),
-                Some("note"),
-                Some(text),
-            ),
-        );
+        let _ = save_document_proto(&host, &mut state, &note_req(lid, "s1", cid, text));
     }
 
     // Malformed scope fields MUST fail with InvalidArgument rather than silently falling back.
@@ -315,29 +280,17 @@ fn list_pending_writes_total_count_reflects_uncapped_counts_under_small_limit() 
     for i in 1..=3 {
         let lid = format!("doc-{i}");
         let body = format!("Note {i}");
-        let _ = save_document_proto(
-            &host,
-            &mut state,
-            &save_doc_proto_req(
-                &lid,
-                "s1",
-                Some("ctr-1"),
-                Some("org-1"),
-                Some("note"),
-                Some(&body),
-            ),
-        );
+        let _ = save_document_proto(&host, &mut state, &note_req(&lid, "s1", "ctr-1", &body));
     }
-    let pending: pb::ListPendingWritesResponse = call_proto(
+    let pending: pb::ListPendingWritesResponse = query(
         &host,
         &mut state,
-        "tearleads.engine.v1.EngineQueryService/ListPendingWrites",
+        "ListPendingWrites",
         &pb::ListPendingWritesRequest {
             limit: Some(1),
             with_leavers: false,
         },
-    )
-    .unwrap();
+    );
     assert_eq!(pending.items.len(), 1);
     assert_eq!(pending.total_count, 3);
 }
@@ -352,11 +305,8 @@ fn bootstrap_skips_metadata_doc_for_synced_root_and_derives_distinct_peer_ids() 
         &host,
         &mut state,
         &pb::UpsertContainerRequest {
-            id: "synced-root".to_owned(),
-            organization_id: "org-synced".to_owned(),
             metadata_document_id: Some("srv-meta-1".to_owned()),
-            display_name: Some("Synced Root".to_owned()),
-            ..Default::default()
+            ..container_req("synced-root", None, "org-synced", "Synced Root")
         },
     );
     let res = bootstrap_root(
@@ -433,26 +383,22 @@ fn alias_like_escapes_wildcards_and_scope_validates_folder_and_org() {
         req.fields = nullable_fields(&[("firstName", name), ("nickname", name), ("userId", uid)]);
         let _ = save_document_proto(&host, &mut state, &req);
     }
-    let alias_hit: pb::ListContactIdentityCandidatesResponse = call_proto(
+    let alias_hit: pb::ListContactIdentityCandidatesResponse = query(
         &host,
         &mut state,
-        "tearleads.engine.v1.EngineQueryService/ListContactIdentityCandidates",
+        "ListContactIdentityCandidates",
         &pb::ListContactIdentityCandidatesRequest {
             alias: Some("100%".to_owned()),
             ..Default::default()
         },
-    )
-    .unwrap();
+    );
     assert_eq!(alias_hit.candidates.len(), 1);
     assert_eq!(alias_hit.candidates[0].local_id, "c-pct");
 
     // scope.kind == "folder" without containerId must be refused.
     let mut bad_folder = pb::SearchDocumentsRequest::default();
     bad_folder.allow_empty_query = true;
-    bad_folder.scope = Some(pb::QueryScopeFilter {
-        kind: pb::QueryScopeKind::Folder.into(),
-        ..Default::default()
-    });
+    bad_folder.scope = Some(folder_scope(None, None));
     assert_proto_cmd_err_tag(
         &host,
         &mut state,
@@ -468,12 +414,7 @@ fn alias_like_escapes_wildcards_and_scope_validates_folder_and_org() {
     mismatch_req.item_kinds = Some(pb::SearchItemKindFilter {
         values: vec![pb::SearchItemKind::Document.into()],
     });
-    mismatch_req.scope = Some(pb::QueryScopeFilter {
-        kind: pb::QueryScopeKind::Folder.into(),
-        container_id: Some("org-a-root".to_owned()),
-        organization_id: Some("org-b".to_owned()),
-        ..Default::default()
-    });
+    mismatch_req.scope = Some(folder_scope(Some("org-a-root"), Some("org-b")));
     let mismatch = search_documents_proto(&host, &mut state, &mismatch_req);
     assert_eq!(mismatch.total_count, 0);
     assert_eq!(mismatch.local_ids.len(), 0);
@@ -493,12 +434,7 @@ fn alias_like_escapes_wildcards_and_scope_validates_folder_and_org() {
     });
     page_req.offset = Some(1);
     page_req.limit = Some(1);
-    page_req.scope = Some(pb::QueryScopeFilter {
-        kind: pb::QueryScopeKind::Folder.into(),
-        container_id: Some("org-a-root".to_owned()),
-        organization_id: Some("org-a".to_owned()),
-        ..Default::default()
-    });
+    page_req.scope = Some(folder_scope(Some("org-a-root"), Some("org-a")));
     let page = search_documents_proto(&host, &mut state, &page_req);
     assert_eq!(page.total_count, 2);
     assert_eq!(page.local_ids.len(), 1);

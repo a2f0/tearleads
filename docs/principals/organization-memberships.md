@@ -128,18 +128,11 @@ access. Container tombstones in a listed page still apply, so a folder that was
 deleted, or that the member lost access to, leaves the device even while its
 organization is paused.
 
-Resuming atomically records a nonced entry in `organization_sync_resume_resets`
-(surviving restarts and transient failures) and re-drives every sync lane, which
-sends the writes the pause held. Startup hydration schedules the root lane and
-the resumed organization's parent lanes even when their freshness markers are
-recent, and remote hydration re-lists those lanes from no watermark so the
-organization catches up on containers created while lane watermarks kept
-advancing during the pause. Refused pages still drain later pages without
-advancing watermarks, and any refused lane's persisted watermark is rewound to
-`null` before clearing the organization's resume-reset entry so refused items
-are never hidden behind a stale pause-era cursor once they heal. That listing
-queues behind any sweep that started while the organization was paused rather
-than joining it.
+Resuming replays the lanes that the pause held, sends the writes that waited,
+and lists the tree again. While an organization is paused, a listing of the tree
+passes over its folders, and its document lanes keep their cursors. So the
+listing after the pause still finds the folders and notes that others made
+meanwhile, also when the app restarted during the pause.
 
 Membership work runs one operation at a time per scope and is bound to the
 scope it started in, so a stale membership read cannot undo a newer choice or

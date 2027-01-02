@@ -24,8 +24,8 @@ use crate::test_support::TestRng;
 use crate::sync::SyncError;
 use crate::sync::mutations::stale_levels::StaleLevels;
 use crate::sync::mutations::{
-    ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef, MovePlanOutcome,
-    MovedContainerOutcome, build_container_move_plan, move_container,
+    ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef, MoveMode,
+    MovePlanOutcome, MovedContainerOutcome, build_container_move_plan, move_container,
     rebase_container_writer_projection,
 };
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
@@ -160,7 +160,7 @@ fn run_move_against_mock(
         ),
         crate::sync::mutations::ContainerProjectionWire::from_wire(source),
         crate::sync::mutations::ContainerProjectionWire::from_wire(dest),
-        false,
+        MoveMode::Direct,
         &ctx,
         &mut known_keks,
     );

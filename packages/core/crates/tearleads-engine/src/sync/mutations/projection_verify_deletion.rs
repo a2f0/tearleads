@@ -7,10 +7,8 @@ use tearleads_core::keying::{Obligations, read_artifacts};
 
 use super::super::{SyncError, artifact_from_json, hex_lower, verify_obligations};
 use super::projection_replay::VerificationMemo;
-use super::projection_verify::parse::{
-    DeletionProjectionWire, ManifestBundleSliceWire, ProjectionVerifyTrust,
-};
-use super::projection_verify::{resolve_signer_pk, verify_served_path};
+use super::projection_verify::parse::{DeletionProjectionWire, ManifestBundleSliceWire};
+use super::projection_verify::{ProjectionVerifyTrust, resolve_signer_pk, verify_served_path};
 use crate::sync::runner::executor_authz::{
     build_optional_policies, extract_verified_container_path_json,
 };

@@ -365,9 +365,12 @@ impl RepairDocumentAncestorsStep {
     /// Records every container mutated by `ack` (primary + carried rekeys) so
     /// their locally pinned descendants are recited once repair completes.
     pub(in crate::sync) fn record_repaired_ack(&mut self, ack: &ContainerRotationAck) {
-        self.record_repaired(&ack.primary.container_id);
+        self.record_repaired(&ack.primary.head.container_id);
         for item in std::iter::once(&ack.primary).chain(ack.carried_rekeys.iter()) {
-            let pair = (item.organization_id.clone(), item.container_id.clone());
+            let pair = (
+                item.head.organization_id.clone(),
+                item.head.container_id.clone(),
+            );
             if !self.repaired_changes.contains(&pair) {
                 self.repaired_changes.push(pair);
             }

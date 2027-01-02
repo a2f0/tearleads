@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use tearleads_client::repos::containers::get_container;
 #[cfg(feature = "dev-services")]
 use tearleads_client::repos::document_attribution::list_document_verified_attribution;
-use tearleads_client::repos::transparency_pins::get_transparency_log_pin;
 use tearleads_core::encode_lower_hex;
 #[cfg(feature = "dev-services")]
 use tearleads_core::keying::base64::decode_canonical_base64;
@@ -21,15 +20,15 @@ use tearleads_core::keying::read_artifact;
 use tearleads_core::transparency::DocumentContentKeyBundleLeaf;
 use tearleads_core::transparency::{
     AccessManifestHeadLeaf, PurgeProofLeaf, TransparencyLeaf, TransparencyManifestObjectKind,
-    TransparencyProofEnvelope, TransparencyVerificationPolicy, UserDeviceStateHeadLeaf,
+    UserDeviceStateHeadLeaf,
 };
 use tearleads_engine::sync::artifact_from_json;
-use tearleads_engine::transparency::{
-    TransparencyEnforcementContext, capture_all_manifest_transparency_pins,
-    enforce_transparency_proof_and_commit,
-};
 
-use super::tests_proto_transparency::{LOG_ID, ProtoLogFixture, bundle_envelope_json};
+#[cfg(feature = "dev-services")]
+use super::tests_proto_transparency::LOG_ID;
+use super::tests_proto_transparency::{
+    ProtoLogFixture, advance_pin, bundle_envelope_json, pinned_tree_size,
+};
 use crate::auth::tests_remote_pairing_fixtures::{
     MockAuthServer, PERSONAL_ORG, RootKeys, TEST_USER_ID, answer_request, drive_workflow,
     serve_request,
@@ -58,7 +57,7 @@ use crate::test_host::NativeCallbackHost;
 
 const CHILD_ID: &str = "20000000-0000-4000-8000-0000000000c1";
 
-fn ctr_manifest_leaf(object_id: &str, manifest_hash: &str) -> TransparencyLeaf {
+pub(super) fn ctr_manifest_leaf(object_id: &str, manifest_hash: &str) -> TransparencyLeaf {
     TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
         object_kind: TransparencyManifestObjectKind::Container,
         object_id: object_id.to_owned(),
@@ -101,6 +100,24 @@ struct DeleteTapeFixture {
     child_manifest_hash: String,
     delete_req_id: u64,
     delete_event_hash: String,
+}
+
+impl DeleteTapeFixture {
+    /// Answers the delete with a proof against the pin it was sent with, a tree of 2.
+    fn answer_delete(&mut self, tree_size: usize) -> Value {
+        let purge_leaf =
+            ctr_purge_leaf(CHILD_ID, &self.child_manifest_hash, &self.delete_event_hash);
+        let idx_purge = self.fx.append(&purge_leaf);
+        let proof = self
+            .fx
+            .bundle(tree_size, 2, &self.now_iso, self.now_unix - 5, idx_purge);
+        let body = json!({
+            "containerId": CHILD_ID,
+            "deleted": true,
+            "transparencyProof": bundle_envelope_json(&proof),
+        });
+        deliver_http_json(&self.host, &mut self.state, self.delete_req_id, 200, &body)
+    }
 }
 
 /// Boots an authenticated runtime with a transparency manifest installed,
@@ -212,74 +229,36 @@ fn start_uncached_delete_to_mutation_step(seed: u8) -> DeleteTapeFixture {
 fn tape_step_machine_fetch_mutation_and_replay_across_pin_advance() {
     let mut f = start_uncached_delete_to_mutation_step(0x31);
 
-    let purge_leaf = ctr_purge_leaf(CHILD_ID, &f.child_manifest_hash, &f.delete_event_hash);
-    let idx_purge = f.fx.append(&purge_leaf);
-    let del_resp = json!({
-        "containerId": CHILD_ID,
-        "deleted": true,
-        "transparencyProof": bundle_envelope_json(
-            &f.fx.bundle(3, 2, &f.now_iso, f.now_unix - 5, idx_purge),
-        ),
-    });
-
     // Deliver the delete response: advances pin 2 -> 3, then replays step 1
     // (writer-projections step-machine fetch) and step 2 without diverging.
-    let done = deliver_http_json(&f.host, &mut f.state, f.delete_req_id, 200, &del_resp);
+    let done = f.answer_delete(3);
     let wf = &done["lastWorkflowResult"];
     assert_eq!(wf["ok"], true, "tape workflow diverged or failed: {wf}");
     assert_eq!(wf["operation"], "deleteContainer");
 
     let mut storage = HostStoragePort::new(&f.host);
     assert!(get_container(&mut storage, CHILD_ID).unwrap().is_none());
-    let pin = get_transparency_log_pin(&mut storage, LOG_ID)
-        .unwrap()
-        .unwrap();
-    assert_eq!(pin.latest_seen_checkpoint.unsigned.tree_size, 3);
+    assert_eq!(pinned_tree_size(&f.host), 3);
 }
 
 #[test]
 fn followup_401_session_refresh_preserves_server_may_have_committed() {
     let mut f = start_uncached_delete_to_mutation_step(0x41);
-    let manifest = f.fx.manifest();
 
     // Concurrently advance the durable pin 2 -> 3 while POST /delete is in flight.
     let concurrent_leaf =
         ctr_manifest_leaf("20000000-0000-4000-8000-0000000000c9", &"c".repeat(64));
     let idx_concurrent = f.fx.append(&concurrent_leaf);
-    {
-        let mut storage = HostStoragePort::new(&f.host);
-        let cap = capture_all_manifest_transparency_pins(&mut storage, &manifest).unwrap();
-        let env = TransparencyProofEnvelope {
-            logs: vec![f.fx.bundle(3, 2, &f.now_iso, f.now_unix - 8, idx_concurrent)],
-        };
-        let ctx = TransparencyEnforcementContext {
-            manifest: &manifest,
-            captured: &cap,
-            envelope: &env,
-            required_leaves: std::slice::from_ref(&concurrent_leaf),
-            required_log_ids: &[],
-            policy: TransparencyVerificationPolicy::default(),
-            trust_domain: Some("https://api.example"),
-            operation: "concurrent.advance",
-            organization_id: None,
-            now_unix_seconds: f.now_unix,
-            now_iso: &f.now_iso,
-        };
-        let _ = enforce_transparency_proof_and_commit(&mut storage, &ctx).unwrap();
-    }
+    advance_pin(
+        &f.host,
+        &f.fx,
+        f.fx.bundle(3, 2, &f.now_iso, f.now_unix - 8, idx_concurrent),
+        &concurrent_leaf,
+        (f.now_unix, &f.now_iso),
+    );
 
     // Deliver the delete 200 OK built against captured pin=2 -> schedules /proofs/consistency?first=3&second=4.
-    let purge_leaf = ctr_purge_leaf(CHILD_ID, &f.child_manifest_hash, &f.delete_event_hash);
-    let idx_purge = f.fx.append(&purge_leaf);
-    let del_resp = json!({
-        "containerId": CHILD_ID,
-        "deleted": true,
-        "transparencyProof": bundle_envelope_json(
-            &f.fx.bundle(4, 2, &f.now_iso, f.now_unix - 5, idx_purge),
-        ),
-    });
-    let pending_followup =
-        deliver_http_json(&f.host, &mut f.state, f.delete_req_id, 200, &del_resp);
+    let pending_followup = f.answer_delete(4);
     assert!(
         pending_followup["lastWorkflowResult"].is_null(),
         "workflow must wait for consistency follow-up"
@@ -489,12 +468,10 @@ fn restore_mid_session_renewal_still_enforces_transparency_proof() {
         after_ok.to_string().contains("/auth/device-state/keys"),
         "honest proof after mid-renewal restore must proceed to /auth/device-state/keys: {after_ok}"
     );
-    let pin = get_transparency_log_pin(&mut HostStoragePort::new(&tablet_ok.host), LOG_ID)
-        .unwrap()
-        .expect("verified post-restore renewal must commit transparency log pin");
     assert_eq!(
-        pin.latest_seen_checkpoint.unsigned.tree_size,
-        expected_tree_size
+        pinned_tree_size(&tablet_ok.host),
+        expected_tree_size,
+        "verified post-restore renewal must commit transparency log pin"
     );
 }
 

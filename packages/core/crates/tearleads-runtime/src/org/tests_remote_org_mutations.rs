@@ -226,6 +226,22 @@ fn remote_org_update_roster_entry() {
 }
 
 impl TestKeys {
+    /// Signs as `user_id`, with their root keys, on top of what `host` has verified.
+    pub(crate) fn signer<'a>(
+        &'a self,
+        host: &crate::test_host::NativeCallbackHost,
+        user_id: &'a str,
+    ) -> PrincipalSigner<'a> {
+        let mut storage = HostStoragePort::new(host);
+        PrincipalSigner {
+            user_id,
+            device_id: "root",
+            signing_public_key: &self.verify_key,
+            signing_secret_key: &self.sign_key,
+            checkpoints: RecipientCheckpoints::load_with_identities(&mut storage).unwrap(),
+        }
+    }
+
     /// How a group policy lists the holder of these keys, and what it wraps the
     /// group key to.
     pub(crate) fn group_member(
@@ -276,14 +292,7 @@ pub(crate) fn build_two_version_group_chain(
     let mut rng = HostRng::new(host);
     alice.verify_as(host, USER_ID);
     bob.verify_as(host, BOB_ID);
-    let mut storage = HostStoragePort::new(host);
-    let signer = PrincipalSigner {
-        user_id: USER_ID,
-        device_id: "root",
-        signing_public_key: &alice.verify_key,
-        signing_secret_key: &alice.sign_key,
-        checkpoints: RecipientCheckpoints::load_with_identities(&mut storage).unwrap(),
-    };
+    let signer = alice.signer(host, USER_ID);
     let (alice_proj, alice_tgt) = alice.group_member(USER_ID, "admin");
     let (bob_proj, bob_tgt) = bob.group_member(BOB_ID, "member");
     let g1 = build_initial_group_policy(

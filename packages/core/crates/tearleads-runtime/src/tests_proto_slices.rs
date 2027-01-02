@@ -131,7 +131,6 @@ fn proto_slice_revisions_isolate_container_contact_and_org_mutations() -> TestRe
         &SetOrgSyncPauseRequest {
             organization_id: "org-slice-1".to_owned(),
             paused: true,
-            resume_nonce: None,
         },
     )?;
     let r4 = slice_rev_map(&mut h)?;
@@ -231,21 +230,7 @@ fn assert_note_slices_include_alice_attribution(
     local_id: &str,
     peer_id: &str,
 ) -> TestRes<()> {
-    let session_snap: GetSliceSnapshotResponse = h.call(
-        "tearleads.engine.v1.EngineSliceService/GetSliceSnapshot",
-        &GetSliceSnapshotRequest {
-            params: Some(get_slice_snapshot_request::Params::DocumentSession(
-                DocumentSessionSliceParams {
-                    local_id: Some(local_id.to_owned()),
-                },
-            )),
-        },
-    )?;
-    let Some(get_slice_snapshot_response::State::DocumentSession(session_state)) =
-        session_snap.state
-    else {
-        return Err("expected DocumentSession slice".into());
-    };
+    let session_state = fetch_document_session_slice(h, local_id)?;
     assert_eq!(session_state.attribution_spans.len(), 1);
     assert_eq!(
         session_state

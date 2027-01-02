@@ -56,16 +56,8 @@ export type EngineProtoOrgMethodKey = OrgReadMethodKey | OrgWriteMethodKey;
 
 type SyncOrgProtoMethods = Pick<EngineDomainMethods, EngineProtoOrgMethodKey>;
 
-function buildSetOrgSyncPauseRequest(
-  organizationId: string,
-  paused: boolean,
-  resumeNonce: string | undefined,
-) {
-  return {
-    organizationId,
-    paused,
-    ...(resumeNonce !== undefined ? { resumeNonce } : {}),
-  };
+function buildSetOrgSyncPauseRequest(organizationId: string, paused: boolean) {
+  return { organizationId, paused };
 }
 
 function mapSetOrgSyncPauseResponse(res: {

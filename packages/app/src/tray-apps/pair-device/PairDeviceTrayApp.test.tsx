@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
 import {
   type DevicePairingCandidate,
   TwoFactorLoginError,
 } from "@tearleads/client-sdk";
+import * as enginePairingAndDevices from "@tearleads/client-sdk/engine-workflows";
 import {
   createIdentitySeedPhraseFromEntropy,
   generateIdentityKeyPairsFromSeedPhrase,
@@ -17,17 +18,11 @@ import {
   within,
 } from "@testing-library/react";
 import {
-  cleanupIdentityManagerTestEnvironment,
-  TestWebSocket,
-} from "../../../test/helpers/identity/identityManagerTestRuntime";
-import "../../../test/helpers/msw/server";
-import * as enginePairingAndDevices from "@tearleads/client-sdk/engine-workflows";
-import {
   openPairDeviceDialog,
   renderPairDeviceInRuntime,
 } from "../../../test/helpers/identity/pairDeviceTestKit";
 import { capturePairingPollInterval } from "../../../test/helpers/identity/pairingPollInterval";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
+import { isolateIdentityRuntime } from "../../../test/helpers/identity/renderInIdentityRuntime";
 import * as enginePairingInitiator from "../../providers/engine/enginePairingInitiator";
 import { TRAY_APPS } from "../registry";
 import { PairDeviceTrayApp } from "./PairDeviceTrayApp";
@@ -39,10 +34,9 @@ const PAIRING_SAMPLE = {
   token: "tearleads-pair:v1:tray-token",
 } as const;
 
-const originalWebSocket = globalThis.WebSocket;
-const activeSpies: Array<{ mockRestore(): void }> = [];
+const restores = isolateIdentityRuntime();
 function trackSpy<T extends { mockRestore(): void }>(spy: T): T {
-  activeSpies.push(spy);
+  restores.push(spy);
   return spy;
 }
 
@@ -77,14 +71,6 @@ async function setupApprovedTargetPairing(entropyByte: number, userId: string) {
   ).mockResolvedValue({ pairingId: PAIRING_SAMPLE.pairingId });
   return { targetFingerprint, targetSeed };
 }
-beforeEach(() => Reflect.set(globalThis, "WebSocket", TestWebSocket));
-afterEach(async () => {
-  while (activeSpies.length > 0) {
-    activeSpies.pop()?.mockRestore();
-  }
-  await cleanupIdentityManagerTestEnvironment();
-  Reflect.set(globalThis, "WebSocket", originalWebSocket);
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 test("opens pair-this-device directly when unauthenticated and offers both directions once authenticated or seedless", async () => {
   const { tearleads, view } =
@@ -234,167 +220,159 @@ test("supports switching between both directions with mouse and keyboard, cancel
 
 test("completes pair-this-device from the tray dialog and shows paired confirmation", async () => {
   const pollCapture = capturePairingPollInterval();
+  restores.push(pollCapture.restore);
+  const { getLogs, tearleads, view } =
+    await renderPairDeviceInRuntime(PairDeviceTrayApp);
+  const { targetFingerprint, targetSeed } = await setupApprovedTargetPairing(
+    0x41,
+    "user-paired",
+  );
+  trackSpy(
+    spyOn(enginePairingAndDevices, "finishEngineDevicePairing"),
+  ).mockImplementation(async () => {
+    await tearleads.identity.importSeedPhrase(targetSeed);
+    tearleads.session.setContext({
+      authToken: "paired-token",
+      isAuthenticated: true,
+      organizationId: "org-paired",
+      userId: "user-paired",
+    });
+    return {
+      deviceId: "dev12345-1111-4111-8111-111111111111",
+      signingFingerprint: targetFingerprint,
+      status: "paired",
+      userId: "user-paired",
+    };
+  });
 
-  try {
-    const { getLogs, tearleads, view } =
-      await renderPairDeviceInRuntime(PairDeviceTrayApp);
-    const { targetFingerprint, targetSeed } = await setupApprovedTargetPairing(
-      0x41,
-      "user-paired",
+  const trigger = await view.findByRole("button", { name: "Pair Device" });
+  trigger.focus();
+  openPairDeviceDialog(view);
+  const dialog = view.getByRole("dialog", { name: "Pair this device" });
+  await waitFor(() => {
+    expect(within(dialog).getByText("QWER-TYUI")).toBeTruthy();
+    expect(pollCapture.hasPoll()).toBe(true);
+  });
+
+  await act(async () => {
+    pollCapture.poll();
+    await Promise.resolve();
+  });
+  await waitFor(() => {
+    expect(within(dialog).getByText("Confirm account to join")).toBeTruthy();
+  });
+
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Pair with this account" }),
     );
-    trackSpy(
-      spyOn(enginePairingAndDevices, "finishEngineDevicePairing"),
-    ).mockImplementation(async () => {
-      await tearleads.identity.importSeedPhrase(targetSeed);
-      tearleads.session.setContext({
-        authToken: "paired-token",
-        isAuthenticated: true,
-        organizationId: "org-paired",
-        userId: "user-paired",
-      });
-      return {
-        deviceId: "dev12345-1111-4111-8111-111111111111",
-        signingFingerprint: targetFingerprint,
-        status: "paired",
-        userId: "user-paired",
-      };
-    });
+    await Promise.resolve();
+  });
 
-    const trigger = await view.findByRole("button", { name: "Pair Device" });
-    trigger.focus();
-    openPairDeviceDialog(view);
-    const dialog = view.getByRole("dialog", { name: "Pair this device" });
-    await waitFor(() => {
-      expect(within(dialog).getByText("QWER-TYUI")).toBeTruthy();
-      expect(pollCapture.hasPoll()).toBe(true);
-    });
+  const pairedDialog = await view.findByRole("dialog", {
+    name: "Device paired",
+  });
+  expect(
+    within(pairedDialog).getByText(
+      "This device (dev12345) is now paired and signed in.",
+    ),
+  ).toBeTruthy();
+  expect(getLogs()).toContain("Paired this device (dev12345)");
 
-    await act(async () => {
-      pollCapture.poll();
-      await Promise.resolve();
-    });
-    await waitFor(() => {
-      expect(within(dialog).getByText("Confirm account to join")).toBeTruthy();
-    });
-
-    await act(async () => {
-      fireEvent.click(
-        within(dialog).getByRole("button", { name: "Pair with this account" }),
-      );
-      await Promise.resolve();
-    });
-
-    const pairedDialog = await view.findByRole("dialog", {
-      name: "Device paired",
-    });
-    expect(
-      within(pairedDialog).getByText(
-        "This device (dev12345) is now paired and signed in.",
-      ),
-    ).toBeTruthy();
-    expect(getLogs()).toContain("Paired this device (dev12345)");
-
-    fireEvent.click(within(pairedDialog).getByRole("button", { name: "Done" }));
-    expect(view.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(trigger);
-  } finally {
-    pollCapture.restore();
-  }
+  fireEvent.click(within(pairedDialog).getByRole("button", { name: "Done" }));
+  expect(view.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
 });
 
 test("switches from an active account via pair-this-device through 2FA without closing the dialog", async () => {
   const pollCapture = capturePairingPollInterval();
+  restores.push(pollCapture.restore);
+  const { tearleads, view } = await renderPairDeviceInRuntime(
+    PairDeviceTrayApp,
+    0x42,
+  );
+  const originalFingerprint = tearleads.identity.signingFingerprint;
+  if (!originalFingerprint) throw new Error("expected initial fingerprint");
 
-  try {
-    const { tearleads, view } = await renderPairDeviceInRuntime(
-      PairDeviceTrayApp,
-      0x42,
-    );
-    const originalFingerprint = tearleads.identity.signingFingerprint;
-    if (!originalFingerprint) throw new Error("expected initial fingerprint");
-
-    const { targetFingerprint, targetSeed } = await setupApprovedTargetPairing(
-      0x43,
-      "user-b",
-    );
-    let finishAttempt = 0;
-    const finishPairing = trackSpy(
-      spyOn(enginePairingAndDevices, "finishEngineDevicePairing"),
-    ).mockImplementation(async (_client, _sdk, _pairingId, _fp, options) => {
-      finishAttempt += 1;
-      if (finishAttempt === 1) {
-        throw new TwoFactorLoginError("two_factor_required");
-      }
-      expect(options).toEqual({
-        twoFactor: { code: "654321", method: "totp", rememberDevice: false },
-      });
-      await tearleads.identity.importSeedPhrase(targetSeed);
-      tearleads.session.setContext({
-        authToken: "target-token",
-        isAuthenticated: true,
-        organizationId: "org-b",
-        userId: "user-b",
-      });
-      return {
-        deviceId: "dev99999-1111-4111-8111-111111111111",
-        signingFingerprint: targetFingerprint,
-        status: "paired",
-        userId: "user-b",
-      };
+  const { targetFingerprint, targetSeed } = await setupApprovedTargetPairing(
+    0x43,
+    "user-b",
+  );
+  let finishAttempt = 0;
+  const finishPairing = trackSpy(
+    spyOn(enginePairingAndDevices, "finishEngineDevicePairing"),
+  ).mockImplementation(async (_client, _sdk, _pairingId, _fp, options) => {
+    finishAttempt += 1;
+    if (finishAttempt === 1) {
+      throw new TwoFactorLoginError("two_factor_required");
+    }
+    expect(options).toEqual({
+      twoFactor: { code: "654321", method: "totp", rememberDevice: false },
     });
+    await tearleads.identity.importSeedPhrase(targetSeed);
+    tearleads.session.setContext({
+      authToken: "target-token",
+      isAuthenticated: true,
+      organizationId: "org-b",
+      userId: "user-b",
+    });
+    return {
+      deviceId: "dev99999-1111-4111-8111-111111111111",
+      signingFingerprint: targetFingerprint,
+      status: "paired",
+      userId: "user-b",
+    };
+  });
 
-    openPairDeviceDialog(view);
-    const dialog = view.getByRole("dialog", { name: "Pair Device" });
+  openPairDeviceDialog(view);
+  const dialog = view.getByRole("dialog", { name: "Pair Device" });
+  fireEvent.click(
+    within(dialog).getByRole("tab", { name: "Pair this device" }),
+  );
+  await waitFor(() => {
+    expect(within(dialog).getByText("QWER-TYUI")).toBeTruthy();
+    expect(pollCapture.hasPoll()).toBe(true);
+  });
+
+  await act(async () => {
+    pollCapture.poll();
+    await Promise.resolve();
+  });
+  await waitFor(() => {
+    expect(within(dialog).getByText("Confirm account to join")).toBeTruthy();
+  });
+
+  await act(async () => {
     fireEvent.click(
-      within(dialog).getByRole("tab", { name: "Pair this device" }),
+      within(dialog).getByRole("button", { name: "Pair with this account" }),
     );
-    await waitFor(() => {
-      expect(within(dialog).getByText("QWER-TYUI")).toBeTruthy();
-      expect(pollCapture.hasPoll()).toBe(true);
-    });
+    await Promise.resolve();
+  });
 
-    await act(async () => {
-      pollCapture.poll();
-      await Promise.resolve();
-    });
-    await waitFor(() => {
-      expect(within(dialog).getByText("Confirm account to join")).toBeTruthy();
-    });
+  // Dialog stayed open through the 2FA rollback and now asks for the 2FA code.
+  await waitFor(() => {
+    expect(within(dialog).getByText("Verify two-factor code")).toBeTruthy();
+  });
+  expect(tearleads.identity.signingFingerprint).toBe(originalFingerprint);
 
-    await act(async () => {
-      fireEvent.click(
-        within(dialog).getByRole("button", { name: "Pair with this account" }),
-      );
-      await Promise.resolve();
-    });
+  fireEvent.change(within(dialog).getByPlaceholderText("123456"), {
+    target: { value: "654321" },
+  });
+  await act(async () => {
+    fireEvent.click(within(dialog).getByRole("button", { name: "Verify" }));
+    await Promise.resolve();
+  });
 
-    // Dialog stayed open through the 2FA rollback and now asks for the 2FA code.
-    await waitFor(() => {
-      expect(within(dialog).getByText("Verify two-factor code")).toBeTruthy();
-    });
-    expect(tearleads.identity.signingFingerprint).toBe(originalFingerprint);
-
-    fireEvent.change(within(dialog).getByPlaceholderText("123456"), {
-      target: { value: "654321" },
-    });
-    await act(async () => {
-      fireEvent.click(within(dialog).getByRole("button", { name: "Verify" }));
-      await Promise.resolve();
-    });
-
-    const pairedDialog = await view.findByRole("dialog", {
-      name: "Device paired",
-    });
-    expect(finishPairing).toHaveBeenCalledTimes(2);
-    expect(tearleads.identity.signingFingerprint).toBe(targetFingerprint);
-    expect(
-      within(pairedDialog).getByText(
-        "This device (dev99999) is now paired and signed in.",
-      ),
-    ).toBeTruthy();
-  } finally {
-    pollCapture.restore();
-  }
+  const pairedDialog = await view.findByRole("dialog", {
+    name: "Device paired",
+  });
+  expect(finishPairing).toHaveBeenCalledTimes(2);
+  expect(tearleads.identity.signingFingerprint).toBe(targetFingerprint);
+  expect(
+    within(pairedDialog).getByText(
+      "This device (dev99999) is now paired and signed in.",
+    ),
+  ).toBeTruthy();
 });
 
 test("approves another device from the tray dialog and supports pairing another in sequence", async () => {

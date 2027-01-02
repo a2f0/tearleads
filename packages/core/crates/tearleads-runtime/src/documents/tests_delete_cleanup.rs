@@ -2,9 +2,7 @@
 
 use serde_json::json;
 use tearleads_client::ports::{BulkCryptoPort as _, SqlQuery, SqlValue, StoragePort as _};
-use tearleads_client::repos::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
-};
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, upsert_local_intent};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1 as pb;
@@ -17,9 +15,9 @@ use crate::test_host::{
     NativeCallbackHost, assert_proto_cmd_err_tag, attachment_input_proto, call_proto,
     call_proto_err, delete_document_proto, deliver_http_json_proto,
     init_sync_session as init_sync_session_for, install_blob_key_proto,
-    last_remote_workflow_result, queue_doc_sync_proto, read_blob_proto, save_doc_proto_req,
-    save_note_proto, set_org_sync_pause_proto, setup_migrated_host, sync_step_proto,
-    upsert_container_proto, write_blob_proto,
+    last_remote_workflow_result, pending_intent, queue_doc_sync_proto, read_blob_proto,
+    save_doc_proto_req, save_note_proto, set_org_sync_pause_proto, setup_migrated_host,
+    sync_step_proto, upsert_container_proto, write_blob_proto,
 };
 
 fn exec_raw(
@@ -80,25 +78,10 @@ fn pending_placement_intent(
     local: &str,
     target: &str,
 ) -> LocalIntentRecord {
+    let kind = (LocalIntentLane::DocumentPlacement, "document.move");
     LocalIntentRecord {
-        id: id.to_owned(),
-        lane: LocalIntentLane::DocumentPlacement,
-        intent_type: "document.move".to_owned(),
-        subject_id: subject.to_owned(),
         local_id: Some(local.to_owned()),
-        target_container_id: target.to_owned(),
-        source_container_id: None,
-        replace_linked_containers: false,
-        remote_container_id: None,
-        remote_metadata_document_id: None,
-        remote_metadata_access_state_hash: None,
-        sync_status: LocalIntentSyncStatus::Pending,
-        hold: LocalIntentHold::None,
-        failure_code: None,
-        last_error: None,
-        last_attempted_at: None,
-        created_at: "2026-04-01T00:00:00Z".to_owned(),
-        updated_at: "2026-04-01T00:00:00Z".to_owned(),
+        ..pending_intent(id, kind, subject, target, "2026-04-01T00:00:00Z")
     }
 }
 

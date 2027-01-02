@@ -2,8 +2,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::HashMap;
-
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_proto::engine::v1::{
     DocumentSyncStatus, LoadDocumentSyncStateRequest, LoadDocumentSyncStateResponse,
@@ -12,7 +10,7 @@ use tearleads_proto::engine::v1::{
 use crate::containers::tests_proto_containers::{TestRes, boot_root, create_child};
 use crate::host_bridge::HostStoragePort;
 use crate::queries::commands_pending_writes::list_waiting_writes;
-use crate::queries::tests_proto_queries::{query_rpc, save_doc};
+use crate::queries::tests_proto_queries::{query_rpc, save_note};
 use crate::tests_proto_dispatch::ProtoHarness;
 
 const EDIT_ERROR: &str = "The edit was refused.";
@@ -50,15 +48,7 @@ fn seed_folder_and_note(local_id: &str) -> TestRes<(ProtoHarness, String)> {
         .container
         .ok_or("missing child container")?
         .id;
-    let _ = save_doc(
-        &mut h,
-        local_id,
-        &folder,
-        "note",
-        Some("Note 1"),
-        HashMap::new(),
-        Vec::new(),
-    )?;
+    save_note(&mut h, local_id, &folder, "Note 1")?;
     Ok((h, folder))
 }
 
@@ -253,15 +243,7 @@ fn load_document_sync_state_covers_remotely_purged_and_local_only() -> TestRes<(
     );
     assert_eq!(purged.category.as_deref(), Some("access-lost"));
 
-    let _ = save_doc(
-        &mut h,
-        "note-local",
-        &folder,
-        "note",
-        Some("Local"),
-        HashMap::new(),
-        Vec::new(),
-    )?;
+    save_note(&mut h, "note-local", &folder, "Local")?;
     clear_queued_updates(&h, "note-local")?;
     assert_eq!(
         summary(&doc_state(&mut h, "note-local")?),

@@ -1,6 +1,8 @@
-import { expect, mock, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
 import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
+import { createMockEngineClient } from "../../../test/helpers/engine/mockEngineClient";
 import { renderPairingAndRecoveryActions } from "../../../test/helpers/identity/renderPairingAndRecoveryActions";
+import * as enginePairingInitiator from "../engine/enginePairingInitiator";
 import type { useTearleads } from "../sdk/TearleadsProvider";
 
 const SEED_PHRASE_55 = createIdentitySeedPhraseFromEntropy(
@@ -9,12 +11,13 @@ const SEED_PHRASE_55 = createIdentitySeedPhraseFromEntropy(
 
 function renderGuardActions(options: {
   readonly signingFingerprint: string | null;
-  readonly transitionInFlight: boolean;
+  readonly inFlight?: "generation" | "transition";
 }) {
   const ensureIdentityDatabaseReady = mock(async () => undefined);
   const persistLocalIdentity = mock(async () => undefined);
   const setTransitionInFlight = mock(() => undefined);
-  const transitionInFlightRef = { current: options.transitionInFlight };
+  const generationInFlight = { current: options.inFlight === "generation" };
+  const transitionInFlightRef = { current: options.inFlight === "transition" };
   const generationIdRef = { current: 1 };
   const tearleads = {
     devices: {
@@ -38,6 +41,7 @@ function renderGuardActions(options: {
   const { result } = renderPairingAndRecoveryActions({
     ensureIdentityDatabaseReady,
     generationIdRef,
+    generationInFlight,
     persistLocalIdentity,
     setTransitionInFlight,
     tearleads,
@@ -48,7 +52,7 @@ function renderGuardActions(options: {
     actions: result.current,
     ensureIdentityDatabaseReady,
     generationIdRef,
-    transitionInFlightRef,
+    setTransitionInFlight,
   };
 }
 
@@ -70,20 +74,20 @@ async function expectBothActionsRefused(
   assertUnchanged();
 }
 
-test("rejects pairing and recovery when another transition is in flight without touching the database", async () => {
-  const harness = renderGuardActions({
-    signingFingerprint: null,
-    transitionInFlight: true,
-  });
-  await expectBothActionsRefused(harness, () => {
-    expect(harness.transitionInFlightRef.current).toBe(true);
-  });
-});
+test.each(["generation", "transition"] as const)(
+  "rejects pairing and recovery during another %s without touching the database",
+  async (inFlight) => {
+    const harness = renderGuardActions({ inFlight, signingFingerprint: null });
+    await expectBothActionsRefused(harness, () => {
+      expect(harness.setTransitionInFlight).not.toHaveBeenCalled();
+      expect(harness.generationIdRef.current).toBe(1);
+    });
+  },
+);
 
 test("refuses active-identity mismatch before switching the database", async () => {
   const harness = renderGuardActions({
     signingFingerprint: "9".repeat(64),
-    transitionInFlight: false,
   });
   await expectBothActionsRefused(harness, () => {
     expect(harness.generationIdRef.current).toBe(1);
@@ -160,6 +164,53 @@ test("runs database preparation, SDK completion, and local persistence in order 
   expect(transitionInFlightRef.current).toBe(false);
   expect(generationIdRef.current).toBe(3);
 });
+
+test.each([
+  ["the engine completes it", { client: true, rustEngineBacked: true }],
+  ["an engine that is open completes it", { client: true }],
+  ["without an engine, the SDK completes it", {}],
+])(
+  "pairing: %s",
+  async (_, host: { client?: boolean; rustEngineBacked?: boolean }) => {
+    const order: string[] = [];
+    const paired = { reason: "stop", status: "unavailable" } as const;
+    const complete = spyOn(
+      enginePairingInitiator,
+      "completeRustEngineDevicePairing",
+    ).mockImplementation(async () => {
+      order.push("engine");
+      return paired;
+    });
+    try {
+      const { client } = createMockEngineClient();
+      const { result } = renderPairingAndRecoveryActions({
+        ensureIdentityDatabaseReady: async () => {
+          order.push("database");
+        },
+        getEngineClient: () => (host.client ? client : null),
+        persistLocalIdentity: async () => undefined,
+        rustEngineBacked: host.rustEngineBacked,
+        tearleads: {
+          devices: {
+            finishPairing: async () => {
+              order.push("SDK");
+              return paired;
+            },
+          },
+          identity: { signingFingerprint: null },
+        } as unknown as ReturnType<typeof useTearleads>,
+      });
+      await result.current.completeDevicePairing("pairing-1", "a".repeat(64));
+    } finally {
+      complete.mockRestore();
+    }
+    // The engine opens the identity's database by itself.
+    expect(order).toEqual([
+      ...(host.rustEngineBacked ? [] : ["database"]),
+      host.client ? "engine" : "SDK",
+    ]);
+  },
+);
 
 test("recovery detects a descriptor only when none is given", async () => {
   const received: unknown[] = [];

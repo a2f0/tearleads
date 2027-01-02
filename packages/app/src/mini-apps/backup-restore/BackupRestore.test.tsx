@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   BACKUP_HEADER_SIZE,
   backupFileRequiresPassword,
@@ -13,12 +13,9 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { createDeferred } from "../../../test/helpers/deferred";
-import {
-  cleanupIdentityManagerTestEnvironment,
-  createIdentityManagerHostConfig,
-  TestWebSocket,
-} from "../../../test/helpers/identity/identityManagerTestRuntime";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
+import { engineWithDispatch } from "../../../test/helpers/engine/engineWith";
+import { createIdentityManagerHostConfig } from "../../../test/helpers/identity/identityManagerTestRuntime";
+import { isolateIdentityRuntime } from "../../../test/helpers/identity/renderInIdentityRuntime";
 import type { AppHostConfig } from "../../host/AppHostConfig";
 import { AppRuntimeProvider } from "../../providers/AppRuntimeProvider";
 import {
@@ -28,19 +25,12 @@ import {
 import { useIdentity } from "../../providers/identity/IdentityProvider";
 import { BackupRestoreApp } from "./BackupRestoreApp";
 
-const originalWebSocket = globalThis.WebSocket;
 // Real Rust WASM PBKDF2-HMAC-SHA-256 (600,000 iterations) backup key derivation
 // can exceed Testing Library's default 1,000ms waitFor timeout on shared CI runners.
 const BACKUP_CRYPTO_WAIT_OPTIONS = { timeout: 10_000 } as const;
 const BACKUP_CRYPTO_TEST_TIMEOUT_MS = 30_000;
 
-beforeAll(() => {
-  Reflect.set(globalThis, "WebSocket", TestWebSocket);
-});
-afterAll(() => {
-  Reflect.set(globalThis, "WebSocket", originalWebSocket);
-});
-afterEach(cleanupIdentityManagerTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+isolateIdentityRuntime();
 
 type LeftOut = Partial<Record<"droppedFileCount" | "droppedMoveCount", number>>;
 
@@ -50,20 +40,15 @@ function leavingOut(hostConfig: AppHostConfig, leftOut: LeftOut) {
   if (!createEngineClient) throw new Error("This host has no engine.");
   return hostConfig.withOverrides({
     createEngineClient: async (...input) => {
-      const client = await createEngineClient(...input);
-      const dispatch: typeof client.dispatch = async (...command) => {
-        const answer = await client.dispatch(...command);
-        return answer.kind === "backupRestored"
-          ? { ...answer, result: { ...answer.result, ...leftOut } }
-          : answer;
-      };
-      return new Proxy(client, {
-        get: (target, key) => {
-          if (key === "dispatch") return dispatch;
-          const value = Reflect.get(target, key);
-          return typeof value === "function" ? value.bind(target) : value;
+      return engineWithDispatch(
+        await createEngineClient(...input),
+        async (command, send) => {
+          const answer = await send(command);
+          return answer.kind === "backupRestored"
+            ? { ...answer, result: { ...answer.result, ...leftOut } }
+            : answer;
         },
-      });
+      );
     },
   });
 }

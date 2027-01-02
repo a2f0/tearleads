@@ -7,7 +7,7 @@ use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::attachments::{PendingAttachmentRecord, upsert_pending_attachment};
 use tearleads_client::repos::documents::DocumentRecord;
 use tearleads_client::repos::history::list_queued_history_updates;
-use tearleads_client::repos::org_ops::write_org_sync_pause_change;
+use tearleads_client::repos::org_ops::write_org_sync_pauses;
 use tearleads_engine::sync::crypto_records::decrypt_document_loro_update;
 
 use super::*;
@@ -305,7 +305,7 @@ fn a_false_deletion_recovers_while_another_organization_is_paused() {
     device.record_deletion(FOREIGN_ORG, false);
 
     let paused = StringSet::from([ORG_ID.to_owned()]);
-    write_org_sync_pause_change(&mut device.storage(), &paused, &[ORG_ID.to_owned()], &[]).unwrap();
+    write_org_sync_pauses(&mut device.storage(), &paused).unwrap();
     device.start_and_serve();
     assert_eq!(
         (device.checks(), device.deleted_in()),
@@ -315,13 +315,7 @@ fn a_false_deletion_recovers_while_another_organization_is_paused() {
     );
 
     let paused = StringSet::from([paused_other.to_owned()]);
-    write_org_sync_pause_change(
-        &mut device.storage(),
-        &paused,
-        &[paused_other.to_owned()],
-        &[(ORG_ID.to_owned(), "resume-1".to_owned())],
-    )
-    .unwrap();
+    write_org_sync_pauses(&mut device.storage(), &paused).unwrap();
     device.asked.clear();
     device.start_and_serve();
     assert_eq!(device.checks(), 1, "{:?}", device.paths());
