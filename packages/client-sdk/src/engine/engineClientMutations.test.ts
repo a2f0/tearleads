@@ -9,7 +9,7 @@ import type { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLo
 import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/dispatch/coLocatedRustAsyncDispatch";
 import { createDirectEngineTransport } from "./directEngineTransport";
 import { createEngineClient } from "./engineClient";
-import { expectRequestChecks } from "./engineClient.testUtils";
+import { answerOf, expectRequestChecks } from "./engineClient.testUtils";
 import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
 import { createRemoteEngineTransport } from "./remoteEngineTransport";
 
@@ -374,7 +374,7 @@ describe("EngineClient device-first mutations, seed, protocol validators, and di
           });
           expect(seeded.kind).toBe("localContinuitySeeded");
 
-          const verified = await client.dispatch({
+          const verified = await answerOf("localSeedVerified", client, {
             method: "seedVerifyLocal",
             params: {
               assets,
@@ -383,10 +383,7 @@ describe("EngineClient device-first mutations, seed, protocol validators, and di
               writerUserId: "user-sdk-1",
             },
           });
-          expect(verified.kind).toBe("localSeedVerified");
-          if (verified.kind === "localSeedVerified") {
-            expect(verified.result.verified).toBe(true);
-          }
+          expect(verified.result.verified).toBe(true);
         } finally {
           await client.close();
         }

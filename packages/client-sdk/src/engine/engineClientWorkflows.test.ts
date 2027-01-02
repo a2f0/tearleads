@@ -4,7 +4,6 @@ import {
   isNativeLibraryAvailable,
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
-import type { CoLocatedSyncNetworkOptions } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
 import { waitFor } from "../sqlite/engine-worker/tests/coLocatedEngine.testUtils";
 import {
   createDirectEngineTransport,
@@ -13,7 +12,7 @@ import {
   type EngineClientCommandResult,
   type EngineWasmSyncStatus,
 } from ".";
-import { jsonResponse } from "./engineClient.testUtils";
+import { answerOf, recordedFetch } from "./engineClient.testUtils";
 
 const hasNative = isNativeLibraryAvailable();
 
@@ -53,13 +52,8 @@ describe.if(hasNative)(
         runtimePeerSeed: "sdk-wf-dst",
       });
       const statuses: EngineWasmSyncStatus[] = [];
-      const fetchCalls: string[] = [];
-      const fetchImpl: NonNullable<
-        CoLocatedSyncNetworkOptions["fetchImpl"]
-      > = async (input) => {
-        const url = typeof input === "string" ? input : String(input);
-        fetchCalls.push(url);
-        const body = url.endsWith("/auth/sessions")
+      const { fetchImpl, urls: fetchCalls } = recordedFetch((url) =>
+        url.endsWith("/auth/sessions")
           ? {
               sessions: [
                 {
@@ -78,9 +72,8 @@ describe.if(hasNative)(
               ? { managementUrl: "https://stripe.test/portal" }
               : url.includes("/root/reports/revenuecat-events")
                 ? { events: [], nextCursor: null }
-                : { generatedAt: "2026-04-01T00:00:00.000Z", jobs: [] };
-        return jsonResponse(body);
-      };
+                : { generatedAt: "2026-04-01T00:00:00.000Z", jobs: [] },
+      );
 
       const srcClient = createEngineClient(
         createDirectEngineTransport(srcHost, {
@@ -365,14 +358,11 @@ describe.if(hasNative)(
             text: "remote blame body",
           },
         });
-        const attr = await client.dispatch({
+        const attr = await answerOf("documentAttribution", client, {
           method: "listDocumentAttribution",
           params: { localId: "doc-r1" },
         });
-        expect(attr.kind).toBe("documentAttribution");
-        if (attr.kind === "documentAttribution") {
-          expect(attr.result.localId).toBe("doc-r1");
-        }
+        expect(attr.result.localId).toBe("doc-r1");
 
         const blame = await client.dispatch({
           method: "inspectDocumentBlame",
@@ -380,14 +370,11 @@ describe.if(hasNative)(
         });
         expect(blame.kind).toBe("documentBlame");
 
-        const usage = await client.dispatch({
+        const usage = await answerOf("orgDeviceDataUsage", client, {
           method: "measureOrgDeviceDataUsage",
           organizationId: "org-r1",
         });
-        expect(usage.kind).toBe("orgDeviceDataUsage");
-        if (usage.kind === "orgDeviceDataUsage") {
-          expect(usage.usage.documents.documentCount).toBeGreaterThanOrEqual(1);
-        }
+        expect(usage.usage.documents.documentCount).toBeGreaterThanOrEqual(1);
 
         const pubBytes = new Uint8Array(32).fill(0x66);
         const fp = createHash("sha256").update(pubBytes).digest("hex");
@@ -429,21 +416,18 @@ describe.if(hasNative)(
             method: "remoteRootBillingAdmin",
           }),
         );
-        const remoteBillStart = await client.dispatch({
+        const remoteBillStart = await answerOf("syncStatus", client, {
           input: { action: "getManagementUrl", organizationId: "org-r1" },
           method: "remoteBillingWorkflow",
         });
-        expect(remoteBillStart.kind).toBe("syncStatus");
-        if (remoteBillStart.kind === "syncStatus") {
-          const http = remoteBillStart.status.effects.find(
-            (e) => e.type === "sendHttp",
+        const http = remoteBillStart.status.effects.find(
+          (e) => e.type === "sendHttp",
+        );
+        expect(http?.type).toBe("sendHttp");
+        if (http?.type === "sendHttp") {
+          expect(http.url).toBe(
+            "https://api.example.test/organizations/org-r1/billing/management-url",
           );
-          expect(http?.type).toBe("sendHttp");
-          if (http?.type === "sendHttp") {
-            expect(http.url).toBe(
-              "https://api.example.test/organizations/org-r1/billing/management-url",
-            );
-          }
         }
       } finally {
         await client.close();

@@ -15,8 +15,6 @@
     "packages/app/src/stores/document-history": 122,
     "packages/app/test/helpers": 105,
     "packages/bob-and-alice/src/harness": 190,
-    "packages/client-sdk/src/engine": 110,
-    "packages/client-sdk/src/engine-workflows/auth": 114,
     "packages/client-sdk/src/engine-workflows/org": 132,
     "packages/client-sdk/src/sqlite/engine-worker": 184,
     "packages/client-sdk/src/sqlite/engine-worker/dispatch": 155,

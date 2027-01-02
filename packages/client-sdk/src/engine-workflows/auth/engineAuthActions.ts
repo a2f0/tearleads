@@ -8,18 +8,21 @@ import { LegalTermsOutdatedError } from "../../workflows/registration/legalTerms
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import {
   isPlainRecord,
-  readNonEmptyString,
   readRecordField,
+  readTextField,
   runEngineRemoteAuthWorkflow,
 } from "../engineRemoteWorkflow";
 import type { ProvisionedSystemContainerSpec } from "../org/defaultProvisionedSystemContainers";
 import { DEFAULT_PROVISIONED_SYSTEM_CONTAINERS } from "../org/defaultProvisionedSystemContainers";
-import { signInRefusalOf, signInWithEngine } from "./engineAuthLoginHelpers";
+import {
+  signInRefusalOf,
+  signInWithEngine,
+  startSignedOutWithRootKeys,
+} from "./engineAuthLoginHelpers";
 import {
   applyAuthenticatedEngineSession,
   clearEngineSessionAuth,
   ensureAuthenticatedEngineSyncSession,
-  ensureUnauthenticatedEngineSyncActive,
   mapDeviceDescriptorInput,
   mapSessionTwoFactorInput,
   readEngineBoundUserId,
@@ -33,10 +36,7 @@ import {
   type RemoteEngineLogoutOutcome,
   trackSubsequentAuthenticatedSignIn,
 } from "./engineDeviceLogout";
-import {
-  ensureEngineRootIdentity,
-  retryOnceOnStaleEngineRootIdentity,
-} from "./engineOpenIdentity";
+import { retryOnceOnStaleEngineRootIdentity } from "./engineOpenIdentity";
 import { engineLocalRootContainerId } from "./engineSessionRoot";
 
 function asStringArray(value: unknown): string[] {
@@ -64,7 +64,7 @@ async function finalizeEngineLogin(
   data: Readonly<Record<string, unknown>>,
 ): Promise<boolean> {
   const applied = applyAuthenticatedEngineSession(tearleads, data);
-  const resolvedUserId = readNonEmptyString(readRecordField(data, "userId"));
+  const resolvedUserId = readTextField(data, "userId");
   if (applied && resolvedUserId) {
     await recordEngineIdentityAccountBinding(
       client,
@@ -248,11 +248,10 @@ async function applyRegisteredEngineOutcome(
   acceptedLegalTermsVersion: string,
   data: Readonly<Record<string, unknown>>,
 ): Promise<EngineRegisterOutcome> {
-  const outcome = readNonEmptyString(readRecordField(data, "outcome"));
+  const outcome = readTextField(data, "outcome");
   if (outcome === "legal_terms_outdated") {
     throw new LegalTermsOutdatedError(
-      readNonEmptyString(readRecordField(data, "acceptedVersion")) ??
-        acceptedLegalTermsVersion,
+      readTextField(data, "acceptedVersion") ?? acceptedLegalTermsVersion,
     );
   }
   if (outcome === "duplicate_signing_key") {
@@ -261,13 +260,9 @@ async function applyRegisteredEngineOutcome(
   if (outcome !== "registered") {
     return null;
   }
-  const userId = readNonEmptyString(readRecordField(data, "userId"));
-  const organizationId = readNonEmptyString(
-    readRecordField(data, "organizationId"),
-  );
-  const loginChallenge = readNonEmptyString(
-    readRecordField(data, "loginChallenge"),
-  );
+  const userId = readTextField(data, "userId");
+  const organizationId = readTextField(data, "organizationId");
+  const loginChallenge = readTextField(data, "loginChallenge");
   if (!userId || !loginChallenge) {
     return null;
   }
@@ -370,23 +365,12 @@ export async function registerViaEngine(
             signingFingerprint,
             engineLocalRootContainerId(tearleads),
           ),
-          {
-            beforeStart: async () => {
-              if (!isCurrent()) return;
-              await ensureUnauthenticatedEngineSyncActive(
-                client,
-                apiBaseUrl,
-                signingFingerprint,
-              );
-              if (!isCurrent()) return;
-              await ensureEngineRootIdentity(
-                client,
-                identitySnapshot,
-                isCurrent,
-              );
-            },
-            mayStart: () => isCurrent(),
-          },
+          startSignedOutWithRootKeys(
+            client,
+            apiBaseUrl,
+            identitySnapshot,
+            isCurrent,
+          ),
         ),
       () => isCurrent(),
     );
@@ -433,20 +417,18 @@ export async function listEngineSessions(
   const sessions: UserSession[] = [];
   for (const entry of raw) {
     if (!isPlainRecord(entry)) continue;
-    const id = readNonEmptyString(readRecordField(entry, "id"));
+    const id = readTextField(entry, "id");
     if (!id) continue;
     sessions.push({
-      createdAt: readNonEmptyString(readRecordField(entry, "createdAt")) ?? "",
-      deviceId: readNonEmptyString(readRecordField(entry, "deviceId")),
+      createdAt: readTextField(entry, "createdAt") ?? "",
+      deviceId: readTextField(entry, "deviceId"),
       id,
       ipAddresses: asStringArray(readRecordField(entry, "ipAddresses")),
       isCurrent: readRecordField(entry, "isCurrent") === true,
-      lastActiveAt:
-        readNonEmptyString(readRecordField(entry, "lastActiveAt")) ?? "",
-      lastActiveIp: readNonEmptyString(readRecordField(entry, "lastActiveIp")),
+      lastActiveAt: readTextField(entry, "lastActiveAt") ?? "",
+      lastActiveIp: readTextField(entry, "lastActiveIp"),
       signingKeyFingerprint:
-        readNonEmptyString(readRecordField(entry, "signingKeyFingerprint")) ??
-        "",
+        readTextField(entry, "signingKeyFingerprint") ?? "",
     });
   }
   return sessions;
