@@ -69,42 +69,39 @@ test("Delete Account requires phrase and 2FA, recovers from invalid code, wipes 
     },
   };
 
-  const { identityState, tearleads, view } = await renderDeleteAccountHarness(
-    restores,
-    {
-      host: {
-        backgroundSyncController,
-        clearNativeCache: async () => {
-          clearNativeCacheCalls += 1;
-        },
-        createPurchases: () => purchases,
+  const { identityState, view } = await renderDeleteAccountHarness(restores, {
+    host: {
+      backgroundSyncController,
+      clearNativeCache: async () => {
+        clearNativeCacheCalls += 1;
       },
-      workflows: {
-        deleteAccount: async (sdk, input) => {
-          deleteCalls.push(input);
-          if (input?.twoFactor?.code === "000000") {
-            throw new AccountDeletionRequestError(
-              "Invalid code",
-              ACCOUNT_DELETE_ERROR_CODES.twoFactorInvalid,
-              401,
-            );
-          }
-          sdk.session.setContext({ authToken: null, isAuthenticated: false });
-          return {
-            ...BASE_DELETE_ACCOUNT_RESULT,
-            disabledSharedOrganizationIds: ["org-shared-1"],
-            stripeSubscriptionCancelled: true,
-          };
-        },
-        getAccountDeletionStatus: async () => ({
-          ...BASE_ACCOUNT_DELETION_STATUS,
-          personalBilling: NATIVE_SUBSCRIPTION_BILLING,
-          requiresTwoFactor: true,
-        }),
-      },
+      createPurchases: () => purchases,
     },
-  );
-  stubNativeManagementUrl(restores, tearleads);
+    workflows: {
+      deleteAccount: async (sdk, input) => {
+        deleteCalls.push(input);
+        if (input?.twoFactor?.code === "000000") {
+          throw new AccountDeletionRequestError(
+            "Invalid code",
+            ACCOUNT_DELETE_ERROR_CODES.twoFactorInvalid,
+            401,
+          );
+        }
+        sdk.session.setContext({ authToken: null, isAuthenticated: false });
+        return {
+          ...BASE_DELETE_ACCOUNT_RESULT,
+          disabledSharedOrganizationIds: ["org-shared-1"],
+          stripeSubscriptionCancelled: true,
+        };
+      },
+      getAccountDeletionStatus: async () => ({
+        ...BASE_ACCOUNT_DELETION_STATUS,
+        personalBilling: NATIVE_SUBSCRIPTION_BILLING,
+        requiresTwoFactor: true,
+      }),
+    },
+  });
+  stubNativeManagementUrl(restores);
 
   await view.findByText("Active App Store or Google Play subscription");
 

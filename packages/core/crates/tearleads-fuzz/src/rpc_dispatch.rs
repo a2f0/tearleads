@@ -150,12 +150,6 @@ pub(crate) fn check_registered_rpc_method_payload(input: &(usize, Vec<u8>)) {
     let methods = &*ALL_RPC_METHODS;
     assert_ne!(methods.len(), 0);
     let method = &methods[*method_idx % methods.len()];
-    // Avoid mutating the process-global ViewModelSession registry in
-    // unrelated random fuzz iterations; ViewModelSession lifecycle and
-    // capacity bounds are fuzzed directly on isolated instances.
-    if method.ends_with("/CreateViewModelSession") {
-        return;
-    }
     let envelope = RpcRequest {
         method: method.clone(),
         payload: payload.clone(),

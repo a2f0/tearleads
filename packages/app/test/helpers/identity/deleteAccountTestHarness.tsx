@@ -136,19 +136,12 @@ export interface DeleteAccountHarnessResult {
   readonly view: RenderResult;
 }
 
-export function stubNativeManagementUrl(
-  restores: RestoreList,
-  tearleads: Tearleads,
-): void {
+export function stubNativeManagementUrl(restores: RestoreList): void {
   const managementUrl = "https://apps.apple.com/account/subscriptions";
   restores.push(
     spyOn(engineWorkflows, "loadEngineBillingManagementUrl").mockResolvedValue({
       managementUrl,
     }),
-    spyOn(
-      tearleads.organizations,
-      "loadBillingManagementUrl",
-    ).mockResolvedValue({ managementUrl }),
   );
 }
 

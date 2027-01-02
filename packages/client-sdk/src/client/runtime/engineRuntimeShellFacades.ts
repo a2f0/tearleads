@@ -15,9 +15,7 @@ import type { Documents } from "../documents";
 import type { Identity } from "../identity";
 import type { UserIdentities } from "../identity/userIdentities";
 import type { OrganizationMemberships, Organizations } from "../organizations";
-import type { UserDevices } from "../session/installDevice";
 import type { Session } from "../session/sessionTypes";
-import type { TwoFactor } from "../twoFactor/twoFactorTypes";
 import {
   createIdleContainerDocumentLinks,
   createIdleContainerDocumentQueries,
@@ -62,38 +60,6 @@ function shellMethodUnavailable(
     Promise.reject(new Error(shellMethodUnavailableMessage(facade, method)));
 }
 
-/** Plain-object `UserDevices` facade whose own methods fail closed cleanly. */
-export function createRetiredDevicesFacade(): UserDevices {
-  const m = (name: string) => shellMethodUnavailable("devices", name);
-  return {
-    approvePairing: m("approvePairing"),
-    cancelPairing: m("cancelPairing"),
-    finishPairing: m("finishPairing"),
-    inspectPairing: m("inspectPairing"),
-    list: m("list"),
-    pollPairing: m("pollPairing"),
-    recoverWithSeedPhrase: m("recoverWithSeedPhrase"),
-    remove: m("remove"),
-    rename: m("rename"),
-    startPairing: m("startPairing"),
-    updateDescriptor: m("updateDescriptor"),
-  };
-}
-
-/** Plain-object `TwoFactor` facade whose own methods fail closed cleanly. */
-export function createRetiredTwoFactorFacade(): TwoFactor {
-  const m = (name: string) => shellMethodUnavailable("twoFactor", name);
-  return {
-    beginSetup: m("beginSetup"),
-    disable: m("disable"),
-    enable: m("enable"),
-    regenerateRecoveryCodes: m("regenerateRecoveryCodes"),
-    snapshot: null,
-    status: m("status"),
-    subscribe: NOOP_UNSUBSCRIBE,
-  };
-}
-
 function createRetiredOrganizationMemberships(): OrganizationMemberships {
   const m = (name: string) =>
     shellMethodUnavailable("organizations.memberships", name);
@@ -108,24 +74,6 @@ function createRetiredOrganizationMemberships(): OrganizationMemberships {
   };
 }
 
-function createRetiredOrganizationBillingMethods() {
-  const m = (name: string) => shellMethodUnavailable("organizations", name);
-  return {
-    cancelStripeSubscription: m("cancelStripeSubscription"),
-    changeStripePlan: m("changeStripePlan"),
-    checkNativePurchaseEligibility: m("checkNativePurchaseEligibility"),
-    claimNativeSubscription: m("claimNativeSubscription"),
-    createStripeCheckout: m("createStripeCheckout"),
-    createStripeCheckoutSession: m("createStripeCheckoutSession"),
-    loadBilling: m("loadBilling"),
-    loadBillingForOrganization: m("loadBillingForOrganization"),
-    loadBillingHistory: m("loadBillingHistory"),
-    loadBillingManagementUrl: m("loadBillingManagementUrl"),
-    loadStripeCheckoutOptions: m("loadStripeCheckoutOptions"),
-    startTrial: m("startTrial"),
-  };
-}
-
 /**
  * Plain-object `Organizations` facade: idle read methods return empty results
  * while `EngineProvider` is opening/closed, and engine-only methods are own
@@ -134,7 +82,6 @@ function createRetiredOrganizationBillingMethods() {
 export function createRetiredOrganizationsFacade(): Organizations {
   const m = (name: string) => shellMethodUnavailable("organizations", name);
   return {
-    ...createRetiredOrganizationBillingMethods(),
     abandonPendingPolicyMutation: m("abandonPendingPolicyMutation"),
     addUserToGroup: m("addUserToGroup"),
     createGroup: m("createGroup"),

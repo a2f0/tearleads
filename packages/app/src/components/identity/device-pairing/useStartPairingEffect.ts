@@ -5,8 +5,8 @@ import {
   startEngineDevicePairing,
 } from "@tearleads/client-sdk/engine-workflows";
 import { type Dispatch, type MutableRefObject, useEffect, useRef } from "react";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import { openEphemeralPairingEngineClient } from "../../../providers/engine/enginePairingInitiator";
+import { requireEngineClient } from "../../../providers/engine/requireEngineClient";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useDetectDeviceDescriptor } from "../../../providers/host/useDetectDeviceDescriptor";
@@ -16,7 +16,10 @@ import type {
   PairThisDeviceState,
 } from "./pairThisDeviceState";
 
-type EphemeralClientsRef = MutableRefObject<Set<EngineClient>> | undefined;
+/** The engine client behind each pairing that this panel started. */
+export type PairingClientsRef = MutableRefObject<Map<string, EngineClient>>;
+
+type EphemeralClientsRef = MutableRefObject<Set<EngineClient>>;
 
 function dispatchStartOutcome(
   outcome: EngineStartDevicePairingOutcome,
@@ -45,7 +48,7 @@ function releaseEphemeralPairingClient(
   if (!openedEphemeral) {
     return Promise.resolve();
   }
-  ephemeralClientsRef?.current.delete(openedEphemeral);
+  ephemeralClientsRef.current.delete(openedEphemeral);
   return openedEphemeral.close().catch(() => undefined);
 }
 
@@ -54,17 +57,12 @@ async function resolveStartPairingClient(input: {
   readonly ephemeralClientsRef: EphemeralClientsRef;
   readonly hostConfig: ReturnType<typeof useOptionalAppHostConfig>;
   readonly isCancelled: () => boolean;
-  readonly rustEngineMode: boolean;
 }): Promise<{
   readonly activeClient: EngineClient | null;
   readonly cancelled: boolean;
   readonly openedEphemeral: EngineClient | null;
 }> {
-  if (
-    input.engineClient ||
-    !input.rustEngineMode ||
-    !input.hostConfig?.createEngineClient
-  ) {
+  if (input.engineClient || !input.hostConfig) {
     return {
       activeClient: input.engineClient,
       cancelled: false,
@@ -79,7 +77,7 @@ async function resolveStartPairingClient(input: {
     return { activeClient: null, cancelled: true, openedEphemeral: null };
   }
   if (openedEphemeral) {
-    input.ephemeralClientsRef?.current.add(openedEphemeral);
+    input.ephemeralClientsRef.current.add(openedEphemeral);
   }
   return {
     activeClient: openedEphemeral,
@@ -89,27 +87,19 @@ async function resolveStartPairingClient(input: {
 }
 
 function cancelStartedPairingAfterAbort(input: {
-  readonly activeClient: EngineClient | null;
+  readonly activeClient: EngineClient;
   readonly ephemeralClientsRef: EphemeralClientsRef;
   readonly openedEphemeral: EngineClient | null;
   readonly outcome: Awaited<ReturnType<typeof startEngineDevicePairing>>;
-  readonly tearleads: ReturnType<typeof useTearleads>;
 }): void {
-  const {
-    activeClient,
-    ephemeralClientsRef,
-    openedEphemeral,
-    outcome,
-    tearleads,
-  } = input;
+  const { activeClient, ephemeralClientsRef, openedEphemeral, outcome } = input;
   if (outcome.status !== "started") {
     void releaseEphemeralPairingClient(openedEphemeral, ephemeralClientsRef);
     return;
   }
-  void (
-    activeClient
-      ? cancelEngineDevicePairing(activeClient, outcome.pairing.pairingId)
-      : tearleads.devices.cancelPairing(outcome.pairing.pairingId)
+  void cancelEngineDevicePairing(
+    activeClient,
+    outcome.pairing.pairingId,
   ).finally(() => {
     void releaseEphemeralPairingClient(openedEphemeral, ephemeralClientsRef);
   });
@@ -123,10 +113,7 @@ async function startOrCancelPairing(input: {
   readonly ephemeralClientsRef: EphemeralClientsRef;
   readonly hostConfig: ReturnType<typeof useOptionalAppHostConfig>;
   readonly isCancelled: () => boolean;
-  readonly pairingClientByIdRef?:
-    | MutableRefObject<Map<string, EngineClient | null>>
-    | undefined;
-  readonly rustEngineMode: boolean;
+  readonly pairingClientByIdRef: PairingClientsRef;
   readonly startRequest: symbol;
   readonly tearleads: ReturnType<typeof useTearleads>;
 }): Promise<void> {
@@ -146,33 +133,31 @@ async function startOrCancelPairing(input: {
   if (isCancelled()) return;
   const resolved = await resolveStartPairingClient(input);
   if (resolved.cancelled) return;
-  const { activeClient, openedEphemeral } = resolved;
-  const outcome = activeClient
-    ? await startEngineDevicePairing(
-        activeClient,
-        descriptor,
-        hostConfig
-          ? {
-              // Someone who is signed in pairs to switch to another account.
-              any: input.anyAccount || tearleads.session.isAuthenticated,
-              apiBaseUrl: hostConfig.apiBaseUrl,
-              tearleads,
-            }
-          : undefined,
-      )
-    : await tearleads.devices.startPairing({ descriptor });
+  const { openedEphemeral } = resolved;
+  const activeClient = requireEngineClient(resolved.activeClient);
+  const outcome = await startEngineDevicePairing(
+    activeClient,
+    descriptor,
+    hostConfig
+      ? {
+          // Someone who is signed in pairs to switch to another account.
+          any: input.anyAccount || tearleads.session.isAuthenticated,
+          apiBaseUrl: hostConfig.apiBaseUrl,
+          tearleads,
+        }
+      : undefined,
+  );
   if (isCancelled()) {
     cancelStartedPairingAfterAbort({
       activeClient,
       ephemeralClientsRef,
       openedEphemeral,
       outcome,
-      tearleads,
     });
     return;
   }
   if (outcome.status === "started") {
-    pairingClientByIdRef?.current.set(outcome.pairing.pairingId, activeClient);
+    pairingClientByIdRef.current.set(outcome.pairing.pairingId, activeClient);
   } else {
     await releaseEphemeralPairingClient(openedEphemeral, ephemeralClientsRef);
   }
@@ -182,19 +167,14 @@ async function startOrCancelPairing(input: {
 export function useStartPairingEffect(
   state: PairThisDeviceState,
   dispatch: Dispatch<PairThisDeviceEvent>,
-  pairingClientByIdRef?: MutableRefObject<Map<string, EngineClient | null>>,
-  ephemeralClientsRef?: MutableRefObject<Set<EngineClient>>,
+  pairingClientByIdRef: PairingClientsRef,
+  ephemeralClientsRef: EphemeralClientsRef,
 ) {
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
-  const engineHost = useOptionalEngineHost();
   const hostConfig = useOptionalAppHostConfig();
   const engineClientRef = useRef(engineClient);
   engineClientRef.current = engineClient;
-  const rustEngineMode = Boolean(
-    engineHost?.lifecycleSnapshot.hasLifecycleOwner &&
-      hostConfig?.createEngineClient,
-  );
   const detectDeviceDescriptor = useDetectDeviceDescriptor();
   const startRequest = state.status === "starting" ? state.request : null;
   const anyAccount = state.status === "starting" && state.anyAccount === true;
@@ -211,7 +191,6 @@ export function useStartPairingEffect(
       hostConfig,
       isCancelled: () => cancelled,
       pairingClientByIdRef,
-      rustEngineMode,
       startRequest,
       tearleads,
     }).catch((error: unknown) => {
@@ -235,7 +214,6 @@ export function useStartPairingEffect(
     ephemeralClientsRef,
     hostConfig,
     pairingClientByIdRef,
-    rustEngineMode,
     startRequest,
     tearleads,
   ]);

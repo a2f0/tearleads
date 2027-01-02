@@ -1,12 +1,9 @@
 import type { OrganizationBillingView } from "@tearleads/client-sdk";
-import {
-  type EngineUnsavedDocuments,
-  loadEngineBilling,
-} from "@tearleads/client-sdk/engine-workflows";
-import { useCallback, useMemo } from "react";
+import type { EngineUnsavedDocuments } from "@tearleads/client-sdk/engine-workflows";
+import { useMemo } from "react";
 import { useOrganizationBilling } from "../../providers/billing/BillingProvider";
+import { useLoadOrganizationBilling } from "../../providers/billing/engineBillingClient";
 import { useDatabase } from "../../providers/db/DatabaseProvider";
-import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import { useIdentity } from "../../providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../../providers/local-keyring/LocalKeyringLockProvider";
 import {
@@ -62,22 +59,15 @@ function useSyncUnavailableReason(
 
 /** Whether an organization other than the active one is billing-blocked. */
 function useOtherBillingBlocked(appData: RuntimeSnapshot): boolean {
-  const { organizations, syncBillingGate } = useTearleads();
-  const engineClient = useIdentityEngineClient();
-  const loadBlockedOrganizationBilling = useCallback(
-    (organizationId: string) =>
-      engineClient
-        ? loadEngineBilling(engineClient, organizationId)
-        : organizations.loadBillingForOrganization(organizationId),
-    [engineClient, organizations],
-  );
+  const { syncBillingGate } = useTearleads();
+  const loadBilling = useLoadOrganizationBilling();
   return useOtherOrganizationBillingBlocked({
     activeOrganizationId: appData.auth.organizationId,
     gate: syncBillingGate,
     // The gate outlives a logout, so its blocks are scoped to the session that
     // earned them rather than leaking into the next identity.
     identityKey: appData.auth.isAuthenticated ? appData.auth.userId : null,
-    loadBilling: loadBlockedOrganizationBilling,
+    loadBilling,
   });
 }
 

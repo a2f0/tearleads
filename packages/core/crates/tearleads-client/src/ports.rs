@@ -17,17 +17,6 @@ pub use http::{HttpHeader, HttpMethod, HttpRequest, HttpResponse};
 pub use sql_columns::{SqlColumns, SqlRowLayout};
 pub use sql_value::SqlValue;
 
-/// Canonical names of the seven I/O ports exposed by the client engine.
-pub const SUPPORTED_PORT_NAMES: [&str; 7] = [
-    "StoragePort",
-    "HttpPort",
-    "WebSocketPort",
-    "ClockPort",
-    "RngPort",
-    "BulkCryptoPort",
-    "HostCapabilityPort",
-];
-
 /// Errors returned by host I/O port implementations.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum PortError {
@@ -320,23 +309,8 @@ impl<R: RngPort + ?Sized> RngPort for RngRef<'_, R> {
     }
 }
 
-/// Execution backend selected for bulk symmetric cryptography.
-///
-/// Per #3682 measurement findings, Web targets keep bulk AES-256-GCM on
-/// Chromium/WebKit `WebCrypto` while native targets use hardware-accelerated Rust.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BulkCryptoBackend {
-    /// Host `WebCrypto` (`crypto.subtle`) fast path for Web/WebView runtimes.
-    WebCrypto,
-    /// Native Rust implementation with hardware AES-NI / `ARMv8` Crypto.
-    NativeRust,
-}
-
 /// Swappable bulk cryptographic operations port.
 pub trait BulkCryptoPort {
-    /// Identifies which backend satisfies this port.
-    fn backend(&self) -> BulkCryptoBackend;
-
     /// Encrypts `plaintext` with AES-256-GCM using a 32-byte key and 12-byte IV.
     ///
     /// # Errors
@@ -363,53 +337,4 @@ pub trait BulkCryptoPort {
 
     /// Computes a 32-byte SHA-256 digest.
     fn sha256(&self, data: &[u8]) -> [u8; 32];
-}
-
-/// Request to persist or share a user-visible file via the host platform.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SaveFileRequest {
-    /// Suggested file name including extension.
-    pub file_name: String,
-    /// MIME type for the file payload.
-    pub mime_type: String,
-    /// Raw file bytes.
-    pub bytes: Vec<u8>,
-}
-
-/// Outcome of requesting subscription management on the host platform.
-#[cfg(feature = "billing")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SubscriptionManagementOutcome {
-    /// Opened an external billing portal URL.
-    ExternalOpened,
-    /// Displayed and dismissed a native platform sheet.
-    NativeClosed,
-}
-
-/// Target-neutral host capability port mirroring `AppHostConfig.ts`.
-pub trait HostCapabilityPort {
-    /// Returns the static capability matrix declared by the host runtime.
-    fn capabilities(&self) -> crate::capabilities::HostCapabilities;
-
-    /// Saves or exports a file through the host platform.
-    ///
-    /// # Errors
-    /// Returns [`PortError::Unavailable`] when the host has no file saver.
-    fn save_file(&mut self, request: &SaveFileRequest) -> Result<(), PortError>;
-
-    /// Opens native or external subscription management for `management_url`.
-    ///
-    /// # Errors
-    /// Returns [`PortError::Unavailable`] when billing management is unsupported.
-    #[cfg(feature = "billing")]
-    fn open_subscription_management(
-        &mut self,
-        management_url: &str,
-    ) -> Result<SubscriptionManagementOutcome, PortError>;
-
-    /// Clears staged native cache files during a device reset.
-    ///
-    /// # Errors
-    /// Returns [`PortError::Io`] if cleanup fails.
-    fn clear_native_cache(&mut self) -> Result<(), PortError>;
 }

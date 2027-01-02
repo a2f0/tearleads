@@ -16,8 +16,6 @@ Client capabilities:
 | `tearleads.identity` | signing and encapsulation key pairs, seed phrase state |
 | `tearleads.blobs` | local blob byte storage |
 | `tearleads.session` | registration, auth token, personal-org identity, and active context |
-| `tearleads.devices` | device-chain listing, renaming, revocation, seedless public-key pairing (`startPairing`/`inspectPairing`/`approvePairing`/`pollPairing`/`finishPairing`/`cancelPairing`), and explicit cold recovery (`recoverWithSeedPhrase`; see [user device pairing](../../user-device-pairing.md)) |
-| `tearleads.twoFactor` | TOTP two-factor contract (`TwoFactor`, `TwoFactorStatus`, `TwoFactorSetup`, `TwoFactorAnswer`, `TwoFactorRequestError`); in rust-engine mode its shell methods are retired — use [`engineTwoFactorWorkflow.ts`](../../../../packages/client-sdk/src/engine-workflows/auth/engineTwoFactorWorkflow.ts) from `@tearleads/client-sdk/engine-workflows` (`getEngineTwoFactorStatus`, `beginEngineTwoFactorSetup`, `enableEngineTwoFactor`, `disableEngineTwoFactor`, `regenerateEngineTwoFactorRecoveryCodes`; see [local keyring](../local-keyring.md)) |
 | `tearleads.network` | online/offline state passed into sync workflows |
 | `tearleads.apiVersion` | latest `X-Tearleads-Api-Version` response header, for diagnostics |
 | `tearleads.subscribeApiNetworkFailures` | every API request that got no response (plain cancellations excluded), with its secret-free [`ApiNetworkFailureDetails`](../../../../packages/api-client/src/networkFailure.ts), for diagnostics (see [API network failures](../../api/api-network-failures.md#reporting-to-sentry)) |
@@ -38,6 +36,11 @@ database, identity, sync, and subscription scope. Product code should use the
 namespaces above; import internals only for
 [SDK development](../client-sdk-seams.md) or
 [custom persistence](../custom-document-persistence.md).
+
+What a user does with their own devices and authenticator has no namespace: the
+functions of `@tearleads/client-sdk/engine-workflows` ask the engine. See
+[user device pairing](../../user-device-pairing.md#functions) and the
+[local keyring](../local-keyring.md).
 
 `tearleads.network` defaults to automatic mode: browser events and API request
 results set `online`. Hosts can force diagnostics with `setMode("offline")` or

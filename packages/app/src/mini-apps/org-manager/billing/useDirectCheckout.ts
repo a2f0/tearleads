@@ -1,11 +1,10 @@
-import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
+import type { EngineClient } from "@tearleads/client-sdk";
 import { loadEngineStripeCheckoutOptions } from "@tearleads/client-sdk/engine-workflows";
 import type { StripeSyncOptionResponse } from "@tearleads/validators/response";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDirectCheckout as useDirectCheckoutCapability } from "../../../providers/direct-checkout/DirectCheckoutProvider";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useLog } from "../../../providers/logging/LogProvider";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import {
   CHECKOUT_OPTION_OFF,
   type CheckoutOptionEvent,
@@ -127,8 +126,7 @@ export function useCheckoutOption(
   /** The panel is offering the checkout; false for an org that already syncs. */
   enabled: boolean,
   organizationId: string,
-  tearleads: Tearleads,
-  engineClient: EngineClient | null = null,
+  engineClient: EngineClient | null,
 ): { readonly offer: CheckoutOptionState; readonly reload: () => void } {
   const [offer, setOffer] = useState(CHECKOUT_OPTION_OFF);
   const send = useCallback((event: CheckoutOptionEvent) => {
@@ -147,13 +145,14 @@ export function useCheckoutOption(
     }
     let cancelled = false;
     send({ type: "load" });
+    // Still loading until the identity has an engine, which runs this again.
+    if (!engineClient) return;
     void (async () => {
       try {
-        const result = engineClient
-          ? await loadEngineStripeCheckoutOptions(engineClient, organizationId)
-          : await tearleads.organizations.loadStripeCheckoutOptions(
-              organizationId,
-            );
+        const result = await loadEngineStripeCheckoutOptions(
+          engineClient,
+          organizationId,
+        );
         if (!cancelled) {
           // An empty list means the server integration is intentionally not
           // configured. A rejected request is an actionable load failure.
@@ -181,7 +180,6 @@ export function useCheckoutOption(
     engineClient,
     organizationId,
     send,
-    tearleads,
     loads,
   ]);
   return { offer, reload };
@@ -190,7 +188,6 @@ export function useCheckoutOption(
 function useCheckoutOptionForFlow(
   input: Pick<FlowInput, "canSubscribe" | "enabled" | "organizationId">,
   available: boolean,
-  tearleads: Tearleads,
   engineClient: EngineClient | null,
 ) {
   return useCheckoutOption(
@@ -198,7 +195,6 @@ function useCheckoutOptionForFlow(
     input.canSubscribe,
     input.enabled,
     input.organizationId,
-    tearleads,
     engineClient,
   );
 }
@@ -293,7 +289,6 @@ function useActionDeps(
   readonly begin: BeginCheckoutDeps;
   readonly confirm: ConfirmCheckoutDeps;
 } {
-  const tearleads = useTearleads();
   const { logError } = useLog();
   const begin = useMemo<BeginCheckoutDeps>(
     () => ({
@@ -311,16 +306,8 @@ function useActionDeps(
       onPaid: input.onPaid,
       organizationId: input.organizationId,
       reloadOptions,
-      tearleads,
     }),
-    [
-      engineClient,
-      input.onPaid,
-      input.organizationId,
-      logError,
-      reloadOptions,
-      tearleads,
-    ],
+    [engineClient, input.onPaid, input.organizationId, logError, reloadOptions],
   );
   return { begin, confirm };
 }
@@ -339,7 +326,6 @@ export function useDirectCheckoutFlow(input: {
   readonly onPaid: () => void;
 }): DirectCheckoutState {
   const capability = useDirectCheckoutCapability();
-  const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
   const { logError } = useLog();
   const { machine, state } = useCheckoutMachine();
@@ -347,7 +333,6 @@ export function useDirectCheckoutFlow(input: {
   const { offer, reload } = useCheckoutOptionForFlow(
     input,
     available,
-    tearleads,
     engineClient,
   );
   const cancel = useCallback(() => {

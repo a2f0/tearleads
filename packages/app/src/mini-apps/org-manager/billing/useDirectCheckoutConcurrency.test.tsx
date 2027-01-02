@@ -10,7 +10,7 @@ import {
   OPTION,
   renderFlow,
   restoreDirectCheckoutSpies,
-  stubTearleads,
+  stubCheckoutEngine,
 } from "../../../../test/helpers/billing/directCheckoutTestKit";
 import { openCollectingCheckout } from "../../../../test/helpers/org-manager/directCheckoutHarness";
 
@@ -52,7 +52,7 @@ function heldMountCapability(unmount: () => void = () => undefined) {
 test("a begin that fails after a newer one started does not disturb it", async () => {
   // The losing attempt must neither write its error onto the panel nor call
   // the shared teardown, which would cancel the attempt that replaced it.
-  stubTearleads();
+  stubCheckoutEngine();
   const { capability, mounts, session } = heldMountCapability();
   const { result } = renderFlow(capability);
   await waitFor(() => expect(result.current.options).toEqual([OPTION]));
@@ -155,7 +155,7 @@ test("a cancelled confirmation releases the session so begin works again", async
 test("a double-clicked Subscribe mounts exactly one checkout", async () => {
   // The `starting` window is before any re-render, so only the machine's ref
   // can stop the second click from opening a second form.
-  stubTearleads();
+  stubCheckoutEngine();
   const { capability, mounts, session } = heldMountCapability();
   const { result } = renderFlow(capability);
   await waitFor(() => expect(result.current.options).toEqual([OPTION]));
@@ -174,7 +174,7 @@ test("a double-clicked Subscribe mounts exactly one checkout", async () => {
 test("a failed mount releases the guard so the buyer can retry", async () => {
   // Without leaving `starting` on the failure path, the Subscribe row would
   // come back but do nothing.
-  stubTearleads();
+  stubCheckoutEngine();
   const { capability, mounted } = capabilityWith({}, { failMounts: 1 });
   const { result } = renderFlow(capability);
   await waitFor(() => expect(result.current.options).toEqual([OPTION]));

@@ -72,7 +72,7 @@ describe("rustCore profiling modes (WASM init, FFI profile, native arm)", () => 
       samples: 1,
       iterationsOverride: 1,
     });
-    expect(wasmProfile.entries).toHaveLength(7);
+    expect(wasmProfile.entries).toHaveLength(5);
     for (const entry of wasmProfile.entries) {
       expect(entry.requestBytes).toBeGreaterThan(0);
       expect(entry.responseBytes).toBeGreaterThan(0);
@@ -84,8 +84,7 @@ describe("rustCore profiling modes (WASM init, FFI profile, native arm)", () => 
     }
     const text = formatFfiProfileReport(wasmProfile);
     expect(text).toContain("FFI Overhead Decomposition (wasm, samples=1)");
-    expect(text).toContain("Evaluate capabilities");
-    expect(text).toContain("ViewModel touchSlices");
+    expect(text).toContain("ML-DSA-87 sign (1 KB)");
 
     const nativeTransport = loadNativeTransportOrThrow();
     const nativeProfile = await runFfiProfile({
@@ -94,7 +93,7 @@ describe("rustCore profiling modes (WASM init, FFI profile, native arm)", () => 
       samples: 1,
       iterationsOverride: 1,
     });
-    expect(nativeProfile.entries).toHaveLength(7);
+    expect(nativeProfile.entries).toHaveLength(5);
     expect(formatFfiProfileReport(nativeProfile)).toContain(
       "FFI Overhead Decomposition (native, samples=1)",
     );

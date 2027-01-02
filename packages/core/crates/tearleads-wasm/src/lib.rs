@@ -151,19 +151,15 @@ pub use wasm_abi::{
 #[cfg(test)]
 mod tests {
     use tearleads_proto::Message as _;
-    #[cfg(not(feature = "page-only"))]
-    use tearleads_proto::client::v1::{GetEngineInfoRequest, GetEngineInfoResponse};
+    use tearleads_proto::client::v1::{
+        ClassifyDatabaseErrorChainRequest, ClassifyDatabaseErrorChainResponse, DatabaseFailureKind,
+    };
     use tearleads_proto::v1::{
         ErrorCode, PingRequest, PingResponse, RpcRequest, RpcResponse, rpc_response,
     };
     use tearleads_proto::viewmodels::v1::{
         AppRuntimeEffect, AppRuntimeEventKind, AppRuntimeStatus, TransitionAppRuntimeRequest,
         TransitionAppRuntimeResponse,
-    };
-    #[cfg(not(feature = "page-only"))]
-    use tearleads_proto::viewmodels::v1::{
-        CreateViewModelSessionRequest, CreateViewModelSessionResponse,
-        DisposeViewModelSessionRequest, DisposeViewModelSessionResponse,
     };
 
     use super::*;
@@ -188,29 +184,15 @@ mod tests {
         assert_eq!(ping.message, "wasm");
         assert_eq!(core_version(), tearleads_core::CORE_VERSION);
 
-        #[cfg(not(feature = "page-only"))]
-        {
-            let info: GetEngineInfoResponse = call(
-                "tearleads.client.v1.ClientEngineService/GetEngineInfo",
-                &GetEngineInfoRequest {},
-            );
-            assert_eq!(info.supported_ports.len(), 7);
-
-            let created: CreateViewModelSessionResponse = call(
-                "tearleads.viewmodels.v1.ViewModelService/CreateViewModelSession",
-                &CreateViewModelSessionRequest {
-                    scope_key: "wasm-unit-scope".to_owned(),
-                },
-            );
-            let disposed: DisposeViewModelSessionResponse = call(
-                "tearleads.viewmodels.v1.ViewModelService/DisposeViewModelSession",
-                &DisposeViewModelSessionRequest {
-                    session_id: created.session_id,
-                    scope_key: "wasm-unit-scope".to_owned(),
-                },
-            );
-            assert!(disposed.disposed);
-        }
+        let failure: ClassifyDatabaseErrorChainResponse = call(
+            "tearleads.client.v1.ClientPersistenceService/ClassifyDatabaseErrorChain",
+            &ClassifyDatabaseErrorChainRequest {
+                messages: vec!["locked".to_owned()],
+                has_unavailable_error_instance: false,
+                busy_message: "locked".to_owned(),
+            },
+        );
+        assert_eq!(failure.kind, i32::from(DatabaseFailureKind::Busy));
 
         #[cfg(feature = "page-only")]
         {

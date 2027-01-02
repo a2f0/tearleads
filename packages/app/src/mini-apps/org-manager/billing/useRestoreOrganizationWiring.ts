@@ -6,6 +6,7 @@ import {
 } from "@tearleads/client-sdk/engine-workflows";
 import type { NativeSubscriptionStore } from "@tearleads/validators/billing";
 import { useCallback } from "react";
+import { requireEngineClient } from "../../../providers/engine/requireEngineClient";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
@@ -33,29 +34,24 @@ export function useRestoreOrganizationWiring(
   }, [apiBaseUrl, engineClient, recovery.replacement, tearleads]);
   const claimNativeSubscription = useCallback(
     async (orgId: string, store: NativeSubscriptionStore) => {
-      const res = engineClient
-        ? await claimEngineNativeSubscription(engineClient, orgId, store, {
-            apiBaseUrl,
-            tearleads,
-          })
-        : await tearleads.organizations.claimNativeSubscription(orgId, store);
+      const res = await claimEngineNativeSubscription(
+        requireEngineClient(engineClient),
+        orgId,
+        store,
+        { apiBaseUrl, tearleads },
+      );
       return res?.organizationId === orgId;
     },
     [apiBaseUrl, engineClient, tearleads],
   );
   const checkNativePurchaseEligibility = useCallback(
-    (store: NativeSubscriptionStore) =>
-      engineClient
-        ? checkEngineNativePurchaseEligibility(
-            engineClient,
-            organizationId,
-            store,
-            { apiBaseUrl, tearleads },
-          )
-        : tearleads.organizations.checkNativePurchaseEligibility(
-            organizationId,
-            store,
-          ),
+    async (store: NativeSubscriptionStore) =>
+      checkEngineNativePurchaseEligibility(
+        requireEngineClient(engineClient),
+        organizationId,
+        store,
+        { apiBaseUrl, tearleads },
+      ),
     [apiBaseUrl, engineClient, organizationId, tearleads],
   );
   const completeRestoreOrganization = useCallback(

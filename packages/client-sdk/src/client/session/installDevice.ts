@@ -1,13 +1,4 @@
 import type { UserDeviceDescriptor } from "@tearleads/crypto";
-import type {
-  FinishDevicePairingOptions,
-  FinishDevicePairingOutcome,
-  PollDevicePairingOutcome,
-  RecoverWithSeedPhraseOptions,
-  RecoverWithSeedPhraseOutcome,
-  StartDevicePairingOptions,
-  StartDevicePairingOutcome,
-} from "./devicePairingTypes";
 
 export type {
   FinishDevicePairingOptions,
@@ -15,7 +6,6 @@ export type {
   PollDevicePairingOutcome,
   RecoverWithSeedPhraseOptions,
   RecoverWithSeedPhraseOutcome,
-  StartDevicePairingOptions,
   StartDevicePairingOutcome,
   StartedDevicePairing,
 } from "./devicePairingTypes";
@@ -57,12 +47,9 @@ export type UpdateUserDeviceDescriptorOutcome =
 
 export interface DevicePairingCandidate {
   readonly pairingId: string;
-  readonly pairingNonceHex: string;
   readonly commitmentHex: string;
   readonly sasCode: string;
   readonly deviceId: string;
-  readonly signingPublicKey: string;
-  readonly encapsulationPublicKey: string;
   readonly expiresAt: string;
   readonly reportedDescriptor: UserDeviceDescriptor | null;
 }
@@ -94,35 +81,3 @@ export type ApproveDevicePairingOutcome =
     }
   | { readonly status: "not_found" }
   | { readonly status: "unavailable"; readonly reason: string };
-
-/** The signed-in user's devices and pairing workflow: what `tearleads.devices` offers a host. */
-export interface UserDevices {
-  list(): Promise<UserDeviceSummary[]>;
-  remove(deviceId: string): Promise<RemoveUserDeviceOutcome>;
-  rename(
-    deviceId: string,
-    label: string | null,
-  ): Promise<RenameUserDeviceOutcome>;
-  updateDescriptor(
-    deviceId: string,
-    descriptor: UserDeviceDescriptor | null,
-  ): Promise<UpdateUserDeviceDescriptorOutcome>;
-  inspectPairing(rawToken: string): Promise<InspectDevicePairingOutcome>;
-  approvePairing(
-    candidate: DevicePairingCandidate,
-    options?: ApproveDevicePairingOptions,
-  ): Promise<ApproveDevicePairingOutcome>;
-  startPairing(
-    options?: StartDevicePairingOptions,
-  ): Promise<StartDevicePairingOutcome>;
-  pollPairing(pairingId: string): Promise<PollDevicePairingOutcome>;
-  finishPairing(
-    pairingId: string,
-    options?: FinishDevicePairingOptions,
-  ): Promise<FinishDevicePairingOutcome>;
-  cancelPairing(pairingId: string): Promise<void>;
-  recoverWithSeedPhrase(
-    seedPhrase: string,
-    options?: RecoverWithSeedPhraseOptions,
-  ): Promise<RecoverWithSeedPhraseOutcome>;
-}

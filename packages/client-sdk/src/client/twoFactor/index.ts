@@ -1,5 +1,4 @@
 export {
-  type TwoFactor,
   type TwoFactorAnswer,
   TwoFactorRequestError,
   type TwoFactorSetup,

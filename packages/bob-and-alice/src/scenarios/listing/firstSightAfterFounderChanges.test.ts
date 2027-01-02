@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../../harness/device";
 import { readText } from "../../harness/documentReads";
 import { expectNoSecurityIncidents } from "../../harness/expectations";
+import { startTrial } from "../../harness/startTrial";
 import { type User, World } from "../../harness/world";
 
 let world: World | null = null;
@@ -41,7 +42,7 @@ test("a joined organization stays readable on fresh installs after its founder l
   });
   if (!second) throw phone.failure("could not create the organization");
   phone.enterOrganization(second.organizationId);
-  await phone.sdk.organizations.startTrial();
+  await startTrial(phone);
   await phone.idle();
   await laptop.sdk.organizations.memberships.refresh();
   laptop.enterOrganization(second.organizationId);

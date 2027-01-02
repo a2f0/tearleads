@@ -3,6 +3,7 @@ import { parseArtifactSigner } from "@tearleads/crypto";
 import type { Device } from "../../harness/device";
 import { keepPersistentDeviceBacking } from "../../harness/engineDeviceStorage";
 import { registerSeedIdentity } from "../../harness/registration";
+import { startTrial } from "../../harness/startTrial";
 import { World } from "../../harness/world";
 
 keepPersistentDeviceBacking("restarts enrolled and recovered devices");
@@ -75,7 +76,7 @@ test("a recovered install changes its organization with its device key, and agai
   });
   if (!organization) throw new Error("expected an organization");
   recovered.enterOrganization(organization.organizationId);
-  await recovered.sdk.organizations.startTrial();
+  await startTrial(recovered);
   await recovered.idle();
   await recovered.sdk.userIdentities.verifyLink(
     await bobLaptop.sdk.userIdentities.createLink("https://app.example.test"),

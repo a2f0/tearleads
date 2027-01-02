@@ -70,9 +70,10 @@ macro_rules! wire_enums {
 ///     Idle,
 ///     Loading { run: req.current_run, storage_key: req.current_storage_key },
 /// });
-/// let backend = read_variant!(matrix.storage_backend, proto::StorageBackend {
+/// let source = read_variant!(req.source, proto::DocHistorySource {
 ///     Unspecified => None,
-///     OpfsWorker => Some(StorageBackend::OpfsWorker),
+///     Local => Some(DocHistorySource::Local),
+///     Signed => Some(DocHistorySource::Signed),
 /// });
 /// ```
 #[macro_export]

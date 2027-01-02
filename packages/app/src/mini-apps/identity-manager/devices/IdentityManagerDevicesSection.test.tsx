@@ -1,25 +1,28 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
 import type {
   DevicePairingCandidate,
-  Tearleads,
   UserDeviceDescriptor,
   UserDeviceSummary,
 } from "@tearleads/client-sdk";
 import { act, fireEvent, waitFor } from "@testing-library/react";
+import {
+  type DeviceAnswers,
+  stubDeviceEngine,
+} from "../../../../test/helpers/identity/deviceEngine";
 import {
   isolateIdentityRuntime,
   renderInIdentityRuntime,
 } from "../../../../test/helpers/identity/renderInIdentityRuntime";
 import { IdentityManagerDevicesSection } from "./IdentityManagerDevicesSection";
 
-isolateIdentityRuntime();
+const restores = isolateIdentityRuntime();
 
-/** Renders the section over an SDK whose device requests the test answers. */
-function renderDevices(stub: (sdk: Tearleads) => void) {
+/** Renders the section over an engine whose device requests the test answers. */
+function renderDevices(answers: DeviceAnswers) {
+  stubDeviceEngine(restores, answers);
   return renderInIdentityRuntime(<IdentityManagerDevicesSection />, {
     onSdk: (sdk) => {
       spyOn(sdk, "requestWebSocketTicket").mockResolvedValue(null);
-      stub(sdk);
     },
   });
 }
@@ -44,13 +47,10 @@ test("lists devices, supports inline rename, remove confirmation, and pairing ap
   const candidate: DevicePairingCandidate = {
     commitmentHex: "a".repeat(64),
     deviceId: "33333333-3333-4333-8333-333333333333",
-    encapsulationPublicKey: "encap",
     expiresAt: "2026-12-04T05:00:00.000Z",
     pairingId: "0123456789abcdef0123456789abcdef",
-    pairingNonceHex: "fedcba9876543210fedcba9876543210",
     reportedDescriptor: { os: "iPadOS", platform: "ios" },
     sasCode: "WXYZ-2345",
-    signingPublicKey: "sign",
   };
   const renamed: Array<{ deviceId: string; label: string | null }> = [];
   const removed: string[] = [];
@@ -58,39 +58,37 @@ test("lists devices, supports inline rename, remove confirmation, and pairing ap
   const approvedDescriptors: Array<UserDeviceDescriptor | null | undefined> =
     [];
 
-  const { tearleads, view } = await renderDevices((sdk) => {
-    spyOn(sdk.devices, "list").mockImplementation(async () => [...devices]);
-    spyOn(sdk.devices, "rename").mockImplementation(async (deviceId, label) => {
+  const approvePairing = mock<NonNullable<DeviceAnswers["approvePairing"]>>(
+    async (target, options) => {
+      approvedLabels.push(options?.label);
+      approvedDescriptors.push(options?.descriptor);
+      devices.push({
+        addedAt: "2026-12-04T03:00:00.000Z",
+        descriptor: options?.descriptor ?? null,
+        deviceId: target.deviceId,
+        isThisInstall: false,
+        label: options?.label ?? null,
+      });
+      return { deviceId: target.deviceId, status: "approved" };
+    },
+  );
+  const { view } = await renderDevices({
+    approvePairing,
+    inspectPairing: async () => ({ candidate, status: "ready" }),
+    list: async () => [...devices],
+    remove: async (deviceId) => {
+      removed.push(deviceId);
+      const idx = devices.findIndex((d) => d.deviceId === deviceId);
+      if (idx !== -1) devices.splice(idx, 1);
+      return { status: "removed", thisInstall: false };
+    },
+    rename: async (deviceId, label) => {
       renamed.push({ deviceId, label });
       const idx = devices.findIndex((d) => d.deviceId === deviceId);
       const existing = devices[idx];
       if (existing) devices[idx] = { ...existing, label };
       return { label, status: "renamed" };
-    });
-    spyOn(sdk.devices, "remove").mockImplementation(async (deviceId) => {
-      removed.push(deviceId);
-      const idx = devices.findIndex((d) => d.deviceId === deviceId);
-      if (idx !== -1) devices.splice(idx, 1);
-      return { status: "removed", thisInstall: false };
-    });
-    spyOn(sdk.devices, "inspectPairing").mockResolvedValue({
-      candidate,
-      status: "ready",
-    });
-    spyOn(sdk.devices, "approvePairing").mockImplementation(
-      async (target, options) => {
-        approvedLabels.push(options?.label);
-        approvedDescriptors.push(options?.descriptor);
-        devices.push({
-          addedAt: "2026-12-04T03:00:00.000Z",
-          descriptor: options?.descriptor ?? null,
-          deviceId: target.deviceId,
-          isThisInstall: false,
-          label: options?.label ?? null,
-        });
-        return { deviceId: target.deviceId, status: "approved" };
-      },
-    );
+    },
   });
 
   await waitFor(() => {
@@ -186,10 +184,7 @@ test("lists devices, supports inline rename, remove confirmation, and pairing ap
   expect(view.getByText("iPhone or iPad app · iPadOS 19")).toBeTruthy();
 
   // committed_not_delivered surfaces guidance and still refreshes the devices list.
-  const undelivered = spyOn(
-    tearleads.devices,
-    "approvePairing",
-  ).mockResolvedValueOnce({
+  approvePairing.mockResolvedValueOnce({
     deviceId: candidate.deviceId,
     status: "committed_not_delivered",
   });
@@ -219,7 +214,7 @@ test("lists devices, supports inline rename, remove confirmation, and pairing ap
   await act(async () => {
     fireEvent.click(view.getByRole("button", { name: "Approve Device" }));
   });
-  expect(undelivered.mock.calls.at(-1)?.[1]?.descriptor).toBeNull();
+  expect(approvePairing.mock.calls.at(-1)?.[1]?.descriptor).toBeNull();
   await waitFor(() => {
     expect(view.getByRole("alert").textContent).toContain(
       "Remove that device in Devices and start again",
@@ -238,17 +233,15 @@ test("edits a device's platform, refusing one it cannot seal, and clears it", as
     },
   ];
   const updates: Array<UserDeviceDescriptor | null> = [];
-  const { view } = await renderDevices((sdk) => {
-    spyOn(sdk.devices, "list").mockImplementation(async () => [...devices]);
-    spyOn(sdk.devices, "updateDescriptor").mockImplementation(
-      async (deviceId, descriptor) => {
-        updates.push(descriptor);
-        const index = devices.findIndex((d) => d.deviceId === deviceId);
-        const existing = devices[index];
-        if (existing) devices[index] = { ...existing, descriptor };
-        return { descriptor, status: "updated" };
-      },
-    );
+  const { view } = await renderDevices({
+    list: async () => [...devices],
+    updateDescriptor: async (deviceId, descriptor) => {
+      updates.push(descriptor);
+      const index = devices.findIndex((d) => d.deviceId === deviceId);
+      const existing = devices[index];
+      if (existing) devices[index] = { ...existing, descriptor };
+      return { descriptor, status: "updated" };
+    },
   });
   await waitFor(() => {
     expect(view.getByText("Web browser · macOS")).toBeTruthy();
@@ -309,16 +302,14 @@ test("saves a device's platform once per submit and says why a save failed", asy
   let finishSave: (outcome: { readonly status: "not_active" }) => void = () =>
     undefined;
   const saved: Array<UserDeviceDescriptor | null> = [];
-  const { view } = await renderDevices((sdk) => {
-    spyOn(sdk.devices, "list").mockResolvedValue([device]);
-    spyOn(sdk.devices, "updateDescriptor").mockImplementation(
-      (_deviceId, descriptor) => {
-        saved.push(descriptor);
-        return new Promise((resolve) => {
-          finishSave = resolve;
-        });
-      },
-    );
+  const { view } = await renderDevices({
+    list: async () => [device],
+    updateDescriptor: (_deviceId, descriptor) => {
+      saved.push(descriptor);
+      return new Promise((resolve) => {
+        finishSave = resolve;
+      });
+    },
   });
   await waitFor(() => {
     expect(view.getByText("Old laptop")).toBeTruthy();
@@ -359,10 +350,8 @@ test("refreshing a list that is already shown spins its button", async () => {
     label: "MacBook Pro",
   };
   let held: PromiseWithResolvers<UserDeviceSummary[]> | null = null;
-  const { view } = await renderDevices((sdk) => {
-    spyOn(sdk.devices, "list").mockImplementation(
-      () => held?.promise ?? Promise.resolve([device]),
-    );
+  const { view } = await renderDevices({
+    list: () => held?.promise ?? Promise.resolve([device]),
   });
   await view.findByText("MacBook Pro");
   const refresh = view.getByRole("button", {

@@ -8,7 +8,6 @@ import {
   CoreDatabaseFailureKind,
   createCanonicalServiceClient,
   createClientBackupServiceClient,
-  createClientEngineServiceClient,
   createClientPersistenceServiceClient,
   createClientSyncServiceClient,
   createContainerKeyingServiceClient,
@@ -21,7 +20,6 @@ import {
   createRuntimeViewModelServiceClient,
   createSliceViewModelServiceClient,
   createUserDeviceStateServiceClient,
-  createViewModelServiceClient,
   DocumentProjectionMode,
   ErrorCode,
   QueueReadEventKind,
@@ -240,17 +238,14 @@ describe("slim page-helpers WASM (@tearleads/core/page-wasm)", () => {
       ).verifyAccessManifest({}),
     );
     expectUnimplemented(() =>
-      createClientEngineServiceClient(pageCoreTransport).getEngineInfo({}),
-    );
-    expectUnimplemented(() =>
       createClientSyncServiceClient(pageCoreTransport).classifySyncRefusal({
         refusalCode: "remotely_purged",
       }),
     );
     expectUnimplemented(() =>
-      createViewModelServiceClient(pageCoreTransport).createViewModelSession({
-        scopeKey: "test",
-      }),
+      createRuntimeViewModelServiceClient(
+        pageCoreTransport,
+      ).transitionServerEventsConnection({}),
     );
 
     const hash = createHashServiceClient(pageCoreTransport);

@@ -41,11 +41,9 @@ test("retains the last valid billing snapshot for the same org when a refresh fa
       : Promise.reject(new Error("transient 503"));
   });
   const client = {
+    loadBilling,
     network: { online: true },
-    organizations: {
-      loadBilling,
-      startTrial: () => Promise.resolve(null),
-    },
+    startTrial: () => Promise.resolve(null),
   };
   const { result } = renderHook(() =>
     useOrganizationBillingState(client, "org-1", noopLogError),

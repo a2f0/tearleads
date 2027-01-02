@@ -1,16 +1,9 @@
 import {
-  BulkCryptoBackend,
   type CoreWasmTransport,
   createCanonicalServiceClient,
-  createClientEngineServiceClient,
   createEnvelopeClient,
   createHashServiceClient,
   createPqcClient,
-  createViewModelServiceClient,
-  KeyMaterialStorage,
-  SliceId,
-  StorageBackend,
-  TargetPlatform,
 } from "@tearleads/core";
 import { tableRow } from "./reportFormat";
 import { measureMedianOpMs } from "./stats";
@@ -149,50 +142,6 @@ function buildCoreProfileOps(
   ];
 }
 
-function buildEngineProfileOps(
-  transport: CoreWasmTransport,
-): readonly FfiProfileOp[] {
-  const vmSetup = createViewModelServiceClient(transport);
-  const scopeKey = `ffi-profile-vm-${Date.now()}`;
-  vmSetup.disposeScopeSessions({ scopeKey });
-  const { sessionId } = vmSetup.createViewModelSession({ scopeKey });
-
-  const capInput = {
-    capabilities: {
-      targetPlatform: TargetPlatform.NATIVE,
-      storageBackend: StorageBackend.NATIVE_SQLITE,
-      bulkCryptoBackend: BulkCryptoBackend.NATIVE_RUST,
-      keyMaterialStorage: KeyMaterialStorage.NATIVE_KEYCHAIN,
-    },
-  };
-  const touchInput = {
-    sessionId,
-    scopeKey,
-    slices: [SliceId.SYNC_QUEUES, SliceId.EXPLORER, SliceId.SYNC_QUEUES],
-  };
-
-  return [
-    {
-      id: "client-engine.evaluate-capabilities",
-      label: "Evaluate capabilities",
-      iterationsPerSample: 2000,
-      hasResponseBytesFields: false,
-      bind: onClient(createClientEngineServiceClient, (engine) => {
-        engine.evaluateCapabilities(capInput);
-      }),
-    },
-    {
-      id: "viewmodel.touch-slices",
-      label: "ViewModel touchSlices",
-      iterationsPerSample: 2000,
-      hasResponseBytesFields: false,
-      bind: onClient(createViewModelServiceClient, (viewmodels) => {
-        viewmodels.touchSlices(touchInput);
-      }),
-    },
-  ];
-}
-
 function captureWireExchange(
   op: FfiProfileOp,
   transport: CoreWasmTransport,
@@ -280,10 +229,7 @@ export async function runFfiProfile(options: {
   readonly samples: number;
   readonly iterationsOverride?: number;
 }): Promise<FfiProfileReport> {
-  const ops = [
-    ...buildCoreProfileOps(options.transport),
-    ...buildEngineProfileOps(options.transport),
-  ];
+  const ops = buildCoreProfileOps(options.transport);
   const entries: FfiProfileEntry[] = [];
   for (const op of ops) {
     entries.push(

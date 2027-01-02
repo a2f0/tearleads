@@ -176,60 +176,50 @@ pub(super) fn drop_detached_handle(id: Option<u64>) {
     }
 }
 
+/// Takes the summary behind a handle. `what` names it in a refusal.
 #[inline(never)]
-fn take_summary(
-    id: Option<u64>,
-    invalid_msg: &str,
-    missing_msg: &str,
-) -> KeyingResult<DetachedSummary> {
+fn take_summary(id: Option<u64>, what: &str) -> KeyingResult<DetachedSummary> {
     let Some(id) = id else {
-        return refuse_error(invalid_msg);
+        return refuse_error(format!("detached {what} handle is invalid"));
     };
     match store_take(id) {
         Some(StoredEntry::Summary(summary)) => Ok(summary),
-        _ => refuse_error(missing_msg),
+        _ => missing(what),
     }
+}
+
+#[inline(never)]
+fn missing<T>(what: &str) -> KeyingResult<T> {
+    refuse_error(format!("unknown or consumed detached {what} handle"))
 }
 
 pub(super) fn take_detached_projection(
     value: JsValue<'_>,
 ) -> KeyingResult<KeyingResult<DetachedProjectionSummary>> {
-    const MISSING: &str = "unknown or consumed detached projection handle";
-    match take_summary(
-        parse_handle_id(value),
-        "detached projection handle is invalid",
-        MISSING,
-    )? {
+    const WHAT: &str = "projection";
+    match take_summary(parse_handle_id(value), WHAT)? {
         DetachedSummary::Projection(summary) => Ok(summary),
-        _ => refuse_error(MISSING),
+        _ => missing(WHAT),
     }
 }
 
 pub(super) fn take_detached_grants(
     value: JsValue<'_>,
 ) -> KeyingResult<KeyingResult<(String, usize)>> {
-    const MISSING: &str = "unknown or consumed detached grants handle";
-    match take_summary(
-        parse_handle_id(value),
-        "detached grants handle is invalid",
-        MISSING,
-    )? {
+    const WHAT: &str = "grants";
+    match take_summary(parse_handle_id(value), WHAT)? {
         DetachedSummary::Grants(summary) => Ok(summary),
-        _ => refuse_error(MISSING),
+        _ => missing(WHAT),
     }
 }
 
 pub(super) fn take_detached_envelopes(
     value: JsValue<'_>,
 ) -> KeyingResult<KeyingResult<(String, String)>> {
-    const MISSING: &str = "unknown or consumed detached member envelopes handle";
-    match take_summary(
-        parse_handle_id(value),
-        "detached member envelopes handle is invalid",
-        MISSING,
-    )? {
+    const WHAT: &str = "member envelopes";
+    match take_summary(parse_handle_id(value), WHAT)? {
         DetachedSummary::MemberEnvelopes(summary) => Ok(summary),
-        _ => refuse_error(MISSING),
+        _ => missing(WHAT),
     }
 }
 
@@ -237,45 +227,31 @@ pub(super) fn take_detached_diff(
     id: Option<u64>,
     is_grants: bool,
 ) -> KeyingResult<KeyingResult<DetachedDiff>> {
-    let (invalid, missing) = if is_grants {
-        (
-            "detached grants diff handle is invalid",
-            "unknown or consumed detached grants diff handle",
-        )
+    let what = if is_grants {
+        "grants diff"
     } else {
-        (
-            "detached projection diff handle is invalid",
-            "unknown or consumed detached projection diff handle",
-        )
+        "projection diff"
     };
-    match take_summary(id, invalid, missing)? {
+    match take_summary(id, what)? {
         DetachedSummary::Diff(Ok(diff)) if diff.is_grants == is_grants => Ok(Ok(diff)),
         DetachedSummary::Diff(Err(refusal)) => Ok(Err(refusal)),
-        _ => refuse_error(missing),
+        _ => missing(what),
     }
 }
 
 pub(super) fn take_detached_signer_keys(value: JsValue<'_>) -> KeyingResult<DetachedSignerKeys> {
-    const MISSING: &str = "unknown or consumed detached signer keys handle";
-    match take_summary(
-        parse_handle_id(value),
-        "detached signer keys handle is invalid",
-        MISSING,
-    )? {
+    const WHAT: &str = "signer keys";
+    match take_summary(parse_handle_id(value), WHAT)? {
         DetachedSummary::SignerKeys(keys) => Ok(keys),
-        _ => refuse_error(MISSING),
+        _ => missing(WHAT),
     }
 }
 
 pub(super) fn take_detached_payload_hash(value: JsValue<'_>) -> KeyingResult<String> {
-    const MISSING: &str = "unknown or consumed detached payload hash handle";
-    match take_summary(
-        parse_handle_id(value),
-        "detached payload hash handle is invalid",
-        MISSING,
-    )? {
+    const WHAT: &str = "payload hash";
+    match take_summary(parse_handle_id(value), WHAT)? {
         DetachedSummary::PayloadHash(hash) => Ok(hash),
-        _ => refuse_error(MISSING),
+        _ => missing(WHAT),
     }
 }
 

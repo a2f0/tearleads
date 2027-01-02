@@ -9,6 +9,7 @@ use tearleads_engine::sync::coordinator_lanes::MAX_LANE_BACKOFF_MS;
 
 use crate::AppWorld;
 use crate::app_mutation_tests::folder_names;
+use crate::bolero_seeds_tests::RANDOM_SCHEDULES_BY_DEFAULT;
 use crate::error::SimError;
 use crate::transparency::tests_threat_matrix::{
     assert_no_internal_proof_errors, faults_injected_count, note_text_opt, pin_sizes,
@@ -77,7 +78,10 @@ fn check_monotonic_pins(
     Ok(())
 }
 
-fn run_transparency_bolero_schedule(seed: u64, schedule: [u8; 8]) -> Result<(), SimError> {
+pub(crate) fn run_transparency_bolero_schedule(
+    seed: u64,
+    schedule: [u8; 8],
+) -> Result<(), SimError> {
     let mut world = AppWorld::new_with_transparency(seed ^ 0x3771_B01E, &[ALICE_A, ALICE_B])?;
     let root = world.root_folder_id()?;
     let bob_uid = world.add_member_user(&[BOB_A])?;
@@ -282,7 +286,7 @@ fn consecutive_transparency_faults_recover_after_backoff_expiry() -> Result<(), 
 fn bolero_transparency_schedules_preserve_monotonic_pins_and_incident_soundness() {
     bolero::check!()
         .with_type::<(u64, [u8; 8])>()
-        .with_iterations(4)
+        .with_iterations(RANDOM_SCHEDULES_BY_DEFAULT)
         .for_each(|&(seed, schedule)| {
             if let Err(err) = run_transparency_bolero_schedule(seed, schedule) {
                 panic!("transparency bolero schedule failed (seed={seed:#x}): {err:?}");

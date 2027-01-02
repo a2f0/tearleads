@@ -55,8 +55,6 @@ pub struct ContainerDocumentLaneRequest {
     pub watermark: Option<SyncWatermarkWire>,
     /// Optional page limit (`1..=500`).
     pub limit: Option<u32>,
-    /// When `true`, requests compact `heads` instead of full `items`.
-    pub heads_only: bool,
 }
 
 /// Lane-local failure (`403` / `404` / `409`).
@@ -182,21 +180,6 @@ pub struct ContainerDocumentSummaryWire {
     pub updated_at: String,
 }
 
-/// Compact document head returned when `headsOnly: true`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContainerDocumentHeadWire {
-    /// Server document ID.
-    pub id: String,
-    /// Current document access epoch.
-    pub current_access_epoch: i64,
-    /// Current document access state hash.
-    pub current_access_state_hash: String,
-    /// Server update count.
-    pub update_count: i64,
-    /// True when an active bound blob's bytes were verified missing.
-    pub has_missing_blob_bytes: bool,
-}
-
 /// Container-document unlink tombstone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContainerDocumentTombstoneWire {
@@ -211,14 +194,12 @@ pub struct ContainerDocumentTombstoneWire {
 /// One lane outcome from `POST /containers/documents/query`.
 #[derive(Debug, Clone)]
 pub enum ContainerDocumentLaneResult {
-    /// Document listing page (`items` for full lanes, `heads` for `headsOnly`).
+    /// Document listing page.
     Page {
         /// Matching request `laneId`.
         lane_id: String,
-        /// Full document summaries (empty when `headsOnly`).
+        /// Document summaries.
         items: Vec<ContainerDocumentSummaryWire>,
-        /// Compact heads (present iff `headsOnly`).
-        heads: Option<Vec<ContainerDocumentHeadWire>>,
         /// Unlink tombstones.
         tombstones: Vec<ContainerDocumentTombstoneWire>,
         /// Whether more pages follow.

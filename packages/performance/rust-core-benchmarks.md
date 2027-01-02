@@ -14,7 +14,7 @@ the WASM artifact's size, times cold instantiation (`WebAssembly.Module` +
 bun run --cwd packages/core build
 bun run perf:rust-core -- --samples 3
 bun run perf:rust-core -- --suite hash --suite envelope
-bun run perf:rust-core -- --native --suite hash --suite client-engine
+bun run perf:rust-core -- --native --suite hash --suite canonical
 bun run perf:rust-core -- --ffi-profile --native --samples 5
 bun run perf:rust-core -- --record --id <NNN-name> --label '<what changed>' \
   --pr <merged-pr-number>
@@ -25,7 +25,7 @@ bun run perf:rust-core -- --record --id <NNN-name> --label '<what changed>' \
 | `--samples <n>` | Timed batches per operation; the median is recorded. Default 7. |
 | `--suite <id>` | Run only this suite; repeat for several. Not with `--record` or `--ffi-profile`. |
 | `--native` | Also benchmark `@tearleads/core/native` (`bun:ffi` RPC transport, direct AES-256-GCM vs WebCrypto/WASM, and native `tearleads-sqlite`). Requires `bun run --cwd packages/core build:native`. Not with `--record`. |
-| `--ffi-profile` | Measure WASM cold-init breakdown (`compileMs` + `instantiateMs`) and decompose `callCoreRpc` latency into `Dispatch+Rust` vs `JS Wrapper` across 7 representative operations (combine with `--native` to compare both transports). Not with `--record` or `--suite`. |
+| `--ffi-profile` | Measure WASM cold-init breakdown (`compileMs` + `instantiateMs`) and decompose `callCoreRpc` latency into `Dispatch+Rust` vs `JS Wrapper` across 5 representative operations (combine with `--native` to compare both transports). Not with `--record` or `--suite`. |
 | `--record` | Append the run to the ledger. Needs `--id` and `--label`, and measures every suite. |
 | `--id`, `--label`, `--pr` | The recorded checkpoint's id, description, and merged pull request. |
 | `--output <path>` | Read and write another ledger file. |
@@ -69,7 +69,6 @@ cross-checks them (a published test vector, a round trip, or agreement with
 | `keying-container` | 3B `ContainerKeyingService` | [`keyingContainer.ts`](src/rustCore/suites/keyingContainer.ts) |
 | `keying-principal` | 3C `PrincipalKeyingService` | [`keyingPrincipal.ts`](src/rustCore/suites/keyingPrincipal.ts) |
 | `keying-user-device` | 3D `UserDeviceStateService` | [`keyingUserDevice.ts`](src/rustCore/suites/keyingUserDevice.ts) |
-| `client-engine` | 2.0 `ClientEngineService` and `ViewModelService` | [`clientEngine.ts`](src/rustCore/suites/clientEngine.ts) |
 
 The keying suites build their signed artifacts from the test fixtures
 `@tearleads/crypto` exports. Verifiers that remember accepted signatures are

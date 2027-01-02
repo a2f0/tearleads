@@ -7,6 +7,7 @@ import {
   renderHook,
   waitFor,
 } from "@testing-library/react";
+import { stubBillingEngine } from "../../../test/helpers/billing/billingEngine";
 import * as CryptoSessionProvider from "../crypto/CryptoSessionProvider";
 import { LogProvider } from "../logging/LogProvider";
 import * as TearleadsProvider from "../sdk/TearleadsProvider";
@@ -50,7 +51,7 @@ function makeClient(
     Promise.resolve(null),
   online = true,
 ) {
-  return { network: { online }, organizations: { loadBilling, startTrial } };
+  return { loadBilling, network: { online }, startTrial };
 }
 
 function logCollector() {
@@ -125,7 +126,7 @@ test("clears billing and resets loading/error when there is no active org", asyn
 
 test("loads billing when authentication completes for the unchanged org", async () => {
   const snapshot = billing();
-  const loadBilling = mock(() => Promise.resolve(snapshot));
+  const loadBilling = mock(() => ({ billing: snapshot }));
   let billingBlockListener: (organizationId: string | null) => void = () => {};
   const subscribe = mock(
     (listener: (organizationId: string | null) => void) => {
@@ -136,7 +137,6 @@ test("loads billing when authentication completes for the unchanged org", async 
   let isAuthenticated = false;
   const tearleads = {
     network: { online: true },
-    organizations: makeClient(loadBilling).organizations,
     syncBillingGate: {
       blockedOrganizationId: null,
       clearBlock: () => undefined,
@@ -155,6 +155,7 @@ test("loads billing when authentication completes for the unchanged org", async 
         organizationId: "org-1",
       }) as ReturnType<typeof CryptoSessionProvider.useCryptoSession>,
   );
+  const engineSpy = stubBillingEngine({ getStatus: loadBilling });
   const tearleadsSpy = spyOn(
     TearleadsProvider,
     "useTearleads",
@@ -183,6 +184,7 @@ test("loads billing when authentication completes for the unchanged org", async 
   } finally {
     cleanup();
     cryptoSessionSpy.mockRestore();
+    engineSpy.mockRestore();
     tearleadsSpy.mockRestore();
   }
 });

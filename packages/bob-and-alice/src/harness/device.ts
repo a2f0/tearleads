@@ -27,7 +27,7 @@ import {
   syncLiveEngineCredentials,
   waitForEngineIdle,
 } from "./engineDeviceHost";
-import { openDeviceRuntime } from "./engineDeviceSdk";
+import { type DeviceSdk, openDeviceRuntime } from "./engineDeviceSdk";
 import type { LoggedError, WorldOptions } from "./engineDeviceTypes";
 import { registerHeldIdentity } from "./registration";
 import {
@@ -58,10 +58,10 @@ export class Device {
 
   private constructor(
     readonly label: string,
-    readonly sdk: Tearleads,
+    readonly sdk: DeviceSdk,
     readonly engine: EngineClient,
     readonly storage: EngineDeviceStorage,
-    private readonly origin: string,
+    readonly origin: string,
     private readonly keys: DeviceKeys | null,
     private readonly options: WorldOptions,
   ) {

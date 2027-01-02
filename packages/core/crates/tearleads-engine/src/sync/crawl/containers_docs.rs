@@ -14,12 +14,11 @@ use tearleads_client::repos::watermarks::{
 };
 
 use crate::sync::SyncError;
-use crate::sync::crawl::containers::ContainerLanePageStep;
+use crate::sync::crawl::containers::{ContainerLanePageStep, rows_per_lane};
 use crate::sync::crawl::containers_types::{DocumentLaneCrawlOutcome, MAX_LANE_CRAWL_PAGES};
 use crate::sync::crawl::containers_wire::{
     ContainerDocumentLaneRequest, ContainerDocumentLaneResult, ContainerDocumentSummaryWire,
-    ContainerDocumentTombstoneWire, DEFAULT_CONTAINER_READ_LANE_LIMIT,
-    MAX_CONTAINER_READ_BATCH_LIMIT, SyncWatermarkWire, query_container_document_lanes,
+    ContainerDocumentTombstoneWire, SyncWatermarkWire, query_container_document_lanes,
 };
 use crate::sync::crawl::listing_reads::owe_listed_document_read;
 use crate::sync::documents::document_write::random_uuid_v4;
@@ -61,11 +60,7 @@ fn apply_document_lane_batch_result<S: StoragePort + ?Sized, R: RngPort + ?Sized
     match res {
         ContainerDocumentLaneResult::Failure { failure, .. } => {
             entry.outcome.lane_failure = Some(failure);
-            Ok(ContainerLanePageStep {
-                applied: false,
-                has_more: false,
-                next_watermark: None,
-            })
+            Ok(ContainerLanePageStep::LANE_FAILED)
         }
         ContainerDocumentLaneResult::Page {
             items,
@@ -95,29 +90,12 @@ fn apply_document_lane_batch_result<S: StoragePort + ?Sized, R: RngPort + ?Sized
             if applied {
                 entry.outcome.applied_pages += 1;
             }
-            if applied && has_more {
-                match next_watermark.as_ref() {
-                    None => Err(SyncError::protocol(
-                        "document lane returned hasMore: true without nextWatermark",
-                    )),
-                    Some(next) if entry.watermark.as_ref() == Some(next) => {
-                        Err(SyncError::protocol(
-                            "document lane watermark failed to advance across pages",
-                        ))
-                    }
-                    Some(_) => Ok(ContainerLanePageStep {
-                        applied,
-                        has_more: true,
-                        next_watermark,
-                    }),
-                }
-            } else {
-                Ok(ContainerLanePageStep {
-                    applied,
-                    has_more: false,
-                    next_watermark,
-                })
-            }
+            let step = ContainerLanePageStep {
+                applied,
+                has_more,
+                next_watermark,
+            };
+            step.checked("document", entry.watermark.as_ref())
         }
     }
 }
@@ -141,20 +119,17 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let lane_count = u32::try_from(entries.len()).unwrap_or(1).max(1);
-    let per_lane_limit =
-        (MAX_CONTAINER_READ_BATCH_LIMIT / lane_count).clamp(1, DEFAULT_CONTAINER_READ_LANE_LIMIT);
+    let limit = Some(rows_per_lane(entries.len()));
     let requests: Vec<ContainerDocumentLaneRequest> = entries
         .iter()
         .map(|entry| ContainerDocumentLaneRequest {
             lane_id: entry.lane_id.clone(),
             container_id: entry.container_id.clone(),
             watermark: entry.watermark.clone(),
-            limit: Some(per_lane_limit),
-            heads_only: false,
+            limit,
         })
         .collect();
-    let results = query_container_document_lanes(client, &requests, None)?;
+    let results = query_container_document_lanes(client, &requests)?;
     let mut by_lane = tearleads_core::canonical::StringMap::new();
     for res in results {
         let key = match &res {

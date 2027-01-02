@@ -6,13 +6,14 @@ import { useDirectCheckoutFlow } from "../../../src/mini-apps/org-manager/billin
 import { DirectCheckoutProvider } from "../../../src/providers/direct-checkout/DirectCheckoutProvider";
 import { AppHostConfigProvider } from "../../../src/providers/host/AppHostConfigProvider";
 import { LogProvider } from "../../../src/providers/logging/LogProvider";
+import type { BillingAnswers } from "../billing/billingEngine";
 import {
   capabilityWith,
   createCapturingDiagnostics,
   type MountInput,
   OPTION,
   renderFlow,
-  stubTearleads,
+  stubCheckoutEngine,
 } from "../billing/directCheckoutTestKit";
 import { createHostConfigForTest } from "../testHostConfig";
 
@@ -22,7 +23,7 @@ export interface CollectingCheckoutFlow {
   readonly captured: unknown[];
   readonly host: HTMLDivElement;
   readonly mounted: MountInput[];
-  readonly organizations: ReturnType<typeof stubTearleads>;
+  readonly billing: ReturnType<typeof stubCheckoutEngine>;
   readonly prices: MountInput["price"][];
   readonly result: { readonly current: DirectCheckoutFlowState };
   readonly unmount: () => void;
@@ -32,9 +33,9 @@ export async function openCollectingCheckout(options?: {
   readonly expectedOptions?: ReadonlyArray<typeof OPTION>;
   readonly onPaid?: () => void;
   readonly session?: Partial<DirectCheckoutSession>;
-  readonly tearleads?: Parameters<typeof stubTearleads>[0];
+  readonly answers?: BillingAnswers;
 }): Promise<CollectingCheckoutFlow> {
-  const organizations = stubTearleads(options?.tearleads);
+  const billing = stubCheckoutEngine(options?.answers);
   const { capability, mounted, prices } = capabilityWith(
     options?.session ?? {},
   );
@@ -57,7 +58,7 @@ export async function openCollectingCheckout(options?: {
     captured,
     host: rendered.host,
     mounted,
-    organizations,
+    billing,
     prices,
     result: rendered.result,
     unmount: () => rendered.unmount(),
@@ -74,7 +75,7 @@ export async function openControlledDirectCheckout<TProps>(
   toFlowOptions: (props: TProps) => Parameters<typeof useDirectCheckoutFlow>[0],
   session: Partial<DirectCheckoutSession> = {},
 ): Promise<ControlledDirectCheckoutFlow<TProps>> {
-  stubTearleads();
+  stubCheckoutEngine();
   const { capability } = capabilityWith(session);
   const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost",
