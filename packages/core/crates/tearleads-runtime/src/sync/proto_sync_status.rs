@@ -160,10 +160,22 @@ impl WasmSyncRuntime {
         self.online
             && self.engine.lifecycle() == SyncEngineLifecycle::Active
             && self.engine.session().is_some()
-            && !matches!(
-                self.session_renewal.standing(),
-                SessionStanding::HostSignInRequired
-            )
+            && !self.awaits_sign_in()
+    }
+
+    /// Whether the session has ended and only the user can begin another one.
+    fn awaits_sign_in(&self) -> bool {
+        matches!(
+            self.session_renewal.standing(),
+            SessionStanding::HostSignInRequired
+        )
+    }
+
+    /// Whether a refresh of the roots is under way. One that stopped for a
+    /// sign-in goes on after it, but may wait for days, and nobody should wait
+    /// with it. Offline or while the session is renewed, it still counts.
+    fn shows_root_refresh(&self) -> bool {
+        self.root_listing_refresh.is_refresh_in_progress() && !self.awaits_sign_in()
     }
 
     /// Collects `(local_id, document_id)` pairs for pending document or
@@ -281,7 +293,7 @@ pub(crate) fn encode_sync_status_proto(
         root_listing_confirmed: rt.root_listing_refresh.is_confirmed(),
         root_listing_confirmed_generation: rt.root_listing_refresh.confirmed_generation(),
         root_listing_confirmed_at: rt.root_listing_refresh.confirmed_at().map(str::to_owned),
-        root_refresh_in_progress: rt.root_listing_refresh.is_refresh_in_progress(),
+        root_refresh_in_progress: rt.shows_root_refresh(),
         discovery_http_in_flight: rt.driver.has_discovery_http_in_flight(),
         organization_memberships_revision: rt
             .engine
