@@ -8,7 +8,7 @@ use tearleads_proto::v1::{
 
 use crate::canonical::parse_canonical_json;
 use crate::handlers::testing::{
-    artifact, assert_malformed, assert_refused, assert_verification_refusal, rpc_call,
+    artifact, assert_malformed, assert_refused, assert_verification_refusal, expect_case, rpc_call,
 };
 use crate::keying::base64::decode_canonical_base64;
 use crate::keying::device::vector_scene::scene_json;
@@ -48,9 +48,7 @@ fn a_bundle_is_answered_with_its_link_s_advance_and_the_artifacts_its_state_sign
     use verify_user_device_state_bundle_response::Outcome;
     let response = verify_bundle(&genesis_bundle()).unwrap();
     assert_eq!(response.obligations.len(), 1);
-    let Some(Outcome::Value(verified)) = response.outcome else {
-        panic!("expected a bundle, got {:?}", response.outcome);
-    };
+    let verified = expect_case!(response.outcome, Outcome::Value);
     assert_eq!(verified.advance.unwrap().head.unwrap().version, 1.0);
     let artifacts = verified.artifacts.unwrap();
     assert_eq!(artifacts.key_envelopes.len(), 2);
@@ -63,9 +61,7 @@ fn a_bundle_s_shape_is_judged_before_its_link_and_its_artifacts_after_its_signat
     use verify_user_device_state_bundle_response::Outcome;
     let refusal_of = |request: &VerifyUserDeviceStateBundleRequest| {
         let response = verify_bundle(request).unwrap();
-        let Some(Outcome::Refusal(refusal)) = response.outcome else {
-            panic!("expected a refusal, got {:?}", response.outcome);
-        };
+        let refusal = expect_case!(response.outcome, Outcome::Refusal);
         (response.obligations.len(), refusal)
     };
 
@@ -194,7 +190,7 @@ mod pairing {
     };
 
     use super::SERVICE;
-    use crate::handlers::testing::{artifact, assert_malformed, rpc_call};
+    use crate::handlers::testing::{artifact, assert_malformed, expect_case, rpc_call};
 
     const ID: &str = "0123456789abcdef0123456789abcdef";
     const NONCE: &str = "fedcba9876543210fedcba9876543210";
@@ -256,9 +252,7 @@ mod pairing {
     #[test]
     fn an_approval_tag_is_computed_without_a_tag_and_verified_with_one() {
         use device_pairing_approval_tag_response::Outcome;
-        let Some(Outcome::Tag(tag)) = approval_tag(NONCE, None) else {
-            panic!("expected a tag");
-        };
+        let tag = expect_case!(approval_tag(NONCE, None), Outcome::Tag);
         assert_eq!(tag.len(), 32);
         let hex = crate::encode_lower_hex(&tag);
         assert_eq!(

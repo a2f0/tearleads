@@ -26,7 +26,7 @@
     "packages/core/crates/tearleads-client/src/schema": 200,
     "packages/core/crates/tearleads-client/src/schema/tables": 1076,
     "packages/core/crates/tearleads-core/src": 105,
-    "packages/core/crates/tearleads-core/src/handlers": 642,
+    "packages/core/crates/tearleads-core/src/handlers": 521,
     "packages/core/crates/tearleads-core/src/keying/container/grants": 266,
     "packages/core/crates/tearleads-core/src/keying/document": 139,
     "packages/core/crates/tearleads-core/src/keying/principal/policy": 254,

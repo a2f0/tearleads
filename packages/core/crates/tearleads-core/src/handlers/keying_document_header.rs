@@ -54,9 +54,9 @@ pub(super) fn verify(
         [
             (request.header.as_ref(), "header"),
             (request.evidence.as_ref(), "evidence"),
-            (Some(request.paths.as_ref().unwrap_or(&absent)), "paths"),
+            (request.paths.as_ref().or(Some(&absent)), "paths"),
             (
-                Some(request.path_hashes.as_ref().unwrap_or(&absent)),
+                request.path_hashes.as_ref().or(Some(&absent)),
                 "path_hashes",
             ),
         ],

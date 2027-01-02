@@ -11,7 +11,7 @@ use tearleads_proto::v1::{
 
 use crate::canonical::parse_canonical_json;
 use crate::handlers::testing::{
-    artifact, assert_malformed, assert_verification_refusal, noted_artifact, rpc_call,
+    artifact, assert_malformed, assert_refused, expect_case, noted_artifact, rpc_call,
 };
 use crate::keying::device::vector_scene::scene_json;
 use crate::pqc::ml_dsa87_verify;
@@ -34,11 +34,9 @@ fn envelopes_are_answered_in_canonical_order_with_the_hash_a_state_signs() {
         };
         let response: NormalizeUserKeyEnvelopesResponse =
             rpc_call(&format!("{SERVICE}/NormalizeUserKeyEnvelopes"), &request).unwrap();
-        response.outcome.unwrap()
+        response.outcome
     };
-    let Outcome::Value(normalized) = call(&scene_json("bundles.1.keyEnvelopes")) else {
-        panic!("expected envelopes");
-    };
+    let normalized = expect_case!(call(&scene_json("bundles.1.keyEnvelopes")), Outcome::Value);
     let recipients: Vec<bool> = normalized
         .key_envelopes
         .iter()
@@ -49,11 +47,9 @@ fn envelopes_are_answered_in_canonical_order_with_the_hash_a_state_signs() {
         crate::encode_lower_hex(&normalized.hash),
         text_at(&scene_json("bundles.1.link.state"), "keyEnvelopesHash")
     );
-    let Outcome::Refusal(refusal) = call("[]") else {
-        panic!("expected a refusal");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        call("[]"),
+        Outcome::Refusal,
         KeyingVerificationCode::MissingDependency,
         "user key envelopes must include the recovery envelope",
     );
@@ -68,21 +64,20 @@ fn a_keyring_is_answered_with_the_hash_a_state_signs() {
         };
         let response: NormalizeSealedUserKeyringResponse =
             rpc_call(&format!("{SERVICE}/NormalizeSealedUserKeyring"), &request).unwrap();
-        response.outcome.unwrap()
+        response.outcome
     };
-    let Outcome::Value(normalized) = call(&scene_json("bundles.2.sealedUserKeyring")) else {
-        panic!("expected a keyring");
-    };
+    let normalized = expect_case!(
+        call(&scene_json("bundles.2.sealedUserKeyring")),
+        Outcome::Value
+    );
     assert_eq!(normalized.sealed_user_keyring.clone().unwrap().key_epoch, 2);
     assert_eq!(
         crate::encode_lower_hex(&normalized.hash),
         text_at(&scene_json("bundles.2.link.state"), "sealedUserKeyringHash")
     );
-    let Outcome::Refusal(refusal) = call("null") else {
-        panic!("expected a refusal");
-    };
-    assert_verification_refusal(
-        &refusal,
+    assert_refused!(
+        call("null"),
+        Outcome::Refusal,
         KeyingVerificationCode::InvalidShape,
         "sealed user keyring must be a plain object",
     );
@@ -107,9 +102,10 @@ fn a_bundle_is_normalized_from_its_parts_and_names_where_its_link_lists_each_dev
         );
         response
     };
-    let Some(Outcome::Value(normalized)) = call(&request(artifact(&link))).unwrap().outcome else {
-        panic!("expected a bundle");
-    };
+    let normalized = expect_case!(
+        call(&request(artifact(&link))).unwrap().outcome,
+        Outcome::Value
+    );
     // The scene lists the added keys in canonical order already.
     let listed: Vec<u32> = normalized
         .added_device_keys
@@ -137,9 +133,7 @@ fn a_bundle_is_normalized_from_its_parts_and_names_where_its_link_lists_each_dev
         JsValueKind::IllFormedString,
         &[0xd800],
     );
-    let Some(Outcome::Value(unanswered)) = call(&request(noted)).unwrap().outcome else {
-        panic!("expected a bundle");
-    };
+    let unanswered = expect_case!(call(&request(noted)).unwrap().outcome, Outcome::Value);
     assert_eq!(unanswered.signature, None);
 
     let mut partless = request(artifact(&link));
