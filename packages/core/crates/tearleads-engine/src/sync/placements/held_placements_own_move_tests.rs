@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::document_runtime::IntentLinkOperation as Op;
 use tearleads_client::repos::document_runtime::list_intent_link_targets;
+use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::intent_ops::{get_local_intent, wake_two_factor_denied_intents};
 use tearleads_client::repos::intents::LocalIntentLane;
 
@@ -163,12 +164,16 @@ fn in_unseen_other() -> (Device, Note) {
     let organization_id = device.world.alice.author.organization_id.clone();
     seed_container(&mut device.world.db, THIRD, &organization_id, None, true);
     let note = device.note_in_both("doc-1");
+    forget_folder(&mut device, OTHER);
+    (device, note)
+}
+
+fn forget_folder(device: &mut Device, folder: &str) {
     let forget = SqlQuery {
         sql: "DELETE FROM containers WHERE id = ?1".to_owned(),
-        bindings: vec![SqlValue::Text(OTHER.to_owned())],
+        bindings: vec![SqlValue::Text(folder.to_owned())],
     };
     device.world.db.exec(&forget).unwrap();
-    (device, note)
 }
 
 /// The page still shows the folder that hides the note, and the user moves it from there.
@@ -242,7 +247,29 @@ fn a_move_that_is_taken_back_does_not_lead_to_a_folder_that_the_user_cannot_see(
     }
 }
 
-/// The same after a refusal, which puts the note back where its head has it.
+/// Here only the new folder is one that they can see, so the note stays there.
+#[test]
+fn a_move_is_not_taken_back_to_folders_that_the_user_cannot_see() {
+    let (mut device, note) = in_unseen_other();
+    let _ = relink(&mut device, &note, [None, Some(THIRD)], &[]);
+    forget_folder(&mut device, HOME);
+    let refused = try_relink(&mut device, &note, [None, None], &[]);
+    let is_refused = matches!(refused, Err(EditingError::ContainerNotFound(_)));
+    assert!(is_refused, "{refused:?}");
+    assert_eq!(device.shown(&note).main.as_deref(), Some(THIRD));
+}
+
+#[test]
+fn a_note_that_a_folder_hides_is_shown_first_in_another_that_the_user_can_see() {
+    let (mut device, note) = in_unseen_other();
+    let links = [HOME, OTHER, THIRD];
+    replace_document_container_links(&mut device.world.db, &note.id, &links, &after(0)).unwrap();
+    let _ = device.list(HOME, &[], &[note.tombstone(HOME, 0)]);
+    assert_eq!(device.shown(&note), shown(&[OTHER, THIRD], Some(THIRD)));
+}
+
+/// A refusal puts the note back where its head has it, and there the user sees it first in a
+/// folder that they can see.
 #[test]
 fn a_refused_move_does_not_lead_to_a_folder_that_the_user_cannot_see() {
     let (mut device, note) = in_unseen_other();

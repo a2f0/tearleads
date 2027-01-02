@@ -336,7 +336,7 @@ pub(crate) fn fallback_primary_container(
 
 /// Those of `links` that this device knows. A document can also be in folders that the user
 /// cannot see.
-fn known_folders<S: StoragePort + ?Sized>(
+pub(crate) fn known_folders<S: StoragePort + ?Sized>(
     storage: &mut S,
     links: &StringSet,
 ) -> Result<StringSet, RepoError> {
@@ -364,17 +364,6 @@ pub(crate) fn first_known_folder<S: StoragePort + ?Sized>(
         existing_primary,
         among,
     ))
-}
-
-/// Whether a document that is in `current` can go back to `restored`. If that takes it
-/// anywhere else, the device has to know one of those folders.
-pub(crate) fn can_go_back<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    current: &StringSet,
-    restored: &StringSet,
-) -> Result<bool, RepoError> {
-    let stays = restored.difference(current).next().is_none();
-    Ok(stays || !known_folders(storage, restored)?.is_empty())
 }
 
 pub(crate) fn invert_placement_intent_links<S: StoragePort + ?Sized>(

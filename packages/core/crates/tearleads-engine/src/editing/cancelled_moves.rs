@@ -32,9 +32,9 @@ use crate::sync::document_write::random_uuid_v4;
 use super::EditingError;
 use super::document_relink::RelinkDocumentResult;
 use super::document_relink_intent::{
-    DocumentPlacementIntentWrite, ParkedPlacementState, RelinkProjectionInput, can_go_back,
+    DocumentPlacementIntentWrite, ParkedPlacementState, RelinkProjectionInput,
     classify_parked_placement_state, first_known_folder, is_replayable_placement_intent,
-    load_placed_document, write_document_placement_intent, write_relink_projections,
+    known_folders, load_placed_document, write_document_placement_intent, write_relink_projections,
 };
 
 /// Whether the user has cancelled this move, so that only a read is left to do.
@@ -98,11 +98,12 @@ fn validate_cancel_restored_state<S: StoragePort + ?Sized>(
     if get_document_purge_checkpoint(tx, server_doc_id)?.is_some() {
         return Err(EditingError::RemotelyPurged(server_doc_id.to_owned()));
     }
-    let is_possible = can_go_back(tx, current, restored)?;
+    // Otherwise the user would lose sight of the document.
+    if known_folders(tx, restored)?.is_empty() {
+        let unseen = restored.iter().next().cloned();
+        return Err(EditingError::ContainerNotFound(unseen.unwrap_or_default()));
+    }
     for cid in restored.difference(current) {
-        if !is_possible {
-            return Err(EditingError::ContainerNotFound(cid.clone()));
-        }
         if let Some(org) = expected_org
             && let Some(ctr) = get_container(tx, cid)?
             && ctr.organization_id != org
