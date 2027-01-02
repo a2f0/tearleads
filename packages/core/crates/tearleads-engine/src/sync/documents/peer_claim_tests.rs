@@ -234,8 +234,16 @@ fn a_claim_that_was_changed_after_signing_credits_nobody() {
     let signed_at = "2026-04-12T10:00:00Z";
     let source = create_document_with_peer_id(peer).unwrap();
     assert!(
-        ensure_peer_claim_in_doc(&source, &mut TestRng(11), peer, doc_id, salt, &alice, signed_at)
-            .unwrap()
+        ensure_peer_claim_in_doc(
+            &source,
+            &mut TestRng(11),
+            peer,
+            doc_id,
+            salt,
+            &alice,
+            signed_at
+        )
+        .unwrap()
     );
     source.commit();
 
