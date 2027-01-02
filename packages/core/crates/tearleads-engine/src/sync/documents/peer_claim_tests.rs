@@ -8,14 +8,12 @@ use tearleads_client::repos::document_attribution::AttributionAuthorityKind;
 use tearleads_client::repos::own_device_labels::{OwnDeviceLabelRecord, list_own_device_labels};
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::device_signer_name;
-use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::device::entry::UserDeviceEntry;
 use tearleads_core::keying::document::peer_claim::{
     DOCUMENT_PEER_CLAIM_VERSION, DocumentPeerClaimPayload, SignedDocumentPeerClaim,
     derive_peer_claim_peer_id, encode_signed_document_peer_claim, peer_claim_metadata_key,
     verify_document_peer_claim,
 };
-use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
@@ -28,32 +26,16 @@ use crate::crdt::{
     create_document_with_peer_id, empty_version_vector, encode_version_vector, export_all_updates,
 };
 use crate::sync::document_sync_wire::{DocumentPeerFrontier, WriterKeyIdentity, WriterKeyMap};
-use crate::sync::hex_lower;
 use crate::sync::peer_claim::{
-    PeerClaimSigner, RebasePeerClaim, cache_own_device_labels_from_entries,
-    collect_all_missing_peer_claim_authors, ensure_peer_claim_in_doc, format_own_device_label,
-    resolve_all_verified_peer_claims_in_doc, verified_peer_author_for_claim,
+    RebasePeerClaim, cache_own_device_labels_from_entries, collect_all_missing_peer_claim_authors,
+    ensure_peer_claim_in_doc, format_own_device_label, resolve_all_verified_peer_claims_in_doc,
+    verified_peer_author_for_claim,
 };
 use crate::sync::peer_rebase::{
     PeerRefusalBounds, PeerRefusalKind, PeerRefusalRecovery, QueuedRangeBounds,
     plan_peer_refusal_recovery_with_claim,
 };
-use crate::test_support::TestRng;
-
-fn make_signer(seed: u8, user_id: &str, device_uuid: &str, state_hash: &str) -> PeerClaimSigner {
-    let mut seed_bytes = [seed; 32];
-    seed_bytes[31] = seed.wrapping_add(1);
-    let (public_key, secret_key) = ml_dsa87_keygen(&seed_bytes).unwrap();
-    let fp = hex_lower(&sha256_bytes(&public_key));
-    let device_id = device_signer_name(device_uuid, state_hash).unwrap();
-    PeerClaimSigner {
-        user_id: user_id.to_owned(),
-        device_id,
-        public_key,
-        secret_key: Zeroizing::new(secret_key),
-        key_fingerprint: fp,
-    }
-}
+use crate::test_support::{TestRng, peer_claim_signer as make_signer};
 
 /// The document that `live` becomes after the server refused the first of `peers`: the
 /// second one has the unsent changes, and `claim`.

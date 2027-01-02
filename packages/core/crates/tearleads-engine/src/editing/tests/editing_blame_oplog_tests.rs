@@ -289,6 +289,34 @@ fn oplog_field_history_and_row_recreate_container_id_isolation() -> TestResult {
 }
 
 #[test]
+fn concurrent_writes_of_a_field_come_in_order_of_time_and_then_of_peer() -> TestResult {
+    let doc = create_document_with_peer_id(9)?;
+    let other = create_document_with_peer_id(10)?;
+    for (doc, values) in [
+        (&doc, ["nine", "nine again"]),
+        (&other, ["ten", "ten again"]),
+    ] {
+        for value in values {
+            let title = ("title".to_owned(), Some(value.to_owned()));
+            write_structured_fields(doc, &StringMap::from([title]))?;
+        }
+    }
+    import_updates(&doc, &[export_all_updates(&other)?])?;
+
+    let written: Vec<(u32, String)> = inspect_field_history(&doc, &[], "title")?
+        .into_iter()
+        .map(|entry| (entry.lamport, entry.value.unwrap_or_default()))
+        .collect();
+    // Peers are compared as text, so 10 comes before 9.
+    let expected = [(0, "ten"), (0, "nine"), (1, "ten again"), (1, "nine again")];
+    assert_eq!(
+        written,
+        expected.map(|(time, value)| (time, value.to_owned()))
+    );
+    Ok(())
+}
+
+#[test]
 fn inspect_deleted_regions_recovers_forward_and_backspace_deletes_with_both_identities()
 -> TestResult {
     let doc_a = create_document_with_peer_id(41)?;
