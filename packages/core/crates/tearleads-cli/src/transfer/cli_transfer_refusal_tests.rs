@@ -1,5 +1,6 @@
 //! What a restore or an export does when it cannot finish, or finds the name taken.
 
+use tearleads_host::clock_rng::NativeClock;
 use tearleads_host::keychain::MemoryKeychain;
 use tearleads_host::targets::TargetName;
 
@@ -8,6 +9,7 @@ use crate::cli_transfer_tests::TransferBench;
 use crate::cmd_seed_v9_tests::seed_server_doc;
 use crate::error::CliError;
 use crate::online_sync_mock_crypto::ORG_TEAM;
+use crate::sync_transfer_restore::name_or;
 use crate::test_support::{MockIo, make_identity};
 
 const RESTORE: [&str; 2] = ["restore-matrix-secrets", "--ephemeral"];
@@ -97,6 +99,7 @@ fn a_second_restore_takes_a_free_name_and_a_failed_one_says_what_is_left() -> Re
     let mut bench = TransferBench::start(0x6A, "transfer-again")?;
     let src = write_nested_secrets(&bench)?;
     let restore = [&RESTORE[..], &[&src, "--name", "Vault"]].concat();
+    let started = NativeClock.now_iso();
     let mut restored = String::new();
     for expected in ["Vault", "Vault (2)"] {
         let mut io = MockIo::new();
@@ -107,6 +110,19 @@ fn a_second_restore_takes_a_free_name_and_a_failed_one_says_what_is_left() -> Re
             "stdout: {restored}"
         );
     }
+
+    // Every new folder is signed with the time of its restore.
+    let signed_at: Vec<String> = bench
+        .server
+        .lock()?
+        .containers
+        .values()
+        .filter(|folder| folder.parent_id.is_some())
+        .filter_map(|folder| folder.bundle.pointer("/event/event/signedAt")?.as_str())
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(signed_at.len(), 4);
+    assert!(signed_at.iter().all(|at| *at >= started), "{signed_at:?}");
 
     // The export names the folder with the same id as the restore did.
     let id = restored
@@ -177,4 +193,12 @@ fn a_transfer_refuses_another_organization_and_another_user() -> Result<(), CliE
     let after = bench.server.counts();
     assert_eq!((after.0, after.1), (before.0, before.1));
     Ok(())
+}
+
+#[test]
+fn a_restored_folder_without_a_name_gets_one() {
+    assert_eq!(name_or(" Ops\t", "Untitled folder"), "Ops");
+    for blank in ["", " \t"] {
+        assert_eq!(name_or(blank, "Untitled folder"), "Untitled folder");
+    }
 }
