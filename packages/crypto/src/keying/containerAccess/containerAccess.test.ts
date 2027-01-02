@@ -8,10 +8,7 @@ import type {
   ContainerDirectGrant,
   VerifiedContainerAccessManifest,
 } from "../index";
-import {
-  verifyContainerAccessManifest,
-  verifyContainerParentEdge,
-} from "../index";
+import { verifyContainerAccessManifest } from "../index";
 import { createContainerManifestFixture } from "./containerAccess.testFixtures";
 import {
   createGrantBody,
@@ -178,10 +175,4 @@ test("parent sharing does not require descendant container manifest rewrites", a
   }
 
   expect(child.manifestHash).toBe(childManifestHashBeforeParentShare);
-  expect(
-    verifyContainerParentEdge({
-      child,
-      parentHistory: [parentAfterShare.value, parent],
-    }).ok,
-  ).toBe(true);
 });

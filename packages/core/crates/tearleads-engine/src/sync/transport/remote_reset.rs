@@ -5,6 +5,7 @@ use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{
     is_container_binding_superseded, record_superseded_container_binding,
 };
+use tearleads_client::repos::try_in_savepoint;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::sync::SyncError;
@@ -445,27 +446,12 @@ fn remap_containers_batch<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-#[inline(never)]
-fn exec_sync_savepoint_sql<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    prefix: &str,
-    name: &str,
-) -> Result<(), SyncError> {
-    let _ = storage.exec(&SqlQuery {
-        sql: format!("{prefix} {name}"),
-        bindings: Vec::new(),
-    })?;
-    Ok(())
-}
-
-#[inline(never)]
-fn abort_sync_savepoint<S: StoragePort + ?Sized>(storage: &mut S, name: &str) {
-    let _ = exec_sync_savepoint_sql(storage, "ROLLBACK TO SAVEPOINT", name);
-    let _ = exec_sync_savepoint_sql(storage, "RELEASE SAVEPOINT", name);
-}
-
-/// Runs `work`, and undoes all its writes if it fails.
-pub(in crate::sync) fn run_sync_savepoint<S, T, F>(
+/// Runs `work`, and undoes all its writes if it fails or if they cannot be released.
+///
+/// # Errors
+/// Returns the error of `work`, or `RepoError::SavepointRollbackFailed` in its place if the
+/// writes could not be undone.
+pub(crate) fn run_sync_savepoint<S, T, F>(
     storage: &mut S,
     name: &str,
     work: F,
@@ -474,15 +460,5 @@ where
     S: StoragePort + ?Sized,
     F: FnOnce(&mut S) -> Result<T, SyncError>,
 {
-    exec_sync_savepoint_sql(storage, "SAVEPOINT", name)?;
-    match work(storage) {
-        Ok(val) => {
-            exec_sync_savepoint_sql(storage, "RELEASE SAVEPOINT", name)?;
-            Ok(val)
-        }
-        Err(err) => {
-            abort_sync_savepoint(storage, name);
-            Err(err)
-        }
-    }
+    try_in_savepoint(storage, name, work)
 }

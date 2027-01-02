@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
-use tearleads_core::canonical::{StringSet, compare_canonical_strings};
+use tearleads_core::canonical::compare_canonical_strings;
 use tearleads_core::envelope::dek::{DekRecipient, wrap_dek};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -12,6 +12,7 @@ use tearleads_core::keying::device::keyring::SealedUserKeyring;
 use tearleads_core::keying::read_artifact;
 use zeroize::Zeroizing;
 
+use super::device_field_update::DeviceFieldUpdate;
 use super::device_keys::{
     open_user_device_descriptor, open_user_device_label, seal_user_device_descriptor,
     seal_user_device_label,
@@ -24,7 +25,7 @@ use crate::sync::{SyncError, artifact_from_json, f64_to_u64, hex_lower};
 
 pub(super) fn assert_previous_epoch_secrets(
     previous: Option<&PreviousChainContext<'_>>,
-    secrets: &[[u8; 32]],
+    secrets: &[Zeroizing<[u8; 32]>],
 ) -> Result<(), SyncError> {
     let Some(prev) = previous else {
         return Ok(());
@@ -140,7 +141,7 @@ pub(super) fn build_sealed_keyring<C: BulkCryptoPort + ?Sized>(
     rng: &mut dyn RngPort,
     user_id: &str,
     current_secret: &[u8; 32],
-    all_secrets: &[[u8; 32]],
+    all_secrets: &[Zeroizing<[u8; 32]>],
 ) -> Result<(Value, Option<String>), SyncError> {
     if all_secrets.len() <= 1 {
         return Ok((Value::Null, None));
@@ -174,10 +175,17 @@ pub(super) fn build_kept_entries<C: BulkCryptoPort + ?Sized>(
     current_secret: &[u8; 32],
     target_epoch: u32,
 ) -> Result<Vec<UserDeviceEntry>, SyncError> {
-    let kept_ids: StringSet =
-        tearleads_core::canonical::StringSet::from_iter(kept.iter().map(|d| d.device_id.clone()));
-    assert_updates_kept(input.update_device_labels, &kept_ids, "label")?;
-    assert_updates_kept(input.update_device_descriptors, &kept_ids, "descriptor")?;
+    if let Some((device_id, update)) = input.update_field
+        && !kept.iter().any(|d| d.device_id == device_id)
+    {
+        let field = match update {
+            DeviceFieldUpdate::Label(_) => "label",
+            DeviceFieldUpdate::Descriptor(_) => "descriptor",
+        };
+        return Err(SyncError::Protocol(format!(
+            "device {field} update may target only a kept active device"
+        )));
+    }
     let prev_epoch_secret = match input.previous.as_ref() {
         Some(prev) => {
             let prev_ep = u32::try_from(f64_to_u64(prev.head_state.key_epoch)?)
@@ -188,6 +196,7 @@ pub(super) fn build_kept_entries<C: BulkCryptoPort + ?Sized>(
                 input
                     .key_epoch_secrets
                     .get(usize::try_from(prev_ep - 1).unwrap_or(usize::MAX))
+                    .map(|secret| &**secret)
             }
         }
         None => None,
@@ -195,17 +204,22 @@ pub(super) fn build_kept_entries<C: BulkCryptoPort + ?Sized>(
     let mut out = Vec::with_capacity(kept.len());
     for entry in kept {
         let (uid, did) = (input.user_id, entry.device_id.as_str());
+        let (label, descriptor) = match input.update_field {
+            Some((id, DeviceFieldUpdate::Label(label))) if id == did => (Some(label), None),
+            Some((id, DeviceFieldUpdate::Descriptor(new))) if id == did => (None, Some(new)),
+            _ => (None, None),
+        };
         // A named device is sealed afresh under the current epoch (`None`
         // clears it); any other carries what the head holds.
         let encrypted_label = resolve_kept_field(
-            input.update_device_labels.get(did),
+            label,
             entry.encrypted_label.as_deref(),
             prev_epoch_secret,
             |old, s| open_user_device_label(crypto, old, uid, did, s),
             |v| seal_user_device_label(crypto, rng, current_secret, uid, did, v),
         )?;
         let encrypted_descriptor = resolve_kept_field(
-            input.update_device_descriptors.get(did),
+            descriptor,
             entry.encrypted_descriptor.as_deref(),
             prev_epoch_secret,
             |old, s| open_user_device_descriptor(crypto, old, uid, did, s),
@@ -221,22 +235,6 @@ pub(super) fn build_kept_entries<C: BulkCryptoPort + ?Sized>(
         });
     }
     Ok(out)
-}
-
-/// Refuses an update for a device the state does not keep active (matching
-/// `userDeviceStateAuthoring.ts:assertUpdatesKept`).
-fn assert_updates_kept<V>(
-    updates: &tearleads_core::canonical::StringMap<V>,
-    kept_ids: &StringSet,
-    field: &str,
-) -> Result<(), SyncError> {
-    if updates.keys().all(|id| kept_ids.contains(id)) {
-        Ok(())
-    } else {
-        Err(SyncError::Protocol(format!(
-            "device {field} update may target only a kept active device"
-        )))
-    }
 }
 
 fn resolve_kept_field<T>(

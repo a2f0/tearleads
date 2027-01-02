@@ -12,7 +12,7 @@ use tearleads_client::repos::history::{
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
 };
-use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_client::repos::{RepoError, try_in_savepoint};
 use tearleads_core::dates::format_epoch_ms_iso;
 
 use crate::crdt::document_shape::set_document_text;
@@ -57,7 +57,7 @@ where
     let key = input.signing_private_key;
     let detached_org = derive_seed_uuid(key, SYNC_REFUSALS_NAMESPACE, "detached-former-team-org")?;
 
-    run_seed_in_savepoint(storage, "seed_sync_refusals_local", |tx| {
+    try_in_savepoint(storage, "seed_sync_refusals_local", |tx| {
         let (foreign_parent, path_too_deep) = seed_blocked_folder_creates(tx, input, &ts)?;
         let (active_orphan, detached_orphan, retained_folder, pending_move, remotely_purged) =
             seed_recovery_fixtures(tx, input, &detached_org, &ts)?;
@@ -132,29 +132,6 @@ where
             notice_id,
         })
     })
-}
-
-pub(super) fn run_seed_in_savepoint<S, T, F>(
-    storage: &mut S,
-    savepoint_name: &str,
-    operation: F,
-) -> Result<T, SeedError>
-where
-    S: StoragePort + ?Sized,
-    F: FnOnce(&mut S) -> Result<T, SeedError>,
-{
-    let mut deferred_err: Option<SeedError> = None;
-    match run_in_savepoint(storage, savepoint_name, |tx| match operation(tx) {
-        Ok(val) => Ok(val),
-        Err(SeedError::Repo(repo_err)) => Err(repo_err),
-        Err(other) => {
-            deferred_err = Some(other);
-            Err(RepoError::InvalidInput("seed savepoint aborted".to_owned()))
-        }
-    }) {
-        Ok(val) => Ok(val),
-        Err(repo_err) => Err(deferred_err.unwrap_or(SeedError::Repo(repo_err))),
-    }
 }
 
 fn seed_outbound_refusals<S: StoragePort + ?Sized>(

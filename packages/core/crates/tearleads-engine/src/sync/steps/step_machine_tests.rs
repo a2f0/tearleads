@@ -18,7 +18,7 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringSet;
-use tearleads_core::canonical::{StringMap, device_signer_name};
+use tearleads_core::canonical::device_signer_name;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
@@ -102,9 +102,8 @@ fn build_signed_peer_fixture(seed: u8, user_id: &str, device_id: &str) -> PeerFi
                 descriptor: None,
             }],
             remove_device_ids: &[],
-            update_device_labels: &StringMap::new(),
-            update_device_descriptors: &StringMap::new(),
-            key_epoch_secrets: &[epoch_secret],
+            update_field: None,
+            key_epoch_secrets: &[Zeroizing::new(epoch_secret)],
             signer: DeviceStateSigner::Root {
                 signing_secret_key: &root_sign_sk,
             },

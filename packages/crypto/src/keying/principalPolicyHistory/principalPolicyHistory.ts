@@ -237,7 +237,7 @@ class PrincipalPolicyHistoryVerifierImpl
       });
       return {
         ok: true,
-        value: makeVerifiedPrincipalPolicyHistory(owned, this.#latestAuthority),
+        value: makeVerifiedPrincipalPolicyHistory(owned),
       };
     } catch (error) {
       return toVerificationResult(error);

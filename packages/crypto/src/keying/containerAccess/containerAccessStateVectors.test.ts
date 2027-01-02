@@ -8,16 +8,8 @@ import {
   type KeyingVectorCase,
   recordedFrom,
 } from "../core/keyingVectors.testFixtures";
-import {
-  computeContainerAccessKeyTargetHash,
-  computeContainerDirectGrantRoot,
-  deriveContainerAccessManifest,
-} from "./containerAccess";
-import type {
-  ContainerAccessKeyState,
-  ContainerAccessManifestState,
-  ContainerDirectGrant,
-} from "./containerAccessTypes";
+import { deriveContainerAccessManifest } from "./containerAccess";
+import type { ContainerAccessManifestState } from "./containerAccessTypes";
 import {
   grant,
   groupHead,
@@ -259,61 +251,9 @@ const STATES: readonly (readonly [string, unknown])[] = [
   ["an array", [state]],
 ];
 
-const GRANT_LISTS: readonly (readonly [string, unknown])[] = [
-  ["no grants", []],
-  [
-    "grants out of order",
-    [
-      grant("user", "b", "read"),
-      grant("user", "a"),
-      grant("group", "g", "write"),
-    ],
-  ],
-  ["a repeated grant", [grant("user", "a"), grant("user", "a", "read")]],
-  ["a group and a user of one id", [grant("user", "a"), grant("group", "a")]],
-  [
-    "a bad grant after a repeated one",
-    [grant("user", "a"), grant("user", "a"), 1],
-  ],
-  ["a grant to a lone surrogate", [grant("user", "\ud800")]],
-  ["a grant with an extra key", [{ ...grant("user", "a"), extra: 1 }]],
-];
-
-const KEY_STATES: readonly (readonly [string, unknown])[] = [
-  ["no key", { containerKeyEpochId: null, containerKeyPublicKey: null }],
-  [
-    "a key and its epoch",
-    { containerKeyEpochId: "key-epoch-1", containerKeyPublicKey: KEY_1 },
-  ],
-  ["a key alone", { containerKeyEpochId: null, containerKeyPublicKey: KEY_1 }],
-  [
-    "an epoch alone",
-    { containerKeyEpochId: "key-epoch-1", containerKeyPublicKey: null },
-  ],
-  [
-    "an epoch with a lone surrogate",
-    { containerKeyEpochId: "k\ud800", containerKeyPublicKey: KEY_1 },
-  ],
-  [
-    "a key state with an extra key",
-    { containerKeyEpochId: null, containerKeyPublicKey: null, extra: 1 },
-  ],
-  ["nothing", undefined],
-];
-
 const cases: KeyingVectorCase[] = [
   ...namedCases(DERIVE, STATES, (value) => ({ state: value })),
   ...fieldProbeCases(DERIVE, "state", state),
-  ...namedCases(GRANTS, GRANT_LISTS, (grants) => ({ grants })),
-  ...fieldProbeCases(GRANTS, "grant", grant("user", "alice")).map((probe) => ({
-    ...probe,
-    args: { grants: Object.values(probe.args) },
-  })),
-  ...namedCases(KEY, KEY_STATES, (keyState) => ({ keyState })),
-  ...fieldProbeCases(KEY, "keyState", {
-    containerKeyEpochId: "key-epoch-1",
-    containerKeyPublicKey: KEY_1,
-  }),
 ];
 
 test("container access states answer as their recorded vectors say", async () => {
@@ -328,10 +268,7 @@ test("container access states answer as their recorded vectors say", async () =>
     {
       [DERIVE]: (args: { state: ContainerAccessManifestState }) =>
         deriveContainerAccessManifest(args.state),
-      [GRANTS]: (args: { grants: readonly ContainerDirectGrant[] }) =>
-        computeContainerDirectGrantRoot(args.grants),
-      [KEY]: (args: { keyState: ContainerAccessKeyState }) =>
-        computeContainerAccessKeyTargetHash(args.keyState),
     },
+    { coreOnly: [GRANTS, KEY] },
   );
 });

@@ -9,12 +9,11 @@ export {
 } from "@tearleads/validators/util";
 export * from "./access/accessEvent";
 export * from "./access/accessEventTypes";
-export * from "./access/accessManifestSnapshot";
+export type { VerifiedAccessManifestCheckpointEvidence } from "./access/accessManifestSnapshotTypes";
 export * from "./access/accessManifestTypes";
 export { ACCESS_MANIFEST_VERIFICATION_REVISION } from "./access/accessManifestVerificationRevision";
 export * from "./access/accessManifestVerificationTypes";
 export * from "./access/checkpoints";
-export * from "./access/checkpointTypes";
 export * from "./containerAccess/containerAccess";
 export { MAX_CONTAINER_RECITATION_EPOCH } from "./containerAccess/containerAccessReciteBody";
 export * from "./containerAccess/containerAccessTypes";
@@ -24,8 +23,6 @@ export {
   type VerifyContainerDeleteEventInput,
   verifyContainerDeleteEvent,
 } from "./containerAccess/containerDelete";
-export { verifyContainerParentEdge } from "./containerAccess/containerParentEdge";
-export { resolveContainerStatePathUserAccessLevel } from "./containerAccess/containerPathAccess";
 export {
   removeReferencedUserDeviceHead,
   upsertReferencedUserDeviceHead,
@@ -39,7 +36,6 @@ export * from "./containerKek/containerKek";
 export {
   assertSealedContainerKekKeyringLength,
   CONTAINER_KEK_KEYRING_ENTRY_BYTES,
-  CONTAINER_KEK_KEYRING_FORMAT_VERSION,
   CONTAINER_KEK_KEYRING_HEADER_BYTES,
   computeContainerKekKeyringHash,
   expectedSealedContainerKekKeyringBytes,
@@ -63,10 +59,7 @@ export {
   deriveContainerKekWrappingPublicKey,
   unwrapContainerKekParentWrap,
 } from "./containerKek/containerKekWrapping";
-export {
-  containerUserRecipientKeyFromHead,
-  resolveContainerUserRecipientKey,
-} from "./containerKek/containerUserRecipientKey";
+export { containerUserRecipientKeyFromHead } from "./containerKek/containerUserRecipientKey";
 export * from "./containerKek/contentKeyTargetTypes";
 export {
   computeDocumentContentKeyTargetHash,
@@ -74,7 +67,6 @@ export {
 } from "./containerKek/documentKeyTargets";
 export {
   computeContainerKekRecipientTargetHash,
-  deriveContainerKekRecipientTargets,
   derivePrincipalRecipientKeyEpochId,
 } from "./containerKek/recipientTargets";
 export {
@@ -106,12 +98,7 @@ export * from "./documentAccess/attachmentAccessTypes";
 export * from "./documentAccess/documentAccess";
 export { normalizeDocumentAccessEventBody } from "./documentAccess/documentAccessBody";
 export * from "./documentAccess/documentAccessTypes";
-export {
-  computeDocumentLinkSetGrantRoot,
-  computeDocumentLinkSetKeyTargetHash,
-  computeDocumentLinkSetStructuralHash,
-  deriveDocumentLinkSetManifest,
-} from "./documentAccess/documentLinkSetManifest";
+export { deriveDocumentLinkSetManifest } from "./documentAccess/documentLinkSetManifest";
 export {
   type DocumentPurgeAccessEventBody,
   normalizeDocumentPurgeAccessEventBody,
@@ -135,7 +122,6 @@ export {
   assertSealedDocumentContentKeyKeyringLength,
   computeDocumentContentKeyKeyringHash,
   DOCUMENT_CONTENT_KEY_KEYRING_ENTRY_BYTES,
-  DOCUMENT_CONTENT_KEY_KEYRING_FORMAT_VERSION,
   DOCUMENT_CONTENT_KEY_KEYRING_HEADER_BYTES,
   expectedSealedDocumentContentKeyKeyringBytes,
   normalizeDocumentContentKeyKeyring,
@@ -202,9 +188,6 @@ export {
   type VerifiedPrincipalPolicyCurrent,
   verifyPrincipalPolicyCurrent,
 } from "./principalPolicyCurrent/principalPolicyCurrent";
-export { verifyPrincipalPolicyCurrentMutation } from "./principalPolicyCurrent/principalPolicyCurrentMutation";
-export { selectPrincipalPolicyCurrentPredecessorReferences } from "./principalPolicyCurrent/principalPolicyCurrentPredecessorReferences";
-export { verifyPrincipalPolicyCurrentSuccessor } from "./principalPolicyCurrent/principalPolicyCurrentSuccessor";
 export { verifyPrincipalPolicyBundleAgainstHistory } from "./principalPolicyHistory/principalPolicyBundleHistory";
 export {
   createPrincipalPolicyHistoryVerifier,
@@ -245,11 +228,7 @@ export {
   computeDevicePairingApprovalTag,
   computeDevicePairingCommitment,
   createDevicePairingNonceHex,
-  DEVICE_PAIRING_COMMITMENT_HEX_LENGTH,
-  DEVICE_PAIRING_ID_HEX_LENGTH,
   DEVICE_PAIRING_NONCE_BYTES,
-  DEVICE_PAIRING_NONCE_HEX_LENGTH,
-  DEVICE_PAIRING_TOKEN_PREFIX,
   type DevicePairingApprovalPayload,
   type DevicePairingRequestInput,
   type DevicePairingToken,
@@ -265,11 +244,7 @@ export {
   sealDevicePairingDescriptor,
 } from "./userDeviceState/devicePairingDescriptor";
 export {
-  advanceUserDeviceChain,
-  assertUserDeviceChainExtendsCheckpoint,
   resolveUserDeviceSigner,
-  resolveUserEncryptionKey,
-  userDeviceStateCheckpoint,
   verifyUserDeviceChain,
 } from "./userDeviceState/userDeviceChain";
 export {
@@ -282,9 +257,7 @@ export {
   normalizeReferencedUserDeviceHead,
   normalizeReferencedUserDeviceHeads,
   parseUserRecipientKeyEpochId,
-  referencedUserDeviceHeadFromProgress,
   referencedUserDeviceKey,
-  userDeviceChainMatchesReference,
 } from "./userDeviceState/userDeviceHead";
 export { openUserDeviceLabel } from "./userDeviceState/userDeviceLabel";
 export {
@@ -305,11 +278,7 @@ export {
   verifyUserDeviceHeadArtifacts,
   verifyUserDeviceStateBundle,
 } from "./userDeviceState/userDeviceStateBundle";
-export {
-  activeUserDevices,
-  getUserDeviceStateTransitionMismatch,
-  type UserDeviceStateTransitionMismatch,
-} from "./userDeviceState/userDeviceStateTransition";
+export { activeUserDevices } from "./userDeviceState/userDeviceStateTransition";
 export {
   type ReferencedUserDeviceHead,
   type SealedUserKeyring,
@@ -323,7 +292,6 @@ export {
   type UserDeviceEntry,
   type UserDevicePublicKeys,
   type UserDeviceStateBundle,
-  type UserDeviceStateCheckpoint,
   type UserDeviceStateLink,
   type UserDeviceStateSignerKind,
   type UserKeyEnvelope,

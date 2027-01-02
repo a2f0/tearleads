@@ -12,6 +12,7 @@ use tearleads_core::keying::device::progress::{
 use tearleads_core::transparency::{UnsignedRootIdentityPop, sign_root_identity_pop};
 
 use crate::auth::device_enrollment::RootKeyMaterial;
+use crate::auth::device_management::{DeviceListChange, DeviceMutationActor};
 use crate::sync::device_chain::SyncedUserDeviceChain;
 use crate::sync::{decode_sha256_hex, hex_lower};
 
@@ -116,5 +117,21 @@ pub(crate) fn read_from_the_start(
             updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
         },
         chain,
+    }
+}
+
+/// A change that `actor` makes to the devices of the user with `root`.
+pub(crate) fn device_list_change<'a>(
+    user_id: &'a str,
+    root: &'a RootKeyMaterial,
+    actor: DeviceMutationActor<'a>,
+    now_iso: &'a str,
+) -> DeviceListChange<'a> {
+    DeviceListChange {
+        user_id,
+        root_signing_public_key: &root.signing_public_key,
+        root_recovery_public_key: &root.recovery_public_key,
+        actor,
+        now_iso,
     }
 }

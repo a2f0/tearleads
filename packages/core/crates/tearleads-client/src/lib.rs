@@ -17,10 +17,8 @@ mod handlers;
 /// FTS5 hybrid search parsing, and projection normalization.
 pub mod persistence;
 /// Core I/O port traits (`StoragePort`, `HttpPort`, `WebSocketPort`,
-/// `ClockPort`, `RngPort`, `BulkCryptoPort`, `HostCapabilityPort`,
-/// `WrappingKeyPort`, `KeyringManifestStorePort`).
+/// `ClockPort`, `RngPort`, `BulkCryptoPort`, `HostCapabilityPort`).
 pub mod ports;
-mod ports_keyring;
 /// All 26 Tearleads document projectors, validators, search/calendar
 /// extractors, and `contact_projection` row derivation.
 pub mod projectors;
@@ -192,17 +190,12 @@ mod tests {
         assert_eq!(info.client_version, CLIENT_VERSION);
         assert_eq!(info.core_version, tearleads_core::CORE_VERSION);
         assert_eq!(info.engine_abi_version, CLIENT_ENGINE_ABI_VERSION);
-        assert_eq!(info.supported_ports.len(), 9);
+        assert_eq!(info.supported_ports.len(), 7);
         assert!(info.supported_ports.contains(&"StoragePort".to_owned()));
         assert!(info.supported_ports.contains(&"BulkCryptoPort".to_owned()));
         assert!(
             info.supported_ports
                 .contains(&"HostCapabilityPort".to_owned())
-        );
-        assert!(info.supported_ports.contains(&"WrappingKeyPort".to_owned()));
-        assert!(
-            info.supported_ports
-                .contains(&"KeyringManifestStorePort".to_owned())
         );
     }
 

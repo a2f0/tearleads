@@ -20,9 +20,7 @@ use crate::auth::device_enrollment::{
     DeviceEnrollmentOutcome, EnrollUserDeviceInput, decode_enrollment_keys,
     decode_key_epoch_secrets,
 };
-use crate::auth::device_management::{
-    DeviceMutationActor, RemoveUserDeviceInput, remove_user_device,
-};
+use crate::auth::device_management::{DeviceMutationActor, remove_user_device};
 use crate::auth::tests::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
@@ -42,6 +40,7 @@ use crate::sync::steps::policy::step_policy_warmup::{
 };
 use crate::sync::tests::sync_container_test_helpers::make_group_policy;
 use crate::sync::tests::sync_transport_tests::json_resp;
+use crate::test_support::device_list_change;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 const ORIGIN: &str = "https://api.tearleads.test";
@@ -246,14 +245,13 @@ fn surviving_device_refreshes_epoch2_mid_session_while_removed_device_stays_isol
             &mut client,
             &PureRustBulkCrypto,
             &mut rng,
-            &RemoveUserDeviceInput {
-                user_id: ALICE,
-                root_signing_public_key: &root.signing_public_key,
-                root_recovery_public_key: &root.recovery_public_key,
-                actor: DeviceMutationActor::device(&k1, None),
-                target_device_id: &dev2_id,
-                now_iso: NOW_ISO,
-            },
+            &device_list_change(
+                ALICE,
+                &root,
+                DeviceMutationActor::device(&k1, None),
+                NOW_ISO,
+            ),
+            &dev2_id,
         )
         .unwrap()
     };

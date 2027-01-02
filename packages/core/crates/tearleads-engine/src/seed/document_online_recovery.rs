@@ -41,8 +41,8 @@ use super::container_metadata_pull::{
 use super::container_metadata_retry::derive_effective_access_level;
 use super::documents::{PreparedAttachment, SeedDocument};
 use super::documents_prepare::founding_seed_matches;
-use super::refusals_local::run_seed_in_savepoint;
 use super::resilience::{fetch_document_projection_warming_into, with_warmed_signers};
+use tearleads_client::repos::try_in_savepoint;
 
 /// Expected founding-content check applied to a `409`-recovered remote document.
 pub(super) enum FoundingContentCheck<'a> {
@@ -118,7 +118,7 @@ pub(super) fn recover_409_online_document<P: PortTypes>(
         mutation_ctx.group_policies,
     );
 
-    run_seed_in_savepoint(lane.storage, "seed_recover_409_doc", |tx| {
+    try_in_savepoint(lane.storage, "seed_recover_409_doc", |tx| {
         let pulled = pull_and_apply_verified_doc_pages(
             tx,
             lane.client,

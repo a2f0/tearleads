@@ -1,7 +1,4 @@
-import type {
-  PrincipalProjectionMember,
-  PrincipalStateExternalAuthority,
-} from "../../principalState/principalStateTypes";
+import type { PrincipalProjectionMember } from "../../principalState/principalStateTypes";
 import { throwVerification } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
 import type { PrincipalPolicyExternalAuthority } from "../principalPolicy/principalPolicyExternalAuthorityTypes";
@@ -66,7 +63,7 @@ export interface VerifiedPrincipalPolicyHistory {
 type HistorySnapshot = Omit<
   VerifiedPrincipalPolicyHistory,
   typeof verifiedHistoryBrand
-> & { readonly latestAuthority: PrincipalStateExternalAuthority | null };
+>;
 
 // Public copies are useful for inspection, but their fields are not authority.
 // A later verifier consumes the privately held snapshot issued by finish().
@@ -76,8 +73,7 @@ const issuedHistories = new WeakMap<
 >();
 
 export function makeVerifiedPrincipalPolicyHistory(
-  value: Omit<VerifiedPrincipalPolicyHistory, typeof verifiedHistoryBrand>,
-  latestAuthority: PrincipalStateExternalAuthority | null,
+  value: HistorySnapshot,
 ): VerifiedPrincipalPolicyHistory {
   const result: VerifiedPrincipalPolicyHistory = {
     currentEntry: value.currentEntry,
@@ -87,7 +83,7 @@ export function makeVerifiedPrincipalPolicyHistory(
     signers: value.signers,
     [verifiedHistoryBrand]: true,
   };
-  issuedHistories.set(result, structuredClone({ ...value, latestAuthority }));
+  issuedHistories.set(result, structuredClone(value));
   return result;
 }
 

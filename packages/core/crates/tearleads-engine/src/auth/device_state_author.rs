@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
+use tearleads_client::repos::identity_pins::UserDeviceChainCheckpoint;
 use tearleads_core::canonical::compare_canonical_strings;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -18,6 +19,8 @@ use tearleads_core::keying::{Obligations, read_artifact};
 use tearleads_core::pqc::ml_dsa87_sign;
 use zeroize::Zeroizing;
 
+use super::device_enrollment::RootKeyMaterial;
+use super::device_field_update::DeviceFieldUpdate;
 use super::device_keys::UserDeviceDescriptor;
 use super::device_state_envelopes::{
     assert_previous_epoch_secrets, build_added_entries, build_kept_entries, build_key_envelopes,
@@ -94,14 +97,10 @@ pub struct AuthorDeviceStateInput<'a> {
     pub add_devices: &'a [AuthoredDeviceSpec<'a>],
     /// Active device IDs to remove in this transition.
     pub remove_device_ids: &'a [&'a str],
-    /// Optional label updates for kept active devices (`Some(label)` sets, `None` clears).
-    pub update_device_labels: &'a tearleads_core::canonical::StringMap<Option<String>>,
-    /// Optional descriptor updates for kept active devices, like
-    /// `update_device_labels`: any active device may rewrite or clear another's.
-    pub update_device_descriptors:
-        &'a tearleads_core::canonical::StringMap<Option<UserDeviceDescriptor>>,
+    /// A new label or descriptor for one kept active device, whoever wrote the old one.
+    pub update_field: Option<(&'a str, &'a DeviceFieldUpdate)>,
     /// All key epoch secrets `1..=target_epoch` (oldest first); appending rotates epoch.
-    pub key_epoch_secrets: &'a [[u8; 32]],
+    pub key_epoch_secrets: &'a [Zeroizing<[u8; 32]>],
     /// Root or active device signing key.
     pub signer: DeviceStateSigner<'a>,
     /// Canonical ISO-8601 `signedAt` timestamp.
@@ -110,9 +109,31 @@ pub struct AuthorDeviceStateInput<'a> {
 
 tearleads_core::debug_fields! { |it| AuthorDeviceStateInput<'_> {
     user_id, root_signing_public_key, root_recovery_public_key, previous, add_devices,
-    remove_device_ids, update_device_labels, update_device_descriptors,
+    remove_device_ids, update_field,
     key_epoch_secrets = format!("[{} redacted]", it.key_epoch_secrets.len()), signer, signed_at
 } }
+
+impl<'a> AuthorDeviceStateInput<'a> {
+    /// A state that the root key signs, which changes nothing yet. It is the first one unless
+    /// the caller sets `previous`.
+    #[must_use]
+    pub fn signed_by_root(user_id: &'a str, root: &'a RootKeyMaterial, signed_at: &'a str) -> Self {
+        Self {
+            user_id,
+            root_signing_public_key: &root.signing_public_key,
+            root_recovery_public_key: &root.recovery_public_key,
+            previous: None,
+            add_devices: &[],
+            remove_device_ids: &[],
+            update_field: None,
+            key_epoch_secrets: &[],
+            signer: DeviceStateSigner::Root {
+                signing_secret_key: &root.signing_secret_key,
+            },
+            signed_at,
+        }
+    }
+}
 
 /// Prior verified chain state needed to author a successor transition.
 #[derive(Debug)]
@@ -141,6 +162,22 @@ pub struct AuthoredDeviceStateBundle {
     pub key_epoch: u32,
     /// Verified `ChainAdvance` produced by `ChainRun` self-verification.
     pub advance: ChainAdvance,
+}
+
+impl AuthoredDeviceStateBundle {
+    /// This state as the newest one that an install has verified.
+    pub(crate) fn checkpoint(&self, api_origin: &str, now_iso: &str) -> UserDeviceChainCheckpoint {
+        let state = &self.head_state;
+        UserDeviceChainCheckpoint {
+            identity_trust_domain: api_origin.to_owned(),
+            user_id: state.user_id.clone(),
+            root_signing_key_fingerprint: state.root_signing_key_fingerprint.clone(),
+            root_recovery_key_fingerprint: state.root_recovery_key_fingerprint.clone(),
+            version: i64::from(self.version),
+            state_hash: self.state_hash.clone(),
+            updated_at: now_iso.to_owned(),
+        }
+    }
 }
 
 /// Builds, signs, and self-verifies the next `UserDeviceStateBundle` via

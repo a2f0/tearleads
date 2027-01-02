@@ -22,8 +22,8 @@ use tearleads_client::repos::intents::{
     CANCELLED_HOLD_KIND, LocalIntentHold, LocalIntentLane, LocalIntentRecord,
     LocalIntentSyncStatus, upsert_local_intent,
 };
-use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::typed_places::{choose_folders, choose_shown_folders};
+use tearleads_client::repos::{run_in_savepoint, try_in_savepoint};
 use tearleads_core::canonical::{StringMap, StringSet, compare_canonical_strings};
 
 use crate::auth::derive_stable_document_id;
@@ -146,8 +146,7 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
 
     let next_id = random_uuid_v4(rng)?;
     let expected_org = placed.organization_id();
-    let mut inner_err: Option<EditingError> = None;
-    let sp = run_in_savepoint(storage, "cancel_document_placement", |tx| {
+    let cancelled = try_in_savepoint(storage, "cancel_document_placement", |tx| {
         let Some(prev) = get_local_intent(tx, LocalIntentLane::DocumentPlacement, &server_doc_id)?
         else {
             return Ok(());
@@ -183,17 +182,13 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
         if restored.is_empty() {
             return Ok(());
         }
-        if let Err(err) = validate_cancel_restored_state(
+        validate_cancel_restored_state(
             tx,
             &server_doc_id,
             &current_links,
             &restored,
             expected_org,
-        ) {
-            let msg = err.to_string();
-            inner_err = Some(err);
-            return Err(RepoError::InvalidInput(msg));
-        }
+        )?;
         let source = prev.source_container_id.as_deref();
         let primary = first_known_folder(tx, source, existing_primary, &restored)?;
         let relink = RelinkProjectionInput {
@@ -223,10 +218,7 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
         (result.changed, result.intent_enqueued) = (true, true);
         Ok(())
     });
-    match sp {
-        Ok(()) => Ok(result),
-        Err(repo_err) => Err(inner_err.unwrap_or_else(|| EditingError::from(repo_err))),
-    }
+    cancelled.map(|()| result)
 }
 
 fn cancel_unsynced_placement_intent<S: StoragePort + ?Sized>(

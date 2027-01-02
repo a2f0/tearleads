@@ -18,9 +18,7 @@ use crate::auth::device_enrollment::{
     DeviceEnrollmentOutcome, EnrollUserDeviceInput, RootKeyMaterial, decode_enrollment_keys,
     enroll_user_device,
 };
-use crate::auth::device_management::{
-    DeviceMutationActor, RemoveUserDeviceInput, remove_user_device,
-};
+use crate::auth::device_management::{DeviceMutationActor, remove_user_device};
 use crate::auth::register::{
     ProvisionOrganizationInput, ProvisionedOrganization, provision_organization,
 };
@@ -35,6 +33,7 @@ use crate::sync::tests::sync_container_test_helpers::{
     RecordedRequest, SplitMixRng, authed_mock_client,
 };
 use crate::sync::tests::sync_transport_tests::json_resp;
+use crate::test_support::device_list_change;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 use tearleads_core::keying::KeyingVerificationCode;
 
@@ -165,14 +164,13 @@ impl Devices {
             &mut authed_mock_client(&mut self.server, &CLOCK),
             &PureRustBulkCrypto,
             &mut self.rng,
-            &RemoveUserDeviceInput {
-                user_id: USER,
-                root_signing_public_key: &self.root.signing_public_key,
-                root_recovery_public_key: &self.root.recovery_public_key,
-                actor: DeviceMutationActor::device(&keys, None),
-                target_device_id: device_id,
-                now_iso: NOW,
-            },
+            &device_list_change(
+                USER,
+                &self.root,
+                DeviceMutationActor::device(&keys, None),
+                NOW,
+            ),
+            device_id,
         )
         .unwrap()
         .key_epoch_secrets

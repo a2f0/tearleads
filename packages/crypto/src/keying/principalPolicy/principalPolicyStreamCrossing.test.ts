@@ -1,8 +1,8 @@
 import { afterEach, beforeAll, expect, mock, spyOn, test } from "bun:test";
 import { principalKeyingClient } from "../core/principalKeyingClient";
 import { verifyPrincipalPolicyCurrent } from "../principalPolicyCurrent/principalPolicyCurrent";
-import { verifyPrincipalPolicyCurrentMutation } from "../principalPolicyCurrent/principalPolicyCurrentMutation";
 import { verifyPrincipalPolicyBundleAgainstHistory } from "../principalPolicyHistory/principalPolicyBundleHistory";
+import { createPrincipalPolicyHistoryVerifier } from "../principalPolicyHistory/principalPolicyHistory";
 import { createPrincipalHistoryIndexProof } from "../principalPolicyHistory/principalPolicyHistoryIndex";
 import { verifyPrincipalPolicyHistoryReferences } from "../principalPolicyHistory/principalPolicyHistoryReferences";
 import {
@@ -21,7 +21,9 @@ import {
   chainEntry,
   envelopeOf,
   member,
+  signerPublicKeyOf,
   type VectorEntry,
+  withPolicySignaturesSaidTo,
 } from "./principalPolicyVectors.testFixtures";
 
 let world: Awaited<ReturnType<typeof policyWorld>>;
@@ -42,7 +44,7 @@ async function verifiedHistory(entries: readonly VectorEntry[]) {
   };
 }
 
-test("oversized projection current, mutation, and bundle history verify through Rust streaming", async () => {
+test("an oversized current projection verifies through Rust streaming", async () => {
   const projection = [
     member("user-admin", "admin"),
     ...Array.from({ length: 4_500 }, (_, index) =>
@@ -85,53 +87,53 @@ test("oversized projection current, mutation, and bundle history verify through 
   );
   expect(verifyCurrentSpy).toHaveBeenCalledTimes(1);
   expect(stepSpy.mock.calls.length).toBeGreaterThan(1);
+});
 
-  // Oversized external authority with a malformed projection member is deferred
-  // until ExternalAuthority::read runs, and refused as invalid_shape.
-  const [small] = await world.signed({ envelopes: [envelopeOf("user-admin")] });
-  if (!small) throw new Error("missing small entry");
-  const { history: smallHistory } = await verifiedHistory([small]);
-  const { previousStates: __, ...smallCurrent } = bundleOf([small]);
-  const issued = await verifyPrincipalPolicyCurrent({
-    current: smallCurrent,
-    history: smallHistory,
-  });
-  if (!issued.ok) throw issued.error;
+test("an oversized external authority is streamed, and refused whole if a part of it is invalid", async () => {
   const head = authorityHead(2);
-  const badLargeAuthority = {
-    currentHead: head,
-    states: [
-      {
-        head,
-        projection: [
-          ...Array.from({ length: 4_500 }, (_, index) =>
-            member(`auth-${String(index).padStart(5, "0")}`),
-          ),
-          { userId: 42, role: "admin" },
-        ],
-      },
-    ],
-  };
-  // Direct admin mutation succeeds without rejecting unused malformed authority.
-  const directAdmin = await verifyPrincipalPolicyCurrentMutation({
-    current: smallCurrent,
-    policy: issued.value,
-    signerUserId: "user-admin",
-    externalAuthority: badLargeAuthority as never,
+  // No member of the group is an admin, so the authority is what admits.
+  const [governed] = await world.signed({
+    projection: [],
+    externalAuthority: head,
   });
-  expect(directAdmin.ok).toBe(true);
-
-  // Non-admin signer hits ExternalAuthority::read and gets invalid_shape.
-  const externalAttempt = await verifyPrincipalPolicyCurrentMutation({
-    current: smallCurrent,
-    policy: issued.value,
-    signerUserId: "user-outsider",
-    externalAuthority: badLargeAuthority as never,
-  });
-  expectVerificationError(externalAttempt, "invalid_shape");
-  expect(!externalAttempt.ok && externalAttempt.error.message).toBe(
-    "principal policy external authority is invalid",
+  const [governing] = await world.signed({});
+  if (!governed || !governing) throw new Error("missing entries");
+  const others = Array.from({ length: 15_000 }, (_, index) =>
+    member(`auth-${String(index).padStart(5, "0")}`),
   );
+  const append = async (entry: VectorEntry, projection: readonly unknown[]) => {
+    const { value } = await withPolicySignaturesSaidTo(true, () =>
+      createPrincipalPolicyHistoryVerifier({
+        principalType: "group",
+        principalId: entry.state.principalId,
+      }).append({
+        entries: [chainEntry(entry)],
+        signerPublicKeys: [signerPublicKeyOf(world.admin)],
+        externalAuthority: {
+          currentHead: head,
+          states: [{ head, projection }],
+        } as never,
+      }),
+    );
+    return value;
+  };
+  const admin = member("user-admin", "admin");
+  const malformed = { userId: 42, role: "admin" };
+
+  const stepSpy = spyOn(principalKeyingClient, "stepPrincipalPolicy");
+  expect((await append(governed, [...others, admin])).ok).toBe(true);
+  expect(stepSpy.mock.calls.length).toBeGreaterThan(1);
+  expectVerificationError(await append(governed, others), "unauthorized");
+
+  // That holds too for a group whose own admin signs, and cites no authority.
+  for (const entry of [governed, governing]) {
+    const refused = await append(entry, [...others, admin, malformed]);
+    expectVerificationError(refused, "invalid_shape");
+    expect(!refused.ok && refused.error.message).toBe(
+      "principal policy external authority is invalid",
+    );
+  }
+  expect((await append(governing, [...others, admin])).ok).toBe(true);
 });
 
 test("oversized history reference and bundle history preserve exact refusal ordering", async () => {
