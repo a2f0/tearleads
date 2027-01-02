@@ -55,22 +55,6 @@ message VerifyContainerKekStateResponse {
   }
 }
 
-// `user_recipient_keys` is as in `VerifyContainerKekStateRequest`, and
-// `evidence` the container's manifest and its parent's key state.
-message DeriveContainerKekRecipientTargetsRequest {
-  ArtifactJson user_recipient_keys = 1;
-  ArtifactJson evidence = 2;
-}
-
-// `value` is the list of who the container's key is wrapped to, in
-// canonical order, each as `VerifyContainerKekStateResponse` writes a target.
-message DeriveContainerKekRecipientTargetsResponse {
-  oneof outcome {
-    string value = 1;
-    KeyingRefusal refusal = 2;
-  }
-}
-
 // One part of what a container's key or a content key is bound by: a key
 // epoch; a list of recipient targets; what a key epoch id commits to, an
 // object of a `containerId`, a `keyEpoch`, and a `containerKeyPublicKey`; a

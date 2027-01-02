@@ -7,13 +7,12 @@
 
 use tearleads_proto::v1::{self as proto, UserDeviceStateServiceHandler};
 
-use self::wire::{chain_advance, state_value, trusted_chain, trusted_state};
+use self::wire::{chain_advance, state_value, trusted_chain};
 use crate::CoreError;
 use crate::handlers::answer::{respond, respond_owing};
 use crate::handlers::request::{carried_bytes, invalid};
 use crate::keying::device::chain::{ChainMode, ChainRun, RootIdentity};
 use crate::keying::device::state::UserDeviceState;
-use crate::keying::device::transition::transition_mismatch;
 use crate::keying::limits::{
     MAX_KEYING_ARTIFACT_JSON_BYTES, MAX_KEYING_ARTIFACT_NOTES, USER_DEVICE_CHAIN_PAGE_LIMIT,
 };
@@ -157,30 +156,6 @@ impl UserDeviceStateServiceHandler for UserDeviceStateHandler {
             })
         })
         .map(respond)
-    }
-
-    fn check_user_device_state_signature(
-        &self,
-        request: proto::CheckUserDeviceStateSignatureRequest,
-    ) -> Result<proto::CheckUserDeviceStateSignatureResponse, Self::Error> {
-        let mut obligations = Obligations::new();
-        let answer = read_artifact(request.state.as_ref(), "state", |state| {
-            let (state, signature) = UserDeviceState::normalize_signed(state)?;
-            state.require_signature(signature, &request.signer_public_key, &mut obligations)
-        })?;
-        Ok(respond_owing(answer.map(|()| true), obligations))
-    }
-
-    fn user_device_state_transition(
-        &self,
-        request: proto::UserDeviceStateTransitionRequest,
-    ) -> Result<proto::UserDeviceStateTransitionResponse, Self::Error> {
-        let previous = request.previous.map(trusted_chain);
-        let next = trusted_state(request.next, "next")?;
-        let mismatch = transition_mismatch(previous.as_ref(), &next);
-        Ok(proto::UserDeviceStateTransitionResponse {
-            mismatch: mismatch.map_or_else(String::new, |mismatch| mismatch.as_str().to_owned()),
-        })
     }
 
     fn verify_user_device_chain(

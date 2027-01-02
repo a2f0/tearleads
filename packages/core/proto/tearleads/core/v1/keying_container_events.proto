@@ -4,7 +4,7 @@ package tearleads.core.v1;
 
 import "tearleads/core/v1/keying.proto";
 
-// The access-event, referenced-principal-head, and identity-state messages of
+// The access-event and referenced-principal-head messages of
 // `ContainerKeyingService`. The service is in `keying_container.proto`.
 
 // --- Access events ---
@@ -136,47 +136,5 @@ message NormalizeReferencedPrincipalHeadsResponse {
   oneof outcome {
     ReferencedPrincipalHeadList value = 1;
     KeyingRefusal refusal = 2;
-  }
-}
-
-// --- Identity state ---
-
-// The head of an identity's state chain.
-message IdentityStateHeadValue {
-  string identity_id = 1;
-  double version = 2;
-  string state_hash = 3;
-  optional string previous_state_hash = 4;
-}
-
-message NormalizeIdentityStateHeadRequest {
-  ArtifactJson head = 1;
-}
-
-message NormalizeIdentityStateHeadResponse {
-  oneof outcome {
-    IdentityStateHeadValue value = 1;
-    KeyingRefusal refusal = 2;
-  }
-}
-
-// `local_checkpoint` is the checkpoint as the caller holds it, whatever value
-// that is, and `checkpoint_predecessors` the array of heads between it and
-// `head`, or `null` for none.
-message VerifyIdentityStateCheckpointRequest {
-  ArtifactJson head = 1;
-  ArtifactJson local_checkpoint = 2;
-  ArtifactJson checkpoint_predecessors = 3;
-}
-
-// A request without `checkpoint_predecessors` asks only what the head and
-// its checkpoint decide between them. `chain_pending` is the answer that they
-// decide nothing: the head is ahead of its checkpoint, and is not accepted
-// until the predecessors between them are read. It is always true.
-message VerifyIdentityStateCheckpointResponse {
-  oneof outcome {
-    IdentityStateHeadValue value = 1;
-    KeyingRefusal refusal = 2;
-    bool chain_pending = 3;
   }
 }

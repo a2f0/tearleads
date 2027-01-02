@@ -37,8 +37,8 @@ import type {
 
 export interface CurrentToCross {
   readonly current: PrincipalPolicyCurrent;
-  /** The state a verified history, or a policy issued from one, holds. */
-  readonly expected?: PrincipalPolicySignedState | undefined;
+  /** The state a verified history or chain holds. */
+  readonly expected: PrincipalPolicySignedState;
 }
 
 const TEXT_ENCODER = new TextEncoder();
@@ -167,7 +167,7 @@ export function verifyCurrentInCore(
     projection: current.currentProjection,
     grants: current.currentGrants,
   };
-  const crossedExpected = expected && {
+  const crossedExpected = {
     head: pick(expected, HEAD_FIELDS),
     signature: expected.signature,
   };

@@ -63,11 +63,7 @@ message ResolvePrincipalHistoryIndexProofResponse {
 //
 // `current` is one object:
 // - `entry`: `{ state, projection, grants }`;
-// - `expected`: `{ head, signature }` of the state a verified history, or a
-//   current policy issued from one, holds; `undefined` for a successor its
-//   caller has already verified as a history page;
-// - `mutation`: `undefined`, or `{ signerUserId, externalAuthority,
-//   latestAuthority }` for the next signer of a group's policy;
+// - `expected`: `{ head, signature }` of the state a verified history or chain holds;
 // - `memberEnvelopes`: the member envelopes of the state.
 //
 // `payload_ciphertext` is the UTF-8 of the payload's ciphertext, absent for

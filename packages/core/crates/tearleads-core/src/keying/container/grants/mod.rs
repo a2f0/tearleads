@@ -28,7 +28,6 @@
 mod body;
 mod change;
 mod delete;
-mod edge;
 mod grant;
 pub(super) mod js;
 mod key;
@@ -48,7 +47,6 @@ pub(super) use self::grant::sort_unique;
 pub use self::body::{ContainerAccessEventBody, CreateBody, GrantBody};
 pub use self::change::MAX_CONTAINER_RECITATION_EPOCH;
 pub use self::delete::{ContainerDeleteAccessEventBody, verify_container_delete_event};
-pub use self::edge::{ParentEdgeStanding, ParentHistoryPart, verify_container_parent_edge};
 pub use self::grant::{
     ContainerDirectGrant, assert_heads_match_direct_grants, container_access_level_rank,
     container_direct_grant_root, direct_grant_root, normalize_container_direct_grants,

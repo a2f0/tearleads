@@ -1,10 +1,7 @@
 import type { VerifiedAccessEvent } from "../access/accessEventTypes";
 import type { VerifiedContainerAccessManifest } from "../containerAccess/containerAccessTypes";
 import type { PrincipalPolicyAuthorization } from "../principalPolicy/principalPolicyTypes";
-import type {
-  VerifiedDocumentLinkSetManifest,
-  VerifiedDocumentLinkSetSnapshot,
-} from "./documentAccessTypes";
+import type { VerifiedDocumentLinkSetStateEvidence } from "./documentAccessTypes";
 
 export interface DocumentPurgeAccessEventBody {
   eventType: "document.purge";
@@ -16,9 +13,7 @@ export interface DocumentPurgeAccessEventBody {
 
 export interface VerifyDocumentPurgeEventInput {
   readonly event: VerifiedAccessEvent;
-  readonly documentManifest:
-    | VerifiedDocumentLinkSetManifest
-    | VerifiedDocumentLinkSetSnapshot;
+  readonly documentManifest: VerifiedDocumentLinkSetStateEvidence;
   readonly authorizingContainerPath: readonly VerifiedContainerAccessManifest[];
   readonly principalPolicies?: readonly PrincipalPolicyAuthorization[];
   readonly expectedDocumentId?: string;

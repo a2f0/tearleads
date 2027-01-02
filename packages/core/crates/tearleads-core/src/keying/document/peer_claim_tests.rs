@@ -3,7 +3,7 @@
 use super::*;
 use crate::encode_lower_hex;
 use crate::hash::sha256_bytes;
-use crate::keying::vectors::{Arguments, replay};
+use crate::keying::vectors::{Arguments, replay_ports};
 use crate::keying::{Draft, KeyingResult};
 use crate::pqc::ml_dsa87_keygen;
 
@@ -185,13 +185,12 @@ fn replay_verify_claim(args: Arguments<'_>) -> KeyingResult<Draft<'_>> {
 
 #[test]
 fn peer_claim_kat_vectors_match() {
-    let ran = replay(
+    let ran = replay_ports(
         include_str!("../vectors/document/peer_claim.jsonl"),
-        |operation, args| match operation {
-            "derivePeerClaimPeerId" => replay_derive_peer_id(args),
-            "verifyDocumentPeerClaim" => replay_verify_claim(args),
-            other => panic!("unknown operation {other}"),
-        },
+        &[
+            ("derivePeerClaimPeerId", replay_derive_peer_id),
+            ("verifyDocumentPeerClaim", replay_verify_claim),
+        ],
     );
     assert!(ran >= 5, "{ran} vectors ran");
 }
