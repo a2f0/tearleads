@@ -401,37 +401,35 @@ fn history_checkpoint_cas_settlement_rekey_and_compaction_preserve_queued_rows()
 fn history_updates_reject_invalid_inputs_and_corrupt_queue_states() {
     let mut conn = open_db();
 
-    let empty_id = DocumentHistoryUpdate {
-        id: "bad-1".to_owned(),
-        app_kind: "documents".to_owned(),
-        local_id: "loc-bad".to_owned(),
-        update_data: "u".to_owned(),
-        created_at: "2026-01-01".to_owned(),
-        state: HistoryUpdateState::Outbox {
-            update_id: String::new(),
-            partial: None,
-            rekey_count: 0,
-        },
-    };
-    assert!(matches!(
-        append_history_updates(&mut conn, &[empty_id]),
-        Err(RepoError::InvalidInput(_))
-    ));
-    let neg_rekey = DocumentHistoryUpdate {
-        id: "bad-2".to_owned(),
-        app_kind: "documents".to_owned(),
-        local_id: "loc-bad".to_owned(),
-        update_data: "u".to_owned(),
-        created_at: "2026-01-01".to_owned(),
-        state: HistoryUpdateState::SettledTail {
-            origin: SettledTailOrigin::Remote,
-            rekey_count: -1,
-        },
-    };
-    assert!(matches!(
-        append_history_updates(&mut conn, &[neg_rekey]),
-        Err(RepoError::InvalidInput(_))
-    ));
+    for (id, state) in [
+        (
+            "bad-1",
+            HistoryUpdateState::Outbox {
+                update_id: String::new(),
+                partial: None,
+                rekey_count: 0,
+            },
+        ),
+        (
+            "bad-2",
+            HistoryUpdateState::SettledTail {
+                origin: SettledTailOrigin::Remote,
+                rekey_count: -1,
+            },
+        ),
+    ] {
+        let refused = DocumentHistoryUpdate {
+            local_id: "loc-bad".to_owned(),
+            ..make_update(id, "u", "2026-01-01", state)
+        };
+        assert!(
+            matches!(
+                append_history_updates(&mut conn, &[refused]),
+                Err(RepoError::InvalidInput(_))
+            ),
+            "{id}"
+        );
+    }
 
     // A corrupt queued 'remote' row stored directly in SQLite must fail decode with CorruptRow.
     query(

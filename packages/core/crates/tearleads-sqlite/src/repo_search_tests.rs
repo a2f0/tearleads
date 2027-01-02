@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::fs;
-
 use tearleads_client::repos::calendar::{
     DocumentCalendarIndexEntry, DocumentCalendarItem, delete_document_calendar,
     query_calendar_items_overlapping, replace_document_calendar,
@@ -14,7 +12,7 @@ use tearleads_client::repos::search::{
 use tearleads_client::schema::ensure_full_database_schema;
 
 use crate::NativeSqliteConnection;
-use crate::test_support::{migrate_through, query, query_with, temp_dir};
+use crate::test_support::{TempDb, migrate_through, query, query_with};
 
 /// Checks which documents a search for `text` finds, best match first.
 #[track_caller]
@@ -28,27 +26,42 @@ fn assert_finds_containers(conn: &mut NativeSqliteConnection, text: &str, expect
     assert_eq!(search_containers_hybrid(conn, text, 10).unwrap(), expected);
 }
 
-fn exercise_document_search(conn: &mut NativeSqliteConnection) {
-    let doc1 = DocumentSearchEntry {
-        local_id: "doc-1".to_owned(),
-        title: "Résumé Roadmap".to_owned(),
-        structured_text: "cryptography post-quantum".to_owned(),
-        attachment_text: "architecture.pdf".to_owned(),
-        body_text: "Co-located worker design".to_owned(),
-        type_text: "note notes".to_owned(),
-        index_version: 2,
-        snapshot_end_version: "vv-1".to_owned(),
-    };
-    let doc2 = DocumentSearchEntry {
-        local_id: "doc-2".to_owned(),
-        title: "Grocery List".to_owned(),
+/// What is indexed of a document without fields and files.
+fn search_entry(
+    local_id: &str,
+    title: &str,
+    body_text: &str,
+    type_text: &str,
+) -> DocumentSearchEntry {
+    DocumentSearchEntry {
+        local_id: local_id.to_owned(),
+        title: title.to_owned(),
         structured_text: String::new(),
         attachment_text: String::new(),
-        body_text: "Espresso beans".to_owned(),
-        type_text: "to-do list todo list todos lists".to_owned(),
+        body_text: body_text.to_owned(),
+        type_text: type_text.to_owned(),
         index_version: 2,
         snapshot_end_version: "vv-1".to_owned(),
+    }
+}
+
+fn exercise_document_search(conn: &mut NativeSqliteConnection) {
+    let doc1 = DocumentSearchEntry {
+        structured_text: "cryptography post-quantum".to_owned(),
+        attachment_text: "architecture.pdf".to_owned(),
+        ..search_entry(
+            "doc-1",
+            "Résumé Roadmap",
+            "Co-located worker design",
+            "note notes",
+        )
     };
+    let doc2 = search_entry(
+        "doc-2",
+        "Grocery List",
+        "Espresso beans",
+        "to-do list todo list todos lists",
+    );
     let r1 = upsert_document_search_entry(conn, &doc1).unwrap();
     let _ = upsert_document_search_entry(conn, &doc2).unwrap();
 
@@ -72,16 +85,12 @@ fn exercise_document_search(conn: &mut NativeSqliteConnection) {
     assert_finds_documents(conn, "resume", &[]);
     assert_finds_documents(conn, "bluepr", &["doc-1"]);
     // Insert a second matching document to exercise word+trigram dedupe and `limit` truncation.
-    let doc3 = DocumentSearchEntry {
-        local_id: "doc-3".to_owned(),
-        title: "Blueprint Notes".to_owned(),
-        structured_text: String::new(),
-        attachment_text: String::new(),
-        body_text: "Secondary blueprint draft".to_owned(),
-        type_text: "note notes".to_owned(),
-        index_version: 2,
-        snapshot_end_version: "vv-1".to_owned(),
-    };
+    let doc3 = search_entry(
+        "doc-3",
+        "Blueprint Notes",
+        "Secondary blueprint draft",
+        "note notes",
+    );
     let _ = upsert_document_search_entry(conn, &doc3).unwrap();
     assert_eq!(
         search_documents_hybrid(conn, "blueprint", 10)
@@ -258,13 +267,11 @@ fn verify_fts5_integrity_after_vacuum(conn: &mut NativeSqliteConnection) {
 
 #[test]
 fn fts5_search_and_calendar_repositories_stay_synced_across_updates_deletes_vacuum_and_reopen() {
-    let dir = temp_dir("fts5-repos");
-    let db_path = dir.join("search.db");
-    let path_str = db_path.to_str().unwrap();
+    let db = TempDb::new("fts5-repos");
     let key = [0x33_u8; 32];
 
     {
-        let mut conn = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
+        let mut conn = db.open(&key);
         ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
         exercise_document_search(&mut conn);
         exercise_container_search(&mut conn);
@@ -272,7 +279,7 @@ fn fts5_search_and_calendar_repositories_stay_synced_across_updates_deletes_vacu
     }
 
     {
-        let mut reopened = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
+        let mut reopened = db.open(&key);
         assert_eq!(
             search_documents_hybrid(&mut reopened, "blueprint", 10).unwrap(),
             vec!["doc-1"]
@@ -290,8 +297,6 @@ fn fts5_search_and_calendar_repositories_stay_synced_across_updates_deletes_vacu
         assert_calendar_deleted(&mut reopened, "cal-1");
         verify_fts5_integrity_after_vacuum(&mut reopened);
     }
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 fn seed_v25_search_database(conn: &mut NativeSqliteConnection, include_word_fts: bool) {
@@ -355,16 +360,12 @@ fn rust_ensure_full_schema_rebuilds_search_fts_after_v25_upgrade_and_backup_rest
         // cleanly without corrupting external-content FTS5 tables.
         let _ = upsert_document_search_entry(
             &mut conn,
-            &DocumentSearchEntry {
-                local_id: "doc-v25".to_owned(),
-                title: "Weekend Errands".to_owned(),
-                structured_text: String::new(),
-                attachment_text: String::new(),
-                body_text: "Buy milk".to_owned(),
-                type_text: "to-do list todo list todos lists".to_owned(),
-                index_version: 2,
-                snapshot_end_version: "vv-1".to_owned(),
-            },
+            &search_entry(
+                "doc-v25",
+                "Weekend Errands",
+                "Buy milk",
+                "to-do list todo list todos lists",
+            ),
         )
         .unwrap();
         let _ =

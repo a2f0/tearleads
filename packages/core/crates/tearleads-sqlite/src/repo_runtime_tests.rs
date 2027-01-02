@@ -14,11 +14,11 @@ use tearleads_client::repos::document_runtime::{
     set_loro_isolation, write_loro_window,
 };
 use tearleads_client::repos::documents::{
-    DocumentProjectionRecord, DocumentRecord, DocumentSyncFailure, upsert_document,
-    upsert_document_projection,
+    DocumentProjectionRecord, DocumentRecord, upsert_document, upsert_document_projection,
 };
 use tearleads_client::schema::all_tables;
 
+use crate::repo_docs_tests::sample_document;
 use crate::test_support::{open_db, query};
 
 #[test]
@@ -106,23 +106,13 @@ fn intent_link_targets_and_recorded_attachment_slots() {
     let _ = upsert_document(
         &mut db,
         &DocumentRecord {
-            app_kind: "documents".to_owned(),
-            local_id: "loc-1".to_owned(),
             document_id: Some("doc-1".to_owned()),
-            access_epoch: 1,
             access_state_hash: None,
-            effective_access_level: "write".to_owned(),
-            last_commit_lsn: None,
             pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
             snapshot_end_version: String::new(),
             restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
             updated_at: "t1".to_owned(),
+            ..sample_document()
         },
     )
     .unwrap();

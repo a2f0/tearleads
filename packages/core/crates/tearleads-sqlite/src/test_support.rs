@@ -12,7 +12,7 @@ use tearleads_client::schema::{
     migrate_local_schema, migrate_local_schema_subset,
 };
 
-use crate::NativeSqliteConnection;
+use crate::{NativeSqliteConnection, NativeSqliteError};
 
 /// An in-memory database with the whole current schema.
 #[track_caller]
@@ -97,15 +97,42 @@ pub(crate) fn table_columns(conn: &mut NativeSqliteConnection, table: &str) -> V
         .collect()
 }
 
-/// A new directory for one test's database files.
-pub(crate) fn temp_dir(prefix: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let dir = std::env::temp_dir().join(format!(
-        "tearleads-sqlite-test-{prefix}-{}-{nanos}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&dir).unwrap();
-    dir
+/// A database file in a new directory of its own, which goes away with the value.
+pub(crate) struct TempDb {
+    pub(crate) dir: PathBuf,
+    pub(crate) path: PathBuf,
+}
+
+impl TempDb {
+    #[track_caller]
+    pub(crate) fn new(prefix: &str) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "tearleads-sqlite-test-{prefix}-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.db");
+        Self { dir, path }
+    }
+
+    /// Opens the file with `key`, which has to succeed.
+    #[track_caller]
+    pub(crate) fn open(&self, key: &[u8; 32]) -> NativeSqliteConnection {
+        NativeSqliteConnection::open_persistent(self.path.to_str().unwrap(), key).unwrap()
+    }
+
+    /// Opens the file with `key`, which has to fail.
+    #[track_caller]
+    pub(crate) fn open_refused(&self, key: &[u8; 32]) -> NativeSqliteError {
+        NativeSqliteConnection::open_persistent(self.path.to_str().unwrap(), key).unwrap_err()
+    }
+}
+
+impl Drop for TempDb {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
 }

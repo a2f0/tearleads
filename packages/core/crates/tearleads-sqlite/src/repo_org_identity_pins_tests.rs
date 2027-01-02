@@ -36,6 +36,70 @@ fn pin(
     }
 }
 
+/// What a list of an organization says about a user.
+fn observed(user_id: &str, sig: &str, enc: &str) -> TrustedUserIdentityPin {
+    pin(user_id, sig, enc, IdentityPinProvenance::Observed)
+}
+
+/// `pin` after its user's identity link was checked.
+fn linked(pin: TrustedUserIdentityPin) -> TrustedUserIdentityPin {
+    TrustedUserIdentityPin {
+        provenance: IdentityPinProvenance::Link,
+        ..pin
+    }
+}
+
+/// Stores the pin that Alice's account has of its own keys.
+#[track_caller]
+fn store_self_pin(conn: &mut NativeSqliteConnection) -> TrustedUserIdentityPin {
+    let alice = pin(
+        "alice",
+        "alice-s",
+        "alice-e",
+        IdentityPinProvenance::SelfPin,
+    );
+    upsert_trusted_user_identity_pin(conn, &alice).unwrap();
+    alice
+}
+
+/// Stores `pin`, and checks that it is the one in force.
+#[track_caller]
+fn assert_stores_pin(conn: &mut NativeSqliteConnection, pin: &TrustedUserIdentityPin) {
+    assert_eq!(&upsert_trusted_user_identity_pin(conn, pin).unwrap(), pin);
+    assert_eq!(
+        get_trusted_user_identity_pin(conn, DOMAIN, &pin.user_id).unwrap(),
+        Some(pin.clone())
+    );
+}
+
+/// Checks which pin of Bob counts in `organization_id`, or outside of any.
+#[track_caller]
+fn assert_bob_is(
+    conn: &mut NativeSqliteConnection,
+    organization_id: Option<&str>,
+    expected: Option<&TrustedUserIdentityPin>,
+) {
+    assert_eq!(
+        get_effective_user_identity_pin(conn, DOMAIN, organization_id, "bob")
+            .unwrap()
+            .as_ref(),
+        expected
+    );
+}
+
+/// Checks that `pin` would contradict what `organization_id` or the account holds.
+#[track_caller]
+fn assert_org_pin_refused(
+    conn: &mut NativeSqliteConnection,
+    organization_id: &str,
+    pin: &TrustedUserIdentityPin,
+) {
+    assert!(matches!(
+        upsert_org_observed_identity_pin(conn, organization_id, pin),
+        Err(RepoError::EquivocationDetected(_))
+    ));
+}
+
 /// Checks that storing `pin` would contradict a stored pin.
 #[track_caller]
 fn assert_pin_refused(conn: &mut NativeSqliteConnection, pin: &TrustedUserIdentityPin) {
@@ -48,51 +112,25 @@ fn assert_pin_refused(conn: &mut NativeSqliteConnection, pin: &TrustedUserIdenti
 #[test]
 fn org_observed_pins_isolate_organizations_and_yield_to_verified_links() {
     let mut conn = open_db();
-    let alice_self = pin(
-        "alice",
-        "alice-s",
-        "alice-e",
-        IdentityPinProvenance::SelfPin,
-    );
-    upsert_trusted_user_identity_pin(&mut conn, &alice_self).unwrap();
+    store_self_pin(&mut conn);
 
     // Org Evil pins Fake Bob; Org Good pins Real Bob.
-    let fake_bob = pin("bob", "fake-s", "fake-e", IdentityPinProvenance::Observed);
-    let real_bob = pin("bob", "real-s", "real-e", IdentityPinProvenance::Observed);
+    let fake_bob = observed("bob", "fake-s", "fake-e");
+    let real_bob = observed("bob", "real-s", "real-e");
     upsert_org_observed_identity_pin(&mut conn, "org-evil", &fake_bob).unwrap();
     upsert_org_observed_identity_pin(&mut conn, "org-good", &real_bob).unwrap();
 
-    assert_eq!(
-        get_effective_user_identity_pin(&mut conn, DOMAIN, Some("org-evil"), "bob").unwrap(),
-        Some(fake_bob.clone())
-    );
-    assert_eq!(
-        get_effective_user_identity_pin(&mut conn, DOMAIN, Some("org-good"), "bob").unwrap(),
-        Some(real_bob.clone())
-    );
-    assert_eq!(
-        get_effective_user_identity_pin(&mut conn, DOMAIN, None, "bob").unwrap(),
-        None
-    );
+    assert_bob_is(&mut conn, Some("org-evil"), Some(&fake_bob));
+    assert_bob_is(&mut conn, Some("org-good"), Some(&real_bob));
+    assert_bob_is(&mut conn, None, None);
 
     // Same-org equivocation is still refused.
-    let third_bob = pin("bob", "third-s", "third-e", IdentityPinProvenance::Observed);
-    assert!(matches!(
-        upsert_org_observed_identity_pin(&mut conn, "org-evil", &third_bob),
-        Err(RepoError::EquivocationDetected(_))
-    ));
+    let third_bob = observed("bob", "third-s", "third-e");
+    assert_org_pin_refused(&mut conn, "org-evil", &third_bob);
 
     // Reusing Alice's globally pinned signing key for another user inside an org is refused.
-    let steal_alice = pin(
-        "carol",
-        "alice-s",
-        "carol-e",
-        IdentityPinProvenance::Observed,
-    );
-    assert!(matches!(
-        upsert_org_observed_identity_pin(&mut conn, "org-evil", &steal_alice),
-        Err(RepoError::EquivocationDetected(_))
-    ));
+    let steal_alice = observed("carol", "alice-s", "carol-e");
+    assert_org_pin_refused(&mut conn, "org-evil", &steal_alice);
 
     // Distinct per-org device-chain checkpoints coexist and list_verified_user_identities
     // tags each with its owning organization_id.
@@ -124,10 +162,7 @@ fn org_observed_pins_isolate_organizations_and_yield_to_verified_links() {
     }));
 
     // Checking Real Bob's identity link supersedes and purges all org-observed rows for Bob.
-    let linked_bob = TrustedUserIdentityPin {
-        provenance: IdentityPinProvenance::Link,
-        ..real_bob.clone()
-    };
+    let linked_bob = linked(real_bob.clone());
     upsert_trusted_user_identity_pin(&mut conn, &linked_bob).unwrap();
     assert_eq!(
         get_org_observed_identity_pin(&mut conn, DOMAIN, "org-evil", "bob").unwrap(),
@@ -137,15 +172,9 @@ fn org_observed_pins_isolate_organizations_and_yield_to_verified_links() {
         get_org_observed_identity_pin(&mut conn, DOMAIN, "org-good", "bob").unwrap(),
         None
     );
-    assert_eq!(
-        get_effective_user_identity_pin(&mut conn, DOMAIN, Some("org-evil"), "bob").unwrap(),
-        Some(linked_bob.clone())
-    );
+    assert_bob_is(&mut conn, Some("org-evil"), Some(&linked_bob));
     // Org Evil can no longer pin Fake Bob once the global Link exists.
-    assert!(matches!(
-        upsert_org_observed_identity_pin(&mut conn, "org-evil", &fake_bob),
-        Err(RepoError::EquivocationDetected(_))
-    ));
+    assert_org_pin_refused(&mut conn, "org-evil", &fake_bob);
     // Re-observing Real Bob in Org Good returns the global Link cleanly.
     assert_eq!(
         upsert_org_observed_identity_pin(&mut conn, "org-good", &real_bob).unwrap(),
@@ -160,27 +189,11 @@ fn org_observed_pins_isolate_organizations_and_yield_to_verified_links() {
 #[test]
 fn verified_link_replaces_conflicting_global_observed_pin_but_enforces_verified_immutability() {
     let mut conn = open_db();
-    let alice_self = pin(
-        "alice",
-        "alice-s",
-        "alice-e",
-        IdentityPinProvenance::SelfPin,
-    );
-    upsert_trusted_user_identity_pin(&mut conn, &alice_self).unwrap();
+    let alice_self = store_self_pin(&mut conn);
 
     // Seed a legacy or backup-restored global `Observed` pin for Fake Bob.
-    let fake_bob = pin(
-        "bob",
-        "bob-fake-s",
-        "bob-fake-e",
-        IdentityPinProvenance::Observed,
-    );
-    let real_bob_obs = pin(
-        "bob",
-        "bob-real-s",
-        "bob-real-e",
-        IdentityPinProvenance::Observed,
-    );
+    let fake_bob = observed("bob", "bob-fake-s", "bob-fake-e");
+    let real_bob_obs = observed("bob", "bob-real-s", "bob-real-e");
     upsert_trusted_user_identity_pin(&mut conn, &fake_bob).unwrap();
 
     // Another unverified `Observed` pin with different keys is still refused.
@@ -195,18 +208,8 @@ fn verified_link_replaces_conflicting_global_observed_pin_but_enforces_verified_
     assert_pin_refused(&mut conn, &steals_alice);
 
     // A checked `Link` with Real Bob's keys cleanly replaces the global `Observed` pin.
-    let real_bob_link = TrustedUserIdentityPin {
-        provenance: IdentityPinProvenance::Link,
-        ..real_bob_obs
-    };
-    assert_eq!(
-        upsert_trusted_user_identity_pin(&mut conn, &real_bob_link).unwrap(),
-        real_bob_link
-    );
-    assert_eq!(
-        get_trusted_user_identity_pin(&mut conn, DOMAIN, "bob").unwrap(),
-        Some(real_bob_link)
-    );
+    let real_bob_link = linked(real_bob_obs);
+    assert_stores_pin(&mut conn, &real_bob_link);
 
     // Once `Link` is stored, another conflicting `Link` is refused.
     let third_link = pin(
@@ -219,37 +222,17 @@ fn verified_link_replaces_conflicting_global_observed_pin_but_enforces_verified_
 
     // A checked `Link` evicts another user's stale global `Observed` pin binding the
     // same signing key, while an `Observed` pin is still refused.
-    let eve_steals_carol_obs = pin(
-        "eve",
-        "carol-real-s",
-        "eve-e",
-        IdentityPinProvenance::Observed,
-    );
+    let eve_steals_carol_obs = observed("eve", "carol-real-s", "eve-e");
     upsert_trusted_user_identity_pin(&mut conn, &eve_steals_carol_obs).unwrap();
 
-    let carol_obs = pin(
-        "carol",
-        "carol-real-s",
-        "carol-e",
-        IdentityPinProvenance::Observed,
-    );
+    let carol_obs = observed("carol", "carol-real-s", "carol-e");
     assert_pin_refused(&mut conn, &carol_obs);
 
-    let carol_link = TrustedUserIdentityPin {
-        provenance: IdentityPinProvenance::Link,
-        ..carol_obs
-    };
-    assert_eq!(
-        upsert_trusted_user_identity_pin(&mut conn, &carol_link).unwrap(),
-        carol_link
-    );
+    let carol_link = linked(carol_obs);
+    assert_stores_pin(&mut conn, &carol_link);
     assert_eq!(
         get_trusted_user_identity_pin(&mut conn, DOMAIN, "eve").unwrap(),
         None
-    );
-    assert_eq!(
-        get_trusted_user_identity_pin(&mut conn, DOMAIN, "carol").unwrap(),
-        Some(carol_link)
     );
 }
 

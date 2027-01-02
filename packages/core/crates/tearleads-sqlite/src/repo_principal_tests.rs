@@ -22,6 +22,20 @@ use tearleads_client::repos::principal_policy::{
 use crate::NativeSqliteConnection;
 use crate::test_support::{open_db, query};
 
+/// The history of org-1 at its second version.
+fn prefix_v2(root_hash: Option<&str>) -> PrincipalHistoryPrefix {
+    PrincipalHistoryPrefix {
+        scope_id: "org:org-1".to_owned(),
+        organization_id: "org-1".to_owned(),
+        version: 2,
+        identity_bundle_format: 1,
+        head_json: "{}".to_owned(),
+        current_json: r#"{"currentState":{"keyFingerprint":"fp-shared"}}"#.to_owned(),
+        progress: "p-v2".to_owned(),
+        root_hash: root_hash.map(str::to_owned),
+    }
+}
+
 fn sample_policy_bundle(state_hash: &str, key_fp: &str) -> PrincipalPolicyBundle {
     PrincipalPolicyBundle {
         principal_type: "group".to_owned(),
@@ -310,16 +324,7 @@ fn principal_history_merkle_refcounts_and_org_move_reclaim() {
     assert!(!proof_map.contains_key("leaf-l1"));
 
     // Save prefix pinning root-a -> protects root-a and mid-a from reclaim.
-    let prefix_v2 = PrincipalHistoryPrefix {
-        scope_id: scope.to_owned(),
-        organization_id: org.to_owned(),
-        version: 2,
-        identity_bundle_format: 1,
-        head_json: "{}".to_owned(),
-        current_json: r#"{"currentState":{"keyFingerprint":"fp-shared"}}"#.to_owned(),
-        progress: "p-v2".to_owned(),
-        root_hash: Some("root-a".to_owned()),
-    };
+    let prefix_v2 = prefix_v2(Some("root-a"));
     assert!(save_principal_history_prefix(&mut db, &prefix_v2, false).unwrap());
     // Monotonicity: older version refused; identical version preserves stored progress.
     let mut older = prefix_v2.clone();
@@ -358,17 +363,7 @@ fn principal_history_stages_retention_and_cas() {
     let mut db = open_db();
     let scope = "org:org-1";
     let org = "org-1";
-    let prefix_v2 = PrincipalHistoryPrefix {
-        scope_id: scope.to_owned(),
-        organization_id: org.to_owned(),
-        version: 2,
-        identity_bundle_format: 1,
-        head_json: "{}".to_owned(),
-        current_json: r#"{"currentState":{"keyFingerprint":"fp-shared"}}"#.to_owned(),
-        progress: "p-v2".to_owned(),
-        root_hash: None,
-    };
-    assert!(save_principal_history_prefix(&mut db, &prefix_v2, false).unwrap());
+    assert!(save_principal_history_prefix(&mut db, &prefix_v2(None), false).unwrap());
 
     for i in 0..=COMPLETED_STAGE_LIMIT {
         let stage = PrincipalHistoryStage {
