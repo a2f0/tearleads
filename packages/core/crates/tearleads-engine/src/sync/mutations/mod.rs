@@ -51,9 +51,9 @@ pub mod move_intent_replay;
 mod plan_create;
 mod plan_create_assemble;
 mod plan_delete;
+mod plan_document;
 pub(crate) mod plan_helpers;
 mod plan_kek_rotate;
-mod plan_metadata_doc;
 mod plan_move_recite;
 mod plan_rekey;
 mod plan_revoke;
@@ -147,9 +147,10 @@ pub use self::plan_create::{ChildContainerCreateInput, ContainerCreatePlan};
 pub(crate) use self::plan_create::{
     build_child_container_create_plan, build_root_container_create_plan,
 };
-pub use self::plan_metadata_doc::MetadataDocumentCreatePlan;
+pub use self::plan_document::DocumentCreatePlan;
 #[cfg(test)]
-pub(crate) use self::plan_metadata_doc::build_metadata_document_create_plan;
+pub(crate) use self::plan_document::build_metadata_document_create_plan;
+pub(crate) use self::plan_document::build_new_document_plan;
 #[cfg(test)]
 pub(crate) use self::plan_move_recite::build_container_move_plan;
 pub use self::plan_move_recite::{AppliedContainerMove, ContainerRecitePlan, MovePlanOutcome};

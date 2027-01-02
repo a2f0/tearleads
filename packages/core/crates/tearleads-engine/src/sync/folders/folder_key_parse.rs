@@ -7,7 +7,7 @@
 //! `Vec` allocations so WASM code size and heap churn stay flat.
 
 use serde_json::Value;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_stale_heal_support::{
@@ -227,7 +227,7 @@ pub(in crate::sync) fn parse_linked_folder_keys_check(
 ///
 /// # Errors
 /// Returns [`SyncError::Protocol`] if path, leaf KEK, epoch, or required IDs are missing.
-pub(in crate::sync) fn extract_target_container(
+pub(crate) fn extract_target_container(
     ctr_proj: &Value,
 ) -> Result<VerifiedTargetContainer, SyncError> {
     let path = ctr_proj
@@ -249,7 +249,7 @@ pub(in crate::sync) fn extract_target_container(
         .get("state")
         .ok_or_else(|| SyncError::protocol("container leaf missing state"))?;
     let ctr_ke = req_epoch(leaf_k, "containerKeyEpoch", "container leaf KEK")?;
-    let mut dep_hashes = Vec::with_capacity(path.len());
+    let mut dep_hashes = StringSet::new();
     let mut target_path_refs = Vec::with_capacity(path.len());
     for node in path {
         let mh = req_str(node, "manifestHash", "container path bundle")?;
@@ -259,16 +259,17 @@ pub(in crate::sync) fn extract_target_container(
             "containerId",
             "container path state",
         )?;
-        dep_hashes.push(mh.to_owned());
+        let _ = dep_hashes.insert(mh.to_owned());
         target_path_refs.push(crate::json_obj! { "containerId": cid, "manifestHash": mh });
     }
     Ok(VerifiedTargetContainer {
+        container_id: req_str(leaf_state, "containerId", "container leaf state")?.to_owned(),
         org_id: req_str(leaf_state, "organizationId", "container leaf state")?.to_owned(),
         ctr_mh: req_str(leaf_m, "manifestHash", "container leaf manifest")?.to_owned(),
         ctr_ke_id: req_str(leaf_k, "containerKeyEpochId", "container leaf KEK")?.to_owned(),
         ctr_ke,
         public_key: FolderPublicKey::of_path(path, keks)?,
-        dep_hashes,
+        dep_hashes: dep_hashes.into_vec(),
         target_path_refs,
     })
 }

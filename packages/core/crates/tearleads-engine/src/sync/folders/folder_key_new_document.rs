@@ -8,21 +8,24 @@ use crate::blobs::PureRustBulkCrypto;
 use super::FolderPublicKey;
 use crate::sync::SyncError;
 use crate::sync::crawl::container_path_access::resolve_verified_container_write_access_level;
-pub(in crate::sync) use crate::sync::folders::folder_key_parse::extract_target_container;
+pub(crate) use crate::sync::folders::folder_key_parse::extract_target_container;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
 use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
 use crate::sync::transport::http::SyncHttpClient;
 
-pub(in crate::sync) struct VerifiedTargetContainer {
-    pub(in crate::sync) org_id: String,
-    pub(in crate::sync) ctr_mh: String,
-    pub(in crate::sync) ctr_ke_id: String,
-    pub(in crate::sync) ctr_ke: u32,
-    pub(in crate::sync) public_key: FolderPublicKey,
-    pub(in crate::sync) dep_hashes: Vec<String>,
-    pub(in crate::sync) target_path_refs: Vec<Value>,
+/// What a new document has to say of its folder.
+pub(crate) struct VerifiedTargetContainer {
+    pub(crate) container_id: String,
+    pub(crate) org_id: String,
+    pub(crate) ctr_mh: String,
+    pub(crate) ctr_ke_id: String,
+    pub(crate) ctr_ke: u32,
+    pub(crate) public_key: FolderPublicKey,
+    /// The manifest hashes of the folders on its path, sorted, each once.
+    pub(crate) dep_hashes: Vec<String>,
+    pub(crate) target_path_refs: Vec<Value>,
 }
 
 /// A folder that this user may write to, ready for a new document.
