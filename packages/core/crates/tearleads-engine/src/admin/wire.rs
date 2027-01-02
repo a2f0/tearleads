@@ -178,6 +178,7 @@ pub(crate) fn req_name<T>(
 }
 
 /// Reads a field that may hold one of the names that `parse` knows.
+#[cfg(feature = "billing")]
 pub(crate) fn opt_name<T>(
     obj: &Map<String, Value>,
     key: &str,

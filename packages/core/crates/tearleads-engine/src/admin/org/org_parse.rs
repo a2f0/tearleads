@@ -213,11 +213,12 @@ pub(crate) fn parse_pending_blob_deletions_page(
     let root = req_obj(value, ctx)?;
     let blobs = req_list(root, "blobs", ctx, |item| {
         let obj = req_obj(item, "pending_blob_deletions.item")?;
+        let status = req_name(obj, "status", ctx, PendingBlobDeletionStatus::parse)?;
         Ok(PendingBlobDeletion {
             blob_id: req_non_empty_str(obj, "blobId", ctx)?,
             organization_id: req_non_empty_str(obj, "organizationId", ctx)?,
             byte_length: req_u64(obj, "byteLength", ctx)?,
-            status: req_name(obj, "status", ctx, PendingBlobDeletionStatus::parse)?,
+            status,
             dereferenced_at: opt_str(obj, "dereferencedAt", ctx)?,
             eligible_after: opt_str(obj, "eligibleAfter", ctx)?,
             reclaim_attempted_at: opt_str(obj, "reclaimAttemptedAt", ctx)?,

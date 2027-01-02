@@ -39,8 +39,7 @@ fn sent(http: &ScriptedHttp) -> String {
     let line = |method: &HttpMethod, url: &str| {
         let path = url.strip_prefix(TEST_API_ORIGIN).unwrap();
         format!(
-            "{method:?} {}
-",
+            "{method:?} {}\n",
             path.replace(ORG_ID, "ORG").replace(USER_ID, "USER")
         )
     };
@@ -426,7 +425,7 @@ fn an_id_that_would_change_the_path_is_refused_before_a_request() {
         }
     }
     drop(client);
-    assert!(http.seen.is_empty());
+    assert_eq!(sent(&http), "");
 }
 
 #[cfg(feature = "billing")]
