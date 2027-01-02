@@ -22,8 +22,8 @@ fn help_version_printable_and_format_bytes() -> Result<(), CliError> {
     let out = run_stdout(&mut env, &["--help"])?;
     assert!(out.contains("Virtual Filesystem:"));
 
-    let io_ver = run_stdout(&mut env, &["--version"])?;
-    assert!(io_ver.starts_with("tearleads "));
+    let version_out = run_stdout(&mut env, &["--version"])?;
+    assert!(version_out.starts_with("tearleads "));
 
     assert_eq!(
         printable("hi\x1b[31m\n\u{202e}there"),

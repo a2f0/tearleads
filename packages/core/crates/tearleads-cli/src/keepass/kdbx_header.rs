@@ -7,7 +7,7 @@ use argon2::Algorithm;
 use zeroize::Zeroizing;
 
 use crate::keepass::crypto::{Argon2KdfInput, OuterCipher, derive_aes_kdf, derive_argon2_kdf};
-use crate::keepass::streams::InnerStreamCipher;
+use crate::keepass::streams::{InnerStreamCipher, read_u32_le};
 use crate::keepass::{KeepassError, KeepassErrorKind, KeepassKdfConfig};
 
 pub(crate) const KDBX_SIG1: u32 = 0x9AA2_D903;
@@ -375,15 +375,6 @@ fn read_u16_le(bytes: &[u8], offset: usize) -> u16 {
     u16::from_le_bytes([
         *bytes.get(offset).unwrap_or(&0),
         *bytes.get(offset + 1).unwrap_or(&0),
-    ])
-}
-
-pub(super) fn read_u32_le(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes([
-        *bytes.get(offset).unwrap_or(&0),
-        *bytes.get(offset + 1).unwrap_or(&0),
-        *bytes.get(offset + 2).unwrap_or(&0),
-        *bytes.get(offset + 3).unwrap_or(&0),
     ])
 }
 

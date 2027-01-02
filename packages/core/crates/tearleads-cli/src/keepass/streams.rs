@@ -10,7 +10,6 @@ use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::keepass::KeepassError;
-use crate::keepass::kdbx_header::read_u32_le;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -263,20 +262,20 @@ impl Salsa20Stream {
     pub(crate) fn new(key: &[u8; 32], nonce: [u8; 8]) -> Self {
         let mut s = [0_u32; 16];
         s[0] = 0x6170_7865;
-        s[1] = le_u32(key, 0);
-        s[2] = le_u32(key, 4);
-        s[3] = le_u32(key, 8);
-        s[4] = le_u32(key, 12);
+        s[1] = read_u32_le(key, 0);
+        s[2] = read_u32_le(key, 4);
+        s[3] = read_u32_le(key, 8);
+        s[4] = read_u32_le(key, 12);
         s[5] = 0x3320_646E;
-        s[6] = le_u32(&nonce, 0);
-        s[7] = le_u32(&nonce, 4);
+        s[6] = read_u32_le(&nonce, 0);
+        s[7] = read_u32_le(&nonce, 4);
         s[8] = 0;
         s[9] = 0;
         s[10] = 0x7962_2D32;
-        s[11] = le_u32(key, 16);
-        s[12] = le_u32(key, 20);
-        s[13] = le_u32(key, 24);
-        s[14] = le_u32(key, 28);
+        s[11] = read_u32_le(key, 16);
+        s[12] = read_u32_le(key, 20);
+        s[13] = read_u32_le(key, 24);
+        s[14] = read_u32_le(key, 28);
         s[15] = 0x6B20_6574;
         Self {
             state: s,
@@ -348,10 +347,12 @@ fn salsa_qr(state: &mut [u32; 16], i0: usize, i1: usize, i2: usize, i3: usize) {
     }
 }
 
-fn le_u32(bytes: &[u8], offset: usize) -> u32 {
-    let b0 = *bytes.get(offset).unwrap_or(&0);
-    let b1 = *bytes.get(offset + 1).unwrap_or(&0);
-    let b2 = *bytes.get(offset + 2).unwrap_or(&0);
-    let b3 = *bytes.get(offset + 3).unwrap_or(&0);
-    u32::from_le_bytes([b0, b1, b2, b3])
+/// The `u32 LE` at `offset`. Bytes past the end count as zero.
+pub(super) fn read_u32_le(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes([
+        *bytes.get(offset).unwrap_or(&0),
+        *bytes.get(offset + 1).unwrap_or(&0),
+        *bytes.get(offset + 2).unwrap_or(&0),
+        *bytes.get(offset + 3).unwrap_or(&0),
+    ])
 }
