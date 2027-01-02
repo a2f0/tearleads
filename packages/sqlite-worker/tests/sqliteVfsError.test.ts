@@ -23,7 +23,8 @@ afterEach(() => {
 });
 
 // This is the first test because SQLite loads once in a file. The real one logs
-// when it cannot install one of its VFSes.
+// when it cannot install one of its VFSes. It looks for options in the address
+// of the page, which Bun does not have.
 test("loading SQLite in a page without its OPFS VFSes logs nothing", async () => {
   const hadLocation = Reflect.has(globalThis, "location");
   const location: unknown = Reflect.get(globalThis, "location");

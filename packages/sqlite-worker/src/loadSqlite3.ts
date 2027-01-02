@@ -12,7 +12,7 @@ import {
   SAHPOOL_DIRECTORY_ROOT,
   SAHPOOL_VFS_NAME_PREFIX,
 } from "./sahPoolStorage";
-import { loadSqlite3RecordingVfsErrors } from "./sqliteVfsError";
+import { loadSqlite3RecordingVfsErrors } from "./sqliteModule";
 import type {
   DatabasePersistenceMode,
   DatabaseWorkerInitOptions,
