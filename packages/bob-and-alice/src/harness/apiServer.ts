@@ -5,6 +5,8 @@ import {
   createWebSocketTicketConsumer,
   getDefaultApiServiceRuntime,
   initializeApiDatabase,
+  resolveWebSocketUpgrade,
+  serveRealtimeSocketsForTest,
 } from "@tearleads/api/test-runtime";
 import { trace } from "./trace";
 
@@ -36,11 +38,6 @@ interface ScenarioHttpObservation {
   readonly responseBodyBytes: number;
   readonly status: number;
   readonly url: string;
-}
-
-interface WsSocketData {
-  readonly sessionId: string;
-  readonly userId: string;
 }
 
 function activeHttpSink():
@@ -128,25 +125,6 @@ async function serve(
   return response;
 }
 
-async function upgradeEventsWebSocket(
-  request: Request,
-  bunServer: Bun.Server<WsSocketData>,
-  consumeTicket: ReturnType<typeof createWebSocketTicketConsumer>,
-): Promise<Response | undefined> {
-  const url = new URL(request.url);
-  if (url.pathname !== "/events") {
-    return new Response("WebSocket endpoint not found", { status: 404 });
-  }
-  const identity = await consumeTicket(url.searchParams.get("ticket") ?? "");
-  if (!identity) {
-    return new Response("WebSocket ticket required", { status: 401 });
-  }
-  if (bunServer.upgrade(request, { data: identity })) {
-    return undefined;
-  }
-  return new Response("WebSocket upgrade failed", { status: 400 });
-}
-
 /**
  * One real API per test process, over real HTTP and WebSocket: every device
  * talks to it through the SDK's own `ApiClient` and realtime socket, exactly
@@ -160,11 +138,13 @@ export function startApiServer(): Promise<string> {
       defaultRuntime.keyValueStore.get,
     );
     const consumeTicket = createWebSocketTicketConsumer(isLiveSession);
-    const openSockets = new Set<Bun.ServerWebSocket<WsSocketData>>();
     let realtimeGateway = createRealtimeGateway({
       validateSession: isLiveSession,
     });
     realtimeGateway.start();
+    const { openSockets, websocket } = serveRealtimeSocketsForTest(
+      () => realtimeGateway,
+    );
     resetRealtimeHubFn = () => {
       const sockets = [...openSockets];
       openSockets.clear();
@@ -182,7 +162,7 @@ export function startApiServer(): Promise<string> {
       realtimeGateway.start();
       return sockets.length;
     };
-    const server = Bun.serve<WsSocketData>({
+    const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
       // Match the 120s sync watchdog so parallel CI contention does not hit
@@ -190,24 +170,9 @@ export function startApiServer(): Promise<string> {
       idleTimeout: 120,
       fetch: (request, bunServer) =>
         request.headers.get("upgrade")?.toLowerCase() === "websocket"
-          ? upgradeEventsWebSocket(request, bunServer, consumeTicket)
+          ? resolveWebSocketUpgrade(request, bunServer, consumeTicket)
           : serve(routeApp, request),
-      websocket: {
-        get maxPayloadLength() {
-          return realtimeGateway.websocket.maxPayloadLength;
-        },
-        open(ws) {
-          openSockets.add(ws);
-          realtimeGateway.websocket.open(ws);
-        },
-        message(ws, message) {
-          return realtimeGateway.websocket.message(ws, message);
-        },
-        close(ws) {
-          openSockets.delete(ws);
-          realtimeGateway.websocket.close(ws);
-        },
-      },
+      websocket,
     });
     // Proxies retain their per-device login origins, but identities share one
     // stable API domain, just as a deployment with an explicit domain does.

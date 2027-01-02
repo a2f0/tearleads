@@ -5,12 +5,12 @@ import {
   createEngineClient,
   type EngineClient,
 } from "@tearleads/client-sdk";
+import { createEngineWasmHost } from "@tearleads/core/engine-wasm";
 import {
-  createEngineWasmHost,
-  type EngineWasmBlobStore,
-  type EngineWasmSqliteDatabase,
-} from "@tearleads/core/engine-wasm";
-import { readEngineWasm } from "@tearleads/test-utils";
+  createBunSqliteAdapter,
+  createMemoryEngineBlobStore,
+  readEngineWasm,
+} from "@tearleads/test-utils";
 import type { TestSyncNetwork } from "./engine/testSyncNetwork";
 
 /**
@@ -51,46 +51,6 @@ export async function loadEngineWasmModule(options?: {
   const module = new WebAssembly.Module(readEngineWasm(path));
   cachedWasmModules.set(path, module);
   return module;
-}
-
-export type WasmSqliteBinding = string | number | bigint | Uint8Array | null;
-
-export function createBunSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
-  const counts = { last: 0, total: 0 };
-  return {
-    changes: (total) => (total ? counts.total : counts.last),
-    exec(sql, options) {
-      const statement = db.query(sql);
-      const bindings = (options?.bind ??
-        []) as ReadonlyArray<WasmSqliteBinding>;
-      if (statement.columnNames.length === 0) {
-        counts.last = Number(statement.run(...bindings).changes);
-        counts.total += counts.last;
-        return;
-      }
-      counts.last = 0;
-      options?.columnNames?.push(...statement.columnNames);
-      const outputRows = options?.resultRows;
-      if (!outputRows) return;
-      for (const tuple of statement.values(...bindings)) {
-        outputRows.push(tuple as unknown[]);
-      }
-    },
-  };
-}
-
-export function createMemoryEngineBlobStore(
-  blobs: Map<string, Uint8Array> = new Map(),
-): EngineWasmBlobStore {
-  return {
-    deleteBlob: (key) => {
-      blobs.delete(key);
-    },
-    readBlob: (key) => blobs.get(key) ?? null,
-    writeBlob: (key, bytes) => {
-      blobs.set(key, bytes.slice());
-    },
-  };
 }
 
 /**
