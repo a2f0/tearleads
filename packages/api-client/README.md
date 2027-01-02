@@ -3,8 +3,7 @@
 The typed HTTP client for the Tearleads API. Every request a client makes goes
 through it: JSON and binary operations, signed upload and download URLs, and
 the server-events WebSocket. The [client SDK](../client-sdk/README.md) builds
-on it; the API's own tests and `@tearleads/test-utils` use it to drive the
-server the way a client would.
+on it; the API's own tests use it to drive the server the way a client would.
 
 Requests and responses are checked against the operation contracts in
 [`@tearleads/validators`](../validators/README.md), so the client and the

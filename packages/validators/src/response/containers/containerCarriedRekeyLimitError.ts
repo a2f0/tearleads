@@ -10,6 +10,3 @@
  */
 export const CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE =
   "container_carried_rekey_limit_reached";
-
-export type ContainerCarriedRekeyLimitReachedErrorCode =
-  typeof CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE;

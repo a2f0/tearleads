@@ -4,7 +4,6 @@ use serde_json::{Value, json};
 use tearleads_client::ports::HttpPort;
 
 use super::admin_org_read_model_tests::org_usage_json;
-use crate::admin::http::AdminHttpClient;
 use crate::admin::root::{
     RootAdminContext, RootAdminOp, RootAuditEventsQuery, RootIdentitiesQuery, RootJobRunFilter,
     RootJobRunsQuery, RootOrganizationsQuery, RootPendingBlobDeletionsQuery, root_admin,
@@ -12,6 +11,7 @@ use crate::admin::root::{
 #[cfg(feature = "billing")]
 use crate::admin::root::{RootBillingAdminOp, RootRevenuecatDisposition, root_billing_admin};
 use crate::sync::SyncError;
+use crate::sync::http::SyncHttpClient;
 use crate::test_support::FixedClock;
 
 pub(super) const ORG: &str = "11111111-1111-4111-8111-111111111111";
@@ -29,7 +29,7 @@ impl Ask {
     pub(super) fn run<H: HttpPort>(
         &self,
         is_root: bool,
-        client: &mut AdminHttpClient<'_, H, FixedClock>,
+        client: &mut SyncHttpClient<'_, H, FixedClock>,
     ) -> Result<Value, SyncError> {
         let ctx = RootAdminContext::new(is_root);
         match self {

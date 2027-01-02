@@ -8,9 +8,9 @@ use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_client::repos::containers::{get_container, list_child_containers};
 use tearleads_client::repos::history::list_queued_history_updates;
 
-use crate::admin::http::AdminHttpClient;
 use crate::sync::SyncError;
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_query_helpers::encode_document_query_response;
 use crate::sync::tests::sync_container_test_helpers::{
@@ -46,7 +46,7 @@ impl MemberRegistrar for UnusedRegistrar {
 }
 
 pub(super) type UnusedAdminClient<'a> =
-    AdminHttpClient<'a, DynamicMockHttp<fn(&HttpRequest) -> HttpResponse>, FixedClock>;
+    SyncHttpClient<'a, DynamicMockHttp<fn(&HttpRequest) -> HttpResponse>, FixedClock>;
 pub(super) type NoRoster<'a> = Option<(
     &'a mut UnusedAdminClient<'a>,
     &'a mut UnusedRegistrar,

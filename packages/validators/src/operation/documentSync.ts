@@ -51,16 +51,10 @@ export const DocumentSyncPathParamsSchema = z.strictObject({
   documentId: z.string(),
 });
 
-export type DocumentSyncPathParams = z.infer<
-  typeof DocumentSyncPathParamsSchema
->;
-
 export const DocumentDekLogQuerySchema = loosePlainObject({
   afterKeyEpoch: documentDekLogEpochQuerySchema().optional(),
   keyringForEpoch: documentDekLogEpochQuerySchema().optional(),
 });
-
-export type DocumentDekLogQuery = z.infer<typeof DocumentDekLogQuerySchema>;
 
 export const documentSyncOperation = defineJsonOperation({
   auth: "session",

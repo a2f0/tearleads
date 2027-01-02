@@ -12,7 +12,6 @@ import {
   nonEmptyStringSchema,
   positiveIntegerSchema,
   reportIssue,
-  schemaGuard,
 } from "../schema";
 import {
   MAX_DOCUMENT_SYNC_PULL_CURSOR_LENGTH,
@@ -87,7 +86,3 @@ export const QueryDocumentPullsRequestSchema = refinedSchema(
 export type QueryDocumentPullsRequest = z.infer<
   typeof QueryDocumentPullsRequestSchema
 >;
-
-export const isQueryDocumentPullsRequest = schemaGuard(
-  QueryDocumentPullsRequestSchema,
-);

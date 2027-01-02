@@ -19,18 +19,10 @@ const PrincipalProjectionMemberRequestSchema = loosePlainObject({
   userId: uuidV4StringSchema,
 });
 
-export type PrincipalProjectionMemberRequest = z.infer<
-  typeof PrincipalProjectionMemberRequestSchema
->;
-
 export const PrincipalContainerGrantRequestSchema = loosePlainObject({
   accessLevel: z.literal(["admin", "read", "write"]),
   containerId: uuidV4StringSchema,
 });
-
-export type PrincipalContainerGrantRequest = z.infer<
-  typeof PrincipalContainerGrantRequestSchema
->;
 
 const PrincipalStateExternalAuthorityRequestSchema = loosePlainObject({
   keyEpoch: boundedPositiveIntegerSchema(Number.MAX_SAFE_INTEGER),
@@ -56,8 +48,6 @@ const PrincipalStateRequestSchema = loosePlainObject({
   version: boundedPositiveIntegerSchema(Number.MAX_SAFE_INTEGER),
 });
 
-export type PrincipalStateRequest = z.infer<typeof PrincipalStateRequestSchema>;
-
 /**
  * Only the ciphertext: the signed state's `payloadCiphertextHash` commits to
  * it, and the cipher suite is fixed (#2903 P23).
@@ -65,10 +55,6 @@ export type PrincipalStateRequest = z.infer<typeof PrincipalStateRequestSchema>;
 const PrincipalStateEncryptedPayloadRequestSchema = loosePlainObject({
   ciphertext: z.string(),
 });
-
-export type PrincipalStateEncryptedPayloadRequest = z.infer<
-  typeof PrincipalStateEncryptedPayloadRequestSchema
->;
 
 const PrincipalMemberEnvelopeRequestSchema = loosePlainObject({
   kemCipherText: z.string(),
@@ -78,10 +64,6 @@ const PrincipalMemberEnvelopeRequestSchema = loosePlainObject({
   userKeyEpoch: boundedPositiveIntegerSchema(MAX_USER_KEY_EPOCH),
   wrappedKey: z.string(),
 });
-
-export type PrincipalMemberEnvelopeRequest = z.infer<
-  typeof PrincipalMemberEnvelopeRequestSchema
->;
 
 export const PutPrincipalPolicyRequestSchema = loosePlainObject({
   carriedRekeyStageId: uuidV4StringSchema.optional(),
@@ -122,10 +104,6 @@ export type CommitOrganizationGroupPolicyRequest = z.infer<
 
 export const isPutPrincipalPolicyRequest = schemaGuard(
   PutPrincipalPolicyRequestSchema,
-);
-
-export const isOrganizationPrincipalPolicyRequest = schemaGuard(
-  OrganizationPrincipalPolicyRequestSchema,
 );
 
 export const isCommitOrganizationGroupPolicyRequest = schemaGuard(

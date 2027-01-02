@@ -3,7 +3,6 @@
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_core::canonical::{StringMap, StringSet};
 
-use super::http::AdminHttpClient;
 use super::org_leave::OrganizationLeaveMembersHead;
 use super::personal_org_rotation_trust::{ResolvedRotationTrust, load_org_and_descriptor};
 use super::policy_history::VerifiedPrincipalHistorySummary;
@@ -11,6 +10,7 @@ use super::policy_history_directory::GroupRole;
 use super::policy_snapshot::parse_snapshot_from_summary;
 use super::shared_org_rotation_policies::{LoadedOrganization, load_group, load_organization};
 use crate::sync::SyncError;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 
 /// If a run has sent more requests than this for groups, another one makes the change, which
@@ -59,7 +59,7 @@ fn by_signed_lists_and(own: &PrincipalPolicySignerKey) -> ResolvedRotationTrust 
     trust
 }
 
-fn epoch_ms<H, K>(client: &AdminHttpClient<'_, H, K>) -> i64
+fn epoch_ms<H, K>(client: &SyncHttpClient<'_, H, K>) -> i64
 where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
@@ -82,7 +82,7 @@ fn now(organization: LoadedOrganization) -> OrganizationNow {
 /// `stop_at` requests. The groups that were read are in the cache, so that run gets further.
 fn load_all<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     own: &PrincipalPolicySignerKey,
     stop_at: usize,
@@ -97,9 +97,9 @@ where
     let loaded = load_organization(storage, client, &trust, organization_id, now_iso, now_ms)
         .map_err(|refused| refused.error)?;
     let mut groups = Vec::with_capacity(loaded.descriptor.group_heads.len());
-    let sent = client.as_sync_client().requests_sent();
+    let sent = client.requests_sent();
     for head in &loaded.descriptor.group_heads {
-        if client.as_sync_client().requests_sent() >= stop_at {
+        if client.requests_sent() >= stop_at {
             return Ok(None);
         }
         let id = &head.principal_id;
@@ -107,7 +107,7 @@ where
             storage, client, &trust, &loaded, id, now_iso, now_ms,
         )?);
     }
-    let has_read_many = client.as_sync_client().requests_sent() - sent > FEW_REQUESTS;
+    let has_read_many = client.requests_sent() - sent > FEW_REQUESTS;
     Ok((!has_read_many).then_some((loaded, groups)))
 }
 
@@ -119,7 +119,7 @@ where
 /// Returns the error of a read.
 pub fn read_directory_with_groups<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     own: &PrincipalPolicySignerKey,
     stop_at: usize,
@@ -147,7 +147,7 @@ where
 /// group.
 pub fn read_group_now<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     (organization_id, group_id): (&str, &str),
     own: &PrincipalPolicySignerKey,
     stop_at: usize,
@@ -198,7 +198,7 @@ where
 /// Returns the error of a read.
 pub fn read_directory_of<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     (organization_id, group_id): (&str, &str),
     own: &PrincipalPolicySignerKey,
     now_iso: &str,
@@ -226,7 +226,7 @@ where
 /// Members.
 pub fn read_members_head<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     now_iso: &str,
 ) -> Result<OrganizationLeaveMembersHead, SyncError>

@@ -1,7 +1,6 @@
 export {
   type DeleteAccountRequest,
   DeleteAccountRequestSchema,
-  isDeleteAccountRequest,
 } from "./accountDeletion";
 export {
   type ChallengeRequest,
@@ -15,11 +14,8 @@ export {
   CreateDevicePairingRequestSchema,
   devicePairingIdSchema,
   devicePairingStatusTokenSchema,
-  isCompleteDevicePairingRequest,
-  isCreateDevicePairingRequest,
 } from "./devicePairing";
 export {
-  isTwoFactorConfirmationRequest,
   isTwoFactorEnableRequest,
   isTwoFactorSetupRequest,
   type TwoFactorConfirmationRequest,
@@ -37,7 +33,6 @@ export {
 export {
   type CommitUserDeviceStateRequest,
   CommitUserDeviceStateRequestSchema,
-  isCommitUserDeviceStateRequest,
 } from "./userDeviceState";
 export {
   isVerifyRequest,

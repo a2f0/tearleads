@@ -9,7 +9,6 @@ use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificatio
 pub(crate) mod parse;
 
 use self::parse::{HistoryEntriesRef, parse_head_from_state};
-use super::http::AdminHttpClient;
 pub use super::policy_history_bundle::prune_superseded_policy_bundles_for_org;
 pub use super::policy_history_index_write::{
     PersistPolicyHistoryIndexInput, persist_verified_policy_history_index,
@@ -21,6 +20,7 @@ pub use super::policy_history_step::{
 use super::policy_signer_identities::ProjectionView;
 use super::policy_types::PrincipalHeadRef;
 use super::roster_vouching_session::VerifiedPolicyEntry;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::verified_read::run_verified_read;
 use crate::sync::{SyncError, VerifiedAdminsAuthorityToken};
@@ -234,7 +234,7 @@ pub(super) fn authority_states_of(entries: HistoryEntriesRef<'_>) -> Option<Vec<
 /// pagination loop/stall, or storage failure.
 pub fn fetch_and_verify_principal_policy_history<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     req: &PrincipalHistoryFetchRequest<'_>,
 ) -> Result<VerifiedPrincipalHistorySummary, SyncError>
 where
@@ -254,7 +254,7 @@ where
 /// Like [`fetch_and_verify_principal_policy_history`].
 pub(crate) fn read_principal_history<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     req: &PrincipalHistoryFetchRequest<'_>,
     is_shared: bool,
 ) -> Result<VerifiedPrincipalHistorySummary, SyncError>
@@ -276,8 +276,8 @@ where
         expected_references: req.expected_references.to_vec(),
         now_epoch_ms: req.now_epoch_ms,
     })
-    .with_transparency_manifest(client.as_sync_client().transparency_manifest().cloned());
-    let read = run_verified_read(&mut step, storage, client.as_sync_client_mut(), req.now_iso);
+    .with_transparency_manifest(client.transparency_manifest().cloned());
+    let read = run_verified_read(&mut step, storage, client, req.now_iso);
     read.map_err(|err| match err {
         SyncError::Keying(KeyingRefusal {
             kind: KeyingRefusalKind::Verification(KeyingVerificationCode::MissingDependency),

@@ -207,7 +207,7 @@ fn read_folders_to_rewrite<H: EngineHostCallbacks>(
         if !renew_returned_ancestor(
             &mut RenewAncestorPorts {
                 storage: ports.storage,
-                client: ports.client.as_sync_client_mut(),
+                client: ports.client,
                 crypto: &PureRustBulkCrypto,
                 rng: ports.rng,
                 held: ports.held,
@@ -271,7 +271,7 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
         projections_by_id.values(),
         inputs.group_policies,
         &rotated,
-        ports.client.as_sync_client().api_origin(),
+        ports.client.api_origin(),
         inputs.now_iso,
     );
     let still_there = |grants: &[PrincipalGrantEntry]| -> Vec<PrincipalGrantEntry> {
@@ -400,7 +400,7 @@ pub(crate) fn persist_container_rewrite<H: EngineHostCallbacks>(
         for (org_id, ancestor_ids) in by_org.into_sorted_vec() {
             let recited_ids = recite_pinned_descendants_best_effort(
                 ports.storage,
-                ports.client.as_sync_client_mut(),
+                ports.client,
                 ports.rng,
                 &org_id,
                 &ancestor_ids,

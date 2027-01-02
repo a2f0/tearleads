@@ -19,10 +19,6 @@ export const PrincipalStateExternalAuthorityResponseSchema = loosePlainObject({
   version: boundedPositiveIntegerSchema(Number.MAX_SAFE_INTEGER),
 });
 
-export type PrincipalStateExternalAuthorityResponse = z.infer<
-  typeof PrincipalStateExternalAuthorityResponseSchema
->;
-
 /** What a policy state commits its grants, members, key and payload to. */
 export const principalStateRoots = {
   grantCount: nonNegativeIntegerSchema,
@@ -121,10 +117,6 @@ export const PrincipalPolicyStateChainEntryResponseSchema = loosePlainObject({
   state: PrincipalStateResponseSchema,
 });
 
-export type PrincipalPolicyStateChainEntryResponse = z.infer<
-  typeof PrincipalPolicyStateChainEntryResponseSchema
->;
-
 export const PrincipalPolicySnapshotResponseSchema = loosePlainObject({
   currentGrants: arraySchema(PrincipalContainerGrantResponseSchema),
   currentProjection: arraySchema(PrincipalProjectionMemberResponseSchema),
@@ -140,14 +132,6 @@ export const isPrincipalStateResponse = schemaGuard(
   PrincipalStateResponseSchema,
 );
 
-export const isPrincipalStatePayloadResponse = schemaGuard(
-  PrincipalStatePayloadResponseSchema,
-);
-
 export const isCurrentPrincipalMemberEnvelopesResponse = schemaGuard(
   CurrentPrincipalMemberEnvelopesResponseSchema,
-);
-
-export const isPrincipalPolicyStateChainEntryResponse = schemaGuard(
-  PrincipalPolicyStateChainEntryResponseSchema,
 );

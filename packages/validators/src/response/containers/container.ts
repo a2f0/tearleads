@@ -39,10 +39,6 @@ import { TransparencyProofEnvelopeSchema } from "../transparencyProofEnvelope";
 const ContainerKekKeyringWireResponseSchema =
   ContainerKekKeyringWireRecordSchema;
 
-export type ContainerKekKeyringWireResponse = z.infer<
-  typeof ContainerKekKeyringWireResponseSchema
->;
-
 const containerKekResponseShape = {
   accessManifestHash: nonEmptyStringSchema,
   containerId: z.string(),
@@ -145,10 +141,6 @@ export const ContainerKekLogEpochResponseSchema = loosePlainObject({
    */
   wraps: arraySchema(plainObjectSchema, CONTAINER_KEK_WRAPS_PER_EPOCH_LIMIT),
 });
-
-export type ContainerKekLogEpochResponse = z.infer<
-  typeof ContainerKekLogEpochResponseSchema
->;
 
 export const ContainerKekLogResponseSchema = refinedSchema(
   loosePlainObject({

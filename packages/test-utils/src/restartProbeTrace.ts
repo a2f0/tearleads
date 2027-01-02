@@ -1,5 +1,8 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  createTraceRecorder,
+  persistTrace,
+  type TraceRecorder,
+} from "./traceRecording";
 
 /**
  * Shared vocabulary for projecting implementation runs onto the
@@ -10,7 +13,7 @@ import { join } from "node:path";
  * module per trace and fails on any sequence the model rejects.
  */
 
-export type RestartProbeActionName =
+type RestartProbeActionName =
   | "AbandonEventsConnect"
   | "AcknowledgeKnownContainers"
   | "BeginProbe"
@@ -25,7 +28,7 @@ export type RestartProbeActionName =
   | "ResumeEventsConnect"
   | "Restart";
 
-export interface RestartProbeTraceStep {
+interface RestartProbeTraceStep {
   readonly action: RestartProbeActionName;
   /** Parameter of the RemoteBodyAdvance/RemoteSlotAdvance actions. */
   readonly delivered?: boolean;
@@ -39,45 +42,24 @@ export interface RestartProbeTraceStep {
   };
 }
 
-export interface RestartProbeTrace {
+interface RestartProbeTrace {
   readonly model: "RestartProbeConvergence";
   readonly scenario: string;
   readonly steps: readonly RestartProbeTraceStep[];
 }
 
-export interface RestartProbeTraceRecorder {
-  readonly record: (step: RestartProbeTraceStep) => void;
-  readonly trace: () => RestartProbeTrace;
-}
+export type RestartProbeTraceRecorder = TraceRecorder<RestartProbeTrace>;
 
 export function createRestartProbeTraceRecorder(
   scenario: string,
 ): RestartProbeTraceRecorder {
-  const steps: RestartProbeTraceStep[] = [];
-  return {
-    record: (step) => {
-      steps.push(step);
-    },
-    trace: () => ({
-      model: "RestartProbeConvergence",
-      scenario,
-      steps: [...steps],
-    }),
-  };
+  return createTraceRecorder((steps) => ({
+    model: "RestartProbeConvergence",
+    scenario,
+    steps,
+  }));
 }
 
-/**
- * Write the recorded trace for the projection check. A normal test run (no
- * RESTART_PROBE_TRACE_DIR) records and asserts without writing anything.
- */
 export function persistRestartProbeTrace(trace: RestartProbeTrace): void {
-  const { RESTART_PROBE_TRACE_DIR: directory } = process.env;
-  if (!directory) {
-    return;
-  }
-  mkdirSync(directory, { recursive: true });
-  writeFileSync(
-    join(directory, `${trace.scenario}.json`),
-    `${JSON.stringify(trace, null, 2)}\n`,
-  );
+  persistTrace("RESTART_PROBE_TRACE_DIR", trace);
 }

@@ -5,7 +5,6 @@ use tearleads_client::ports::HttpMethod;
 
 use super::admin_policy_tests::TestIdentityKeys;
 use super::test_admin_client;
-use crate::admin::http::AdminHttpClient;
 #[cfg(feature = "billing")]
 use crate::admin::org_billing::{
     NativeSubscriptionStore, OrganizationBillingStatus, OrganizationBillingSubscriptionSource,
@@ -26,6 +25,7 @@ use crate::admin::org_leave::{
     verify_organization_leave_request, withdraw_organization_leave_request,
 };
 use crate::sync::SyncError;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{FixedClock, TestRng};
 
@@ -130,7 +130,7 @@ fn profile_roster_two_factor_memberships_and_signed_leave_requests() {
 }
 
 fn assert_memberships_and_leave_requests(
-    client: &mut AdminHttpClient<'_, ScriptedHttp, FixedClock>,
+    client: &mut SyncHttpClient<'_, ScriptedHttp, FixedClock>,
     rng: &mut TestRng,
     user: &TestIdentityKeys,
 ) {
@@ -321,7 +321,7 @@ fn billing_all_eleven_endpoints_validation_and_view_projection() {
 
 #[cfg(feature = "billing")]
 fn assert_stripe_mutations_and_views(
-    client: &mut AdminHttpClient<'_, ScriptedHttp, FixedClock>,
+    client: &mut SyncHttpClient<'_, ScriptedHttp, FixedClock>,
     billing: &crate::admin::org_billing::OrganizationBilling,
     trial: &crate::admin::org_billing::OrganizationBilling,
 ) {

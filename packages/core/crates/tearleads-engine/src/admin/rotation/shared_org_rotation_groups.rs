@@ -103,7 +103,7 @@ where
             return Ok(None);
         }
         let groups = groups_to_rotate(self.look, self.trust, descriptor);
-        if !groups.is_empty() && self.client.as_sync_client().requests_sent() >= self.run.stop_at {
+        if !groups.is_empty() && self.client.requests_sent() >= self.run.stop_at {
             return Ok(None);
         }
         Ok(Some(groups))
@@ -124,7 +124,7 @@ where
                     .insert(head.principal_id.clone());
                 continue;
             }
-            if self.client.as_sync_client().requests_sent() >= self.run.stop_at {
+            if self.client.requests_sent() >= self.run.stop_at {
                 return Ok(Progress::OutOfRequests);
             }
             let group_id = head.principal_id.as_str();
@@ -142,7 +142,7 @@ where
                 Ok(snapshot) => snapshot,
                 Err(err) if err.is_temporary() => return Err(err),
                 Err(err) => {
-                    let api_origin = self.client.as_sync_client().api_origin().to_owned();
+                    let api_origin = self.client.api_origin().to_owned();
                     let group = (group_id, head.state_hash.as_str());
                     refuse_group(self.storage, &api_origin, self.look, self.run, group, err);
                     let _ = self.look.unreadable_groups.insert(head.state_hash.clone());

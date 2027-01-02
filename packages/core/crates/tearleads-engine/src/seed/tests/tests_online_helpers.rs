@@ -12,7 +12,6 @@ use tearleads_client::ports::{
 use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::admin::http::AdminHttpClient;
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{ContainerCreatePlan, SyncLanePorts};
@@ -106,7 +105,7 @@ pub(super) struct OnlineSeedPassOptions<'a, 'r, 'hc, 'rc, HA: HttpPort, M: Membe
     pub(super) container_projections: BTreeMap<String, Value>,
     pub(super) extra_signers: &'a [&'a UserActor],
     pub(super) roster: Option<(
-        &'r mut AdminHttpClient<'hc, HA, FixedClock>,
+        &'r mut SyncHttpClient<'hc, HA, FixedClock>,
         &'r mut M,
         &'r mut RosterProvisioningContext<'rc>,
     )>,

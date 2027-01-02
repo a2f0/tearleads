@@ -1,13 +1,9 @@
 import { z } from "zod";
-import { codeSchema, loosePlainObject } from "../../schema";
+import { loosePlainObject } from "../../schema";
 
 export const SESSION_ERROR_CODES = {
   refreshRequired: "session_refresh_required",
 } as const;
-
-export const SessionErrorCodeSchema = codeSchema(SESSION_ERROR_CODES);
-
-export type SessionErrorCode = z.infer<typeof SessionErrorCodeSchema>;
 
 /**
  * Session-authenticated routes may still return ordinary uncoded 401s (for

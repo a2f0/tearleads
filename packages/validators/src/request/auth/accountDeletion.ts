@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { schemaGuard } from "../../schema";
 import { TwoFactorLoginCodeSchema } from "./twoFactor";
 
 /**
@@ -15,5 +14,3 @@ export const DeleteAccountRequestSchema = z.strictObject({
 });
 
 export type DeleteAccountRequest = z.infer<typeof DeleteAccountRequestSchema>;
-
-export const isDeleteAccountRequest = schemaGuard(DeleteAccountRequestSchema);

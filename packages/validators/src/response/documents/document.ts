@@ -52,10 +52,6 @@ export const ContainerDocumentSyncTombstoneResponseSchema = loosePlainObject({
   updatedAt: z.string(),
 });
 
-export type ContainerDocumentSyncTombstone = z.infer<
-  typeof ContainerDocumentSyncTombstoneResponseSchema
->;
-
 export const ListContainerDocumentsResponseSchema = loosePlainObject({
   hasMore: z.boolean(),
   /**

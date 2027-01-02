@@ -11,7 +11,6 @@ use tearleads_client::ports::{HttpMethod, HttpPort};
 use tearleads_core::canonical::StringMap;
 use zeroize::Zeroizing;
 
-use crate::admin::http::AdminHttpClient;
 use crate::admin::personal_org_rotation::{
     OrgRotationContext, PersonalOrgRotationActor, PersonalOrgRotationEffects, RotationPorts,
 };
@@ -19,7 +18,7 @@ use crate::admin::personal_org_rotation_acks::{SignedPolicyRequest, VerifiedRota
 use crate::admin::personal_org_rotation_remat::RekeyPlanState;
 use crate::admin::policy_mutations::{PrincipalHeadRef, compute_authored_policy_head};
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::http::SessionContext;
+use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::ids::{OrganizationId, PrincipalId};
 use crate::sync::mutations::{
     CODE_CARRIED_REKEY_STAGE_STALE, ContainerMutationContext, ContainerRotationPlan,
@@ -329,7 +328,7 @@ fn run_personal_resign_scenario(
     };
     let mut http = make_personal_resign_http(served_parent, served_child, Arc::clone(&trace));
     let clock = FixedClock(5_500);
-    let mut client = AdminHttpClient::new("https://api.test", &mut http, &clock).unwrap();
+    let mut client = SyncHttpClient::new("https://api.test", &mut http, &clock).unwrap();
     let _ = client.set_session(SessionContext {
         user_id: TEST_USER_ID.to_owned(),
         token: "tok".to_owned(),

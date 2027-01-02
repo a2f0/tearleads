@@ -71,9 +71,6 @@ const RootPathParamsSchema = z.strictObject({});
 export const RootIdentityPathParamsSchema = z.strictObject({
   userId: uuidV4StringSchema,
 });
-export type RootIdentityPathParams = z.infer<
-  typeof RootIdentityPathParamsSchema
->;
 
 export const RootIdentitiesQuerySchema = loosePlainObject({
   cursor: z.string().min(1).optional(),

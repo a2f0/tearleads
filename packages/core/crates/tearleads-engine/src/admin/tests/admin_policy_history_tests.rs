@@ -10,7 +10,6 @@ use super::admin_policy_tests::{
     founder_initial_org_policy, plain_group_update_ctx, snapshot_from_output,
 };
 use super::test_admin_client;
-use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_history::{
     PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource, PrincipalHistoryFetchRequest,
     VerifiedPolicyAuthority, VerifiedPrincipalHistorySummary,
@@ -26,6 +25,7 @@ use crate::admin::policy_types::{
     PrincipalGrantEntry, PrincipalHeadRef, SignedPrincipalPolicyOutput,
 };
 use crate::sync::SyncError;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::sync::verified_read::run_verified_read;
@@ -173,7 +173,7 @@ impl<'a> HistoryFetchTarget<'a> {
 
 pub(crate) fn fetch_principal_history(
     db: &mut impl StoragePort,
-    client: &mut AdminHttpClient<'_, ScriptedHttp, FixedClock>,
+    client: &mut SyncHttpClient<'_, ScriptedHttp, FixedClock>,
     target: &HistoryFetchTarget<'_>,
 ) -> Result<VerifiedPrincipalHistorySummary, SyncError> {
     let HistoryFetchTarget {
@@ -413,12 +413,7 @@ fn projection_history_needs_its_state_and_org_policy_history_diffs() {
             expected_references: Vec::new(),
             now_epoch_ms: NOW_EPOCH_MS,
         });
-        let read = run_verified_read(
-            &mut step,
-            &mut fx.db,
-            client.as_sync_client_mut(),
-            SIGNED_AT,
-        );
+        let read = run_verified_read(&mut step, &mut fx.db, &mut client, SIGNED_AT);
         drop(client);
         assert!(http.seen[0].url.contains("grant=opaque-grant-token"));
         read

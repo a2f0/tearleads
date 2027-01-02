@@ -12,7 +12,6 @@ use tearleads_client::repos::org_read_model::{
     OrgPresentationProjection, has_org_presentation_denial, record_org_presentation_denials,
 };
 
-use super::http::AdminHttpClient;
 pub use super::org_create::parse::parse_organization_data_usage;
 pub use super::org_device_usage::{
     OrganizationDeviceDataUsage, OrganizationDeviceDocumentDataUsage,
@@ -24,6 +23,7 @@ pub use super::pending_blobs::{
     PendingBlobDeletionsQuery, list_accessible_organization_pending_blob_deletions,
     list_organization_pending_blob_deletions,
 };
+use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, validate_path_segment};
 
 /// Document usage category matching `ORGANIZATION_DOCUMENT_USAGE_CATEGORIES`.
@@ -142,7 +142,7 @@ pub enum OrgDataUsageSyncOutcome {
 /// storage error.
 pub fn sync_organization_data_usage<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     requester_user_id: &str,
     now_iso: &str,

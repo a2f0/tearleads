@@ -216,8 +216,8 @@ canary and scenario flows:
   in the report.
 
 For isolated single-operation SDK probes outside the checkout, wrap
-[`createTestExecSql`](../../../../packages/test-utils/src/createTestExecSql.ts)
-in `packages/test-utils/src/createTestExecSql.ts` or register a temporary
+[`createTestExecSql`](../../../../packages/client-sdk/test/helpers/data/testExecSql.ts)
+in `packages/client-sdk/test/helpers/data/testExecSql.ts` or register a temporary
 observer via `observeClientSqlStatements` / `observeClientSqlMutations` in
 `packages/client-sdk/src/data/sqlite/observer/sqlObserver.ts`. Use a fresh
 executor per measurement when separating first-call schema-ensure statements

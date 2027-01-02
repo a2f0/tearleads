@@ -1,4 +1,3 @@
-import type { z } from "zod";
 import {
   StripeCheckoutRequestSchema,
   StripeCheckoutSessionRequestSchema,
@@ -19,10 +18,6 @@ import { defineJsonOperation, operationFailures } from "./definition";
 import { OrganizationPathParamsSchema } from "./organizations";
 
 export const StripeCheckoutPathParamsSchema = OrganizationPathParamsSchema;
-
-export type StripeCheckoutPathParams = z.infer<
-  typeof StripeCheckoutPathParamsSchema
->;
 
 export const getStripeCheckoutOptionsOperation = defineJsonOperation({
   auth: "session",

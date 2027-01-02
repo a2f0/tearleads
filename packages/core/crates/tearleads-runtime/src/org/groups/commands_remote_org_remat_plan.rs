@@ -7,10 +7,10 @@ use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet, collect_btree_map};
 use tearleads_engine::admin::granted_folders::{FoldersRead, query_folders_to_rewrite};
 use tearleads_engine::admin::group_commit::MemberEnrolment;
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::device_chain::SyncedUserDeviceChain;
+use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::carried_rekey_stages_policy::PlannedContainerMutation;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, ContainerShareRecipient,
@@ -87,7 +87,7 @@ impl RematMutationInputs<'_> {
 
 pub(crate) struct RematClientPorts<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
     pub(crate) storage: &'a mut HostStoragePort<'s, H>,
-    pub(crate) client: &'a mut AdminHttpClient<'c, StepHttpPort, FixedClock>,
+    pub(crate) client: &'a mut SyncHttpClient<'c, StepHttpPort, FixedClock>,
     pub(crate) rng: &'a mut HostRng<'r, H>,
     pub(crate) held: &'a mut HeldProjectionCitations,
     pub(crate) signers: &'a mut WriterKeyMap,
@@ -103,7 +103,7 @@ fn warm_batch_signers<H: EngineHostCallbacks>(
     let proj_refs: Vec<&Value> = ids.iter().filter_map(|id| raw.get(id)).collect();
     warm_missing_projection_device_signers_for_org(
         ports.storage,
-        ports.client.as_sync_client_mut(),
+        ports.client,
         ProjectionSignerWarmup {
             organization_id: Some(inputs.author.organization_id.as_str()),
             only: None,
@@ -162,7 +162,7 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
     groups_now: Option<GroupsNow<'_>>,
     proven: &mut ProvenDeletions,
 ) -> Result<BTreeMap<String, VerifiedWriterProjection>, SyncError> {
-    let client = ports.client.as_sync_client_mut();
+    let client = &mut *ports.client;
     let FoldersRead { served, deletions } =
         query_folders_to_rewrite(ports.storage, client, ports.held, ids, may_be_deleted)?;
     let raw = collect_btree_map(served);
@@ -170,7 +170,7 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
     let verified = verify_projections_batch_owned(ports, inputs, ids, raw)?;
     let mut del_ports = FolderDeletionProvePorts {
         storage: ports.storage,
-        client: ports.client.as_sync_client_mut(),
+        client: ports.client,
         crypto: &PureRustBulkCrypto,
         rng: ports.rng,
         held: ports.held,
@@ -347,7 +347,7 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
     }
     // Fetch raw projections and validate known cross-org conflicts and placement under
     // planned rotations before warming signers, verifying signatures, or emitting SignersUnread.
-    let client = ports.client.as_sync_client_mut();
+    let client = &mut *ports.client;
     let none_deleted = StringSet::new();
     let read =
         query_folders_to_rewrite(ports.storage, client, ports.held, &to_fetch, &none_deleted)?;

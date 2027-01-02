@@ -9,7 +9,6 @@ use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
 use super::granted_folders::report_returned_folders;
-use super::http::AdminHttpClient;
 use super::personal_org_rotation::{
     PersonalOrgRotationActor, PersonalOrgRotationEffects, RotationPorts,
 };
@@ -36,6 +35,7 @@ use super::policy_snapshot::{
     NextGroupPolicy, build_group_policy_ref, file_group_keys, parse_snapshot_from_summary,
 };
 use crate::sync::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::ids::{OrganizationId, PrincipalId, StateHash};
 use crate::sync::mutations::carried_rekey_stages_policy::PlannedContainerMutation;
 use crate::sync::mutations::{
@@ -123,7 +123,7 @@ pub(super) fn collect_member_targets(
 
 pub(super) fn load_org_group_maps<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     trust: &ResolvedRotationTrust,
     actor: &PersonalOrgRotationActor<'_>,
     input: LoadOrgGroupMapsInput<'_>,
@@ -235,7 +235,7 @@ pub(super) fn is_rotation_pending<S: StoragePort + ?Sized>(
 /// (e.g. offline/503) rotation attempt before reading current group heads.
 pub(super) fn recover_pending_rotation_journal<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     actor: &PersonalOrgRotationActor<'_>,
     organization_id: &str,
     effects: &mut PersonalOrgRotationEffects,
@@ -245,8 +245,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let scope =
-        build_rotation_journal_scope(client.as_sync_client().api_origin(), organization_id, actor);
+    let scope = build_rotation_journal_scope(client.api_origin(), organization_id, actor);
     match recover_journaled_principal_mutation(
         storage,
         client,
@@ -361,7 +360,7 @@ where
             served.values(),
             input.group_policies,
             &[input.group_id.as_str()],
-            ports.client.as_sync_client().api_origin(),
+            ports.client.api_origin(),
             input.now_iso,
         );
         let ids: Vec<String> = served.keys().cloned().collect();

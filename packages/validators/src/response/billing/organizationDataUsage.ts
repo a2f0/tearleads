@@ -120,18 +120,10 @@ const OrganizationDocumentDataUsageResponseSchema = refinedSchema(
   },
 );
 
-export type OrganizationDocumentDataUsageResponse = z.infer<
-  typeof OrganizationDocumentDataUsageResponseSchema
->;
-
 const OrganizationBlobDataUsageResponseSchema = z.strictObject({
   blobCount: safeNonNegativeIntegerSchema,
   byteLength: safeNonNegativeIntegerSchema,
 });
-
-export type OrganizationBlobDataUsageResponse = z.infer<
-  typeof OrganizationBlobDataUsageResponseSchema
->;
 
 const OrganizationDataUsageResponseJsonSchema = z.strictObject({
   organizationId: z.string().min(1),

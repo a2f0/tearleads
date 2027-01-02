@@ -9,7 +9,6 @@ import { resolveNativeLibraryPath } from "@tearleads/core/native";
 import {
   assertBuiltWorkspaceDepsFresh as assertBuiltWorkspaceDepsFreshGuard,
   assertNativeCoreLibraryFresh,
-  resetContainerManifestRegistry,
 } from "@tearleads/test-utils";
 import { agreeToLegalTermsForTests } from "./src/identity/onboarding/legalTermsAgreement";
 import { installCompactDomInspect } from "./test/helpers/compactDomInspect";
@@ -115,13 +114,6 @@ afterAll(async () => {
     .href;
   const { closeApiTestAdapters } = await import(cleanupModuleUrl);
   await closeApiTestAdapters();
-});
-
-// Bun shares one module graph across every test file in a run, so the
-// container-mutation response fake's manifest registry must not carry one
-// test's manifests into the next.
-afterEach(() => {
-  resetContainerManifestRegistry();
 });
 
 // The test files of a run share one window. An address that names a mini-app

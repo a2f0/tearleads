@@ -18,10 +18,6 @@ export const MultipartBlobStageNotFoundErrorResponseSchema = z.looseObject({
   error: z.string().min(1),
 });
 
-export type MultipartBlobStageNotFoundErrorResponse = z.infer<
-  typeof MultipartBlobStageNotFoundErrorResponseSchema
->;
-
 /**
  * An expired stage is likewise replaceable only with positive server-side
  * proof. Unrelated conflicts must not cause the client to abandon resumable
@@ -31,10 +27,6 @@ export const MultipartBlobStageExpiredErrorResponseSchema = z.looseObject({
   code: z.literal(MULTIPART_BLOB_STAGE_ERROR_CODES.expired),
   error: z.string().min(1),
 });
-
-export type MultipartBlobStageExpiredErrorResponse = z.infer<
-  typeof MultipartBlobStageExpiredErrorResponseSchema
->;
 
 /**
  * Integrity failures discovered while recovering a consumed upload are
@@ -46,7 +38,3 @@ export const MultipartBlobStageConflictErrorResponseSchema = z.looseObject({
   code: z.literal(MULTIPART_BLOB_STAGE_ERROR_CODES.expired).optional(),
   error: z.string().min(1),
 });
-
-export type MultipartBlobStageConflictErrorResponse = z.infer<
-  typeof MultipartBlobStageConflictErrorResponseSchema
->;

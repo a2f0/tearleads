@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { KeyingVerificationError } from "@tearleads/crypto";
-import { createTestExecSql } from "@tearleads/test-utils";
+import { createTestExecSql } from "../../../test/helpers/data/testExecSql";
 import { Database } from "../runtime/database";
 import { createSecurityIncidentService } from ".";
 

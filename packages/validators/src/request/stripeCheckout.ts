@@ -20,10 +20,6 @@ export const StripeCheckoutRequestSchema = loosePlainObject({
   priceId: chosenPriceIdSchema,
 });
 
-export type StripeCheckoutRequest = z.infer<typeof StripeCheckoutRequestSchema>;
-
-export const isStripeCheckoutRequest = schemaGuard(StripeCheckoutRequestSchema);
-
 /**
  * Change an active Stripe subscription to another plan. A larger plan is
  * charged its prorated difference now; a smaller one takes effect at renewal.
@@ -35,14 +31,6 @@ export const StripePlanChangeRequestSchema = loosePlainObject({
   currentSeatCount: boundedPositiveIntegerSchema(Number.MAX_SAFE_INTEGER),
   priceId: chosenPriceIdSchema,
 });
-
-export type StripePlanChangeRequest = z.infer<
-  typeof StripePlanChangeRequestSchema
->;
-
-export const isStripePlanChangeRequest = schemaGuard(
-  StripePlanChangeRequestSchema,
-);
 
 /** The hosted fallback: the chosen plan and where Stripe returns the buyer. */
 export const StripeCheckoutSessionRequestSchema =

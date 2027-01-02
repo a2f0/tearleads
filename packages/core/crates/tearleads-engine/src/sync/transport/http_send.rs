@@ -80,16 +80,6 @@ impl<H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'_, H, K> {
         }
     }
 
-    pub(crate) fn send_json_with_prep_retry(
-        &mut self,
-        method: HttpMethod,
-        path_and_query: &str,
-        body: Option<&Value>,
-        authenticated: bool,
-    ) -> Result<Value, SyncError> {
-        self.send_json_with_headers(method, path_and_query, body, authenticated, &[])
-    }
-
     pub(crate) fn send_json_with_headers(
         &mut self,
         method: HttpMethod,

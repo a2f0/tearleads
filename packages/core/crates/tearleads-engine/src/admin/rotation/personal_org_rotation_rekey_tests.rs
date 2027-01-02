@@ -19,7 +19,7 @@ use crate::sync::SyncError;
 use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
 use crate::sync::held_people_fixtures::has_seen_other_devices;
 use crate::sync::hex_lower;
-use crate::sync::http::SessionContext;
+use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::mutations::unwrap_container_kek_path_for_mutation;
 use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
 use crate::sync::tests::sync_container_stale_projection_helpers::{World, folder_in, opened_with};
@@ -28,7 +28,6 @@ use crate::sync::tests::sync_container_test_helpers::{
 };
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
-use super::http::AdminHttpClient;
 use super::personal_org_rotation::RotationPorts;
 use super::personal_org_rotation_acks::{
     CommittedAckContext, CommittedRotationResponse, VerifiedRotationProjection,
@@ -104,8 +103,8 @@ fn a_folder_between_two_granted_ones_gets_a_new_key_too() {
 
 const CLOCK: FixedClock = FixedClock(1_775_100_000_000);
 
-fn signed_in(server: &mut MockRosterHttp) -> AdminHttpClient<'_, MockRosterHttp, FixedClock> {
-    let mut client = AdminHttpClient::new(ORIGIN, server, &CLOCK).unwrap();
+fn signed_in(server: &mut MockRosterHttp) -> SyncHttpClient<'_, MockRosterHttp, FixedClock> {
+    let mut client = SyncHttpClient::new(ORIGIN, server, &CLOCK).unwrap();
     client
         .set_session(SessionContext {
             user_id: ALICE.to_owned(),
@@ -326,7 +325,6 @@ fn a_rotation_rekeys_a_folder_whose_member_advanced_within_the_same_key_epoch() 
 /// ancestor's renewed KEK rather than its outdated one.
 #[test]
 fn a_returned_ancestor_gets_a_new_key_before_a_granted_folder_below_it() {
-    use crate::admin::http::AdminHttpClient;
     use crate::admin::personal_org_rotation_rekey::renew_returned_ancestors;
     use crate::admin::tests::admin_group_commit_fixtures::SIGNED_AT;
     use crate::sync::projections_wire::HeldProjectionCitations;
@@ -354,8 +352,7 @@ fn a_returned_ancestor_gets_a_new_key_before_a_granted_folder_below_it() {
         .run(|team, http| {
             let ctx = team.lane.mutation_context(SIGNED_AT);
             let before_policies = ctx.group_policies.clone();
-            let mut admin_client =
-                AdminHttpClient::from_sync_client(authed_mock_client(http, &clock));
+            let mut admin_client = authed_mock_client(http, &clock);
             let mut rng = SplitMixRng(0xB10C);
             let mut held = HeldProjectionCitations::default();
             let mut ports = RotationPorts {
@@ -483,8 +480,7 @@ fn persist_committed_acks_isolates_401_429_500_recite_failures() {
             );
             status_resp(status, &json!({ "error": "refused", "code": code }))
         });
-        let mut admin_client =
-            AdminHttpClient::from_sync_client(authed_mock_client(&mut http, &CLOCK));
+        let mut admin_client = authed_mock_client(&mut http, &CLOCK);
         let mut effects = PersonalOrgRotationEffects::default();
         let committed_heads = plan_state.heads();
         persist_committed_acks(

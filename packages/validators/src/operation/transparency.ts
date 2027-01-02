@@ -86,10 +86,6 @@ export const TransparencyLogPathParamsSchema = z.strictObject({
   logId: transparencyLogIdParamSchema,
 });
 
-export type TransparencyLogPathParams = z.infer<
-  typeof TransparencyLogPathParamsSchema
->;
-
 export const TransparencyTilePathParamsSchema = z.strictObject({
   logId: transparencyLogIdParamSchema,
   tileIndex: transparencyBoundedIntParamSchema(
@@ -103,10 +99,6 @@ export const TransparencyTilePathParamsSchema = z.strictObject({
     "tile level",
   ),
 });
-
-export type TransparencyTilePathParams = z.infer<
-  typeof TransparencyTilePathParamsSchema
->;
 
 export const TransparencyTileQuerySchema = loosePlainObject({
   width: transparencyBoundedIntParamSchema(

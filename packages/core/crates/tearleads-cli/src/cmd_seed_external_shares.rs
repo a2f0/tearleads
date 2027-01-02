@@ -2,7 +2,6 @@
 //! `tearleads seed --roster` (`spec.external_shares`).
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::deterministic::derive_member_recovery_key;
 use tearleads_engine::seed::external_shares::{
@@ -160,7 +159,7 @@ struct PeerExternalShareSession<'a, 'c, F: HttpPortFactory> {
 struct PeerFolderSeedClients<'a, 'c, 'a2, H: HttpPort + ?Sized, HA: HttpPort + ?Sized> {
     store: &'a mut NativeAccountStore,
     client: &'a mut SyncHttpClient<'c, H, NativeClock>,
-    admin_client: &'a mut AdminHttpClient<'a2, HA, NativeClock>,
+    admin_client: &'a mut SyncHttpClient<'a2, HA, NativeClock>,
     rng: &'a mut tearleads_host::clock_rng::NativeRng,
     account: &'a mut PersonalAccountContext,
     derived: &'a DerivedIdentity,

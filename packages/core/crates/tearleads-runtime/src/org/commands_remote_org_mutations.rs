@@ -4,7 +4,6 @@
 //! (delegating group commits to `commands_remote_org_groups`).
 
 use serde_json::Value;
-use tearleads_engine::admin::http::AdminHttpClient;
 #[cfg(feature = "billing")]
 use tearleads_engine::admin::org_create::remove_native_restore_provisioning_attempt;
 use tearleads_engine::admin::org_create::{
@@ -20,6 +19,7 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
@@ -63,7 +63,7 @@ fn encode_membership(m: &OrganizationMembership) -> Value {
 #[inline(never)]
 fn exec_provision_org<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
     executor: Option<&mut DefaultSyncLaneExecutor>,
     spec: &OrgWorkflowSpec,
@@ -155,7 +155,7 @@ fn exec_provision_org<H: EngineHostCallbacks>(
 #[inline(never)]
 fn exec_org_grant_or_roster<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
     spec: &OrgWorkflowSpec,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     match spec {
@@ -232,7 +232,7 @@ fn exec_org_grant_or_roster<H: EngineHostCallbacks>(
 
 pub(crate) struct OrgWorkflowExecCtx<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
     pub(crate) storage: &'a mut HostStoragePort<'s, H>,
-    pub(crate) client: &'a mut AdminHttpClient<'c, StepHttpPort, FixedClock>,
+    pub(crate) client: &'a mut SyncHttpClient<'c, StepHttpPort, FixedClock>,
     pub(crate) rng: &'a mut HostRng<'r, H>,
     pub(crate) held: &'a mut HeldProjectionCitations,
     pub(crate) executor: Option<&'a mut DefaultSyncLaneExecutor>,
@@ -322,16 +322,11 @@ fn forget_replaced_organization(
 #[inline(never)]
 fn exec_complete_native_restore<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
-    client: &AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    client: &SyncHttpClient<'_, StepHttpPort, FixedClock>,
     user_id: &str,
     organization_id: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    if client
-        .as_sync_client()
-        .session()
-        .map(|s| s.user_id.as_str())
-        != Some(user_id)
-    {
+    if client.session().map(|s| s.user_id.as_str()) != Some(user_id) {
         return Err(SyncError::Protocol(
             "authenticated session user does not match nativeSubscriptionRestore userId".to_owned(),
         ));

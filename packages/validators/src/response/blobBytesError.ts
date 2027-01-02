@@ -16,7 +16,3 @@ export const BlobBytesConflictErrorResponseSchema = z.looseObject({
   code: z.literal(BLOB_BYTES_ERROR_CODES.blobBytesMissing).optional(),
   error: z.string(),
 });
-
-export type BlobBytesConflictErrorResponse = z.infer<
-  typeof BlobBytesConflictErrorResponseSchema
->;

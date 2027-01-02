@@ -6,7 +6,6 @@ use tearleads_client::ports::StoragePort;
 use tearleads_engine::admin::granted_folders::{
     CommittedGroupMutationRequestRef, record_folders_without_new_key,
 };
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_read_model::{
     OrgReadModelPageWire, apply_committed_read_model_delta,
 };
@@ -18,6 +17,7 @@ use tearleads_engine::admin::policy_journal_settlement::{
     is_resend_refusal, read_organization_history, settle_refused_change,
 };
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::step_projection_checkpoints::record_principal_security_incident;
 
 use crate::host_bridge::FixedClock;
@@ -46,7 +46,7 @@ enum SavedChange {
 /// organization's signed history says whether it was made.
 fn send_saved_change<S: StoragePort + ?Sized>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
     scope: &PrincipalMutationJournalScope,
     signing_public_key: &[u8],
     read_model_cursor: Option<&str>,
@@ -100,7 +100,7 @@ fn send_saved_change<S: StoragePort + ?Sized>(
 /// Sends the saved change again because the page asks for it, and reports what became of it.
 pub(crate) fn recover_saved_change<S: StoragePort + ?Sized>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
     scope: &PrincipalMutationJournalScope,
     signing_public_key: &[u8],
     read_model_cursor: Option<&str>,
@@ -150,7 +150,7 @@ pub(crate) fn recover_saved_change<S: StoragePort + ?Sized>(
 /// Returns [`SyncError::Protocol`] if nobody is signed in, and the error of the storage.
 pub(crate) fn settle_earlier_change<S: StoragePort + ?Sized>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
     spec: &GroupCommitSpec,
     now_iso: &str,
 ) -> Result<Option<CommitReport>, SyncError> {

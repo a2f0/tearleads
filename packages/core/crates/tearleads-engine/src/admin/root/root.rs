@@ -5,13 +5,13 @@
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpMethod, HttpPort};
 
-use super::http::AdminHttpClient;
 use super::pending_blobs::{PendingBlobDeletionsQuery, validate_pending_blob_deletions_query};
 use super::root_answers as answers;
 #[cfg(feature = "billing")]
 use super::root_billing_answers::{ORGANIZATION_REVENUECAT_EVENTS, REVENUECAT_REPORT};
 use super::root_http::RootRequest;
 use super::wire::{is_uuid_v4, validate_root_job_id};
+use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, validate_path_segment};
 
 /// Caller-supplied client-side root-privilege guard for `/root/*` calls.
@@ -235,7 +235,7 @@ pub enum RootBillingAdminOp {
 /// invalid parameters, HTTP failure, or a malformed answer.
 pub fn root_admin<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     ctx: RootAdminContext,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     op: &RootAdminOp,
 ) -> Result<Value, SyncError> {
     ctx.require_root()?;
@@ -249,7 +249,7 @@ pub fn root_admin<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 #[cfg(feature = "billing")]
 pub fn root_billing_admin<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     ctx: RootAdminContext,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     op: &RootBillingAdminOp,
 ) -> Result<Value, SyncError> {
     ctx.require_root()?;

@@ -52,11 +52,6 @@ export const MultipartBlobPartPathParamsSchema = z.strictObject({
   stageId: uuidStringSchema,
 });
 
-export type BlobBytesPathParams = z.infer<typeof BlobBytesPathParamsSchema>;
-export type MultipartBlobPartPathParams = z.infer<
-  typeof MultipartBlobPartPathParamsSchema
->;
-
 export const BinaryBodySchema = registerJsonSchemaFragment(
   z.custom<Blob | BufferSource>(
     (value) =>

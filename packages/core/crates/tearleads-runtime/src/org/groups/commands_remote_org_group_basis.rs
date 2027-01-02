@@ -9,10 +9,10 @@ use tearleads_engine::admin::group_change_reads::{
     GroupNow, OrganizationNow, read_directory_of, read_directory_with_groups, read_group_now,
 };
 use tearleads_engine::admin::group_commit::GroupCommitChange;
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_history_directory::{GroupRole, held_directory};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::current_folder::is_overtaken;
+use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 use tearleads_engine::sync::recipient_checkpoints::Recipient;
 use tearleads_engine::sync::{MutationPorts, SyncError};
@@ -134,7 +134,7 @@ enum PoliciesRead {
 /// on `refused_on` without saying why, if that is there.
 fn read_policies<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
     spec: &GroupCommitSpec,
     refused_on: Option<&str>,
     now_iso: &str,
@@ -307,7 +307,7 @@ impl ChangeBasis {
                 let mut mports = MutationPorts {
                     exec: ports.exec,
                     storage: ports.storage,
-                    client: ports.client.as_sync_client_mut(),
+                    client: ports.client,
                     crypto: &PureRustBulkCrypto,
                     rng: ports.rng,
                     held: ports.held,
@@ -332,7 +332,7 @@ impl ChangeBasis {
         let mut mports = MutationPorts {
             exec: ports.exec,
             storage: ports.storage,
-            client: ports.client.as_sync_client_mut(),
+            client: ports.client,
             crypto: &PureRustBulkCrypto,
             rng: ports.rng,
             held: ports.held,

@@ -15,10 +15,6 @@ export const MultipartBlobStagePathParamsSchema = z.strictObject({
   stageId: uuidStringSchema,
 });
 
-export type MultipartBlobStagePathParams = z.infer<
-  typeof MultipartBlobStagePathParamsSchema
->;
-
 export const initiateMultipartBlobStageOperation = defineJsonOperation({
   auth: "session",
   body: InitiateMultipartBlobStageRequestSchema,

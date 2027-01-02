@@ -51,17 +51,9 @@ pub(super) struct SeededProfileDocPersistence<'a> {
 
 pub(super) struct RegistrationPersistInput<'a> {
     pub(super) api_origin: &'a str,
-    pub(super) user_id: &'a str,
-    pub(super) organization_id: &'a str,
     pub(super) root_keys: &'a RootKeyMaterial,
     pub(super) genesis_device: &'a AuthoredGenesisDevice,
-    pub(super) policies: &'a [&'a BuiltPrincipalPolicy],
-    pub(super) containers: &'a [SeededContainerPersistence<'a>],
-    pub(super) profile_docs: &'a [SeededProfileDocPersistence<'a>],
-    pub(super) committed_update_ids: &'a StringSet,
-    pub(super) commit_lsn: Option<&'a str>,
-    pub(super) read_model: Option<&'a serde_json::Value>,
-    pub(super) now_iso: &'a str,
+    pub(super) organization: OrgBootstrapPersistInput<'a>,
 }
 
 pub(super) struct OrgBootstrapPersistInput<'a> {
@@ -128,37 +120,17 @@ pub(super) fn persist_registration_state<S: StoragePort + ?Sized>(
         storage,
         "persist_registration",
         "registration persistence aborted",
-        |tx| persist_inner(tx, input),
-    )
-}
-
-fn persist_inner<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    input: &RegistrationPersistInput<'_>,
-) -> Result<(), SyncError> {
-    let _ = persist_genesis_device_enrollment(
-        tx,
-        input.api_origin,
-        input.user_id,
-        input.root_keys,
-        input.genesis_device,
-        input.now_iso,
-    )?;
-
-    persist_organization_bootstrap_rows(
-        tx,
-        &OrgBootstrapPersistInput {
-            founder_user_id: input.user_id,
-            organization_id: input.organization_id,
-            root_signing_public_key: Some(&input.root_keys.signing_public_key),
-            policies: input.policies,
-            containers: input.containers,
-            profile_docs: input.profile_docs,
-            committed_update_ids: input.committed_update_ids,
-            commit_lsn: input.commit_lsn,
-            read_model: input.read_model,
-            now_iso: input.now_iso,
-            adopt_local_tree: true,
+        |tx| {
+            let organization = &input.organization;
+            let _ = persist_genesis_device_enrollment(
+                tx,
+                input.api_origin,
+                organization.founder_user_id,
+                input.root_keys,
+                input.genesis_device,
+                organization.now_iso,
+            )?;
+            persist_organization_bootstrap_rows(tx, organization)
         },
     )
 }

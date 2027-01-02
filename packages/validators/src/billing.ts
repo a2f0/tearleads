@@ -41,10 +41,6 @@ export type NativeSubscriptionStore = z.infer<
   typeof NativeSubscriptionStoreSchema
 >;
 
-export const isNativeSubscriptionStore = schemaGuard(
-  NativeSubscriptionStoreSchema,
-);
-
 /** Canonical fixed-cap subscription tiers shared by every billing provider. */
 export const SYNC_BILLING_TIERS = [
   {

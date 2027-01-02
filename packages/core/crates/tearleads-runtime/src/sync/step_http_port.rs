@@ -20,8 +20,8 @@ pub(crate) enum TapePhase {
 }
 
 /// Step-driven [`HttpPort`] supporting single-shot capture/replay and
-/// multi-step tape replay so `tearleads-engine`'s exact `SyncHttpClient` and
-/// `AdminHttpClient` share ONE concrete `HttpPort` monomorphization.
+/// multi-step tape replay, so that `tearleads-engine`'s `SyncHttpClient` is compiled for
+/// one `HttpPort` only.
 #[derive(Debug)]
 pub(crate) enum StepHttpPort {
     Capture {

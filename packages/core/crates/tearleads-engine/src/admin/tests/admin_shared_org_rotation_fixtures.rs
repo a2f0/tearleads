@@ -23,7 +23,6 @@ use super::admin_shared_org_rotation_direct_fixtures::rekeyed_folder;
 use super::admin_shared_org_rotation_history_fixtures::{
     NewestStates, STATES_PER_PAGE, member_states, one_page_of, organization_states,
 };
-use crate::admin::http::AdminHttpClient;
 use crate::admin::member_key_look::UnfinishedKeyLook;
 use crate::admin::personal_org_rotation::{
     OrgRotationContext, PersonalOrgRotationActor, RotationPorts,
@@ -34,7 +33,7 @@ use crate::admin::shared_org_rotation::{
 };
 use crate::admin::shared_org_rotation_refusals::KeyRefusal;
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::http::SessionContext;
+use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::ids::OrganizationId;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_transport_tests::json_resp;
@@ -444,7 +443,7 @@ impl SharedOrg {
         rng: &mut TestRng,
     ) -> Result<SharedOrgRotationOutcome, SyncError> {
         let clock = FixedClock(self.now_ms);
-        let mut client = AdminHttpClient::new(ORIGIN, &mut self.http, &clock).unwrap();
+        let mut client = SyncHttpClient::new(ORIGIN, &mut self.http, &clock).unwrap();
         client
             .set_session(SessionContext {
                 user_id: BOB.to_owned(),

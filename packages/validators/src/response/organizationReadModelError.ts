@@ -21,7 +21,3 @@ export const OrganizationReadModelFailureResponseSchema = z.looseObject({
   code: OrganizationReadModelErrorCodeSchema.optional(),
   error: z.string().min(1),
 });
-
-export type OrganizationReadModelFailureResponse = z.infer<
-  typeof OrganizationReadModelFailureResponseSchema
->;

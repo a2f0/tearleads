@@ -10,7 +10,6 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::admin::group_metadata::{GroupMetadataKey, decrypt_group_metadata};
-use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_types::{
     MemberEncryptionTarget, OrganizationAuthorityDescriptor, PrincipalHeadRef,
     PrincipalProjectionEntry, PrincipalSigner, encode_organization_authority_descriptor,
@@ -18,7 +17,7 @@ use crate::admin::policy_types::{
 };
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::hex_lower;
-use crate::sync::http::SessionContext;
+use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::tests::sync_container_test_helpers::{UserActor, status_resp};
 use crate::test_support::{FixedClock, TestRng};
@@ -252,8 +251,8 @@ pub(super) fn owner_roster_entries(
 pub(super) fn make_admin_client<'a, H: tearleads_client::ports::HttpPort>(
     http: &'a mut H,
     clock: &'a FixedClock,
-) -> AdminHttpClient<'a, H, FixedClock> {
-    let mut client = AdminHttpClient::new("https://api.tearleads.test", http, clock).unwrap();
+) -> SyncHttpClient<'a, H, FixedClock> {
+    let mut client = SyncHttpClient::new("https://api.tearleads.test", http, clock).unwrap();
     client
         .set_session(SessionContext {
             user_id: "alice".to_owned(),

@@ -8,6 +8,3 @@
  * paths that resolve `*ContainerPathRefs` or full-bundle container paths.
  */
 export const CONTAINER_UNAVAILABLE_ERROR_CODE = "container_unavailable";
-
-export type ContainerUnavailableErrorCode =
-  typeof CONTAINER_UNAVAILABLE_ERROR_CODE;

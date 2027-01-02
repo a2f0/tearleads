@@ -10,10 +10,10 @@ use tearleads_core::keying::read_artifact;
 use tearleads_core::pqc::{ml_dsa87_sign, ml_dsa87_verify};
 use zeroize::Zeroizing;
 
-use super::http::AdminHttpClient;
 use super::org_create::parse::parse_membership;
 use super::org_grants::OrganizationMembership;
 use super::policy_types::PrincipalSigner;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, artifact_from_json, hex_lower, validate_path_segment};
 
 /// Reserved Members group head pinned inside a signed leave request.
@@ -171,7 +171,7 @@ pub fn verify_organization_leave_request(
 /// # Errors
 /// Returns [`SyncError`] on invalid org ID, HTTP error, or malformed response.
 pub fn file_organization_leave_request<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     request: &OrganizationLeaveRequest,
 ) -> Result<OrganizationMembership, SyncError> {
     validate_path_segment(&request.organization_id, "organizationId")?;
@@ -180,7 +180,7 @@ pub fn file_organization_leave_request<H: HttpPort + ?Sized, K: ClockPort + ?Siz
         request.organization_id
     );
     let body = request.to_json();
-    let resp = client.put_json(&path, Some(&body), true)?;
+    let resp = client.put_json(&path, &body, true)?;
     parse_membership(&resp)
 }
 
@@ -190,11 +190,11 @@ pub fn file_organization_leave_request<H: HttpPort + ?Sized, K: ClockPort + ?Siz
 /// # Errors
 /// Returns [`SyncError`] on invalid org ID, HTTP error, or malformed response.
 pub fn withdraw_organization_leave_request<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
 ) -> Result<OrganizationMembership, SyncError> {
     validate_path_segment(organization_id, "organizationId")?;
     let path = format!("/organization-memberships/{organization_id}/leave-request");
-    let resp = client.delete_json(&path, None, true)?;
+    let resp = client.delete_json(&path, true)?;
     parse_membership(&resp)
 }

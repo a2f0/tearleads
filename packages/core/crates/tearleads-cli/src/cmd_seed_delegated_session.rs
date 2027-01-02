@@ -9,7 +9,6 @@ use tearleads_client::repos::org_read_model::{
     OrgContainerGrantRow, OrgDirectoryUserRow, OrgGroupMemberRow,
 };
 use tearleads_core::canonical::StringMap;
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_read_model::{
     OrgReadModelReconcileOutcome, reconcile_organization_read_model,
 };
@@ -80,7 +79,7 @@ struct CoAdminClients<
 > {
     store: &'a mut NativeAccountStore,
     client: &'a mut SyncHttpClient<'b, H, K>,
-    admin_client: &'a mut AdminHttpClient<'c, HA, K>,
+    admin_client: &'a mut SyncHttpClient<'c, HA, K>,
     session: &'a mut CliSyncSession,
 }
 
@@ -109,7 +108,7 @@ struct CoAdminGrantPorts<
 > {
     store: &'a mut NativeAccountStore,
     client: &'a mut SyncHttpClient<'b, H, K>,
-    admin_client: &'a mut AdminHttpClient<'c, HA, K>,
+    admin_client: &'a mut SyncHttpClient<'c, HA, K>,
     rng: &'a mut NativeRng,
 }
 

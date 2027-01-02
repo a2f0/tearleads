@@ -4,8 +4,8 @@ use serde_json::Value;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::step_projection_checkpoints::record_principal_security_incident;
 
@@ -23,10 +23,10 @@ pub(crate) enum StoredKey {
 
 pub(crate) fn stored_key<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
     user_id: &str,
 ) -> Result<StoredKey, SyncError> {
-    let api_origin = client.as_sync_client().api_origin().to_owned();
+    let api_origin = client.api_origin().to_owned();
     let Some(row) = get_user_device_enrollment(storage, &api_origin, user_id)? else {
         return Ok(StoredKey::Current);
     };
@@ -47,7 +47,7 @@ pub(crate) fn stored_key<H: EngineHostCallbacks>(
 /// on refusing the new key.
 pub(crate) fn keep_verified_key_state<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
     user_id: &str,
     key_before: &StoredKey,
     err: SyncError,
@@ -65,7 +65,7 @@ pub(crate) fn keep_verified_key_state<H: EngineHostCallbacks>(
     };
     record_principal_security_incident(
         storage,
-        Some(client.as_sync_client().api_origin()),
+        Some(client.api_origin()),
         "provisionOrganization",
         &err,
         now_iso,

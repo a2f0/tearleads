@@ -579,9 +579,7 @@ fn journal_committed_mutation_with_401_or_409_transparency_followup_keeps_journa
             seen: Vec::new(),
         };
         let mut client = test_admin_client(&mut http, &clock, ALICE, "tok-pol");
-        client
-            .as_sync_client_mut()
-            .set_transparency_manifest(Some(manifest));
+        client.set_transparency_manifest(Some(manifest));
         let outcome = submit_journaled_principal_mutation(
             &mut db,
             &mut client,

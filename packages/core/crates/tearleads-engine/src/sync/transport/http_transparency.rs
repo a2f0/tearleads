@@ -249,7 +249,7 @@ impl<H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'_, H, K> {
         authenticated: bool,
     ) -> Result<Value, SyncError> {
         let Some(manifest) = self.transparency_manifest.clone() else {
-            return self.send_json_with_prep_retry(method, path_and_query, body, authenticated);
+            return self.send_json_with_headers(method, path_and_query, body, authenticated, &[]);
         };
         // Tape/answered replays run inside `WasmSyncRuntime`, whose HTTP
         // boundary (`emit_send_http` / `enforce_inbound_transparency`) attaches

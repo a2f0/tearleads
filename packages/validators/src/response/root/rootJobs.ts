@@ -53,8 +53,6 @@ export const RootJobStepResponseSchema = loosePlainObject({
   description: z.string(),
 });
 
-export type RootJobStepResponse = z.infer<typeof RootJobStepResponseSchema>;
-
 export const RootJobScheduleResponseSchema = loosePlainObject({
   /** Five-field cron expression; schedules are evaluated in UTC. */
   cron: nonEmptyStringSchema,
@@ -65,10 +63,6 @@ export const RootJobScheduleResponseSchema = loosePlainObject({
   /** The latest firing at or before the response was generated. */
   previousRunAt: z.string().nullable(),
 });
-
-export type RootJobScheduleResponse = z.infer<
-  typeof RootJobScheduleResponseSchema
->;
 
 const jobRunSummaryShape = {
   /** Server row id; it anchors the next page's cursor. */
@@ -140,10 +134,6 @@ export const RootJobRunStepResultResponseSchema = loosePlainObject({
   }).nullable(),
 });
 
-export type RootJobRunStepResultResponse = z.infer<
-  typeof RootJobRunStepResultResponseSchema
->;
-
 export const ROOT_JOB_OUTPUT_LEVELS = [
   "debug",
   "error",
@@ -159,10 +149,6 @@ export const RootJobRunOutputLineResponseSchema = loosePlainObject({
   step: z.string().nullable(),
   text: z.string(),
 });
-
-export type RootJobRunOutputLineResponse = z.infer<
-  typeof RootJobRunOutputLineResponseSchema
->;
 
 export const RootJobRunResponseSchema = loosePlainObject({
   ...jobRunSummaryShape,

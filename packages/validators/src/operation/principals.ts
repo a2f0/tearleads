@@ -28,18 +28,10 @@ export const PrincipalPolicyPathParamsSchema = z.strictObject({
   principalId: uuidV4StringSchema,
 });
 
-export type PrincipalPolicyPathParams = z.infer<
-  typeof PrincipalPolicyPathParamsSchema
->;
-
 export const OrganizationGroupPolicyPathParamsSchema = z.strictObject({
   organizationId: uuidV4StringSchema,
   groupId: uuidV4StringSchema,
 });
-
-export type OrganizationGroupPolicyPathParams = z.infer<
-  typeof OrganizationGroupPolicyPathParamsSchema
->;
 
 const preparationResponseDescriptions = {
   202: "The attempted operation rolled back. Retry the identical request to continue verification preparation.",

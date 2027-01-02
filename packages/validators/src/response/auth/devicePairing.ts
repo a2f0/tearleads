@@ -7,7 +7,6 @@ import {
   boundedNonEmptyStringSchema,
   fixedLengthBase64BytesSchema,
   loosePlainObject,
-  schemaGuard,
   sha256HexStringSchema,
   uuidV4StringSchema,
 } from "../../schema";
@@ -90,23 +89,3 @@ export const CancelDevicePairingResponseSchema = loosePlainObject({
 export type CancelDevicePairingResponse = z.infer<
   typeof CancelDevicePairingResponseSchema
 >;
-
-export const isCreateDevicePairingResponse = schemaGuard(
-  CreateDevicePairingResponseSchema,
-);
-
-export const isGetDevicePairingResponse = schemaGuard(
-  GetDevicePairingResponseSchema,
-);
-
-export const isCompleteDevicePairingResponse = schemaGuard(
-  CompleteDevicePairingResponseSchema,
-);
-
-export const isDevicePairingStatusResponse = schemaGuard(
-  DevicePairingStatusResponseSchema,
-);
-
-export const isCancelDevicePairingResponse = schemaGuard(
-  CancelDevicePairingResponseSchema,
-);

@@ -13,7 +13,6 @@ use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
 use super::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
-use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_mutations::{PrincipalMemberEnvelope, unwrap_principal_secret_with_key};
 use crate::auth::device_enrollment::{
     DeviceEnrollmentOutcome, EnrollUserDeviceInput, RootKeyMaterial, decode_enrollment_keys,
@@ -208,10 +207,10 @@ impl Devices {
         self.server.key_reads = 0;
         // Other random numbers each time, so that only a stored request keeps its ids.
         let seed = 100 + u64::try_from(self.server.created.len()).unwrap();
-        let client = authed_mock_client(&mut self.server, &CLOCK);
+        let mut client = authed_mock_client(&mut self.server, &CLOCK);
         provision_organization(
             &mut self.db,
-            &mut AdminHttpClient::from_sync_client(client),
+            &mut client,
             &PureRustBulkCrypto,
             &mut SplitMixRng(seed),
             &GARDEN,
@@ -296,7 +295,7 @@ fn an_older_enrollment_cannot_be_passed_to_the_author() {
     devices.follow_the_chain();
     let refused = provision_with_enrollment(
         &mut devices.db,
-        &mut AdminHttpClient::from_sync_client(authed_mock_client(&mut devices.server, &CLOCK)),
+        &mut authed_mock_client(&mut devices.server, &CLOCK),
         &PureRustBulkCrypto,
         &mut SplitMixRng(7),
         &GARDEN,

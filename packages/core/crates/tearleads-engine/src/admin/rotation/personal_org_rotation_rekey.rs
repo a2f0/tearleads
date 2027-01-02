@@ -10,7 +10,6 @@ use tearleads_core::canonical::StringSet;
 use super::granted_folders::{
     FoldersRead, RenewAncestorPorts, query_folders_to_rewrite, renew_returned_ancestor,
 };
-use super::http::AdminHttpClient;
 use super::personal_org_rotation::{PersonalOrgRotationActor, RotationPorts};
 pub(super) use super::personal_org_rotation_acks::{
     AncestorRenewalState, GroupRotationTarget, PersonalRotationRun,
@@ -31,6 +30,7 @@ use super::policy_mutations::{
 };
 use super::policy_snapshot::{build_group_policy_ref, parse_snapshot_from_summary};
 use crate::sync::SyncError;
+use crate::sync::http::SyncHttpClient;
 use crate::sync::ids::PrincipalId;
 use crate::sync::mutations::carried_rekey_stages_policy::PlannedContainerMutation;
 use crate::sync::mutations::{
@@ -58,7 +58,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let sync = ports.client.as_sync_client_mut();
+    let sync = &mut *ports.client;
     let FoldersRead { served, deletions } =
         query_folders_to_rewrite(ports.storage, sync, ports.held, ids, may_be_deleted)?;
     // First, as a proof can make this device read a newer state of a folder above.
@@ -113,7 +113,7 @@ where
         if !renew_returned_ancestor(
             &mut RenewAncestorPorts {
                 storage: ports.storage,
-                client: ports.client.as_sync_client_mut(),
+                client: ports.client,
                 crypto: ports.crypto,
                 rng: ports.rng,
                 held: ports.held,
@@ -235,7 +235,7 @@ where
 /// `checkpoints`, then reloads `checkpoints`.
 fn refresh_behind_members<S, H, K>(
     storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+    client: &mut SyncHttpClient<'_, H, K>,
     run: &mut PersonalRotationRun<'_>,
     candidates: &[String],
     extra: Option<&str>,
