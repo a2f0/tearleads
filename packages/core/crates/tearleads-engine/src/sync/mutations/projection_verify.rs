@@ -70,6 +70,7 @@ pub(super) struct VerifiedSignedAccessBundle<'a> {
 /// # Errors
 /// Returns [`SyncError::Crypto`], [`SyncError::Keying`], or [`SyncError::Protocol`]
 /// if any signature, signer access, transition, or KEK level binding fails.
+#[cfg(test)]
 pub(crate) fn verify_container_writer_projection(
     projection: ContainerProjectionWire<'_>,
     extra_history: ManifestBundleSliceWire<'_>,

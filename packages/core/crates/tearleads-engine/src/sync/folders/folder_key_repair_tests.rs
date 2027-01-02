@@ -5,15 +5,14 @@
 use serde_json::{Value, json};
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::sync::attention::SyncRefusalCode;
-use tearleads_core::canonical::{
-    KeyingHashDomain, StringMap, keying_domain_hash, parse_canonical_json,
-};
+use tearleads_core::canonical::StringMap;
 
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::mutations::workflows_move_recite::plan_best_effort_recite;
 use crate::sync::mutations::{
     ContainerRotationPlanInput, ContainerShareRecipient, MovePlanOutcome,
     build_container_move_plan, build_container_rekey_plan, build_container_share_plan,
-    derive_container_manifest_from_state, rebase_container_writer_projection, recite_container,
+    rebase_container_writer_projection,
 };
 use crate::sync::tests::sync_container_query_helpers::share_container_at;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, folder_in, rekeyed};
@@ -26,7 +25,6 @@ use super::new_device_tests::share_with;
 use super::new_document::extract_target_container;
 use super::server_fixture::{Lane, Sent, Server};
 use crate::sync::SyncError;
-use crate::sync::hex_lower;
 use crate::sync::mutations::build_new_document_plan;
 use crate::sync::runner::executor_workflows::DocumentSyncPrefetchOptions;
 use crate::sync::steps::policy::step_projection_checkpoints::accept_container_projection;
@@ -218,44 +216,28 @@ fn an_outdated_folder_can_still_be_read() {
 
 /// `folder` after Alice signed it again under what is above it now.
 fn recited(case: &mut Removed, folder: &Value) -> Value {
-    let server = Server::of(&[folder], None);
-    let sent = case.run(case.lane(), &server, |l| {
-        let ctx = l.exec.mutation_context(NOW);
-        recite_container(
-            l.db,
-            l.client,
-            l.rng,
-            crate::sync::mutations::ContainerProjectionWire::from_wire(folder),
-            &ctx,
-        )
-        .map(drop)
-    });
-    let request = sent.bodies("/recite")[0];
-    let event = &request["event"];
-    let hash = hex_lower(&keying_domain_hash(
-        KeyingHashDomain::AccessEvent,
-        &parse_canonical_json(&event.to_string()).unwrap(),
-    ));
+    let exec = case.lane();
+    let wire = crate::sync::mutations::ContainerProjectionWire::from_wire(folder);
+    let (_, plan) =
+        plan_best_effort_recite(&mut SplitMixRng(0x6B), wire, &exec.mutation_context(NOW))
+            .unwrap()
+            .expect("Alice administers the folder");
+    let head = plan.head;
     let mut out = folder.clone();
     let leaf = out["path"].as_array_mut().unwrap().last_mut().unwrap();
     let before = leaf.clone();
-    let mut state = before["state"].clone();
-    state["epoch"] = json!(state["epoch"].as_u64().unwrap() + 1);
-    state["previousManifestHash"] = before["manifestHash"].clone();
-    state["eventHash"] = json!(hash);
-    let derived = derive_container_manifest_from_state(&state).unwrap();
     *leaf = json!({
-        "event": { "body": request["body"], "event": event, "eventHash": hash },
-        "manifest": derived.manifest,
-        "manifestHash": derived.manifest_hash,
-        "state": derived.state,
+        "event": { "body": head.body, "event": head.event, "eventHash": head.event_hash },
+        "manifest": head.manifest,
+        "manifestHash": head.manifest_hash,
+        "state": head.state,
     });
     let level = out["containerKeks"]
         .as_array_mut()
         .unwrap()
         .last_mut()
         .unwrap();
-    level["accessManifestHash"] = json!(derived.manifest_hash);
+    level["accessManifestHash"] = json!(head.manifest_hash);
     let history = level["containerManifestHistory"].as_array_mut().unwrap();
     history.push(before);
     out

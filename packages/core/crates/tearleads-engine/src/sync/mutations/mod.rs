@@ -131,7 +131,6 @@ pub use self::carried_rekeys::{
 pub use self::codec::ack_parse::{
     ContainerMutationAckSliceWire, ContainerMutationAckWire, MetadataDocumentBundleWire,
 };
-pub use self::codec::wraps_parse::ContainerProjectionSliceWire;
 pub use self::create_adoption::{ContainerCreateReplayOutcome, replay_container_create_intent};
 pub use self::delete_container::{
     DeleteContainerOutcome, DeleteContainerTarget, PurgeContainerOutcome,
@@ -170,6 +169,7 @@ pub use crate::sync::transport::lane_ports::{PortTypes, Ports, SyncLanePorts};
 // Checks signatures only. Callers outside `sync` get
 // `step_projection_checkpoints::accept_container_projection` instead.
 #[cfg(test)]
+#[cfg(test)]
 pub(crate) use self::projection_verify::verify_container_writer_projection;
 pub use self::projection_verify::{
     ContainerProjectionWire, DocumentProjectionWire, is_missing_projection_signer,
@@ -195,8 +195,8 @@ pub use self::workflows::{
     create_container, rekey_container, revoke_container, share_container,
 };
 pub use self::workflows_move_recite::{
-    MoveMode, MovedContainerOutcome, move_container, recite_container, recite_held_descendants,
-    recite_held_pinned_descendants, recite_pinned_descendants_best_effort, rotation_changed_ids,
+    MoveMode, MovedContainerOutcome, move_container, recite_held_pinned_descendants,
+    recite_pinned_descendants_best_effort, rotation_changed_ids,
 };
 pub use self::workflows_recite_pinned::PinnedReciteScope;
 pub use self::wraps::{
