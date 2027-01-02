@@ -3,7 +3,6 @@ import {
   PROBES,
   recordReaderCases,
   recordWith,
-  TIMESTAMPS,
   valueReaderCases,
 } from "./keyingVectorProbes.testFixtures";
 import {
@@ -13,27 +12,18 @@ import {
 } from "./keyingVectors.testFixtures";
 import {
   assertExactKeys,
-  expectedObjectKindForEventType,
   normalizeAccessEventType,
   normalizeAccessObjectKind,
   normalizeContainerAccessLevel,
   normalizeContainerGrantSubjectType,
-  normalizeContentObjectKind,
-  normalizeContentRecordEncryptionSuite,
   normalizeKekRecipientKind,
   normalizeManagedPrincipalKind,
-  normalizeSortedUniqueArray,
-  normalizeUniqueSortedStrings,
-  readContentRecordId,
   readHashArray,
   readHashString,
   readNonNegativeInteger,
   readNullableHashString,
-  readNullableString,
   readPositiveInteger,
-  readSignedAt,
   readString,
-  readStringArray,
   readVersion,
 } from "./shared";
 import {
@@ -45,8 +35,8 @@ import {
 /*
  * The readers of shared.ts and signedName.ts, recorded for their mirrors in
  * `@tearleads/core` (`keying/reader.rs`, `keying/enums.rs`, and
- * `keying/signed_name.rs`). Both sides stay: the TypeScript verifiers not yet
- * ported read with these, so the files hold the two sets of readers together.
+ * `keying/signed_name.rs`). Both sides read with these, so the files hold the
+ * two sets of readers together. Only the core still has the rest.
  */
 
 const RECORDED_FROM =
@@ -81,14 +71,10 @@ function valueReader(read: (value: unknown, label: string) => unknown) {
 
 const RECORD_READERS = {
   readString,
-  readNullableString,
   readHashString,
   readNullableHashString,
-  readContentRecordId,
   readPositiveInteger,
   readNonNegativeInteger,
-  readSignedAt,
-  readStringArray,
 };
 
 const KEY_SETS: readonly (readonly [string, unknown, readonly string[]])[] = [
@@ -132,11 +118,6 @@ const readerCases: KeyingVectorCase[] = [
     op: "assertExactKeys",
     args: { value, expectedKeys, label: "thing" },
   })),
-  ...TIMESTAMPS.map((timestamp) => ({
-    name: `readSignedAt of ${JSON.stringify(timestamp)}`,
-    op: "readSignedAt",
-    args: { record: { field: timestamp }, key: "field", label: "thing" },
-  })),
 ];
 
 const readerOperations: KeyingVectorOperations = {
@@ -153,125 +134,11 @@ const readerOperations: KeyingVectorOperations = {
     assertExactKeys(args.value, args.expectedKeys, args.label),
 };
 
-const SORTED_SETS: readonly (readonly [string, readonly string[]])[] = [
-  ["nothing", []],
-  ["one string", ["a"]],
-  ["strings out of order", ["b", "a", "c"]],
-  ["a repeated string", ["b", "a", "b"]],
-  ["an astral string and a private use one", ["\ue000", "\u{1f600}", "z"]],
-  ["a string and its prefix", ["ab", "a", ""]],
-  ["strings that differ in case", ["B", "a", "A", "b"]],
-  // The core holds a stand-in for a lone surrogate. These are told apart, and
-  // ordered, only by what the strings are.
-  ["two strings with different lone surrogates", ["a\ud801", "a\ud800"]],
-  ["a lone surrogate and what stands in for it", ["a\ufffd", "a\ud800"]],
-  ["one string with a lone surrogate, twice", ["a\ud800", "a\ud800"]],
-  [
-    "a lone surrogate between astral and private use strings",
-    ["\ue000", "\ud800", "\u{1f600}", "z"],
-  ],
-];
-
-const ITEM_SETS: readonly (readonly [string, readonly unknown[]])[] = [
-  ["nothing", []],
-  [
-    "items out of order",
-    [
-      { id: "b", rank: 2 },
-      { id: "a", rank: 1 },
-    ],
-  ],
-  [
-    "items with one key",
-    [
-      { id: "a", rank: 2 },
-      { id: "a", rank: 1 },
-    ],
-  ],
-  [
-    "an item that is refused",
-    [
-      { id: "b", rank: 0 },
-      { id: "", rank: 1 },
-    ],
-  ],
-  ["an item that is not an object", [{ id: "b", rank: 2 }, "a"]],
-  ["an undefined item", [{ id: "b", rank: 2 }, undefined]],
-  [
-    "keys with different lone surrogates",
-    [
-      { id: "a\ud801", rank: 1 },
-      { id: "a\ud800", rank: 2 },
-    ],
-  ],
-  [
-    "a key with a lone surrogate and what stands in for it",
-    [
-      { id: "a\ufffd", rank: 1 },
-      { id: "a\ud800", rank: 2 },
-    ],
-  ],
-  [
-    "one key with a lone surrogate, twice",
-    [
-      { id: "a\ud800", rank: 1 },
-      { id: "a\ud800", rank: 2 },
-    ],
-  ],
-  [
-    "astral and private use keys",
-    [
-      { id: "\ue000", rank: 1 },
-      { id: "\u{1f600}", rank: 2 },
-    ],
-  ],
-];
-
-function normalizeItem(value: unknown): { id: string; rank: number } {
-  const record = assertExactKeys(value, ["id", "rank"], "item");
-  return {
-    id: readString(record, "id", "item"),
-    rank: readPositiveInteger(record, "rank", "item"),
-  };
-}
-
-const setCases: KeyingVectorCase[] = [
-  ...SORTED_SETS.map(([name, values]) => ({
-    name: `normalizeUniqueSortedStrings of ${name}`,
-    op: "normalizeUniqueSortedStrings",
-    args: { values, label: "things" },
-  })),
-  ...ITEM_SETS.map(([name, values]) => ({
-    name: `normalizeSortedUniqueArray of ${name}`,
-    op: "normalizeSortedUniqueArray",
-    args: { values, label: "items" },
-  })),
-];
-
-const setOperations: KeyingVectorOperations = {
-  normalizeUniqueSortedStrings: (args: {
-    values: readonly string[];
-    label: string;
-  }) => normalizeUniqueSortedStrings(args.values, args.label),
-  normalizeSortedUniqueArray: (args: {
-    values: readonly unknown[];
-    label: string;
-  }) =>
-    normalizeSortedUniqueArray(
-      args.values,
-      normalizeItem,
-      (item) => item.id,
-      args.label,
-    ),
-};
-
 const ENUM_NORMALIZERS = {
   normalizeAccessEventType,
   normalizeAccessObjectKind,
   normalizeManagedPrincipalKind,
   normalizeKekRecipientKind,
-  normalizeContentObjectKind,
-  normalizeContentRecordEncryptionSuite,
   normalizeContainerAccessLevel,
   normalizeContainerGrantSubjectType,
 };
@@ -311,11 +178,6 @@ const enumCases: KeyingVectorCase[] = [
       args: { value, label: "thing" },
     })),
   ),
-  ...[...EVENT_TYPES, ...LATER_EVENT_TYPES].map((eventType) => ({
-    name: `expectedObjectKindForEventType of ${eventType}`,
-    op: "expectedObjectKindForEventType",
-    args: { eventType },
-  })),
 ];
 
 const enumOperations: KeyingVectorOperations = {
@@ -325,9 +187,6 @@ const enumOperations: KeyingVectorOperations = {
       valueReader(normalize),
     ]),
   ),
-  expectedObjectKindForEventType: (args: {
-    eventType: (typeof EVENT_TYPES | typeof LATER_EVENT_TYPES)[number];
-  }) => expectedObjectKindForEventType(args.eventType),
 };
 
 const SIGNED_NAMES: readonly (readonly [string, unknown])[] = [
@@ -393,18 +252,14 @@ test("the readers answer as their recorded vectors say", async () => {
     ["The readers of shared.ts on every kind of value.", RECORDED_FROM],
     readerCases,
     readerOperations,
-  );
-});
-
-test("the set normalizers answer as their recorded vectors say", async () => {
-  await expectKeyingVectorFile(
-    "foundation/sets.jsonl",
-    [
-      "normalizeUniqueSortedStrings and normalizeSortedUniqueArray.",
-      RECORDED_FROM,
-    ],
-    setCases,
-    setOperations,
+    {
+      coreOnly: [
+        "readNullableString",
+        "readContentRecordId",
+        "readSignedAt",
+        "readStringArray",
+      ],
+    },
   );
 });
 
@@ -414,6 +269,13 @@ test("the enum readers answer as their recorded vectors say", async () => {
     ["The enum readers of shared.ts.", RECORDED_FROM],
     enumCases,
     enumOperations,
+    {
+      coreOnly: [
+        "normalizeContentObjectKind",
+        "normalizeContentRecordEncryptionSuite",
+        "expectedObjectKindForEventType",
+      ],
+    },
   );
 });
 

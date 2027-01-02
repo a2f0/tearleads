@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import * as fc from "fast-check";
-import { computeContainerAccessStructuralHash } from "../containerAccess/containerAccessState";
 import { principalHistoryIndexLeaf } from "../principalPolicyHistory/principalPolicyHistoryIndex";
 import { computeDevicePairingCommitment } from "../userDeviceState/devicePairing";
 import { computeContentRecordNonceDomainHash } from "../writeHeader/writeHeader";
@@ -11,7 +10,6 @@ import {
   refusedValue,
 } from "./canonicalJson.testFixtures";
 import {
-  legacyContainerAccessStructuralHash,
   legacyContentRecordNonceDomainHash,
   legacyDevicePairingCommitment,
   legacyPrincipalHistoryIndexLeaf,
@@ -120,13 +118,6 @@ const nonceDomain: ContentRecordNonceDomain = {
   contentRecordId: UUID,
 };
 
-const structural = {
-  parentContainerId: "container-parent",
-  parentManifestHash: HASH,
-  systemSlot: `sys_v1_${"A-_z0".repeat(8)}abc`,
-  metadataDocumentId: "document-metadata",
-};
-
 const leafFields = {
   principalType: "group",
   principalId: "group-1",
@@ -159,12 +150,6 @@ const SEEDS: readonly (readonly [
     legacyContentRecordNonceDomainHash,
   ],
   [
-    "computeContainerAccessStructuralHash",
-    structural,
-    computeContainerAccessStructuralHash,
-    legacyContainerAccessStructuralHash,
-  ],
-  [
     "principalHistoryIndexLeaf",
     leafFields,
     principalHistoryIndexLeaf,
@@ -178,9 +163,9 @@ const SEEDS: readonly (readonly [
   ],
 ];
 
-/** The hashes that read a whole artifact, and those over a value's fields. */
-const ARTIFACT_HASHES = SEEDS.slice(0, 2);
-const FIELD_HASHES = SEEDS.slice(2);
+/** The hash that reads a whole artifact, and those over a value's fields. */
+const ARTIFACT_HASHES = SEEDS.slice(0, 1);
+const FIELD_HASHES = SEEDS.slice(1);
 
 describe("keying hashes in the core answer as their TypeScript did", () => {
   for (const [name, valid, hash, legacy] of SEEDS) {
@@ -258,14 +243,6 @@ describe("where the core's answer differs from the TypeScript's", () => {
     });
     const long = "a".repeat(64 * 1024);
     const others: readonly (readonly [() => unknown, string])[] = [
-      [
-        () =>
-          computeContainerAccessStructuralHash({
-            ...structural,
-            metadataDocumentId: long,
-          }),
-        "container access structural state",
-      ],
       [
         () =>
           principalHistoryIndexLeaf({

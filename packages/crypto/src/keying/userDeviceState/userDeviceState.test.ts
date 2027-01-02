@@ -8,9 +8,8 @@ import {
 import { generateUserDeviceKeys } from "../../identity/userDeviceKeys";
 import { toFingerprint } from "../../primitives/fingerprint";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
-import { advanceUserDeviceChain } from "./userDeviceChain";
+import { verifyUserDeviceChain } from "./userDeviceChain";
 import {
-  assertUserDeviceStateSignature,
   computeUserDeviceStateHash,
   normalizeSignedUserDeviceState,
   signUserDeviceState,
@@ -264,10 +263,10 @@ async function advanceWith(
   scene: Awaited<ReturnType<typeof pairedState>>,
   state: SignedUserDeviceState,
 ) {
-  return advanceUserDeviceChain({
+  return verifyUserDeviceChain({
     identity: scene.chain.identity,
     progress: scene.genesis,
-    link: { ...scene.paired.bundle.link, state },
+    links: [{ ...scene.paired.bundle.link, state }],
   });
 }
 
@@ -317,13 +316,6 @@ test("a state verifies only under the signature of the key it names", async () =
     ),
     "signature_mismatch",
   );
-  // Checked alone, a key the signer fields do not name is refused as such,
-  // before its signature is tried.
-  const wrongKey = await assertUserDeviceStateSignature(
-    state,
-    generateUserDeviceKeys().signingKeyPair.signingPublicKey,
-  ).catch((error: unknown) => error);
-  expect(wrongKey).toHaveProperty("code", "signer_mismatch");
   // The signing device's own signature still verifies after a round trip.
   expect(
     (
@@ -345,10 +337,10 @@ test("a link carries exactly the keys its state introduces", async () => {
   if (!phoneKeys) throw new Error("missing keys");
   const other = generateUserDeviceKeys();
   const advance = (change: object) =>
-    advanceUserDeviceChain({
+    verifyUserDeviceChain({
       identity: scene.chain.identity,
       progress: scene.genesis,
-      link: { ...link, ...change },
+      links: [{ ...link, ...change }],
     });
 
   expectVerificationError(
@@ -457,10 +449,9 @@ test("a link carries exactly the keys its state introduces", async () => {
   const genesisLink = scene.chain.bundles[0]?.link;
   if (!genesisLink) throw new Error("missing genesis");
   const start = (userEncryptionPublicKey: string | null) =>
-    advanceUserDeviceChain({
+    verifyUserDeviceChain({
       identity: scene.chain.identity,
-      progress: null,
-      link: { ...genesisLink, userEncryptionPublicKey },
+      links: [{ ...genesisLink, userEncryptionPublicKey }],
     });
   expectVerificationError(await start(null), "invalid_shape");
   expectVerificationError(

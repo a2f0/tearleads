@@ -89,7 +89,7 @@ function bundleParts(bundle: unknown) {
 }
 
 /**
- * Verifies a link as `advanceUserDeviceChain` does, and that the envelopes and
+ * Verifies a link as `verifyUserDeviceChain` does, and that the envelopes and
  * keyring beside it are the ones its state signs: the check a server runs
  * before storing a state, and a user's device before unwrapping from one.
  * Whether the envelopes open is known only to their recipients.

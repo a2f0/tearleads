@@ -22,13 +22,13 @@ import {
   policyOf,
   userHead,
 } from "../containerAccess/containerAccessVectors.testFixtures";
-import type { DeriveContainerKekRecipientTargetsInput } from "../containerKek/containerKekTypes";
+import { verifyContainerKekState } from "../containerKek/containerKek";
+import type { VerifyContainerKekStateInput } from "../containerKek/containerKekTypes";
 import {
   childScene,
   GROUP as KEK_GROUP,
   GROUP_POLICY as KEK_GROUP_POLICY,
 } from "../containerKek/containerKekVectors.testFixtures";
-import { deriveContainerKekRecipientTargets } from "../containerKek/recipientTargets";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 
 /*
@@ -191,7 +191,7 @@ test("oversized referenced history verifies historical vs current membership via
   }
 });
 
-test("container KEK recipient derivation streams oversized policy histories through core", () => {
+test("container KEK verification streams oversized policy histories through core", async () => {
   // 3,200 history heads (~650 KiB JSON) exceeds the inline artifact budget.
   const manyHistoryEntries = Array.from({ length: 3_200 }, (_, index) => ({
     state: {
@@ -207,12 +207,12 @@ test("container KEK recipient derivation streams oversized policy histories thro
     history: manyHistoryEntries,
   };
   const dispatch = spyOn(defaultCoreTransport, "dispatch");
-  const matched = deriveContainerKekRecipientTargets({
+  const matched = await verifyContainerKekState({
     ...childScene,
     principalPolicies: [oversizedPolicy],
-  } as unknown as DeriveContainerKekRecipientTargetsInput);
+  } as unknown as VerifyContainerKekStateInput);
   expect(matched.ok).toBe(true);
-  // Streamed ResolvePrincipalPolicyReferences + DeriveContainerKekRecipientTargets.
+  // Streamed ResolvePrincipalPolicyReferences + VerifyContainerKekState.
   expect(dispatch.mock.calls.length).toBeGreaterThan(1);
 
   // Policy whose current + 3,200 history entries do NOT match KEK_GROUP must fail closed.
@@ -227,10 +227,10 @@ test("container KEK recipient derivation streams oversized policy histories thro
     },
     history: manyHistoryEntries,
   };
-  const missing = deriveContainerKekRecipientTargets({
+  const missing = await verifyContainerKekState({
     ...childScene,
     principalPolicies: [unmatchedPolicy],
-  } as unknown as DeriveContainerKekRecipientTargetsInput);
+  } as unknown as VerifyContainerKekStateInput);
   expectVerificationError(missing, "missing_dependency");
   if (!missing.ok) {
     expect(missing.error.message).toContain(

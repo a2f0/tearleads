@@ -5,10 +5,9 @@ import Tearleads.Access.PathAccess
 
 Check-for-check model of `assert_container_path_integrity` and
 `require_container_path_user_access` from
-`packages/core/crates/tearleads-core/src/keying/container/grants/path.rs` and
-`assertContainerPathIntegrity` / `requireContainerPathUserAccess` from
-`packages/crypto/src/keying/containerAccess/containerParentAuthority.ts` and
-`containerPathAccess.ts`.
+`packages/core/crates/tearleads-core/src/keying/container/grants/path.rs`, and of
+`assertContainerPathIntegrity` from
+`packages/crypto/src/keying/containerAccess/containerParentAuthority.ts`.
 
 Proves root origin, single-organization isolation, acyclicity, parent-ID
 contiguity, exact refusal precedence, and unbounded F1 historical ancestor
@@ -82,8 +81,7 @@ def checkPathIntegrity : List PathNode → PathOutcome
     else
       walkPathIntegrity root.orgId [] none (root :: tail)
 
-/-- Check-for-check model of `requireContainerPathUserAccess` /
-`require_container_path_user_access`. -/
+/-- Check-for-check model of `require_container_path_user_access`. -/
 def requirePathAccess (path : List PathNode) (minimum : Level) : PathOutcome :=
   if path.isEmpty then
     .refused .missingDependency

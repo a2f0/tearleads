@@ -12,9 +12,7 @@ import type {
 import { groupHead, hash } from "./containerAccessVectors.testFixtures";
 import { assertContainerPathIntegrity } from "./containerParentAuthority";
 import {
-  requireContainerPathUserAccess,
   resolveContainerPathUserAccessLevel,
-  resolveContainerStatePathUserAccessLevel,
   resolveHistoricalContainerPathUserAccessLevel,
 } from "./containerPathAccess";
 import {
@@ -130,7 +128,6 @@ const caseArb = fc.record({
   path: pathArb,
   policies: fc.tuple(policyArb("group-1"), policyArb("group-2")),
   userId: fc.constantFrom(...USERS),
-  minimumAccessLevel: fc.constantFrom(...LEVELS),
   membershipAt: fc.constantFrom("current" as const, "referenced" as const),
 });
 
@@ -146,97 +143,66 @@ function outcomeOf(run: () => unknown): unknown {
 
 test("property: the TypeScript path helpers answer as the core's path rules do", async () => {
   await fc.assert(
-    fc.property(
-      caseArb,
-      ({ membershipAt, minimumAccessLevel, userId, ...plan }) => {
-        const path = plan.path as unknown as VerifiedContainerAccessManifest[];
-        const principalPolicies =
-          plan.policies as unknown as PrincipalPolicyAuthorization[];
-        const pathEvidence = containerPathEvidence(path) ?? [];
-        const policiesArtifact = (at: "current" | "referenced") => {
-          const dir = principalPolicyDirectoryEvidence(principalPolicies, at);
-          return dir === undefined
-            ? undefined
-            : encodeArtifactJson(dir, PATH_BOUND);
-        };
-        const inCore = (
-          at: "current" | "referenced",
-          label?: string,
-          minimum?: ContainerAccessLevel,
-        ) =>
-          outcomeOf(
-            () =>
-              resolveContainerPathAccessInCore({
-                path: pathEvidence,
-                userId,
-                label,
-                minimumAccessLevel: minimum,
-                principalPolicies: policiesArtifact(at),
-              }).level,
-          );
-        const held = (outcome: unknown) =>
-          outcome && typeof outcome === "object" && "answer" in outcome
-            ? { answer: null }
-            : outcome;
+    fc.property(caseArb, ({ membershipAt, userId, ...plan }) => {
+      const path = plan.path as unknown as VerifiedContainerAccessManifest[];
+      const principalPolicies =
+        plan.policies as unknown as PrincipalPolicyAuthorization[];
+      const pathEvidence = containerPathEvidence(path) ?? [];
+      const policiesArtifact = (at: "current" | "referenced") => {
+        const dir = principalPolicyDirectoryEvidence(principalPolicies, at);
+        return dir === undefined
+          ? undefined
+          : encodeArtifactJson(dir, PATH_BOUND);
+      };
+      const inCore = (at: "current" | "referenced", label?: string) =>
+        outcomeOf(
+          () =>
+            resolveContainerPathAccessInCore({
+              path: pathEvidence,
+              userId,
+              label,
+              principalPolicies: policiesArtifact(at),
+            }).level,
+        );
+      const held = (outcome: unknown) =>
+        outcome && typeof outcome === "object" && "answer" in outcome
+          ? { answer: null }
+          : outcome;
 
-        expect(
-          outcomeOf(() => assertContainerPathIntegrity(path, "a path")),
-        ).toEqual(held(inCore("current", "a path")));
-        expect(
-          outcomeOf(() =>
-            resolveContainerPathUserAccessLevel({
-              path,
-              principalPolicies,
-              userId,
-            }),
-          ),
-        ).toEqual(inCore("current", "container authorization"));
-        expect(
-          outcomeOf(() =>
-            resolveHistoricalContainerPathUserAccessLevel({
-              path,
-              principalPolicies,
-              userId,
-            }),
-          ),
-        ).toEqual(inCore("referenced", "historical container authorization"));
-        expect(
-          outcomeOf(() =>
-            resolveContainerStatePathUserAccessLevel({
-              states: path.map(({ state }) => state),
-              principalPolicies,
-              userId,
-            }),
-          ),
-        ).toEqual(inCore("current"));
-        expect(
-          outcomeOf(() =>
-            requireContainerPathUserAccess({
-              label: "a move",
-              membershipAt,
-              minimumAccessLevel,
-              path,
-              principalPolicies,
-              userId,
-            }),
-          ),
-        ).toEqual(held(inCore(membershipAt, "a move", minimumAccessLevel)));
-
-        // A path whose grants the core answered first is read the same.
-        const answered = answerContainerPathGrants(pathEvidence, {
-          membershipAt,
-          principalPolicies,
-          userId,
-        });
-        expect(
-          outcomeOf(
-            () =>
-              resolveContainerPathAccessInCore({ path: answered, userId })
-                .level,
-          ),
-        ).toEqual(inCore(membershipAt));
-      },
-    ),
+      expect(
+        outcomeOf(() => assertContainerPathIntegrity(path, "a path")),
+      ).toEqual(held(inCore("current", "a path")));
+      expect(
+        outcomeOf(() =>
+          resolveContainerPathUserAccessLevel({
+            path,
+            principalPolicies,
+            userId,
+          }),
+        ),
+      ).toEqual(inCore("current", "container authorization"));
+      expect(
+        outcomeOf(() =>
+          resolveHistoricalContainerPathUserAccessLevel({
+            path,
+            principalPolicies,
+            userId,
+          }),
+        ),
+      ).toEqual(inCore("referenced", "historical container authorization"));
+      // A path whose grants the core answered first is read the same.
+      const answered = answerContainerPathGrants(pathEvidence, {
+        membershipAt,
+        principalPolicies,
+        userId,
+      });
+      expect(
+        outcomeOf(
+          () =>
+            resolveContainerPathAccessInCore({ path: answered, userId }).level,
+        ),
+      ).toEqual(inCore(membershipAt));
+    }),
     { numRuns: RUNS },
   );
 });

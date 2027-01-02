@@ -21,8 +21,8 @@ tests fit together.
 | [`Tearleads/Transparency/Theorems.lean`](Tearleads/Transparency/Theorems.lean) | The F3 theorem statements |
 | `*.lean` in [`formal/lean/Tearleads/Transparency/Proof/`](Tearleads/Transparency/Proof/) | Core F3 proofs and checkpoint-wrapper proofs ([`Proof/Checkpoints.lean`](Tearleads/Transparency/Proof/Checkpoints.lean)) |
 | [`Tearleads/Transparency/Vectors.lean`](Tearleads/Transparency/Vectors.lean) | The cases in [`vectors/transparency.json`](vectors/transparency.json) |
-| [`Tearleads/Access/PathAccess.lean`](Tearleads/Access/PathAccess.lean) | [`resolve_container_path_user_access_level`](../../packages/core/crates/tearleads-core/src/keying/container/grants/path.rs), [`reconcile_root_membership_and_effective_access`](../../packages/core/crates/tearleads-client/src/repos/container_access.rs), [`recompute_documents_effective_access_for_server_ids`](../../packages/core/crates/tearleads-client/src/repos/container_access_docs.rs), and [`resolveContainerStatePathUserAccessLevel`](../../packages/crypto/src/keying/containerAccess/containerPathAccess.ts) |
-| [`Tearleads/Access/PathIntegrity.lean`](Tearleads/Access/PathIntegrity.lean) | [`assert_container_path_integrity`](../../packages/core/crates/tearleads-core/src/keying/container/grants/path.rs), [`require_container_path_user_access`](../../packages/core/crates/tearleads-core/src/keying/container/grants/path.rs), [`assertContainerPathIntegrity`](../../packages/crypto/src/keying/containerAccess/containerParentAuthority.ts), and [`requireContainerPathUserAccess`](../../packages/crypto/src/keying/containerAccess/containerPathAccess.ts) |
+| [`Tearleads/Access/PathAccess.lean`](Tearleads/Access/PathAccess.lean) | [`resolve_container_path_user_access_level`](../../packages/core/crates/tearleads-core/src/keying/container/grants/path.rs), [`reconcile_root_membership_and_effective_access`](../../packages/core/crates/tearleads-client/src/repos/container_access.rs), [`recompute_documents_effective_access_for_server_ids`](../../packages/core/crates/tearleads-client/src/repos/container_access_docs.rs), and [`resolveContainerPathUserAccessLevel`](../../packages/crypto/src/keying/containerAccess/containerPathAccess.ts) |
+| [`Tearleads/Access/PathIntegrity.lean`](Tearleads/Access/PathIntegrity.lean) | [`assert_container_path_integrity`](../../packages/core/crates/tearleads-core/src/keying/container/grants/path.rs), [`require_container_path_user_access`](../../packages/core/crates/tearleads-core/src/keying/container/grants/path.rs), and [`assertContainerPathIntegrity`](../../packages/crypto/src/keying/containerAccess/containerParentAuthority.ts) |
 | [`Tearleads/Access/CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) | [`check_access_manifest_local_checkpoint`](../../packages/core/crates/tearleads-core/src/keying/container/access/checkpoint.rs), [`verifyAccessManifestLocalCheckpoint`](../../packages/crypto/src/keying/access/checkpoints.ts), and [`lineage.rs`](../../packages/core/crates/tearleads-core/src/keying/container/kek/lineage.rs) |
 | [`Tearleads/Access/LineageFloor.lean`](Tearleads/Access/LineageFloor.lean), [`LineageFloorWalkProofs.lean`](Tearleads/Access/LineageFloorWalkProofs.lean), and [`LineageFloorProofs.lean`](Tearleads/Access/LineageFloorProofs.lean) | `#2167` lineage floors and ancestor non-regression in [`cited_paths_floors.rs`](../../packages/core/crates/tearleads-engine/src/sync/crawl/cited_paths_floors.rs) and [`projection_citations.rs`](../../packages/core/crates/tearleads-engine/src/sync/mutations/projection_citations.rs) |
 | [`Tearleads/Access/Vectors.lean`](Tearleads/Access/Vectors.lean) and [`Tearleads/Access/VectorsPathLineage.lean`](Tearleads/Access/VectorsPathLineage.lean) | The cases in [`vectors/access.json`](vectors/access.json) |
@@ -275,11 +275,11 @@ checkpoint verification (`ok`, `object_mismatch`, `rollback`, `equivocation`,
   `check_access_manifest_local_checkpoint`, and `kek/lineage.rs`).
 - [`accessLeanVectors.test.ts`](../../packages/crypto/src/keying/containerAccess/accessLeanVectors.test.ts)
   replays `pathAccess`, `pathIntegrity`, `checkpoint`, and `lineage` through
-  `@tearleads/crypto` (`resolveContainerStatePathUserAccessLevel`,
-  `assertContainerPathIntegrity`, `requireContainerPathUserAccess`,
-  `verifyAccessManifestLocalCheckpoint`, and `verifyContainerKekState` with
-  `allowHistoricalParentEpoch: true`). It runs in `test:protocol-conformance`
-  and the crypto package tests.
+  `@tearleads/crypto` (`resolveContainerPathUserAccessLevel`,
+  `assertContainerPathIntegrity`, `verifyAccessManifestLocalCheckpoint`, and
+  `verifyContainerKekState` with `allowHistoricalParentEpoch: true`). The guard
+  for a required access level is the core's alone. It runs in
+  `test:protocol-conformance` and the crypto package tests.
 - [`lean_lineage_vectors.rs`](../../packages/core/crates/tearleads-engine/src/sync/mutations/lean_lineage_vectors.rs)
   replays `citedAncestorRegression` (10 cases), `servedAncestorDescent` (6 cases),
   and `documentFloors` (5 cases) directly through `tearleads-engine`'s

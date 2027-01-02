@@ -22,8 +22,7 @@ and [keying design](../../keying-design.md).
 - [Current principal-policy consumers](current-principal-consumers.md): Org
   Manager hydration, metadata-root verification, and request costs.
 - [Authoring from current principal policies](principal-current-mutations.md):
-  mutation primitives using verified current artifacts without synthetic
-  predecessors.
+  how the engine signs the change of a group from verified current policies.
 - [Current policies during container sharing](principal-current-sharing.md):
   paged evidence for duplicate-share and sharing workflows.
 - [Principal policy commit outcomes](principal-policy-outcomes.md): recovering

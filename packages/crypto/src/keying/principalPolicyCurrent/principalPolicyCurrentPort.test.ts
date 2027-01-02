@@ -2,8 +2,6 @@ import { afterEach, beforeAll, expect, mock, spyOn, test } from "bun:test";
 import { principalKeyingClient } from "../core/principalKeyingClient";
 import { expectVerificationError } from "../principalPolicy/principalPolicyTestFixtures";
 import {
-  authorityHead,
-  authorityOf,
   type ChainStep,
   policyWorld,
   withState,
@@ -13,16 +11,12 @@ import {
   chainEntry,
   envelopeOf,
   member,
-  signerPublicKeyOf,
   type VectorEntry,
-  withPolicySignaturesSaidTo,
 } from "../principalPolicy/principalPolicyVectors.testFixtures";
 import { verifyPrincipalPolicyBundleAgainstHistory } from "../principalPolicyHistory/principalPolicyBundleHistory";
 import { resolvePrincipalHistoryIndexProof } from "../principalPolicyHistory/principalPolicyHistoryIndex";
 import { verifiedHistoryOf } from "../principalPolicyHistory/principalPolicyHistoryTestFixtures";
 import { verifyPrincipalPolicyCurrent } from "./principalPolicyCurrent";
-import { verifyPrincipalPolicyCurrentMutation } from "./principalPolicyCurrentMutation";
-import { verifyPrincipalPolicyCurrentSuccessor } from "./principalPolicyCurrentSuccessor";
 
 /*
  * What the current-policy, bundle-history, and index-proof ports do where
@@ -106,55 +100,10 @@ test("artifacts with more envelopes than a request carries are verified in core 
   expect(!stale.ok && stale.error.message).toBe(
     "current principal policy does not match verified history",
   );
-  // A mutation by a stranger is refused there too.
-  expectVerificationError(
-    await verifyPrincipalPolicyCurrentMutation({
-      current: currentOf(entry),
-      policy: current.value,
-      signerUserId: "user-x",
-    }),
-    "unauthorized",
-  );
-  // An authority's admin may mutate; under an authority whose current head
-  // is no group's head, no one may, as the core refuses it.
-  const head = authorityHead(3);
-  const authority = authorityOf([head], ["user-x"]);
-  const byAuthority = (externalAuthority: unknown) =>
-    verifyPrincipalPolicyCurrentMutation({
-      current: currentOf(entry),
-      policy: current.value,
-      signerUserId: "user-x",
-      externalAuthority: externalAuthority as never,
-    });
-  const authorized = await byAuthority(authority);
-  if (!authorized.ok) throw authorized.error;
-  // Oversized external authority (>512 KiB projection) compacts through core.
-  const largeAuthorityProjection = [
-    member("user-x", "admin"),
-    ...Array.from({ length: 4_500 }, (_, index) =>
-      member(`auth-${String(index).padStart(5, "0")}`),
-    ),
-  ];
-  const oversizedAuthority = await byAuthority({
-    currentHead: head,
-    states: [{ head, projection: largeAuthorityProjection }],
-  });
-  if (!oversizedAuthority.ok) throw oversizedAuthority.error;
-  for (const change of [{ principalType: "organization" }, { version: 0 }]) {
-    const other = { ...head, ...change };
-    const refused = await byAuthority({
-      currentHead: other,
-      states: [{ ...authority.states[0], head: other }],
-    });
-    expectVerificationError(refused, "invalid_shape");
-    expect(!refused.ok && refused.error.message).toBe(
-      "principal policy external authority is invalid",
-    );
-  }
-  expect(crossed.mock.calls.length).toBe(8);
+  expect(crossed.mock.calls.length).toBe(3);
 
-  // A signer that is no text, and a payload longer than a request, both cross
-  // into core (with payload streamed through StepPrincipalPolicy) and are refused.
+  // A payload longer than a request crosses too, streamed through
+  // StepPrincipalPolicy, and is refused.
   const [small] = await world.signed({ envelopes: [envelopeOf("user-admin")] });
   if (!small) throw new Error("missing entry");
   const short = await historyOf([small]);
@@ -163,34 +112,6 @@ test("artifacts with more envelopes than a request carries are verified in core 
     history: short.history,
   });
   if (!issued.ok) throw issued.error;
-  // On artifacts that do cross, the core refuses the same authority.
-  crossed.mockClear();
-  const organization = { ...head, principalType: "organization" };
-  const underOrganization = await verifyPrincipalPolicyCurrentMutation({
-    current: currentOf(small),
-    policy: issued.value,
-    signerUserId: "user-x",
-    externalAuthority: {
-      currentHead: organization,
-      states: [{ ...authority.states[0], head: organization }],
-    } as never,
-  });
-  expectVerificationError(underOrganization, "invalid_shape");
-  expect(!underOrganization.ok && underOrganization.error.message).toBe(
-    "principal policy external authority is invalid",
-  );
-  expect(crossed.mock.calls.length).toBe(1);
-  crossed.mockClear();
-  for (const signerUserId of [5, "user-\ud800"]) {
-    expectVerificationError(
-      await verifyPrincipalPolicyCurrentMutation({
-        current: currentOf(small),
-        policy: issued.value,
-        signerUserId: signerUserId as string,
-      }),
-      "unauthorized",
-    );
-  }
   expectVerificationError(
     await verifyPrincipalPolicyCurrent({
       current: {
@@ -201,35 +122,7 @@ test("artifacts with more envelopes than a request carries are verified in core 
     }),
     "hash_mismatch",
   );
-  expect(crossed.mock.calls.length).toBe(3);
-
-  // A successor with more envelopes than a request carries is linked and
-  // signature-checked as a history page, and its artifacts checked in core.
-  const first = await historyOf([earlier]);
-  const prior = await verifyPrincipalPolicyCurrent({
-    current: currentOf(earlier),
-    history: first.history,
-  });
-  if (!prior.ok) throw prior.error;
-  const signerPublicKeys = [signerPublicKeyOf(world.admin)];
-  const succeed = (current: ReturnType<typeof currentOf>) =>
-    withPolicySignaturesSaidTo(true, () =>
-      verifyPrincipalPolicyCurrentSuccessor({
-        previous: prior.value,
-        current,
-        signerPublicKeys,
-      }),
-    );
-  crossed.mockClear();
-  const { value: successor } = await succeed(currentOf(entry));
-  if (!successor.ok) throw successor.error;
-  expect(successor.value.version).toBe(2);
-  const { value: substituted } = await succeed({
-    ...currentOf(entry),
-    currentPayload: { ciphertext: "other" },
-  });
-  expectVerificationError(substituted, "hash_mismatch");
-  expect(crossed.mock.calls.length).toBe(2);
+  expect(crossed.mock.calls.length).toBe(5);
   crossed.mockRestore();
 });
 

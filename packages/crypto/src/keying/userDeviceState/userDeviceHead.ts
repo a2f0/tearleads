@@ -7,11 +7,7 @@ import {
   readString,
   throwVerification,
 } from "../core/shared";
-import { resolveUserEncryptionKey } from "./userDeviceChain";
-import type {
-  ReferencedUserDeviceHead,
-  UserDeviceChainProgress,
-} from "./userDeviceStateTypes";
+import type { ReferencedUserDeviceHead } from "./userDeviceStateTypes";
 
 const USER_RECIPIENT_EPOCH_PREFIX = "user:";
 
@@ -113,57 +109,4 @@ export function normalizeReferencedUserDeviceHeads(
   }
 
   return normalizedValues;
-}
-
-export function referencedUserDeviceHeadFromProgress(
-  progress: UserDeviceChainProgress,
-): ReferencedUserDeviceHead {
-  const userDeviceStateHash = progress.stateHashes.at(-1);
-  if (!userDeviceStateHash) {
-    throwVerification(
-      "invalid_shape",
-      "user device chain progress has no head state hash",
-    );
-  }
-  return {
-    userId: progress.userId,
-    userDeviceStateHash,
-    userKeyEpoch: progress.head.keyEpoch,
-    keyFingerprint: progress.head.userEncryptionKeyFingerprint,
-  };
-}
-
-/**
- * Checks that `reference` names a verified state in `progress` where
- * `reference.userKeyEpoch` was active and its user encryption key matches
- * `reference.keyFingerprint`.
- */
-export function userDeviceChainMatchesReference(input: {
-  readonly progress: UserDeviceChainProgress;
-  readonly reference: Pick<
-    ReferencedUserDeviceHead,
-    "keyFingerprint" | "userDeviceStateHash" | "userId" | "userKeyEpoch"
-  >;
-}): boolean {
-  const { progress, reference } = input;
-  if (progress.userId !== reference.userId) return false;
-  const stateIndex = progress.stateHashes.indexOf(
-    reference.userDeviceStateHash,
-  );
-  if (stateIndex < 0) return false;
-  const citedVersion = stateIndex + 1;
-  const epoch = progress.keyEpochs[reference.userKeyEpoch - 1];
-  if (!epoch || epoch.keyEpoch !== reference.userKeyEpoch) return false;
-  const nextEpoch = progress.keyEpochs[reference.userKeyEpoch];
-  if (
-    citedVersion < epoch.openedVersion ||
-    (nextEpoch && citedVersion >= nextEpoch.openedVersion)
-  ) {
-    return false;
-  }
-  const resolved = resolveUserEncryptionKey(progress, reference.userKeyEpoch);
-  return (
-    resolved !== null &&
-    resolved.userEncryptionKeyFingerprint === reference.keyFingerprint
-  );
 }

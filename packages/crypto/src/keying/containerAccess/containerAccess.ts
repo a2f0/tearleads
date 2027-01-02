@@ -35,12 +35,7 @@ import { manifestFromDerived, stateFromValue } from "./containerAccessWire";
 import { answerContainerPathGrants, PATH_BOUND } from "./containerPathCrossing";
 
 export { normalizeContainerAccessEventBody } from "./containerAccessBodies";
-export {
-  computeContainerAccessKeyTargetHash,
-  computeContainerAccessStructuralHash,
-  computeContainerDirectGrantRoot,
-  deriveContainerAccessManifest,
-} from "./containerAccessState";
+export { deriveContainerAccessManifest } from "./containerAccessState";
 export {
   principalPolicyMatchesReference,
   resolveContainerPathUserAccessLevel,

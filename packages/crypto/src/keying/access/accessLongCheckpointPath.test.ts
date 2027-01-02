@@ -12,10 +12,7 @@ import type {
   AccessManifestCheckpoint,
 } from "./accessManifestTypes";
 import type { AnyVerifiedAccessManifest } from "./accessManifestVerificationTypes";
-import {
-  verifyAccessManifestLocalCheckpoint,
-  verifyIdentityStateCheckpoint,
-} from "./checkpoints";
+import { verifyAccessManifestLocalCheckpoint } from "./checkpoints";
 
 /*
  * The verified manifests between a device's checkpoint and a manifest have
@@ -222,7 +219,7 @@ describe("a checkpoint that is an infinity", () => {
     previousManifestHash: hash("b1"),
   };
 
-  test("is refused as a checkpoint that is no object", async () => {
+  test("is refused as a checkpoint that is no object", () => {
     for (const infinity of [
       Number.POSITIVE_INFINITY,
       Number.NEGATIVE_INFINITY,
@@ -235,16 +232,6 @@ describe("a checkpoint that is an infinity", () => {
           checkpointPredecessors: undefined,
         }),
       ).toThrow("access manifest checkpoint must be a plain object");
-      const identity = await verifyIdentityStateCheckpoint({
-        head: {
-          identityId: "identity-1",
-          version: 1,
-          stateHash: hash("a1"),
-          previousStateHash: null,
-        },
-        localCheckpoint: infinity as unknown as null,
-      });
-      expectVerificationError(identity, "invalid_shape");
     }
     expect(() =>
       verifyAccessManifestLocalCheckpoint({
@@ -253,61 +240,5 @@ describe("a checkpoint that is an infinity", () => {
         checkpointPredecessors: undefined,
       }),
     ).not.toThrow();
-  });
-});
-
-describe("identity predecessors too long to cross", () => {
-  const headAt = (version: number) => ({
-    identityId: "identity-1",
-    version,
-    stateHash: hash(version.toString(16).padStart(2, "0").slice(-2)),
-    previousStateHash:
-      version === 1
-        ? null
-        : hash((version - 1).toString(16).padStart(2, "0").slice(-2)),
-  });
-  const checkpoint = {
-    identityId: "identity-1",
-    version: 1,
-    stateHash: headAt(1).stateHash,
-  };
-  const long = Array.from({ length: 4000 }, (_, index) => headAt(index + 2));
-
-  test("are not read where nothing needs them", async () => {
-    for (const input of [
-      { head: headAt(1) },
-      { head: headAt(1), localCheckpoint: checkpoint },
-    ]) {
-      const result = await verifyIdentityStateCheckpoint({
-        ...input,
-        checkpointPredecessors: long,
-      });
-      expect(result.ok).toBe(true);
-    }
-    // What the head and checkpoint decide is refused first.
-    expectVerificationError(
-      await verifyIdentityStateCheckpoint({
-        head: { ...headAt(4002), identityId: "identity-2" },
-        localCheckpoint: checkpoint,
-        checkpointPredecessors: long,
-      }),
-      "object_mismatch",
-    );
-  });
-
-  test("are refused as too long for a head that needs them", async () => {
-    for (const version of [2, 4002]) {
-      const result = await verifyIdentityStateCheckpoint({
-        head: headAt(version),
-        localCheckpoint: checkpoint,
-        checkpointPredecessors: long,
-      });
-      expectVerificationError(result, "invalid_shape");
-      if (!result.ok) {
-        expect(result.error.message).toBe(
-          "identity state checkpoint predecessors is larger than a keying request carries",
-        );
-      }
-    }
   });
 });

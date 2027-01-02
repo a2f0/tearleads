@@ -19,7 +19,6 @@ import {
   assertKeyRecordLayout,
   decodeKeyRecords,
   encodeKeyRecords,
-  KEY_RECORDS_FORMAT_VERSION,
 } from "../core/keyRecords";
 import { throwVerification } from "../core/shared";
 import { asDouble } from "../documentContentKey/documentContentKeyWire";
@@ -41,18 +40,6 @@ import {
 } from "./containerKekTypes";
 import { acceptedText, answerRecord, readOnce } from "./containerKekWire";
 
-/*
- * A sealed keyring is normalized, hashed, and held to its length by
- * `@tearleads/core` (`keying/container/kek/keyring.rs`). Sealing and opening
- * one take the container's key, which stays here.
- */
-
-/**
- * The plaintext is laid out as `keyRecords.ts` says, each record named by the
- * hash in its epoch's material id. The arithmetic lives in
- * @tearleads/validators so request and response guards share it.
- */
-export const CONTAINER_KEK_KEYRING_FORMAT_VERSION = KEY_RECORDS_FORMAT_VERSION;
 export const CONTAINER_KEK_KEYRING_HEADER_BYTES =
   SEALED_CONTAINER_KEK_KEYRING_HEADER_BYTES;
 export const CONTAINER_KEK_KEYRING_ENTRY_BYTES =
