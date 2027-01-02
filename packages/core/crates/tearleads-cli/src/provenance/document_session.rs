@@ -15,8 +15,7 @@ use tearleads_host::vfs::{VfsEntryKind, vfs_stat};
 use crate::args::GlobalOptions;
 use crate::error::CliError;
 use crate::io_ctx::{
-    CliEnv, CliIo, HttpPortFactory, open_sync_account_store, random_peer_id, resolve_api_origin,
-    resolve_credential, with_authenticated_session,
+    CliEnv, CliIo, HttpPortFactory, open_sync_account_store, random_peer_id, resolve_credential,
 };
 use crate::online_sync::{OnlineSyncMode, OnlineSyncParams, sync_account_online};
 use crate::online_sync_keys::{BootstrapSessionParams, CliSyncSession, DOCUMENTS_APP_KIND};
@@ -24,6 +23,7 @@ use crate::online_sync_orgs::{
     PrincipalSyncTarget, fetch_organization_memberships, select_target_organizations,
     sync_principal_and_unwrap_with_refusals,
 };
+use crate::store_session::with_store_session;
 use crate::trace::{Tracer, TracingHttpPort};
 
 /// One resolved document and the sync session that can verify it: device chain
@@ -60,45 +60,33 @@ where
     ) -> Result<T, CliError>,
 {
     let cred = resolve_credential(env, global, io)?;
-    let api_origin = resolve_api_origin(env, global).to_owned();
-    let now_iso = env.clock.now_iso();
-    let mut store = open_sync_account_store(env, global, &cred)?;
-
-    let res = with_authenticated_session(
+    with_store_session(
         env,
-        &api_origin,
-        &cred.derived,
-        cred.user_id(),
+        global,
+        &cred,
+        open_sync_account_store,
         tracer,
         io,
-        |client, auth, rng| {
-            let params = OnlineSyncParams {
-                user_id: &auth.session.user_id,
-                derived: &cred.derived,
-                requested_org_id: global.org.as_deref(),
-                mode: OnlineSyncMode::FullBackup {
-                    include_blobs: false,
-                },
-                now_iso: &now_iso,
-            };
+        |store, client, rng, session| {
+            let params = session.sync_params(OnlineSyncMode::FullBackup {
+                include_blobs: false,
+            });
             let (local_id, document_id) =
-                ensure_document_target(&mut store, client, rng, global, target, &params, tracer)?;
-            let sync = open_policy_synced_session(&mut store, client, rng, &params, tracer)?;
+                ensure_document_target(store, client, rng, global, target, &params, tracer)?;
+            let sync = open_policy_synced_session(store, client, rng, &params, tracer)?;
             work(
-                &mut store,
+                store,
                 client,
                 rng,
                 DocumentSession {
                     local_id,
                     document_id,
-                    now_iso: now_iso.clone(),
+                    now_iso: session.now_iso.to_owned(),
                     sync,
                 },
             )
         },
-    );
-    store.close_now();
-    res
+    )
 }
 
 fn ensure_document_target<H, K, R>(

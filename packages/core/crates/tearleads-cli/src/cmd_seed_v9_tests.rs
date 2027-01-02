@@ -29,8 +29,9 @@ use crate::error::CliError;
 use crate::io_ctx::{CliEnv, open_account_store, resolve_credential};
 use crate::online_sync_mock_crypto::{CTR_ROOT, ORG_PERSONAL, USER_ID};
 use crate::online_sync_mock_docs::{BuildDocSpec, build_document};
-use crate::runner::run_cli;
-use crate::test_support::{LoopbackHttpFactory, MockIo, TempDirGuard, argv, write_seed_dataset};
+use crate::test_support::{
+    LoopbackHttpFactory, MockIo, TempDirGuard, run_stdout, write_seed_dataset,
+};
 
 pub(crate) fn write_v9_cli_dataset(dir: &Path) -> Result<(), CliError> {
     let seed = json!({
@@ -128,9 +129,8 @@ pub(crate) fn structured_doc(
     fields: &[(&str, &str)],
 ) -> Result<LoroDoc, CliError> {
     let doc = LoroDoc::new();
-    doc.set_peer_id(peer_id)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
-    initialize_document_kind(&doc, kind).map_err(|e| CliError::Runtime(e.to_string()))?;
+    doc.set_peer_id(peer_id).map_err(CliError::runtime)?;
+    initialize_document_kind(&doc, kind).map_err(CliError::runtime)?;
     write_fields(&doc, fields)?;
     Ok(doc)
 }
@@ -141,7 +141,7 @@ pub(crate) fn write_fields(doc: &LoroDoc, fields: &[(&str, &str)]) -> Result<(),
         .iter()
         .map(|&(k, v)| (k.to_owned(), Some(v.to_owned())))
         .collect();
-    write_structured_fields(doc, &patch).map_err(|e| CliError::Runtime(e.to_string()))?;
+    write_structured_fields(doc, &patch).map_err(CliError::runtime)?;
     doc.commit();
     Ok(())
 }
@@ -163,7 +163,7 @@ pub(crate) fn container_key(container: &StoredContainer) -> Result<(String, Vec<
     Ok((epoch_id.to_owned(), public_key))
 }
 
-fn seed_server_doc(
+pub(crate) fn seed_server_doc(
     server: &TransferMockServer,
     container_id: &str,
     doc_id: &str,
@@ -173,7 +173,7 @@ fn seed_server_doc(
     update_id: &str,
 ) -> Result<(), CliError> {
     let doc = structured_doc(202, kind, fields)?;
-    let loro_bytes = export_all_updates(&doc).map_err(|e| CliError::Runtime(e.to_string()))?;
+    let loro_bytes = export_all_updates(&doc).map_err(CliError::runtime)?;
 
     let mut st = server.lock()?;
     let chain = st.container_chain(container_id);
@@ -260,9 +260,7 @@ fn run_on_dataset(
     let mut args = vec![command, "--env", "development"];
     args.extend(flags);
     args.extend(["--dataset-dir", &dataset_arg]);
-    let mut io = MockIo::new();
-    run_cli(&argv(&args), env, &mut io)?;
-    Ok(io.stdout_str())
+    run_stdout(env, &args)
 }
 
 fn preseed_bootstrap_docs(

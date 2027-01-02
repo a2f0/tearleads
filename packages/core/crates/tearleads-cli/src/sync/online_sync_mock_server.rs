@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
+use tearleads_host::targets::TargetName;
 
 use crate::error::CliError;
 use crate::mock_http::{MockBody, MockHttpServer, MockListener, MockRequest};
@@ -38,6 +39,14 @@ pub(crate) struct OnlineSyncMockServer {
 }
 
 impl OnlineSyncMockServer {
+    /// A server whose clients sign in to the development API.
+    pub(crate) fn start_development(entropy_fill: u8) -> Result<Self, CliError> {
+        Self::start(
+            entropy_fill,
+            TargetName::Development.api_origin().to_owned(),
+        )
+    }
+
     pub(crate) fn start(entropy_fill: u8, expected_sign_origin: String) -> Result<Self, CliError> {
         let listener = MockListener::bind()?;
         let dataset = build_dataset(entropy_fill, listener.sign_origin(expected_sign_origin))?;

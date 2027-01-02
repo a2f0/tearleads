@@ -4,22 +4,23 @@ use serde_json::Value;
 use tearleads_engine::auth::derive_system_container_id;
 use tearleads_engine::auth::register::LEGAL_TERMS_VERSION;
 use tearleads_engine::seed::deterministic::derive_organization_trash_system_slot;
-use tearleads_host::identity_index::SavedIdentity;
 use tearleads_host::targets::TargetName;
-use zeroize::Zeroizing;
 
 use crate::args::{Command, parse_cli_args};
 use crate::cmd_register::{
     LEGAL_TERMS_REQUIRED_MESSAGE, PRIVACY_POLICY_URL, TERMS_OF_SERVICE_URL, cli_device_descriptor,
 };
 use crate::cmd_register_mock_server::{
-    ProbeFault, RegisterServerMode, RegisteredAccountRecord, assert_usage_err, lock_state,
-    make_register_env, make_unavailable_keychain_env, req_field,
+    ProbeFault, RegisterServerMode, RegisteredAccountRecord, lock_state, make_register_env,
+    make_unavailable_keychain_env, req_field,
 };
 use crate::error::CliError;
 use crate::io_ctx::short_fingerprint;
 use crate::runner::run_cli;
-use crate::test_support::{MockIo, TempDirGuard, argv, make_identity};
+use crate::test_support::{
+    MockIo, TempDirGuard, argv, assert_refused, assert_usage_err, make_identity, memory_store,
+    run_with_secret,
+};
 
 #[test]
 fn parses_and_validates_register_cli_flags() -> Result<(), CliError> {
@@ -218,11 +219,10 @@ fn already_registered_short_circuits_without_terms_or_duplicate_register() -> Re
         .insert(alice.fingerprint.clone(), existing_record.clone());
 
     // Non-TTY without --accept-terms succeeds because no new account is created.
-    let mut io = MockIo::with_secret(&alice.phrase);
-    run_cli(
-        &argv(&["register", "--env", "development", "--label", "existing"]),
+    let io = run_with_secret(
         &mut env,
-        &mut io,
+        &alice.phrase,
+        &["register", "--env", "development", "--label", "existing"],
     )?;
 
     assert!(io.stderr.is_empty() && io.prompts.is_empty());
@@ -248,11 +248,10 @@ fn already_registered_short_circuits_without_terms_or_duplicate_register() -> Re
     lock_state(&stdin_state)?
         .accounts
         .insert(alice.fingerprint, existing_record);
-    let mut stdin_io = MockIo::with_secret(&alice.phrase);
-    run_cli(
-        &argv(&["register", "--key-stdin", "--api-url", custom_origin]),
+    let stdin_io = run_with_secret(
         &mut stdin_env,
-        &mut stdin_io,
+        &alice.phrase,
+        &["register", "--key-stdin", "--api-url", custom_origin],
     )?;
     assert_eq!(
         stdin_io.stdout_str().trim(),
@@ -274,9 +273,10 @@ fn key_stdin_accept_terms_registers_non_tty_without_keychain_write() -> Result<(
     let alice = make_identity(0x43)?;
     let (mut env, state) = make_register_env("http://127.0.0.1:4321", None);
 
-    let mut io = MockIo::with_secret(&alice.phrase);
-    run_cli(
-        &argv(&[
+    let io = run_with_secret(
+        &mut env,
+        &alice.phrase,
+        &[
             "register",
             "--key-stdin",
             "--accept-terms",
@@ -284,9 +284,7 @@ fn key_stdin_accept_terms_registers_non_tty_without_keychain_write() -> Result<(
             "http://127.0.0.1:4321/",
             "--ephemeral",
             "--trace",
-        ]),
-        &mut env,
-        &mut io,
+        ],
     )?;
 
     assert_eq!(io.prompts.len(), 0);
@@ -403,16 +401,13 @@ fn handles_legal_terms_outdated_duplicate_conflict_label_conflict_and_probe_faul
     // 2. Concurrent duplicate signing key 409 refusal.
     lock_state(&state)?.register_mode =
         RegisterServerMode::DuplicateSigningKey("Key already registered".to_owned());
-    let mut dup_io = MockIo::with_secret(&alice.phrase);
-    let dup_err = run_cli(
-        &argv(&["register", "--env", "development", "--accept-terms"]),
+    let dup_err = run_with_secret(
         &mut env,
-        &mut dup_io,
+        &alice.phrase,
+        &["register", "--env", "development", "--accept-terms"],
     )
     .err();
-    assert!(
-        matches!(dup_err, Some(CliError::Runtime(ref msg)) if msg.contains("already registered"))
-    );
+    assert_refused(dup_err.as_ref(), "already registered");
 
     // 3. Non-404 probe errors (503 / 2FA) fail fast without prompting terms or registering.
     for fault in [ProbeFault::ServerError, ProbeFault::TwoFactorRequired] {
@@ -433,15 +428,7 @@ fn handles_legal_terms_outdated_duplicate_conflict_label_conflict_and_probe_faul
     }
 
     // 4. Label conflict fails before probing the API or prompting for legal terms.
-    let _ = env.key_store.save_identity(
-        TargetName::Development,
-        SavedIdentity {
-            signing_fingerprint: bob.fingerprint,
-            user_id: "user-bob".to_owned(),
-            label: Some("work".to_owned()),
-        },
-        &Zeroizing::new(bob.phrase),
-    )?;
+    bob.save_in(&env.key_store, TargetName::Development, "user-bob", "work")?;
     let prior_challenges = lock_state(&state)?.challenge_calls;
     let mut label_io = MockIo::with_secret(&alice.phrase);
     let label_err = run_cli(
@@ -457,19 +444,16 @@ fn handles_legal_terms_outdated_duplicate_conflict_label_conflict_and_probe_faul
         &mut label_io,
     )
     .err();
-    assert!(
-        matches!(label_err, Some(CliError::Runtime(ref msg)) if msg.contains("already used by another identity"))
-    );
+    assert_refused(label_err.as_ref(), "already used by another identity");
     assert_eq!(label_io.stderr.len(), 0);
     assert_eq!(lock_state(&state)?.challenge_calls, prior_challenges);
 
     // 5. Unavailable keychain fails fast BEFORE probing/registering unless --key-stdin is used.
     let mut unavail_env = make_unavailable_keychain_env(Arc::clone(&state));
-    let mut unavail_io = MockIo::with_secret(&alice.phrase);
-    let unavail_err = run_cli(
-        &argv(&["register", "--env", "development", "--accept-terms"]),
+    let unavail_err = run_with_secret(
         &mut unavail_env,
-        &mut unavail_io,
+        &alice.phrase,
+        &["register", "--env", "development", "--accept-terms"],
     )
     .err();
     assert!(matches!(unavail_err, Some(CliError::Host(_))));
@@ -634,12 +618,7 @@ fn cli_sync_and_admin_clients_refuse_missing_and_wrong_log_transparency_proofs()
         &sample_local_manifest_json(),
     )
     .unwrap();
-    let mut store = tearleads_host::account_store::NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        "a".repeat(64),
-        1_775_000_000_000,
-    )
-    .unwrap();
+    let mut store = memory_store(&"a".repeat(64), 1_775_000_000_000).unwrap();
     let session = tearleads_engine::sync::http::SessionContext {
         user_id: "user-1".to_owned(),
         token: "tok-test-123".to_owned(),

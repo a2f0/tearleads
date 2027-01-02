@@ -3,7 +3,6 @@
 
 use std::path::{Path, PathBuf};
 
-use tearleads_client::ports::ClockPort;
 use tearleads_engine::backup::pipeline::export_local_backup_to_sink;
 use tearleads_engine::backup::{
     BackupSourceMetadata, ExportLocalBackupOptions, ExportLocalBackupStreamResult,
@@ -17,8 +16,8 @@ use tearleads_host::keychain::KeychainBackend;
 use crate::args::GlobalOptions;
 use crate::cmd_backup::resolve_backup_password;
 use crate::cmd_backup_io::{
-    FileBackupSink, TempArchiveGuard, commit_temp_archive, create_private_temp_file,
-    resolve_backup_destination,
+    FileBackupSink, TempArchiveGuard, archive_counts, commit_temp_archive,
+    create_private_temp_file, resolve_backup_destination,
 };
 use crate::cmd_seed_refusals_remote::{
     RefusalsSeedTarget, RemoteRefusalFixturesParams, resolve_skipped_remote_target,
@@ -26,8 +25,8 @@ use crate::cmd_seed_refusals_remote::{
 };
 use crate::error::CliError;
 use crate::io_ctx::{
-    CliEnv, CliIo, DerivedIdentity, HttpPortFactory, format_bytes, printable, resolve_api_origin,
-    resolve_credential,
+    CliEnv, CliIo, DerivedIdentity, HttpPortFactory, open_empty_account_store, printable,
+    refuse_two_piped_secrets, resolve_api_origin, resolve_credential,
 };
 use crate::online_sync::{OnlineSyncMode, OnlineSyncParams, sync_account_online};
 use crate::seed_registrar::with_factory_session;
@@ -68,15 +67,11 @@ pub(crate) fn run_seed_sync_refusals<K: KeychainBackend, F: HttpPortFactory, I: 
     tracer: &Tracer,
     io: &mut I,
 ) -> Result<(), CliError> {
-    if global.key_stdin && !opts.no_password && !io.stdin_is_terminal() {
-        return Err(CliError::Runtime(
-            "seed-sync-refusals --key-stdin reads the recovery key and then the backup password, so it needs a terminal: piped stdin carries only one of them."
-                .to_owned(),
-        ));
+    if !opts.no_password {
+        refuse_two_piped_secrets(global, io, "seed-sync-refusals", "backup password")?;
     }
 
     let cred = resolve_credential(env, global, io)?;
-    let now_ms = i64::try_from(env.clock.now_ms()).unwrap_or(i64::MAX);
     let now_iso = env.clock.now_iso();
     let default_name = default_refusals_backup_file_name(&now_iso);
     let dest = resolve_backup_destination(opts.output.as_deref(), &default_name, opts.force)?;
@@ -86,11 +81,7 @@ pub(crate) fn run_seed_sync_refusals<K: KeychainBackend, F: HttpPortFactory, I: 
     let mut sink = FileBackupSink::new(temp_file);
 
     let api_origin = resolve_api_origin(env, global).to_owned();
-    let mut store = NativeAccountStore::open_ephemeral(
-        global.target,
-        &cred.derived.signing_fingerprint,
-        now_ms,
-    )?;
+    let mut store = open_empty_account_store(env, global, &cred)?;
     let local_target = match run_refusals_online_phase(
         &mut store,
         &env.http_factory,
@@ -320,12 +311,8 @@ fn report_seed_sync_refusals<I: CliIo>(
         dest.display()
     )))?;
     io.write_stdout_line(&printable(&format!(
-        "Summary: {} ({}, {} tables, {} rows, {} blobs).",
-        dest.display(),
-        format_bytes(exported.bytes_written),
-        exported.manifest.summary.table_count,
-        exported.manifest.summary.row_count,
-        exported.manifest.summary.blob_count,
+        "Summary: {}.",
+        archive_counts(dest, exported)
     )))?;
     io.write_stdout_line(
         "Restore this archive in Identity Manager -> Local Data -> Restore Backup to inspect Explorer, Outgoing, Recovery, Document Info, Sync Status, and System Monitor.",

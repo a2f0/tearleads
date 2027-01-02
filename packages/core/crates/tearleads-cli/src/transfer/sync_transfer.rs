@@ -3,6 +3,7 @@
 //! `export-matrix-secrets`, `restore-keepass`, and `export-keepass`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
@@ -17,7 +18,7 @@ use tearleads_host::account_store::NativeAccountStore;
 
 use crate::args::GlobalOptions;
 use crate::error::CliError;
-use crate::io_ctx::{DerivedIdentity, random_peer_id};
+use crate::io_ctx::{CliIo, DerivedIdentity, printable, random_peer_id};
 use crate::online_sync_containers::crawl_target_container_tree;
 use crate::online_sync_keys::{BootstrapSessionParams, CliSyncSession};
 use crate::online_sync_lanes::CliSyncPorts;
@@ -317,10 +318,26 @@ pub(crate) fn plural(count: usize, singular: &str, plural_form: Option<&str>) ->
     }
 }
 
-/// Wraps a mid-restore error with the name of the partially created folder.
-#[must_use]
-pub(crate) fn partial_restore_error(err: &CliError, folder_name: &str) -> CliError {
-    CliError::Runtime(format!(
-        "{err} Delete the folder \"{folder_name}\" if it was created, then run the command again."
-    ))
+/// Refuses an export when `problems` names anything that cannot be written to `target`.
+/// `noun` is what one of them is called.
+///
+/// # Errors
+/// Returns [`CliError::Runtime`] if there is a problem, after printing each of them.
+pub(crate) fn refuse_unwritable<I: CliIo>(
+    io: &mut I,
+    problems: &[String],
+    target: &Path,
+    noun: &str,
+) -> Result<(), CliError> {
+    if problems.is_empty() {
+        return Ok(());
+    }
+    for problem in problems {
+        io.write_stderr_line(&printable(&format!("Cannot write {problem}")))?;
+    }
+    Err(CliError::Runtime(format!(
+        "Nothing was written to {}: fix {} in the app, then run the export again.",
+        target.display(),
+        plural(problems.len(), noun, None)
+    )))
 }

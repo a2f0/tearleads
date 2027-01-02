@@ -15,7 +15,7 @@ use crate::keepass::streams::{InnerStreamCipher, MAX_KDBX_STREAM_BYTES};
 use crate::keepass::xml::{XmlElement, parse_xml};
 use crate::keepass::{
     KeepassAttachment, KeepassCustomField, KeepassDatabase, KeepassEntry, KeepassError,
-    KeepassErrorKind, KeepassGroup, KeepassSkipped,
+    KeepassGroup, KeepassSkipped,
 };
 
 const EMPTY_UUID_B64: &str = "AAAAAAAAAAAAAAAAAAAAAA==";
@@ -28,10 +28,7 @@ pub(crate) fn parse_kdbx_xml(
 ) -> Result<KeepassDatabase, KeepassError> {
     let mut doc = parse_xml(&decrypted.xml)?;
     if doc.name != "KeePassFile" {
-        return Err(KeepassError::new(
-            KeepassErrorKind::Corrupt,
-            "The database could not be read: XML root is not <KeePassFile>.",
-        ));
+        return Err(KeepassError::unreadable("XML root is not <KeePassFile>"));
     }
 
     decrypt_protected_elements_in_order(&mut doc, None, &mut decrypted.inner_stream)?;
@@ -42,17 +39,10 @@ pub(crate) fn parse_kdbx_xml(
     {
         let trimmed = header_hash_b64.trim();
         if !trimmed.is_empty() {
-            let decoded = decode_canonical_base64(trimmed).ok_or_else(|| {
-                KeepassError::new(
-                    KeepassErrorKind::Corrupt,
-                    "The database could not be read: invalid KDBX 3 HeaderHash.",
-                )
-            })?;
+            let decoded = decode_canonical_base64(trimmed)
+                .ok_or_else(|| KeepassError::unreadable("invalid KDBX 3 HeaderHash"))?;
             if !bool::from(decoded.as_slice().ct_eq(&decrypted.header_sha256)) {
-                return Err(KeepassError::new(
-                    KeepassErrorKind::Corrupt,
-                    "The database could not be read: KDBX 3 HeaderHash mismatch.",
-                ));
+                return Err(KeepassError::unreadable("KDBX 3 HeaderHash mismatch"));
             }
         }
     }
@@ -82,12 +72,7 @@ pub(crate) fn parse_kdbx_xml(
     let root_group_el = doc
         .child("Root")
         .and_then(|r| r.child("Group"))
-        .ok_or_else(|| {
-            KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                "The database could not be read: XML missing <Root><Group>.",
-            )
-        })?;
+        .ok_or_else(|| KeepassError::unreadable("XML missing <Root><Group>"))?;
 
     let mut skipped = KeepassSkipped::default();
     let root = read_group_el(
@@ -116,12 +101,10 @@ fn decrypt_protected_elements_in_order(
         && !el.text.is_empty()
     {
         let compact: String = el.text.chars().filter(|c| !c.is_whitespace()).collect();
-        let mut bytes = Zeroizing::new(decode_canonical_base64(&compact).ok_or_else(|| {
-            KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                "The database could not be read: invalid base64 in Protected value.",
-            )
-        })?);
+        let mut bytes = Zeroizing::new(
+            decode_canonical_base64(&compact)
+                .ok_or_else(|| KeepassError::unreadable("invalid base64 in Protected value"))?,
+        );
         stream.apply_keystream(&mut bytes);
         if el.name == "Binary" || parent_name == Some("Binary") {
             // Protected <Meta><Binaries><Binary Protected="True"> and inline
@@ -131,10 +114,7 @@ fn decrypt_protected_elements_in_order(
             el.text = encode_canonical_base64(&bytes);
         } else {
             el.text = String::from_utf8(std::mem::take(&mut *bytes)).map_err(|_| {
-                KeepassError::new(
-                    KeepassErrorKind::Corrupt,
-                    "The database could not be read: decrypted Protected value is not valid UTF-8.",
-                )
+                KeepassError::unreadable("decrypted Protected value is not valid UTF-8")
             })?;
         }
     }

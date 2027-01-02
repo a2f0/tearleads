@@ -4,38 +4,23 @@ use tearleads_host::targets::TargetName;
 
 use crate::args::{Command, FsCommand, StorageAction, parse_cli_args};
 use crate::error::CliError;
-
-fn s(items: &[&str]) -> Vec<String> {
-    items.iter().map(|v| (*v).to_owned()).collect()
-}
-
-fn assert_usage_err(args: &[&str], needle: &str) {
-    let err = parse_cli_args(&s(args)).err();
-    assert!(
-        matches!(err, Some(CliError::Usage(_))),
-        "expected Usage error for {args:?}, got {err:?}"
-    );
-    if let Some(e) = err {
-        assert_eq!(e.exit_code(), 2);
-        assert!(
-            e.to_string().contains(needle),
-            "expected error containing {needle:?}, got: {e}"
-        );
-    }
-}
+use crate::test_support::{argv, assert_usage_err};
 
 #[test]
 fn parses_help_and_version_flags() -> Result<(), CliError> {
-    assert_eq!(parse_cli_args(&s(&[]))?.command, Command::Help);
-    assert_eq!(parse_cli_args(&s(&["--help"]))?.command, Command::Help);
-    assert_eq!(parse_cli_args(&s(&["-h"]))?.command, Command::Help);
-    assert_eq!(parse_cli_args(&s(&["help"]))?.command, Command::Help);
+    assert_eq!(parse_cli_args(&argv(&[]))?.command, Command::Help);
+    assert_eq!(parse_cli_args(&argv(&["--help"]))?.command, Command::Help);
+    assert_eq!(parse_cli_args(&argv(&["-h"]))?.command, Command::Help);
+    assert_eq!(parse_cli_args(&argv(&["help"]))?.command, Command::Help);
     assert_eq!(
-        parse_cli_args(&s(&["--version"]))?.command,
+        parse_cli_args(&argv(&["--version"]))?.command,
         Command::Version
     );
-    assert_eq!(parse_cli_args(&s(&["-V"]))?.command, Command::Version);
-    assert_eq!(parse_cli_args(&s(&["version"]))?.command, Command::Version);
+    assert_eq!(parse_cli_args(&argv(&["-V"]))?.command, Command::Version);
+    assert_eq!(
+        parse_cli_args(&argv(&["version"]))?.command,
+        Command::Version
+    );
     assert_usage_err(&["--version", "whoami"], "--version cannot be combined");
     assert_usage_err(&["--version", "--force"], "--version cannot be combined");
     assert_usage_err(
@@ -51,7 +36,7 @@ fn parses_help_and_version_flags() -> Result<(), CliError> {
 
 #[test]
 fn parses_identity_and_online_commands() -> Result<(), CliError> {
-    let login = parse_cli_args(&s(&["login", "--label", "work", "--env", "staging"]))?;
+    let login = parse_cli_args(&argv(&["login", "--label", "work", "--env", "staging"]))?;
     assert_eq!(login.global.target, TargetName::Staging);
     assert_eq!(
         login.command,
@@ -60,11 +45,11 @@ fn parses_identity_and_online_commands() -> Result<(), CliError> {
         }
     );
 
-    let ids = parse_cli_args(&s(&["identities", "--env", "development"]))?;
+    let ids = parse_cli_args(&argv(&["identities", "--env", "development"]))?;
     assert_eq!(ids.global.target, TargetName::Development);
     assert_eq!(ids.command, Command::Identities);
 
-    let sw = parse_cli_args(&s(&["switch", "work"]))?;
+    let sw = parse_cli_args(&argv(&["switch", "work"]))?;
     assert_eq!(
         sw.command,
         Command::Switch {
@@ -72,7 +57,7 @@ fn parses_identity_and_online_commands() -> Result<(), CliError> {
         }
     );
 
-    let lo = parse_cli_args(&s(&["logout", "--all"]))?;
+    let lo = parse_cli_args(&argv(&["logout", "--all"]))?;
     assert_eq!(
         lo.command,
         Command::Logout {
@@ -81,7 +66,7 @@ fn parses_identity_and_online_commands() -> Result<(), CliError> {
         }
     );
 
-    let who = parse_cli_args(&s(&[
+    let who = parse_cli_args(&argv(&[
         "whoami",
         "--key-stdin",
         "--api-url",
@@ -91,7 +76,7 @@ fn parses_identity_and_online_commands() -> Result<(), CliError> {
     assert_eq!(who.global.api_url.as_deref(), Some("http://127.0.0.1:4123"));
     assert_eq!(who.command, Command::Whoami);
 
-    let orgs = parse_cli_args(&s(&["orgs", "--identity", "abcd"]))?;
+    let orgs = parse_cli_args(&argv(&["orgs", "--identity", "abcd"]))?;
     assert_eq!(orgs.global.identity.as_deref(), Some("abcd"));
     assert_eq!(orgs.command, Command::Orgs);
     Ok(())
@@ -99,20 +84,20 @@ fn parses_identity_and_online_commands() -> Result<(), CliError> {
 
 #[test]
 fn parses_local_store_backup_restore_storage_and_fs_commands() -> Result<(), CliError> {
-    let ls = parse_cli_args(&s(&["ls", "--org", "org-1"]))?;
+    let ls = parse_cli_args(&argv(&["ls", "--org", "org-1"]))?;
     assert_eq!(ls.global.org.as_deref(), Some("org-1"));
     assert_eq!(ls.command, Command::Ls { offline: false });
 
-    let ls_off = parse_cli_args(&s(&["ls", "--offline", "--org", "org-1"]))?;
+    let ls_off = parse_cli_args(&argv(&["ls", "--offline", "--org", "org-1"]))?;
     assert_eq!(ls_off.command, Command::Ls { offline: true });
 
-    let ls_ephemeral = parse_cli_args(&s(&["ls", "--ephemeral", "--trace", "--key-stdin"]))?;
+    let ls_ephemeral = parse_cli_args(&argv(&["ls", "--ephemeral", "--trace", "--key-stdin"]))?;
     assert!(ls_ephemeral.global.ephemeral);
     assert!(ls_ephemeral.global.trace);
     assert!(ls_ephemeral.global.key_stdin);
     assert_eq!(ls_ephemeral.command, Command::Ls { offline: false });
 
-    let bk = parse_cli_args(&s(&[
+    let bk = parse_cli_args(&argv(&[
         "backup",
         "--org",
         "org-1",
@@ -140,7 +125,7 @@ fn parses_local_store_backup_restore_storage_and_fs_commands() -> Result<(), Cli
         }
     );
 
-    let bk_off = parse_cli_args(&s(&["backup", "snap.tbu", "--offline"]))?;
+    let bk_off = parse_cli_args(&argv(&["backup", "snap.tbu", "--offline"]))?;
     assert_eq!(
         bk_off.command,
         Command::Backup {
@@ -152,7 +137,7 @@ fn parses_local_store_backup_restore_storage_and_fs_commands() -> Result<(), Cli
         }
     );
 
-    let inspect = parse_cli_args(&s(&["restore", "snap.tbu", "--inspect"]))?;
+    let inspect = parse_cli_args(&argv(&["restore", "snap.tbu", "--inspect"]))?;
     assert_eq!(
         inspect.command,
         Command::Restore {
@@ -162,42 +147,42 @@ fn parses_local_store_backup_restore_storage_and_fs_commands() -> Result<(), Cli
         }
     );
 
-    let st = parse_cli_args(&s(&["storage", "status"]))?;
+    let st = parse_cli_args(&argv(&["storage", "status"]))?;
     assert_eq!(st.command, Command::Storage(StorageAction::Status));
 
     assert_eq!(
-        parse_cli_args(&s(&["fs", "ls"]))?.command,
+        parse_cli_args(&argv(&["fs", "ls"]))?.command,
         Command::Fs(FsCommand::Ls {
             path: "/".to_owned()
         })
     );
     assert_eq!(
-        parse_cli_args(&s(&["fs", "stat", "/Projects/Plan.md"]))?.command,
+        parse_cli_args(&argv(&["fs", "stat", "/Projects/Plan.md"]))?.command,
         Command::Fs(FsCommand::Stat {
             path: "/Projects/Plan.md".to_owned()
         })
     );
     assert_eq!(
-        parse_cli_args(&s(&["fs", "cat", "/Projects/Plan.md"]))?.command,
+        parse_cli_args(&argv(&["fs", "cat", "/Projects/Plan.md"]))?.command,
         Command::Fs(FsCommand::Cat {
             path: "/Projects/Plan.md".to_owned()
         })
     );
     assert_eq!(
-        parse_cli_args(&s(&["fs", "tree", "/Projects"]))?.command,
+        parse_cli_args(&argv(&["fs", "tree", "/Projects"]))?.command,
         Command::Fs(FsCommand::Tree {
             path: "/Projects".to_owned()
         })
     );
     assert_eq!(
-        parse_cli_args(&s(&["fs", "export", "/Projects", "/tmp/out"]))?.command,
+        parse_cli_args(&argv(&["fs", "export", "/Projects", "/tmp/out"]))?.command,
         Command::Fs(FsCommand::Export {
             vfs_path: "/Projects".to_owned(),
             dest_dir: PathBuf::from("/tmp/out"),
         })
     );
     assert_eq!(
-        parse_cli_args(&s(&["fs", "update-note", "/Projects", "Plan.md"]))?.command,
+        parse_cli_args(&argv(&["fs", "update-note", "/Projects", "Plan.md"]))?.command,
         Command::Fs(FsCommand::UpdateNote {
             folder_path: "/Projects".to_owned(),
             file_name: "Plan.md".to_owned(),
@@ -347,7 +332,7 @@ fn rejects_misscoped_command_specific_flags_and_bad_operands() {
 
 #[test]
 fn parses_and_validates_matrix_secrets_and_keepass_commands() -> Result<(), CliError> {
-    let rms = parse_cli_args(&s(&[
+    let rms = parse_cli_args(&argv(&[
         "restore-matrix-secrets",
         "/tmp/secrets",
         "--name",
@@ -369,7 +354,7 @@ fn parses_and_validates_matrix_secrets_and_keepass_commands() -> Result<(), CliE
         }
     );
 
-    let ems = parse_cli_args(&s(&[
+    let ems = parse_cli_args(&argv(&[
         "export-matrix-secrets",
         "/tmp/out",
         "--name",
@@ -389,7 +374,7 @@ fn parses_and_validates_matrix_secrets_and_keepass_commands() -> Result<(), CliE
         }
     );
 
-    let rkp = parse_cli_args(&s(&[
+    let rkp = parse_cli_args(&argv(&[
         "restore-keepass",
         "vault.kdbx",
         "--name",
@@ -408,7 +393,7 @@ fn parses_and_validates_matrix_secrets_and_keepass_commands() -> Result<(), CliE
         }
     );
 
-    let ekp = parse_cli_args(&s(&[
+    let ekp = parse_cli_args(&argv(&[
         "export-keepass",
         "out.kdbx",
         "--name",
