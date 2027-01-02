@@ -361,7 +361,11 @@ sampling (`profile:rust -- --filter <op> --duration-ms 5000` under `sample`,
 measures the shipped `pkg/tearleads_wasm_bg.wasm` gate, while `--symbols`
 reports crate/function attribution), and `fuzz` (`opt-level = 2`, `debug = 1`,
 `debug-assertions = true`, `overflow-checks = true`) builds `tearleads-fuzz`
-for `cargo-bolero` / `libFuzzer`.
+for `cargo-bolero` / `libFuzzer`, and `tearleads-sim` for the nightly search.
+
+`fuzz:libfuzzer` discards what it finds unless `FUZZ_CORPUS_DIR` names a folder
+to keep each target's corpus in. The nightly run keeps its corpus as the
+`libfuzzer-corpus` artifact and starts from the one of the night before.
 
 See [Rust core architecture](../../docs/developer/rust-architecture.md) for the
 workspace topology,

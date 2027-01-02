@@ -48,6 +48,8 @@ mod attribution_verify_backfill_tests;
 #[cfg(test)]
 mod bolero_multiuser_tests;
 #[cfg(test)]
+mod bolero_seeds_tests;
+#[cfg(test)]
 mod bolero_tests;
 #[cfg(test)]
 mod convergence_tests;
