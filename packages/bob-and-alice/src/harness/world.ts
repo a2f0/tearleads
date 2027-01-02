@@ -35,6 +35,8 @@ export type {
 
 export { heldSummary, primary };
 
+type Persistence = Pick<WorldOptions, "persistent">;
+
 /**
  * Users, their devices, and the reference model, driven together. Each
  * operation runs through a real device first and is mirrored into the model
@@ -62,18 +64,13 @@ export class World {
     return new World(await startApiServer(), options);
   }
 
-  private deviceOptions(
-    overrides?: Pick<WorldOptions, "persistent">,
-  ): WorldOptions {
+  private deviceOptions(overrides?: Persistence): WorldOptions {
     return overrides?.persistent !== undefined
       ? { ...this.options, persistent: overrides.persistent }
       : this.options;
   }
 
-  async register(
-    name: string,
-    overrides?: Pick<WorldOptions, "persistent">,
-  ): Promise<User> {
+  async register(name: string, overrides?: Persistence): Promise<User> {
     const { device, keys } = await Device.register(
       this.origin,
       name,
@@ -91,10 +88,7 @@ export class World {
   }
 
   /** A fresh install of `user` with an empty local database. */
-  async newDevice(
-    user: User,
-    overrides?: Pick<WorldOptions, "persistent">,
-  ): Promise<Device> {
+  async newDevice(user: User, overrides?: Persistence): Promise<Device> {
     const none = () => undefined;
     const [device] = await this.newPreparedDevice(user, none, overrides);
     return device;
@@ -107,24 +101,27 @@ export class World {
   async newPreparedDevice<T>(
     user: User,
     prepare: (device: Device) => T,
-    overrides?: Pick<WorldOptions, "persistent">,
+    overrides?: Persistence,
   ): Promise<[Device, T]> {
     const label = `${user.name}-device-${user.devices.length + 1}`;
     const device = await this.openBlankDevice(label, user, overrides);
-    // The world disposes of it even if it cannot sign in.
-    user.devices.push(device);
-    const prepared = prepare(device);
-    if (!(await device.addDeviceSignIn())) {
+    try {
+      const prepared = prepare(device);
+      if (await device.addDeviceSignIn()) {
+        return [this.attachDevice(user, device), prepared];
+      }
       throw new Error(`${label} could not log in`);
+    } catch (error) {
+      device.dispose();
+      throw error;
     }
-    return [this.attachDevice(user, device), prepared];
   }
 
   /** An install that has not signed in, with an empty database and no key but `user`'s. */
   openBlankDevice(
     label: string,
     user?: User,
-    overrides?: Pick<WorldOptions, "persistent">,
+    overrides?: Persistence,
   ): Promise<Device> {
     return Device.openBlank(
       this.origin,
