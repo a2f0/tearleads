@@ -24,6 +24,7 @@ use crate::sync::keys::content_key_signer_fixture::{
 use crate::sync::mutations::{ContainerCreatePlan, ContainerMutationAuthor, SyncLanePorts};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_http::run_step_machine_blocking;
+use crate::sync::tests::served_folder::leaf_bundle;
 use crate::sync::tests::sync_container_query_helpers::{
     encode_document_query_response, share_container_at,
 };
@@ -48,9 +49,7 @@ fn make_signed_binding(
     document_id: &str,
     manifest_hash: &str,
 ) -> Value {
-    let folder_hash = folder_proj["path"].as_array().unwrap().last().unwrap()["manifestHash"]
-        .as_str()
-        .unwrap();
+    let folder_hash = leaf_bundle(folder_proj)["manifestHash"].as_str().unwrap();
     let (aes, source) = (&PureRustBulkCrypto, &SliceBlobSource(BYTES));
     let plan = prepare_blob_encryption(aes, HOME, BLOB_ID, 1, &KEY, &[7; 12], source).unwrap();
     let place = AttachmentPlace {

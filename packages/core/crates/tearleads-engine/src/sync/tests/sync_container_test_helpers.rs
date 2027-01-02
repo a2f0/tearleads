@@ -18,10 +18,11 @@ use crate::sync::document_sync_wire::WriterKeyIdentity;
 use crate::sync::hex_lower;
 use crate::sync::mutations::{
     CallerUnwrapKeys, ChildContainerCreateInput, ContainerCreatePlan, ContainerMutationAuthor,
-    ContainerMutationContext, ContainerRotationPlan, ContainerRotationPlanInput,
-    GroupPrincipalPolicyRef, UserEncryptionTarget, build_child_container_create_plan,
-    build_container_rekey_plan, build_root_container_create_plan,
-    derive_document_link_set_manifest_from_state,
+    ContainerMutationContext, ContainerProjectionWire, ContainerRotationPlan,
+    ContainerRotationPlanInput, GroupPrincipalPolicyRef, RotatedContainerResult, SyncLanePorts,
+    UserEncryptionTarget, build_child_container_create_plan, build_container_rekey_plan,
+    build_root_container_create_plan, derive_document_link_set_manifest_from_state,
+    rekey_container,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -398,9 +399,40 @@ impl ContainerTestDb {
         }
     }
 
+    /// Gives the folder that `projection` shows a new key.
+    pub(crate) fn rekey(
+        &mut self,
+        http: &mut impl HttpPort,
+        rng: &mut impl RngPort,
+        projection: &Value,
+        ctx: &ContainerMutationContext<'_>,
+    ) -> Result<RotatedContainerResult, SyncError> {
+        let mut client = authed_mock_client(http, &self.clock);
+        rekey_container(
+            &mut SyncLanePorts::new(
+                &mut self.db,
+                &mut client,
+                &PureRustBulkCrypto,
+                rng,
+                &mut self.held,
+            ),
+            ContainerProjectionWire::from_wire(projection),
+            None,
+            ctx,
+            &mut self.known_keks,
+        )
+    }
+
     pub(crate) fn open_extra_db(&self, db_name: &str, db_seed: u8) -> NativeSqliteConnection {
         open_chacha_db(&self.dir, db_name, db_seed)
     }
+}
+
+/// Alice, and the root folder that she made.
+pub(crate) fn alice_root(rng: &mut TestRng) -> (ContainerCtxBundle, ContainerCreatePlan) {
+    let alice = UserActor::new(rng, "org-1", "alice", "dev-a");
+    let root = make_root_plan(rng, "org-1", "ctr-root", &alice);
+    (ContainerCtxBundle::alice_only(alice), root)
 }
 
 pub(crate) fn alice_bob_root(rng: &mut TestRng) -> (UserActor, UserActor, ContainerCreatePlan) {

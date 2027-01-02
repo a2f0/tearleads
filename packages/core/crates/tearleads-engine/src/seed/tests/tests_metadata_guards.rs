@@ -12,6 +12,7 @@ use crate::sync::SyncError;
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::tests::served_folder::leaf_bundle;
 use crate::sync::tests::sync_container_query_helpers::encode_document_query_response;
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, authed_mock_client, build_doc_link_set_manifest_bundle, status_resp,
@@ -64,7 +65,7 @@ struct MetaGuardServer {
 pub(super) fn build_meta_doc_projection(meta_req: &Value, child_proj: &Value) -> (String, Value) {
     let doc_id = meta_req["event"]["objectId"].as_str().unwrap().to_owned();
     let (_, manifest_hash, doc_manifest) = build_doc_link_set_manifest_bundle(meta_req);
-    let leaf = child_proj["path"].as_array().unwrap().last().unwrap();
+    let leaf = leaf_bundle(child_proj);
     let targets = json!([{
         "containerId": child_proj["containerId"],
         "containerManifestHash": leaf["manifestHash"],

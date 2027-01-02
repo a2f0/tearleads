@@ -10,9 +10,8 @@ use tearleads_core::canonical::StringMap;
 use super::served_folder::change_ack;
 use super::sync_container_query_helpers::encode_container_query_response;
 use super::sync_container_test_helpers::{
-    ContainerCtxBundle, ContainerTestDb, DynamicMockHttp, SplitMixRng, UserActor,
-    authed_mock_client, make_mid_leaf_plans, make_rekey_plan, make_root_plan,
-    make_stage_status_json, status_resp,
+    ContainerCtxBundle, ContainerTestDb, DynamicMockHttp, SplitMixRng, alice_root,
+    authed_mock_client, make_mid_leaf_plans, make_rekey_plan, make_stage_status_json, status_resp,
 };
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
@@ -183,9 +182,7 @@ impl StagedMidLeafHarness {
         let crypto = PureRustBulkCrypto;
         let mut actor_rng = TestRng(actor_seed);
         let mut rng = SplitMixRng(rng_seed);
-        let alice = UserActor::new(&mut actor_rng, "org-1", "alice", "dev-a");
-        let root = make_root_plan(&mut actor_rng, "org-1", "ctr-root", &alice);
-        let bundle = ContainerCtxBundle::alice_only(alice);
+        let (bundle, root) = alice_root(&mut actor_rng);
         let ctx = bundle.ctx();
         let fix = build_mid_leaf_fixture(&mut rng, &root.writer_projection, &ctx);
         let initial_served = BTreeMap::from([

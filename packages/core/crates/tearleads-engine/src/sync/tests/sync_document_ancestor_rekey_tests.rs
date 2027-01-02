@@ -11,7 +11,7 @@ use super::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };
 use super::sync_container_test_helpers::{
-    ContainerCtxBundle, DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_root_plan,
+    DynamicMockHttp, SplitMixRng, UserActor, alice_root, authed_mock_client,
 };
 use super::sync_document_stale_heal_keyring_helpers::{
     push_note_with_heal, queue_local_note_update, sync_ok_resp, test_pull_frontier,
@@ -160,9 +160,7 @@ fn document_push_heal_actually_rekeys_stale_ancestor_refetches_and_heals() {
     let crypto = PureRustBulkCrypto;
     let mut key_rng = TestRng(151);
     let mut rng = SplitMixRng(0xFEED_0000_0000_0009);
-    let alice = UserActor::new(&mut key_rng, "org-1", "alice", "dev-a");
-    let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
-    let bundle = ContainerCtxBundle::alice_only(alice);
+    let (bundle, root) = alice_root(&mut key_rng);
     let (alice, ctx) = (&bundle.alice, bundle.ctx());
     let (stale_mid, doc) = build_stale_mid_and_doc(
         crypto,

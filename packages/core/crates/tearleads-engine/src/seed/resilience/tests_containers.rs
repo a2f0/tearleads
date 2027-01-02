@@ -33,7 +33,7 @@ use crate::sync::mutations::{
     rebase_container_writer_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::tests::served_folder::{accept_change, accept_new_folder};
+use crate::sync::tests::served_folder::{accept_change, accept_new_folder, leaf_bundle};
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };
@@ -593,11 +593,7 @@ impl KekRepairMockServer {
     }
 
     fn leaf_manifest_hash(&self, cid: &str) -> String {
-        self.projections.borrow()[cid]["path"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap()["manifestHash"]
+        leaf_bundle(&self.projections.borrow()[cid])["manifestHash"]
             .as_str()
             .unwrap()
             .to_owned()

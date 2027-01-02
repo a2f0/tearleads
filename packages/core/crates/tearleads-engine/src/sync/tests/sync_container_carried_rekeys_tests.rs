@@ -10,8 +10,8 @@ use super::sync_container_query_helpers::{
 };
 use super::sync_container_test_helpers::{
     ContainerCtxBundle, ContainerTestDb, ContainerTestEnv, DynamicMockHttp, UserActor,
-    alice_bob_root, authed_mock_client, make_mid_leaf_plans, make_rekey_plan, make_root_plan,
-    status_resp,
+    alice_bob_root, alice_root, authed_mock_client, make_mid_leaf_plans, make_rekey_plan,
+    make_root_plan, status_resp,
 };
 use super::sync_document_stale_heal_keyring_helpers::push_stale_heal_bundle;
 use super::sync_transport_tests::json_resp;
@@ -22,18 +22,15 @@ use crate::sync::mutations::{
     CODE_DOCUMENT_SYNC_DESCENDANT_REKEYS_REQUIRED, ContainerShareRecipient,
     MAX_STAGED_CARRIED_REKEYS, SyncLanePorts, VerifiedWriterProjection,
     build_metadata_document_create_plan, parse_descendant_rekeys_required,
-    plan_carried_descendant_rekeys, rekey_container, share_container,
+    plan_carried_descendant_rekeys, share_container,
 };
 use crate::test_support::{FixedClock, TestRng};
 
 #[test]
 fn carried_descendant_rekeys_on_409_and_cap_enforcement() {
     let mut env = ContainerTestDb::new("ctr-carried-rekeys", "client.db", 5, 5_000);
-    let crypto = PureRustBulkCrypto;
     let mut rng = TestRng(53);
-    let alice = UserActor::new(&mut rng, "org-1", "alice", "dev-a");
-    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-    let bundle = ContainerCtxBundle::alice_only(alice);
+    let (bundle, root) = alice_root(&mut rng);
     let ctx = bundle.ctx();
 
     let (mid, leaf) = make_mid_leaf_plans(&mut rng, &root.writer_projection, &ctx);
@@ -73,16 +70,9 @@ fn carried_descendant_rekeys_on_409_and_cap_enforcement() {
         ]);
         json_resp(200, &ack)
     });
-    let mut client = authed_mock_client(&mut http, &env.clock);
-
-    let rotated = rekey_container(
-        &mut SyncLanePorts::new(&mut env.db, &mut client, &crypto, &mut rng, &mut env.held),
-        crate::sync::mutations::ContainerProjectionWire::from_wire(&root.writer_projection),
-        None,
-        &ctx,
-        &mut env.known_keks,
-    )
-    .unwrap();
+    let rotated = env
+        .rekey(&mut http, &mut rng, &root.writer_projection, &ctx)
+        .unwrap();
     assert_eq!(rotated.ack.carried_rekeys.len(), 2);
     for cid in ["ctr-root", "ctr-mid", "ctr-leaf"] {
         assert_eq!(
@@ -94,6 +84,7 @@ fn carried_descendant_rekeys_on_409_and_cap_enforcement() {
         );
     }
 
+    let mut client = authed_mock_client(&mut http, &env.clock);
     verify_carried_rekey_guards(
         ContainerTestEnv::new(&mut env.db, &mut rng, &mut env.held, &env.clock),
         &mut client,

@@ -19,6 +19,7 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::hex_lower;
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
+use crate::sync::tests::served_folder::leaf_bundle;
 use crate::sync::tests::sync_container_test_helpers::{UserActor, status_resp};
 use crate::test_support::{FixedClock, TestRng};
 
@@ -345,11 +346,7 @@ pub(super) fn handle_online_seed_http(
     if req.url.ends_with("/documents") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
         let cid = body["body"]["containerId"].as_str().unwrap();
-        let latest_mh = srv.projections.get(cid).unwrap()["path"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap()["manifestHash"]
+        let latest_mh = leaf_bundle(&srv.projections[cid])["manifestHash"]
             .as_str()
             .unwrap();
         assert_eq!(
@@ -367,11 +364,7 @@ pub(super) fn handle_online_seed_http(
 
 fn apply_container_share_mutation(body: &Value, srv: &mut StrictOnlineServer) -> Value {
     let cid = body["event"]["objectId"].as_str().unwrap();
-    let prev_mh = srv.projections.get(cid).unwrap()["path"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap()["manifestHash"]
+    let prev_mh = leaf_bundle(&srv.projections[cid])["manifestHash"]
         .as_str()
         .unwrap();
     assert_eq!(

@@ -8,7 +8,7 @@ use tearleads_core::canonical::StringMap;
 
 use super::served_folder::{change_ack, leaf_bundle, take_changes_of};
 use super::sync_container_test_helpers::{
-    ContainerCtxBundle, ContainerTestDb, ContainerTestEnv, DynamicMockHttp, UserActor,
+    ContainerCtxBundle, ContainerTestDb, ContainerTestEnv, DynamicMockHttp, UserActor, alice_root,
     authed_mock_client, build_doc_link_set_manifest_bundle, make_group_policy, make_rekey_plan,
     make_root_plan,
 };
@@ -38,9 +38,7 @@ fn create_container_with_metadata_document_verifies_and_persists_atomically() {
     let mut env = ContainerTestDb::new("ctr-create", "client.db", 1, 1_000);
     let crypto = PureRustBulkCrypto;
     let mut rng = TestRng(11);
-    let alice = UserActor::new(&mut rng, "org-1", "alice", "dev-a");
-    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-    let bundle = ContainerCtxBundle::alice_only(alice);
+    let (bundle, root) = alice_root(&mut rng);
     let ctx = bundle.ctx();
 
     let mut http = DynamicMockHttp::new(respond_create_with_metadata);
@@ -184,9 +182,7 @@ fn create_container_refuses_an_answer_about_another_metadata_document() {
     ] {
         let mut env = ContainerTestDb::new("ctr-create-tampered", "client.db", 1, 1_000);
         let mut rng = TestRng(11);
-        let alice = UserActor::new(&mut rng, "org-1", "alice", "dev-a");
-        let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-        let bundle = ContainerCtxBundle::alice_only(alice);
+        let (bundle, root) = alice_root(&mut rng);
         let mut http = DynamicMockHttp::new(|req: &tearleads_client::ports::HttpRequest| {
             let honest = respond_create_with_metadata(req);
             let mut answer: Value = serde_json::from_slice(&honest.body).unwrap();

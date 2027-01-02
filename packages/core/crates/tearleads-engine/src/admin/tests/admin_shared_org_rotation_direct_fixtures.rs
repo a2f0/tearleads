@@ -179,7 +179,7 @@ impl SharedOrg {
         let organization_id = &owner.author.organization_id;
         let root = make_root_plan(rng, organization_id, id, owner);
         let folder = self.share_by_name(owner, &root.writer_projection, readers);
-        let head = folder["path"].as_array().unwrap().last().unwrap();
+        let head = leaf_bundle(&folder);
         let seen = AccessManifestCheckpoint {
             object_kind: "container".to_owned(),
             organization_id: organization_id.clone(),

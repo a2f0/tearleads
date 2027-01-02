@@ -54,6 +54,17 @@ pub(crate) fn change_ack(request: &Value, before: Option<&Value>) -> Value {
     answer(request, &next_bundle(request, state), keyring)
 }
 
+/// Alters the current state of `folder`, and gives it the hashes that fit. The signed event
+/// stays as it is, so it no longer leads to this state.
+pub(crate) fn forge_state(folder: &mut Value, alter: impl FnOnce(&mut Value)) {
+    let leaf = folder["path"].as_array_mut().unwrap().last_mut().unwrap();
+    alter(&mut leaf["state"]);
+    let derived = derive_container_manifest_from_state(&leaf["state"]).unwrap();
+    leaf["state"] = derived.state;
+    leaf["manifest"] = derived.manifest;
+    leaf["manifestHash"] = json!(derived.manifest_hash);
+}
+
 /// Serves `folder` with the change `request` from now on, and returns the answer to it.
 pub(crate) fn accept_change(folder: &mut Value, request: &Value) -> Value {
     accept(folder, None, request)
@@ -78,7 +89,7 @@ pub(crate) fn take_changes_of(
 pub(crate) fn accept_new_folder(parent: &Value, request: &Value) -> (Value, Value) {
     let bundle = next_bundle(request, None);
     let ack = answer(request, &bundle, None);
-    let kek = next_kek(request, &bundle, &ack, &Value::Null, Vec::new());
+    let kek = next_kek(request, &bundle, &ack, &Value::Null, &[]);
     let (path, keks) = (&parent["path"], &parent["containerKeks"]);
     let folder = json!({
         "containerId": ack["containerId"],
@@ -110,7 +121,7 @@ fn accept(folder: &mut Value, parent: Option<&Value>, request: &Value) -> Value 
     let earlier = kek["containerManifestHistory"].as_array().unwrap();
     history.extend(earlier.iter().cloned());
 
-    let next = next_kek(request, &bundle, &ack, &kek["keyring"], history);
+    let next = next_kek(request, &bundle, &ack, &kek["keyring"], &history);
     let keks = with_last(ancestor_keks, next);
     folder["path"] = with_last(ancestors, bundle);
     folder["containerKeks"] = keks;
@@ -245,7 +256,7 @@ fn next_kek(
     bundle: &Value,
     ack: &Value,
     keyring: &Value,
-    history: Vec<Value>,
+    history: &[Value],
 ) -> Value {
     let (sent, kek) = (&request["keyring"], &ack["containerKek"]);
     json!({

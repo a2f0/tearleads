@@ -10,11 +10,10 @@ use tearleads_core::canonical::StringMap;
 use super::served_folder::change_ack;
 use super::sync_container_query_helpers::encode_container_query_response;
 use super::sync_container_test_helpers::{
-    ContainerCtxBundle, ContainerTestDb, DynamicMockHttp, SplitMixRng, UserActor,
-    authed_mock_client, make_child_plan, make_root_plan, make_stage_status_json, status_resp,
+    ContainerTestDb, DynamicMockHttp, SplitMixRng, UserActor, alice_root, make_child_plan,
+    make_root_plan, make_stage_status_json, status_resp,
 };
 use super::sync_transport_tests::json_resp;
-use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::error::HttpStatusError;
 use crate::sync::mutations::carried_rekey_stages::{
@@ -27,8 +26,8 @@ use crate::sync::mutations::{
     CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED, CODE_CARRIED_REKEY_STAGE_NOT_FOUND,
     CODE_CARRIED_REKEY_STAGE_STALE, CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH,
     CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, MAX_ROTATION_CONTAINER_REKEYS,
-    MAX_STAGED_CARRIED_REKEYS, MAX_STAGED_CARRIED_REKEYS_CHUNK, SyncLanePorts,
-    match_acknowledged_mutations_by_container_id, rekey_container,
+    MAX_STAGED_CARRIED_REKEYS, MAX_STAGED_CARRIED_REKEYS_CHUNK,
+    match_acknowledged_mutations_by_container_id,
 };
 use crate::test_support::TestRng;
 
@@ -344,12 +343,9 @@ fn make_257_stage_http(
 #[test]
 fn rekey_container_auto_stages_257_carried_descendants_across_5_chunks() {
     let mut env = ContainerTestDb::new("ctr-stage-257", "client.db", 5, 9_000);
-    let crypto = PureRustBulkCrypto;
     let mut actor_rng = TestRng(89);
     let mut rng = SplitMixRng(0x5e71_0257_c0de_cafe);
-    let alice = UserActor::new(&mut actor_rng, "org-1", "alice", "dev-a");
-    let root = make_root_plan(&mut actor_rng, "org-1", "ctr-root", &alice);
-    let bundle = ContainerCtxBundle::alice_only(alice);
+    let (bundle, root) = alice_root(&mut actor_rng);
     let ctx = bundle.ctx();
     let count = MAX_ROTATION_CONTAINER_REKEYS + 1;
     let fixture = build_children_under_root(&mut rng, &root.writer_projection, &ctx, count);
@@ -361,16 +357,9 @@ fn rekey_container_auto_stages_257_carried_descendants_across_5_chunks() {
         Arc::clone(&query_batch_sizes),
         Arc::clone(&chunk_sizes),
     );
-    let mut client = authed_mock_client(&mut http, &env.clock);
-
-    let rotated = rekey_container(
-        &mut SyncLanePorts::new(&mut env.db, &mut client, &crypto, &mut rng, &mut env.held),
-        crate::sync::mutations::ContainerProjectionWire::from_wire(&root.writer_projection),
-        None,
-        &ctx,
-        &mut env.known_keks,
-    )
-    .unwrap();
+    let rotated = env
+        .rekey(&mut http, &mut rng, &root.writer_projection, &ctx)
+        .unwrap();
     assert_eq!(rotated.ack.carried_rekeys.len(), count);
     assert_eq!(
         *query_batch_sizes.lock().unwrap(),

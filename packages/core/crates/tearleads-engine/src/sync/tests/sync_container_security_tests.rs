@@ -6,6 +6,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_kem1024_keygen;
 use zeroize::Zeroizing;
 
+use super::served_folder::forge_state;
 use super::sync_container_query_helpers::{LinkedDocPairFixture, encode_container_query_response};
 use super::sync_container_stale_projection_helpers::{folder_in, replay_move};
 use super::sync_container_test_helpers::{
@@ -23,7 +24,7 @@ use crate::sync::mutations::projection_verify::parse::{
 };
 use crate::sync::mutations::{
     ContainerCreatePlan, ContainerShareRecipient, SyncLanePorts, build_container_share_plan,
-    derive_container_manifest_from_state, plan_carried_descendant_rekeys, rekey_container,
+    derive_container_manifest_from_state, plan_carried_descendant_rekeys,
     unwrap_container_kek_path_for_mutation, verify_container_writer_projection,
 };
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -175,13 +176,9 @@ fn assert_forged_public_path_variants_refused(
 fn forge_container_public_key(proj: &Value) -> Value {
     let (attacker_pk, _) = ml_kem1024_keygen(&[0x77_u8; 64]).unwrap();
     let mut forged = proj.clone();
-    let last = forged["path"].as_array().unwrap().len() - 1;
-    let mut forged_state = forged["path"][last]["state"].clone();
-    forged_state["containerKeyPublicKey"] = json!(encode_canonical_base64(&attacker_pk));
-    let forged_derived = derive_container_manifest_from_state(&forged_state).unwrap();
-    forged["path"][last]["state"] = forged_derived.state;
-    forged["path"][last]["manifest"] = forged_derived.manifest;
-    forged["path"][last]["manifestHash"] = json!(forged_derived.manifest_hash);
+    forge_state(&mut forged, |state| {
+        state["containerKeyPublicKey"] = json!(encode_canonical_base64(&attacker_pk));
+    });
     forged
 }
 
@@ -217,20 +214,10 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
     ));
 
     let mut http_unused = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
-    {
-        let mut cu = authed_mock_client(&mut http_unused, &env.clock);
-        let mut lane = SyncLanePorts::new(&mut env.db, &mut cu, &crypto, &mut rng, &mut env.held);
-        assert!(matches!(
-            rekey_container(
-                &mut lane,
-                ContainerProjectionWire::from_wire(&forged_root),
-                None,
-                &ctx,
-                &mut env.known_keks,
-            ),
-            Err(SyncError::Keying(_) | SyncError::Crypto(_))
-        ));
-    }
+    assert!(matches!(
+        env.rekey(&mut http_unused, &mut rng, &forged_root, &ctx),
+        Err(SyncError::Keying(_) | SyncError::Crypto(_))
+    ));
     let fr_replay = forged_root.clone();
     let mut http_replay =
         DynamicMockHttp::new(move |_| encode_container_query_response(&[&fr_replay]));

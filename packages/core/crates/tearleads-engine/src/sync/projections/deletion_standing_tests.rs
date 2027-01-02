@@ -23,6 +23,7 @@ use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::sync::proj::projections_citations::UsedHeldCitations;
 use crate::sync::projections::deletion::{FolderDeletions, GroupsNow, ProvenDeletions};
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::tests::served_folder::leaf_bundle;
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, make_ctx, signer_keys_for,
@@ -164,7 +165,7 @@ fn the_grant_stays_if_a_folder_is_known_without_its_root() {
     let mut world = World::new();
     let proof = deleted_by(&world, &ALICE_);
     let folder = world.folder(TRASH);
-    let newest = folder["path"].as_array().unwrap().last().unwrap();
+    let newest = leaf_bundle(&folder);
     let pin = AccessManifestCheckpoint {
         object_kind: "container".to_owned(),
         organization_id: proof["organizationId"].as_str().unwrap().to_owned(),

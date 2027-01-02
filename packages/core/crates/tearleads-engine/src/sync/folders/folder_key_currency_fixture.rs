@@ -23,7 +23,7 @@ use crate::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
 };
 use crate::sync::mutations::{build_container_parent_wrap, rebase_container_writer_projection};
-use crate::sync::tests::served_folder::leaf_kek;
+use crate::sync::tests::served_folder::{leaf_bundle, leaf_kek};
 use crate::sync::tests::sync_container_query_helpers::share_container_at;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
 use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor, signer_keys_for};
@@ -397,7 +397,7 @@ fn queue_the_edit(db: &mut NativeSqliteConnection, number: usize, edit: &[u8]) {
 /// `document` once its only folder is as it is in `folder`.
 pub(super) fn served_in(document: &Value, folder: &Value) -> Value {
     let mut out = document.clone();
-    let leaf = folder["path"].as_array().unwrap().last().unwrap();
+    let leaf = leaf_bundle(folder);
     let targets = json!([{
         "containerId": folder["containerId"],
         "containerManifestHash": leaf["manifestHash"],
