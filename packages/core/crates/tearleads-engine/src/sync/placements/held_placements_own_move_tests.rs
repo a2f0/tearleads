@@ -6,13 +6,14 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::document_runtime::IntentLinkOperation as Op;
 use tearleads_client::repos::document_runtime::list_intent_link_targets;
+use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::intent_ops::{get_local_intent, wake_two_factor_denied_intents};
 use tearleads_client::repos::intents::LocalIntentLane;
 
 use super::evidence::PlacementEvidence::{Disputed, Hidden};
 use super::fixtures::{Device, HOME, NONE, Note, OTHER, after, answers, heads_of, refuses, shown};
 use crate::blobs::PureRustBulkCrypto;
-use crate::editing::{RelinkDocumentInput, RelinkDocumentResult, relink_document};
+use crate::editing::{EditingError, RelinkDocumentInput, RelinkDocumentResult, relink_document};
 use crate::sync::document_link_set::DocumentLinkSetOp::{Link, Unlink};
 use crate::sync::documents::document_link_set_helpers::replay_document_placement_intent;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
@@ -33,6 +34,15 @@ fn relink(
     [source, target]: [Option<&str>; 2],
     added: &[&str],
 ) -> RelinkDocumentResult {
+    try_relink(device, note, [source, target], added).unwrap()
+}
+
+fn try_relink(
+    device: &mut Device,
+    note: &Note,
+    [source, target]: [Option<&str>; 2],
+    added: &[&str],
+) -> Result<RelinkDocumentResult, EditingError> {
     let added = Vec::from_iter(added.iter().map(|&id| id.to_owned()));
     let input = RelinkDocumentInput {
         local_id: Some(&note.local_id),
@@ -45,7 +55,7 @@ fn relink(
         now_iso: &after(0),
     };
     let mut rng = SplitMixRng(0x11 + u64::from(target.is_some()) + added.len() as u64);
-    relink_document(&mut device.world.db, &mut rng, &input).unwrap()
+    relink_document(&mut device.world.db, &mut rng, &input)
 }
 
 /// What the waiting move is to do with each folder.
@@ -148,6 +158,24 @@ fn hidden_in_other() -> (Device, Note) {
     (device, note)
 }
 
+/// A note in `HOME` and `OTHER`, on a device that knows `HOME` and `THIRD`.
+fn in_unseen_other() -> (Device, Note) {
+    let mut device = Device::new();
+    let organization_id = device.world.alice.author.organization_id.clone();
+    seed_container(&mut device.world.db, THIRD, &organization_id, None, true);
+    let note = device.note_in_both("doc-1");
+    forget_folder(&mut device, OTHER);
+    (device, note)
+}
+
+fn forget_folder(device: &mut Device, folder: &str) {
+    let forget = SqlQuery {
+        sql: "DELETE FROM containers WHERE id = ?1".to_owned(),
+        bindings: vec![SqlValue::Text(folder.to_owned())],
+    };
+    device.world.db.exec(&forget).unwrap();
+}
+
 /// The page still shows the folder that hides the note, and the user moves it from there.
 #[test]
 fn a_move_from_the_folder_that_hides_the_note_takes_it_out_of_that_one() {
@@ -181,6 +209,97 @@ fn a_folder_that_is_added_changes_nothing_about_the_one_that_hides_the_note() {
     assert!(back.changed);
     assert_eq!(device.shown(&note), shown(&[HOME], Some(HOME)));
     assert_eq!(device.evidence(&note), hidden);
+}
+
+/// Somebody else has put the note into a folder that this user cannot see. It stays there, and
+/// the user can still put it into other folders and take it out of them.
+#[test]
+fn a_note_moves_between_folders_while_it_is_in_one_that_the_user_cannot_see() {
+    let (mut device, note) = in_unseen_other();
+    let added = relink(&mut device, &note, [None, None], &[THIRD]);
+    assert_eq!(added.linked_container_ids, [OTHER, HOME, THIRD]);
+    assert_eq!(added.primary_container_id, HOME);
+    assert_eq!(targets(&mut device, &note), [(Op::Link, THIRD.to_owned())]);
+    // That adds the readers of one folder to those whom the user would write to anyway. The
+    // device knows the readers of the unseen one from its signed head.
+    assert_eq!(agreed(&mut device, &note), 3);
+
+    let removed = relink(&mut device, &note, [Some(HOME), None], &[]);
+    assert_eq!(removed.linked_container_ids, [OTHER, THIRD]);
+    assert_eq!(removed.primary_container_id, THIRD);
+    let expected = [(Op::Unlink, HOME), (Op::Link, THIRD)];
+    let expected = expected.map(|(op, id)| (op, id.to_owned()));
+    assert_eq!(targets(&mut device, &note), expected);
+    assert_eq!(device.links(&note), [OTHER, THIRD]);
+}
+
+/// Then it is back in the folders it had, and the one that the user can see shows it first.
+#[test]
+fn a_move_that_is_taken_back_does_not_lead_to_a_folder_that_the_user_cannot_see() {
+    let (mut device, note) = in_unseen_other();
+    for source in [Some(HOME), None, Some(OTHER)] {
+        let folders = [source, Some(THIRD)];
+        let moved = relink(&mut device, &note, folders, &[]);
+        assert_eq!(moved.primary_container_id, THIRD);
+        let back = relink(&mut device, &note, [None, None], &[]);
+        assert_eq!(back.primary_container_id, HOME);
+        assert_eq!(device.shown(&note), shown(&[OTHER, HOME], Some(HOME)));
+    }
+}
+
+/// Here only the new folder is one that they can see, so the note stays there.
+#[test]
+fn a_move_is_not_taken_back_to_folders_that_the_user_cannot_see() {
+    let (mut device, note) = in_unseen_other();
+    let _ = relink(&mut device, &note, [None, Some(THIRD)], &[]);
+    forget_folder(&mut device, HOME);
+    let refused = try_relink(&mut device, &note, [None, None], &[]);
+    let is_refused = matches!(refused, Err(EditingError::ContainerNotFound(_)));
+    assert!(is_refused, "{refused:?}");
+    assert_eq!(device.shown(&note).main.as_deref(), Some(THIRD));
+}
+
+#[test]
+fn a_note_that_a_folder_hides_is_shown_first_in_another_that_the_user_can_see() {
+    let (mut device, note) = in_unseen_other();
+    let links = [HOME, OTHER, THIRD];
+    replace_document_container_links(&mut device.world.db, &note.id, &links, &after(0)).unwrap();
+    let _ = device.list(HOME, &[], &[note.tombstone(HOME, 0)]);
+    assert_eq!(device.shown(&note), shown(&[OTHER, THIRD], Some(THIRD)));
+}
+
+/// A refusal puts the note back where its head has it, and there the user sees it first in a
+/// folder that they can see.
+#[test]
+fn a_refused_move_does_not_lead_to_a_folder_that_the_user_cannot_see() {
+    let (mut device, note) = in_unseen_other();
+    let _ = relink(&mut device, &note, [None, Some(THIRD)], &[]);
+    assert_eq!(device.shown(&note).main.as_deref(), Some(THIRD));
+    let head = note.head().clone();
+    device
+        .lane
+        .insert_verified_doc_projection(note.id.clone(), head);
+    assert!(!send_move(&mut device, &note, refuses(403)));
+    assert_eq!(device.shown(&note), shown(&[OTHER, HOME], Some(HOME)));
+}
+
+/// Otherwise the user would lose sight of it, or put it where nobody here knows who reads it.
+#[test]
+fn a_note_stays_in_a_folder_that_the_user_can_see_and_goes_to_no_unknown_one() {
+    let (mut device, note) = in_unseen_other();
+    for (folders, added, unseen) in [
+        ([Some(HOME), None], &[][..], OTHER),
+        ([None, None], &["ctr-unknown"], "ctr-unknown"),
+        ([Some(HOME), Some("ctr-unknown")], &[], "ctr-unknown"),
+        ([None, Some(OTHER)], &[], OTHER),
+    ] {
+        let refused = try_relink(&mut device, &note, folders, added);
+        let Err(EditingError::ContainerNotFound(folder)) = refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(folder, unseen);
+        assert_eq!(device.links(&note), [OTHER, HOME]);
+    }
 }
 
 /// Nothing showed the note, so there is nothing else to go back to.

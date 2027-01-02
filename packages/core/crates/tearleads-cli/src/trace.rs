@@ -10,7 +10,8 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use tearleads_client::ports::ClockPort;
-use tearleads_host::clock_rng::{NativeClock, format_utc_iso_ms};
+use tearleads_core::dates::format_epoch_ms_iso;
+use tearleads_host::clock_rng::NativeClock;
 
 use crate::io_ctx::{CliIo, printable};
 pub(crate) use crate::trace_http::TracingHttpPort;
@@ -77,7 +78,7 @@ impl TracerInner {
     }
 
     fn emit_line(&mut self, message: &str) {
-        let wall_iso = format_utc_iso_ms(self.wall_now_ms());
+        let wall_iso = format_epoch_ms_iso(self.wall_now_ms());
         let elapsed_ms = self.elapsed_now_ms();
         let secs = elapsed_ms / 1_000;
         let millis = elapsed_ms % 1_000;

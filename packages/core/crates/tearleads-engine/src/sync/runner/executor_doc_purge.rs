@@ -10,10 +10,13 @@ use tearleads_client::repos::documents::{
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_core::canonical::StringSet;
 
 use crate::crdt::encode_version_vector;
 use crate::editing::DOCUMENTS_APP_KIND;
-use crate::editing::document_relink_intent::mark_parked_placement_reconciled_for_doc;
+use crate::editing::document_relink_intent::{
+    first_known_folder, mark_parked_placement_reconciled_for_doc,
+};
 
 use crate::sync::SyncError;
 use crate::sync::deletions::purge::{
@@ -195,16 +198,11 @@ pub(in crate::sync) fn store_links_of_head<S: StoragePort + ?Sized>(
             replace_document_container_links(tx, document_id, &linked_refs, now_iso)?;
             mark_parked_placement_reconciled_for_doc(tx, document_id, now_iso)?;
             if let Some(proj) = get_document_projection(tx, local_id)? {
-                let proj_still_linked = proj
-                    .container_id
-                    .as_deref()
-                    .is_some_and(|cid| linked.iter().any(|l| l == cid));
-                if !proj_still_linked {
-                    let next_primary = parked_source
-                        .as_deref()
-                        .filter(|src| linked.iter().any(|l| l == src))
-                        .or_else(|| linked.first().map(String::as_str));
-                    update_document_projection_container(tx, local_id, next_primary, now_iso)?;
+                let main = proj.container_id.as_deref();
+                let links = StringSet::from_iter(linked.iter().cloned());
+                let next = first_known_folder(tx, main, parked_source.as_deref(), &links)?;
+                if main != Some(next.as_str()) {
+                    update_document_projection_container(tx, local_id, Some(&next), now_iso)?;
                 }
             }
             if had_parked {

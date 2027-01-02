@@ -7,6 +7,7 @@ use tearleads_client::ports::{
     WrappedLocalSecretEnvelope, WrappingKeyHandle, WrappingKeyPort,
 };
 use tearleads_core::canonical::StringMap;
+use tearleads_core::dates::format_epoch_ms_iso;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use zeroize::Zeroizing;
 
@@ -15,8 +16,8 @@ use super::{
     LOCAL_KEYRING_WIRE_VERSION, LOCAL_ROOT_KEY_BYTES, PURPOSE_ACCOUNT_ROOT, PURPOSE_BLOB_STORE,
     PURPOSE_IDENTITY_PERSISTENCE, PURPOSE_SQLITE, WRAPPED_LOCAL_SECRET_FORMAT,
     assert_local_keyring_manifest, assert_unwrappable_aes_gcm_envelope, derive_local_secret_key,
-    encode_sqlite_key, format_unix_ms_iso8601, local_secret_context, normalize_scope, scope_key,
-    secret_additional_data, wrapping_key_scope_hash,
+    encode_sqlite_key, local_secret_context, normalize_scope, scope_key, secret_additional_data,
+    wrapping_key_scope_hash,
 };
 
 /// Active local keyring session holding derived purpose keys in zeroized memory.
@@ -188,7 +189,7 @@ where
         let root_key_envelope =
             self.keystore
                 .wrap_secret(&handle, &context, root_key.as_slice())?;
-        let now = format_unix_ms_iso8601(self.clock.now_ms());
+        let now = format_epoch_ms_iso(self.clock.now_ms());
         let manifest = LocalKeyringManifest {
             format: LOCAL_KEYRING_MANIFEST_FORMAT.to_owned(),
             version: LOCAL_KEYRING_WIRE_VERSION,
@@ -245,7 +246,7 @@ where
             target_keystore.wrap_secret(&target_handle, &context, root_bytes.as_slice())?;
         let updated = LocalKeyringManifest {
             root_key_envelope: new_envelope,
-            updated_at: format_unix_ms_iso8601(self.clock.now_ms()),
+            updated_at: format_epoch_ms_iso(self.clock.now_ms()),
             ..manifest
         };
         self.manifest_store.save_manifest(&updated)?;
@@ -422,7 +423,7 @@ where
                 scope: normalize_scope(&context.scope)
                     .map_err(|err| PortError::InvalidInput(err.to_string()))?,
             },
-            wrapped_at: format_unix_ms_iso8601(self.clock.now_ms()),
+            wrapped_at: format_epoch_ms_iso(self.clock.now_ms()),
         })
     }
 

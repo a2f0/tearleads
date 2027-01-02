@@ -1,4 +1,4 @@
-//! Sans-I/O sync coordination, pause/resume, attention classification,
+//! Sans-I/O sync coordination, attention classification,
 //! reconciliation state machines, and deterministic purge replacement IDs.
 
 /// Closed user-facing sync attention categories and refusal codes.

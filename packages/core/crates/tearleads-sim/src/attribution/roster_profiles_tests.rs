@@ -14,95 +14,35 @@ use tearleads_proto::engine::v1::{
 };
 
 use crate::AppWorld;
-use crate::app_authz_parity_tests::sign_test_event;
-use crate::app_mutation_tests::{BOB_LAPTOP, enrolled_mutation_author, send_post_json};
-use crate::app_org_read_model_tests::signed_metadata_root_create_body;
-use crate::app_scenario_fixture::LAPTOP;
+use crate::app_metadata_root_fixture::MetadataRootFixture;
+use crate::app_mutation_tests::{BOB_LAPTOP, send_post_json};
 use crate::error::SimError;
-use crate::rng::SimClock;
-use crate::server_http::SimHttpPort;
 
 #[test]
 fn roster_profiles_independent_root_enforces_reserved_grants_and_member_read_access()
 -> Result<(), SimError> {
-    let mut world = AppWorld::new(0xA991_4643, &[LAPTOP])?;
-    let bob_uid = world.add_member_user(&[BOB_LAPTOP])?;
-    world.start_all()?;
-    world.settle()?;
-    let org_id = world.device(LAPTOP)?.user.organization_id.clone();
-    let alice_uid = world.device(LAPTOP)?.user.user_id.clone();
-    let alice_tok = world.device(LAPTOP)?.initial_session_token().to_owned();
-    let bob_tok = world.device(BOB_LAPTOP)?.initial_session_token().to_owned();
-    let author = enrolled_mutation_author(&mut world, LAPTOP, &org_id)?;
-    let (admin_head, member_head) = {
-        let srv = world.server()?;
-        let rm = &srv.org_read_models[&org_id];
-        (
-            rm.current_admins().unwrap().head.clone(),
-            rm.current_members().unwrap().head.clone(),
-        )
-    };
+    let mut f = MetadataRootFixture::new(0xA991_4643)?;
     let cid = "00000000-0000-4000-8000-000000000401";
     let meta_doc_id = "00000000-0000-4000-8000-000000000402";
-    let mut http = SimHttpPort::new(
-        "probe".to_owned(),
-        std::sync::Arc::clone(&world.server),
-        SimClock::new_root(600),
-    );
-    let reserved_grants = json!([
-        { "subjectType": "group", "subjectId": admin_head.principal_id, "accessLevel": "admin" },
-        { "subjectType": "group", "subjectId": member_head.principal_id, "accessLevel": "read" },
-    ]);
-    let head_json = |h: &tearleads_engine::admin::policy_mutations::PrincipalHeadRef| {
-        json!({
-            "principalType": "group", "principalId": h.principal_id,
-            "version": h.version, "keyEpoch": h.key_epoch,
-            "stateHash": h.state_hash, "keyFingerprint": h.key_fingerprint,
-        })
-    };
-    let principal_heads = json!([head_json(&admin_head), head_json(&member_head)]);
-    let roster_slot = derive_organization_roster_profile_container_system_slot(&org_id).unwrap();
-    let create_path = "/containers/with-metadata-document";
+    let roster_slot = derive_organization_roster_profile_container_system_slot(&f.org_id).unwrap();
 
     // 1. Missing Members:read / empty directGrants on Roster Profiles root -> 403.
-    let req_empty = signed_metadata_root_create_body(
-        &mut world,
-        &author,
-        cid,
-        meta_doc_id,
+    f.assert_other_grants_refused(
+        (cid, meta_doc_id),
         &roster_slot,
-        &json!([]),
-        &json!([]),
+        "Organization roster profiles requires only reserved Admins and Members grants on an independent root",
     );
-    let (st_empty, resp_empty) = send_post_json(&mut http, create_path, &alice_tok, &req_empty);
-    assert_eq!(st_empty, 403, "expected 403, got {resp_empty}");
 
     // 2. Exact [Admins: admin, Members: read] on independent root -> 200.
-    let req_ok = signed_metadata_root_create_body(
-        &mut world,
-        &author,
-        cid,
-        meta_doc_id,
-        &roster_slot,
-        &reserved_grants,
-        &principal_heads,
-    );
-    let (st_ok, resp_ok) = send_post_json(&mut http, create_path, &alice_tok, &req_ok);
+    let (st_ok, resp_ok) = f.create_root((cid, meta_doc_id), &roster_slot);
     assert_eq!(st_ok, 200, "roster profiles root create failed: {resp_ok}");
 
     // 3. Both admin Alice and non-admin member Bob discover Roster Profiles in the root lane.
-    {
-        let srv = world.server()?;
-        assert_eq!(
-            srv.effective_container_access(cid, &alice_uid),
-            Some("admin")
-        );
-        assert_eq!(srv.effective_container_access(cid, &bob_uid), Some("read"));
-    }
+    f.assert_reserved_access(cid)?;
     let (st_bob_q, bob_q) = send_post_json(
-        &mut http,
+        &mut f.http,
         "/containers/parent-lanes/query",
-        &bob_tok,
+        &f.bob_tok,
         &json!({ "lanes": [{ "parentId": Value::Null, "idsOnly": false }] }),
     );
     assert_eq!(st_bob_q, 200);
@@ -114,67 +54,16 @@ fn roster_profiles_independent_root_enforces_reserved_grants_and_member_read_acc
     assert_eq!(bob_roster_node["systemSlot"], roster_slot);
     assert_eq!(bob_roster_node["effectiveAccessLevel"], "read");
 
-    assert_stray_share_rejected(
-        &mut world, &mut http, &author, &alice_tok, cid, &org_id, &bob_uid,
-    )?;
-    assert_member_resolves_display_identities(&mut world, cid, &org_id, &alice_uid, &bob_uid)
-}
-
-fn assert_stray_share_rejected(
-    world: &mut AppWorld,
-    http: &mut SimHttpPort,
-    author: &tearleads_engine::sync::mutations::ContainerMutationAuthor,
-    alice_tok: &str,
-    cid: &str,
-    org_id: &str,
-    bob_uid: &str,
-) -> Result<(), SimError> {
-    let (roster_mh, bob_head) = {
-        let srv = world.server()?;
-        let bob_dir = srv.org_read_models[org_id]
-            .directory_users
-            .iter()
-            .find(|u| u.user_id == bob_uid)
-            .expect("bob in org directory");
-        let bob_key_fp = tearleads_engine::sync::hex_lower(&tearleads_core::hash::sha256_bytes(
-            &bob_dir.encryption_public_key,
-        ));
-        (
-            srv.containers[cid].manifest_hash.clone(),
-            json!({
-                "userId": bob_uid,
-                "userDeviceStateHash": bob_dir.user_device_state_hash,
-                "userKeyEpoch": bob_dir.user_key_epoch,
-                "keyFingerprint": bob_key_fp,
-            }),
-        )
-    };
-    let share_body = json!({
-        "eventType": "container.grant",
-        "grant": { "subjectType": "user", "subjectId": bob_uid, "accessLevel": "write" },
-        "referencedUserDeviceHead": bob_head,
-    });
-    let (sh_ev, _) = sign_test_event(
-        &mut world.rng,
-        author,
-        (
-            "container",
-            cid,
-            "container.grant",
-            Some(&roster_mh),
-            &[],
-            "00000000-0000-4000-8000-000000000417",
-        ),
-        &share_body,
-    );
-    let (st_sh, _) = send_post_json(
-        http,
-        &format!("/containers/{cid}/share"),
-        alice_tok,
-        &json!({ "body": share_body, "event": sh_ev }),
-    );
+    // A further grant on the root is refused.
+    let (st_sh, _) = f.share_with_bob(cid, "00000000-0000-4000-8000-000000000417")?;
     assert_eq!(st_sh, 403);
-    Ok(())
+    assert_member_resolves_display_identities(
+        &mut f.world,
+        cid,
+        &f.org_id,
+        &f.alice_uid,
+        &f.bob_uid,
+    )
 }
 
 fn seed_bob_roster_profile_row(

@@ -6,6 +6,7 @@ use crate::sync::sync_effects::StepHttpPort;
 use tearleads_client::ports::{
     ClockPort, PortError, RngPort, SqlQuery, SqlQueryResult, StoragePort,
 };
+pub(crate) use tearleads_core::dates::format_epoch_ms_iso;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::blobs::{BlobError, BlobStorePort};
 use tearleads_engine::sync::mutations::Ports;
@@ -195,30 +196,4 @@ impl<H: EngineHostCallbacks> RngPort for HostRng<'_, H> {
         }
         Ok(())
     }
-}
-
-/// Formats `ms` since Unix epoch into ISO-8601 `YYYY-MM-DDTHH:MM:SS.mmmZ`
-/// using pure integer civil-from-days arithmetic (no external crate or `unsafe`).
-#[inline(never)]
-#[must_use]
-pub(crate) fn format_epoch_ms_iso(ms: u64) -> String {
-    let total_secs = ms / 1000;
-    let millis = ms % 1000;
-    let days = i64::try_from(total_secs / 86_400).unwrap_or(0);
-    let secs_of_day = total_secs % 86_400;
-    let hour = secs_of_day / 3_600;
-    let minute = (secs_of_day % 3_600) / 60;
-    let second = secs_of_day % 60;
-
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = u64::try_from(z - era * 146_097).unwrap_or(0);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = i64::try_from(yoe).unwrap_or(0) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if month <= 2 { y + 1 } else { y };
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
 }

@@ -4,13 +4,12 @@
 
 use std::collections::BTreeMap;
 
+use tearleads_core::dates::{days_in_month, unix_days_to_ymd};
 use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::error::CliError;
 use crate::keepass::crypto::hex_nibble;
-use crate::keepass::kdbx_time::{
-    civil_from_days, days_from_civil, is_valid_non_empty_keepass_uuid, parse_iso_to_unix_secs,
-};
+use crate::keepass::kdbx_time::{is_valid_non_empty_keepass_uuid, parse_iso_to_unix_secs};
 use crate::keepass::{KeepassCustomField, KeepassEntry, KeepassOutputEntry, KeepassOutputGroup};
 use crate::secrets::documents::{
     PASSCODE_ATTRIBUTE_NAME_FIELD, PASSCODE_ATTRIBUTE_PROTECTED,
@@ -76,7 +75,7 @@ fn is_valid_date_only(value: &str) -> bool {
     else {
         return false;
     };
-    days_from_civil(year, month, day).is_some()
+    (1..=days_in_month(year, month)).contains(&day)
 }
 
 /// Converts a UTC ISO-8601 expiry timestamp into a `YYYY-MM-DD` date string
@@ -90,7 +89,7 @@ pub(crate) fn expiration_date_from_iso(expires_at: Option<&str>) -> String {
         return String::new();
     };
     let days = secs.div_euclid(86_400);
-    let (year, month, day) = civil_from_days(days);
+    let (year, month, day) = unix_days_to_ymd(days);
     if !(1..=9999).contains(&year) {
         return String::new();
     }

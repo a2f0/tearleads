@@ -6,7 +6,7 @@
 use serde_json::json;
 use tearleads_client::repos::container_roles::save_container_role_claim;
 use tearleads_client::repos::containers::{
-    get_container, quarantine_containers_discovery, upsert_container,
+    delete_containers_cascade, get_container, quarantine_containers_discovery, upsert_container,
 };
 use tearleads_client::repos::documents::{
     get_document, replace_document_container_links, upsert_document,
@@ -171,6 +171,25 @@ fn relink_note(
         },
     )
     .unwrap();
+}
+
+/// The note is also in a folder that the user cannot see, and only goes back if they can
+/// see it in another.
+#[test]
+fn a_withdrawn_move_leaves_the_note_where_the_user_can_see_it() {
+    for (is_notes_deleted, expected) in [(false, "notes"), (true, "looks-real")] {
+        let mut db = open_db();
+        add_note(&mut db, Some("doc-note"), "notes");
+        let links = ["a-unseen", "notes"];
+        replace_document_container_links(&mut db, "doc-note", &links, NOW).unwrap();
+        relink_note(&mut db, &mut TestRng(17), Some("looks-real"), None);
+        if is_notes_deleted {
+            delete_containers_cascade(&mut db, &["notes"]).unwrap();
+        }
+        read_head_of(&mut db, "looks-real", None);
+        assert_refuted_intent(&queued_move(&mut db));
+        assert_eq!(shown_in(&mut db).as_deref(), Some(expected));
+    }
 }
 
 #[test]

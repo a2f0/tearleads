@@ -402,13 +402,14 @@ and
   [`identity_pin_decisions.rs`](../../packages/core/crates/tearleads-client/src/repos/identities/identity_pin_decisions.rs),
   and the sync, held-placement, and purge-placement state machines in
   `tearleads-client::sync`). The `tearleads-fuzz`
-  library target depends only on the pure Sans-I/O crates (`tearleads-core`,
-  `tearleads-client`, and `tearleads-viewmodels`), so
+  library target depends only on the pure Sans-I/O crates `tearleads-core` and
+  `tearleads-client`, so
   [`runKani.sh`](../../packages/core/scripts/runKani.sh) (`bun run --cwd
-  packages/core check:kani`) verifies all 34 bounded harnesses directly under
+  packages/core check:kani`) verifies all bounded harnesses directly under
   CBMC (with full assertion-reachability checks enabled; for CBMC tractability,
-  `unix_days_to_ymd` checks both `i64` clamping tails plus a 10,900+ year civil
-  span while Bolero samples arbitrary `i64`) in CI via
+  `unix_days_to_ymd` checks the first `i64` day, the last ones that are too
+  late to shift, and a 10,900+ year civil span, while Bolero samples arbitrary
+  `i64`) in CI via
   [`.github/workflows/kani-and-fuzz.yml`](../../.github/workflows/kani-and-fuzz.yml),
   while `cargo test` also compiles and samples the shared proof predicates via
   Bolero. Revisit Charon/Aeneas only if upstream supports stable `rustc` and an

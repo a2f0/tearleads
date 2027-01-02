@@ -256,14 +256,7 @@ fn document_view_and_editor_machines_round_trip_and_reject_unspecified() {
 }
 
 #[test]
-fn iso_date_rejects_signs_and_calendar_and_todo_edge_cases_hold() {
-    use crate::documents::iso_date::{add_days_iso, is_valid_iso_calendar_date};
-
-    assert!(!is_valid_iso_calendar_date("+123-01-01"));
-    assert!(!is_valid_iso_calendar_date("2024-+1-+5"));
-    assert!(!is_valid_iso_calendar_date("2024-02-30"));
-    assert_eq!(add_days_iso("2024-02-30", 1), "2024-02-30");
-
+fn calendar_and_todo_edge_cases_hold() {
     // Weekday recurrence skips Saturday/Sunday and respects repeat_until + exdates.
     let weekdays: ExpandCalendarOccurrencesResponse = call_rpc(
         "tearleads.viewmodels.v1.DocumentProjectorService/ExpandCalendarOccurrences",
@@ -443,22 +436,4 @@ fn year_9999_weekday_recurrences_terminate_and_env_names_match() {
         },
     );
     assert_eq!(nested_env.document_kind, "note");
-}
-
-#[test]
-fn unix_days_to_ymd_clamps_extreme_i64_values_without_overflow() {
-    use crate::documents::iso_date::{add_days_iso, unix_days_to_ymd};
-
-    let (min_year, min_month, min_day) = unix_days_to_ymd(i64::MIN);
-    assert!(min_year < 0);
-    assert!((1..=12).contains(&min_month));
-    assert!((1..=31).contains(&min_day));
-
-    let (max_year, max_month, max_day) = unix_days_to_ymd(i64::MAX);
-    assert!(max_year > 0);
-    assert!((1..=12).contains(&max_month));
-    assert!((1..=31).contains(&max_day));
-
-    assert_ne!(add_days_iso("2026-01-01", i64::MAX), "");
-    assert_ne!(add_days_iso("2026-01-01", i64::MIN), "");
 }

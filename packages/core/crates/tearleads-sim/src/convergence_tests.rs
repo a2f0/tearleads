@@ -18,28 +18,16 @@ fn three_devices_converge_across_partitions_skews_and_crashes() -> Result<(), Si
         dev_idx: 2,
         partitioned: true,
     })?;
-    if let Ok(mut srv) = cluster.server.lock() {
-        srv.faults
-            .transient_500_remaining
-            .insert("dev-sim-2".to_owned(), 1);
-    }
+    cluster
+        .server()?
+        .faults
+        .transient_500_remaining
+        .insert("dev-sim-2".to_owned(), 1);
 
     // All three devices concurrently author edits under skewed clocks (-7s, 0, +13s).
-    cluster.apply_action(SimAction::EditDocument {
-        dev_idx: 0,
-        doc_id: SIM_DOC_ID.to_owned(),
-        token: "alpha-from-dev0".to_owned(),
-    })?;
-    cluster.apply_action(SimAction::EditDocument {
-        dev_idx: 1,
-        doc_id: SIM_DOC_ID.to_owned(),
-        token: "beta-from-dev1".to_owned(),
-    })?;
-    cluster.apply_action(SimAction::EditDocument {
-        dev_idx: 2,
-        doc_id: SIM_DOC_ID.to_owned(),
-        token: "gamma-while-partitioned".to_owned(),
-    })?;
+    cluster.edit(0, "alpha-from-dev0")?;
+    cluster.edit(1, "beta-from-dev1")?;
+    cluster.edit(2, "gamma-while-partitioned")?;
 
     // Device 0 crashes BEFORE syncing its local edit, then restarts from disk ChaCha20 SQLite!
     cluster.apply_action(SimAction::CrashAndRestart { dev_idx: 0 })?;
@@ -56,11 +44,7 @@ fn three_devices_converge_across_partitions_skews_and_crashes() -> Result<(), Si
     })?;
 
     // Author one more edit after compaction on dev 0, heal dev 2, and quiesce.
-    cluster.apply_action(SimAction::EditDocument {
-        dev_idx: 0,
-        doc_id: SIM_DOC_ID.to_owned(),
-        token: "delta-post-compact".to_owned(),
-    })?;
+    cluster.edit(0, "delta-post-compact")?;
     cluster.apply_action(SimAction::SetPartition {
         dev_idx: 2,
         partitioned: false,
@@ -76,11 +60,7 @@ fn three_devices_converge_across_partitions_skews_and_crashes() -> Result<(), Si
     })?;
     cluster.assert_converged()?;
 
-    let d0 = cluster
-        .devices
-        .first_mut()
-        .ok_or_else(|| SimError::Internal("missing dev0".to_owned()))?
-        .read_reconstructed_text(SIM_DOC_ID)?;
+    let d0 = cluster.device(0)?.read_reconstructed_text(SIM_DOC_ID)?;
     for tok in [
         "alpha-from-dev0",
         "beta-from-dev1",
@@ -97,7 +77,8 @@ fn update_id_conflict_rekey_and_peer_refusal_rebase_converge() -> Result<(), Sim
     let mut cluster = SimCluster::new(0x5EED_0002, 3)?;
     cluster.bootstrap_all()?;
 
-    if let Ok(mut srv) = cluster.server.lock() {
+    {
+        let mut srv = cluster.server()?;
         srv.faults
             .inject_update_id_conflict
             .insert("dev-sim-1".to_owned(), 1);
@@ -106,24 +87,13 @@ fn update_id_conflict_rekey_and_peer_refusal_rebase_converge() -> Result<(), Sim
             .insert("dev-sim-1".to_owned(), 1);
     }
 
-    cluster.apply_action(SimAction::EditDocument {
-        dev_idx: 0,
-        doc_id: SIM_DOC_ID.to_owned(),
-        token: "rekey-and-rebase-token".to_owned(),
-    })?;
-    cluster.apply_action(SimAction::EditDocument {
-        dev_idx: 1,
-        doc_id: SIM_DOC_ID.to_owned(),
-        token: "peer-dev1-token".to_owned(),
-    })?;
+    cluster.edit(0, "rekey-and-rebase-token")?;
+    cluster.edit(1, "peer-dev1-token")?;
 
     cluster.quiesce_all(8)?;
     cluster.assert_converged()?;
 
-    let dev0 = cluster
-        .devices
-        .first()
-        .ok_or_else(|| SimError::Internal("missing dev0".to_owned()))?;
+    let dev0 = cluster.device(0)?;
     assert!(
         dev0.executor.rekey_retries_run >= 1,
         "expected >= 1 rekey retry on 409 document_sync_update_id_conflict"
@@ -144,7 +114,8 @@ fn attachment_upload_stale_stage_reuse_hydration_and_detach() -> Result<(), SimE
     let mut cluster = SimCluster::new(0x5EED_0003, 3)?;
     cluster.bootstrap_all()?;
 
-    if let Ok(mut srv) = cluster.server.lock() {
+    {
+        let mut srv = cluster.server()?;
         srv.faults
             .inject_attachment_stale
             .insert("dev-sim-1".to_owned(), 1);
@@ -154,11 +125,12 @@ fn attachment_upload_stale_stage_reuse_hydration_and_detach() -> Result<(), SimE
     }
 
     let payload = b"tearleads-sim-attachment-payload-v1-deterministic-bytes";
-    let expected_sha = cluster
-        .devices
-        .first_mut()
-        .ok_or_else(|| SimError::Internal("missing dev0".to_owned()))?
-        .queue_attachment(SIM_DOC_ID, "slot-hero", "local/slot-hero.bin", payload)?;
+    let expected_sha = cluster.device(0)?.queue_attachment(
+        SIM_DOC_ID,
+        "slot-hero",
+        "local/slot-hero.bin",
+        payload,
+    )?;
 
     for dev in cluster.devices.iter_mut().skip(1) {
         dev.set_attachment_intent(SIM_DOC_ID, "slot-hero", &expected_sha);
@@ -168,10 +140,7 @@ fn attachment_upload_stale_stage_reuse_hydration_and_detach() -> Result<(), SimE
     cluster.assert_converged()?;
 
     let (r2_puts, r2_leaks, has_binding) = {
-        let srv = cluster
-            .server
-            .lock()
-            .map_err(|_| SimError::Internal("server lock poisoned".to_owned()))?;
+        let srv = cluster.server()?;
         let bound = srv
             .bindings_by_doc
             .get(SIM_DOC_ID)
@@ -206,10 +175,7 @@ fn attachment_upload_stale_stage_reuse_hydration_and_detach() -> Result<(), SimE
     }
 
     // Reconcile removal of slot-hero via detach on device 0.
-    let dev0 = cluster
-        .devices
-        .first_mut()
-        .ok_or_else(|| SimError::Internal("missing dev0".to_owned()))?;
+    let dev0 = cluster.device(0)?;
     dev0.executor
         .removed_slot_states
         .entry(SIM_DOC_ID.to_owned())
@@ -222,9 +188,7 @@ fn attachment_upload_stale_stage_reuse_hydration_and_detach() -> Result<(), SimE
     cluster.check_invariants()?;
 
     let still_bound = cluster
-        .server
-        .lock()
-        .map_err(|_| SimError::Internal("server lock poisoned".to_owned()))?
+        .server()?
         .bindings_by_doc
         .get(SIM_DOC_ID)
         .is_some_and(|slots| slots.contains_key("slot-hero"));

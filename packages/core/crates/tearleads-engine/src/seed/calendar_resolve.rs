@@ -1,7 +1,10 @@
 //! Relative calendar date resolution (`seedCalendar.ts`) and tracker wall-clock
 //! timestamp normalization (`seedTrackerRows.ts`).
 
-use tearleads_client::persistence::calendar::is_valid_iso_calendar_date;
+use tearleads_core::dates::{
+    add_days_iso, add_months_anchored_iso, format_ymd_iso, is_valid_iso_calendar_date,
+    unix_days_to_ymd, weekday_utc,
+};
 
 use super::SeedError;
 use super::documents::{SeedDocument, SeedRelativeDates};
@@ -9,121 +12,11 @@ use super::ordered_json::{OrderedFields, OrderedJson};
 use super::spec::{SeedCalendar, SeedCalendarDateSpec, SeedCalendarEvent, SeedFileAddition};
 pub use super::todo_resolve::{resolve_seed_todo_row_id, resolve_seed_todo_rows};
 
-const fn is_leap_year(year: i32) -> bool {
-    (year.rem_euclid(4) == 0 && year.rem_euclid(100) != 0) || year.rem_euclid(400) == 0
-}
-
-const fn days_in_month(year: i32, month: u32) -> u32 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            if is_leap_year(year) {
-                29
-            } else {
-                28
-            }
-        }
-        _ => 0,
-    }
-}
-
-fn parse_iso_ymd(iso: &str) -> Option<(i32, u32, u32)> {
-    if !is_valid_iso_calendar_date(iso) {
-        return None;
-    }
-    let year: i32 = iso.get(0..4)?.parse().ok()?;
-    let month: u32 = iso.get(5..7)?.parse().ok()?;
-    let day: u32 = iso.get(8..10)?.parse().ok()?;
-    if !(1..=9999).contains(&year) {
-        return None;
-    }
-    Some((year, month, day))
-}
-
-fn ymd_to_unix_days(year: i32, month: u32, day: u32) -> i64 {
-    let y = i64::from(year) - i64::from(month <= 2);
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let m = i64::from(month);
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-const fn unix_days_to_ymd(days: i64) -> (i32, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = mp + if mp < 10 { 3 } else { -9 };
-    let year = y + if m <= 2 { 1 } else { 0 };
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    (year as i32, m as u32, d as u32)
-}
-
-/// Formats UTC epoch milliseconds as an ISO-8601 `YYYY-MM-DDTHH:MM:SS.sssZ` timestamp.
-#[must_use]
-pub fn format_utc_iso_timestamp(epoch_ms: u64) -> String {
-    let total_secs = epoch_ms / 1_000;
-    let millis = epoch_ms % 1_000;
-    let days = i64::try_from(total_secs / 86_400).unwrap_or(0);
-    let secs_of_day = total_secs % 86_400;
-    let hour = secs_of_day / 3_600;
-    let minute = (secs_of_day % 3_600) / 60;
-    let second = secs_of_day % 60;
-    let (year, month, day) = unix_days_to_ymd(days);
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
-}
-
 /// Formats UTC epoch milliseconds as a `YYYY-MM-DD` calendar date.
 #[must_use]
 pub fn format_utc_iso_date(epoch_ms: u64) -> String {
-    let days = i64::try_from((epoch_ms / 1_000) / 86_400).unwrap_or(0);
-    let (year, month, day) = unix_days_to_ymd(days);
-    format!("{year:04}-{month:02}-{day:02}")
-}
-
-/// Adds `days` to a Gregorian `YYYY-MM-DD` date.
-#[must_use]
-pub fn add_days_iso(date_iso: &str, days: i64) -> String {
-    let Some((y, m, d)) = parse_iso_ymd(date_iso) else {
-        return date_iso.to_owned();
-    };
-    let (ny, nm, nd) = unix_days_to_ymd(ymd_to_unix_days(y, m, d).saturating_add(days));
-    format!("{ny:04}-{nm:02}-{nd:02}")
-}
-
-/// Adds `months` to `anchor_iso` preserving the day clamped to the target month.
-#[must_use]
-pub fn add_months_anchored_iso(anchor_iso: &str, months: i64) -> String {
-    let Some((y, m, d)) = parse_iso_ymd(anchor_iso) else {
-        return anchor_iso.to_owned();
-    };
-    let total_months = i64::from(y)
-        .saturating_mul(12)
-        .saturating_add(i64::from(m) - 1)
-        .saturating_add(months);
-    let target_year = i32::try_from(total_months.div_euclid(12))
-        .unwrap_or(9999)
-        .clamp(1, 9999);
-    let target_month = u32::try_from(total_months.rem_euclid(12) + 1).unwrap_or(1);
-    let clamped_day = d.min(days_in_month(target_year, target_month));
-    format!("{target_year:04}-{target_month:02}-{clamped_day:02}")
-}
-
-/// UTC weekday (`0` = Sunday .. `6` = Saturday).
-#[must_use]
-pub fn weekday_utc(date_iso: &str) -> u32 {
-    let Some((y, m, d)) = parse_iso_ymd(date_iso) else {
-        return 0;
-    };
-    let dow = (ymd_to_unix_days(y, m, d) + 4).rem_euclid(7);
-    u32::try_from(dow).unwrap_or(0)
+    let (year, month, day) = unix_days_to_ymd((epoch_ms / 86_400_000).cast_signed());
+    format_ymd_iso(year, month, day)
 }
 
 /// Resolves a relative [`SeedCalendarDateSpec`] against `reference_date` (`YYYY-MM-DD`),
