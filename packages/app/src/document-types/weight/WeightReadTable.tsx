@@ -1,7 +1,8 @@
-import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
+import type { TrackerReadTableProps } from "../shared/tracker/TrackerDocument";
 import { TrackerIndexTable } from "../shared/tracker/TrackerIndexTable";
 import type { TrackerReadColumn } from "../shared/tracker/TrackerReadTable";
 import {
+  type TrackerColumnContext,
   type TrackerIndexRow,
   trackerMeasuredAtColumn,
   trackerNotesColumn,
@@ -45,10 +46,9 @@ function compareWeightMagnitudes(left: number, right: number): number {
   return left - right;
 }
 
-function getWeightColumns(context: {
-  currentAuthorId: string | null;
-  resolveRowWriter?: RowWriterResolver | undefined;
-}): ReadonlyArray<TrackerReadColumn<WeightIndexRow>> {
+function getWeightColumns(
+  context: TrackerColumnContext,
+): ReadonlyArray<TrackerReadColumn<WeightIndexRow>> {
   return [
     trackerOrdinalColumn<WeightEntryRow>("Entry order"),
     {
@@ -110,42 +110,20 @@ function buildWeightRows(
   }));
 }
 
-/**
- * The weight tracker's index view: every entry as one row of a single sortable
- * table.
- *
- * The drill-down overlay is rendered beside the table rather than inside a row,
- * because the table frame is a scroll container *and* a containing block — an
- * absolutely positioned backdrop mounted inside it would be clipped to the frame
- * and scroll away with the rows.
- */
-export function WeightReadTable(params: {
-  currentAuthorId: string | null;
-  entries: ReadonlyArray<WeightEntryRow>;
-  onEnterEdit?: ((id: string) => void) | undefined;
-  resolveRowWriter?: RowWriterResolver | undefined;
-}) {
-  const { currentAuthorId, entries, onEnterEdit, resolveRowWriter } = params;
-
+/** The weight tracker's index view: a sortable table of its entries. */
+export function WeightReadTable(params: TrackerReadTableProps<WeightEntryRow>) {
   return (
     <TrackerIndexTable
-      actionsAriaLabel={(row) => `Entry ${row.index + 1} actions`}
-      ariaLabel="Entries"
+      {...params}
       buildRows={buildWeightRows}
       columnStorageKey="tearleads.weight.entries:hidden-columns:v2"
       columnWidthsStorageKey="tearleads.weight.entries:column-widths"
-      currentAuthorId={currentAuthorId}
       detailFields={toWeightEntryDetailFields}
       detailLabel="Attribution"
-      detailTitle={(row) => `Entry ${row.index + 1}`}
-      directAriaLabel={(row) => `Entry ${row.index + 1} attribution`}
       emptyLabel="No entries"
-      entries={entries}
       getColumns={getWeightColumns}
-      onEnterEdit={onEnterEdit}
-      resolveRowWriter={resolveRowWriter}
-      showFieldValues={false}
-      sortMenuLabel="Sort entries"
+      listLabel="Entries"
+      rowLabel="Entry"
     />
   );
 }

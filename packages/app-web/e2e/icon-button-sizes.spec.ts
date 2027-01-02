@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { openWindowedApp, showExplorerSidebar } from "../screenshots/appShell";
 import { expect, test } from "./appTest";
-import { settleAnimations } from "./documents/searchPage";
+import { settleAnimations } from "./domMeasure";
 import { openHeaderGetInfo } from "./explorer/explorerGetInfo";
 import {
   openWindowedDesktop,

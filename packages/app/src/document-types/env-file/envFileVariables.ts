@@ -7,7 +7,6 @@ import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWri
 import type { RowDetailField } from "../shared/DocumentRowDetail";
 import {
   type ReadTrackerRowCell,
-  readTrackerRowCell,
   type TrackerRow,
   toTrackerRows,
   trackerDetailFields,
@@ -27,10 +26,18 @@ export function toEnvVariableRows(
   rows: ReadonlyArray<DocumentRow>,
   readCell: ReadTrackerRowCell,
 ): EnvVariableRow[] {
-  return toTrackerRows(rows, (row) => ({
-    key: readTrackerRowCell(row, readCell, ENV_FILE_VARIABLE_KEY_FIELD),
-    value: readTrackerRowCell(row, readCell, ENV_FILE_VARIABLE_VALUE_FIELD),
+  return toTrackerRows(rows, readCell, (read) => ({
+    key: read(ENV_FILE_VARIABLE_KEY_FIELD),
+    value: read(ENV_FILE_VARIABLE_VALUE_FIELD),
   }));
+}
+
+/** What a variable's details are headed by: its key, or its number. */
+export function getEnvVariableTitle(
+  variable: EnvVariableRow,
+  index: number,
+): string {
+  return variable.key.trim() || `Variable ${index + 1}`;
 }
 
 export function getEnvFileReadValue(value: string): string {

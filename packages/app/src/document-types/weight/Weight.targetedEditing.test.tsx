@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { trackerFieldsProps } from "../../../test/helpers/trackers/trackerDocumentSuite";
 import { makeEntry } from "../../../test/helpers/trackers/trackerRowFixtures";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
 import { useTargetedTrackerEditing } from "../shared/tracker/useTargetedTrackerEditing";
@@ -26,21 +27,16 @@ function StatefulWeightFields() {
       </button>
       <WithWindowToolbar>
         <WeightFields
-          editingEntryId={editingRowId}
-          entries={makeEntries()}
+          {...trackerFieldsProps({
+            name: "Morning weigh-ins",
+            rows: makeEntries(),
+          })}
+          editingRowId={editingRowId}
           isEditing={isEditing}
-          onAddEntry={() => Promise.resolve("new-entry")}
           onChangeUnit={() => undefined}
           onEnterEdit={enterRowEdit}
-          onRemoveEntry={() => undefined}
-          onRenameTracker={() => undefined}
           onToggleEditing={toggleEditing}
-          onUpdateEntry={() => undefined}
-          ready
-          trackerName="Morning weigh-ins"
-          trackerNameInputId="weight-name"
           unit="lb"
-          unitInputId="weight-unit"
         />
       </WithWindowToolbar>
     </>
@@ -75,19 +71,13 @@ test("saving one row in a full-document session leaves its sibling editable", ()
   const view = render(
     <WithWindowToolbar>
       <WeightFields
-        entries={makeEntries()}
+        {...trackerFieldsProps({
+          name: "Morning weigh-ins",
+          rows: makeEntries(),
+        })}
         isEditing
-        onAddEntry={() => Promise.resolve("new-entry")}
         onChangeUnit={() => undefined}
-        onRemoveEntry={() => undefined}
-        onRenameTracker={() => undefined}
-        onToggleEditing={() => undefined}
-        onUpdateEntry={() => undefined}
-        ready
-        trackerName="Morning weigh-ins"
-        trackerNameInputId="weight-name"
         unit="lb"
-        unitInputId="weight-unit"
       />
     </WithWindowToolbar>,
   );

@@ -6,7 +6,7 @@ import {
   silentSound,
   uploadAndOpenExplorerFile,
 } from "../mediaFixtures";
-import { openWindowedDesktop } from "../windowedDesktop";
+import { openExplorerWindow } from "../windowedDesktop";
 import type { AttachedFile } from "./noteAttachments";
 
 /*
@@ -29,16 +29,8 @@ const TALL_IMAGE = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="
 
 // The desktop shell opens on an empty desktop; Explorer is launched from the
 // footer menu as a window, then maximized so the pane is the whole viewport.
-async function openExplorerWindow(page: Page): Promise<Locator> {
-  await openWindowedDesktop(page);
-  await page.locator(".pane-footer-menu-button").first().click();
-  await page
-    .locator(".menu")
-    .getByRole("button", { name: "Explorer", exact: true })
-    .click();
-
-  const window = page.locator(".window").first();
-  await expect(window).toBeVisible({ timeout: 30_000 });
+async function openMaximizedExplorer(page: Page): Promise<Locator> {
+  const window = await openExplorerWindow(page);
   await window.locator(".window-maximize").click();
   return window;
 }
@@ -47,7 +39,7 @@ async function openUploadedFile(
   page: Page,
   file: AttachedFile,
 ): Promise<Locator> {
-  const window = await openExplorerWindow(page);
+  const window = await openMaximizedExplorer(page);
   await uploadAndOpenExplorerFile(window, page, file);
   return window;
 }

@@ -8,7 +8,7 @@ function renderOpenQuickAdd() {
   const view = render(
     <EnvFileQuickAdd
       controlsDisabled={false}
-      onAddVariable={() => Promise.resolve("v-new")}
+      onAddRow={() => Promise.resolve("v-new")}
       onPendingChange={() => undefined}
     />,
   );

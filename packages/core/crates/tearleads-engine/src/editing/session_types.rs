@@ -236,7 +236,7 @@ pub enum DocumentSessionCommitMode {
     DeferRemoteSync,
     /// Apply strictly to the live in-memory `LoroDoc` and return the projected
     /// snapshot without touching SQLite; coalesced changes flush on the next
-    /// `Immediate` edit or explicit `flush_session`.
+    /// `Immediate` edit or explicit `flush_session_at`.
     StageOnly,
 }
 

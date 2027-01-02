@@ -1,4 +1,4 @@
-use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
+use tearleads_client::repos::containers::upsert_container;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
 };
@@ -13,32 +13,7 @@ use crate::editing::{
     DocumentSessionWriteAccess, EditingError, OpenDocumentSessionOptions,
 };
 use crate::materializer::ProjectionSliceChanges;
-use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
-
-fn seed_container(
-    conn: &mut tearleads_sqlite::NativeSqliteConnection,
-    id: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
-    upsert_container(
-        conn,
-        &ContainerRecord {
-            id: id.to_owned(),
-            organization_id: "org-1".to_owned(),
-            parent_id: None,
-            metadata_document_id: None,
-            system_slot: None,
-            display_name: Some("Workspace".to_owned()),
-            icon: None,
-            effective_access_level: "admin".to_owned(),
-            root_lane_member: true,
-            local_created_at: "2026-04-01T00:00:00Z".to_owned(),
-            local_updated_at: "2026-04-01T00:00:00Z".to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
-        },
-    )?;
-    Ok(())
-}
+use crate::test_support::{TempTestDir, TestRng, local_folder, open_chacha_db};
 
 #[test]
 fn defer_initial_update_hold_and_read_only_relinked_purged_guards()
@@ -46,7 +21,7 @@ fn defer_initial_update_hold_and_read_only_relinked_purged_guards()
     let dir = TempTestDir::new("editing-guards");
     let mut conn = open_chacha_db(&dir, "guards.db", 0x14);
     let mut rng = TestRng(19);
-    seed_container(&mut conn, "c-1")?;
+    upsert_container(&mut conn, &local_folder("c-1"))?;
 
     let mut mgr = DocumentSessionManager::new();
     let mut opts = OpenDocumentSessionOptions::new("doc-img", 99, "2026-04-01T00:00:00Z");

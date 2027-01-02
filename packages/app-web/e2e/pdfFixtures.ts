@@ -1,5 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import {
+  openFromFooterMenu,
   openWindowedDesktop,
   switchToWindowedDesktop,
 } from "./windowedDesktop";
@@ -91,11 +92,7 @@ export async function uploadAndOpenPdf(
   } else {
     await switchToWindowedDesktop(page);
   }
-  await page.locator(".pane-footer-menu-button").first().click();
-  await page
-    .locator(".menu")
-    .getByRole("button", { name: "Explorer", exact: true })
-    .click();
+  await openFromFooterMenu(page, "Explorer");
   const window = page.locator(".window").first();
   await expect(window).toBeVisible({ timeout: 30_000 });
   await window.locator(".window-maximize").click();

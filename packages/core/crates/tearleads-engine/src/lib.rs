@@ -15,7 +15,7 @@ pub mod blobs;
 /// Native and `wasm32` Loro CRDT runtime and structured document shape helpers.
 pub mod crdt;
 /// Interactive CRDT document editing sessions, history timeline replay & blame,
-/// bounded FTS5/calendar/container backfill, and device-first local projections.
+/// bounded FTS5/calendar/container backfill, and local changes of folders.
 pub mod editing;
 /// Compact, infallible `serde_json::Value` object/array builders for WASM size.
 pub mod json_build;

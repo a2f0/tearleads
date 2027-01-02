@@ -1,18 +1,16 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
 import { openHeaderGetInfo } from "./explorer/explorerGetInfo";
+import { showSystemMonitorTab } from "./systemMonitor";
 import {
+  openExplorerFromDesktop,
   openWindowedDesktop,
   switchToWindowedDesktop,
+  visiblePane,
 } from "./windowedDesktop";
 
 const SQLITE_READY_PATTERN = /SQLite Worker:\s*ready/u;
 const PUBLIC_KEY_PATTERN = /Public Key:\s*([0-9a-f]{64})/u;
-
-function visiblePane(page: Page, side?: "left" | "right"): Locator {
-  const sideClass = side ? `.pane-${side}` : "";
-  return page.locator(`${sideClass}.pane:not(.pane-hidden)`).first();
-}
 
 async function generateKeyPair(page: Page, pane: Locator): Promise<void> {
   if (await waitForPanePublicKey(pane, 2_000)) {
@@ -89,26 +87,6 @@ async function terminateLatestWorker(page: Page): Promise<void> {
   });
 }
 
-async function showSystemMonitorTab(
-  pane: Locator,
-  tabName: "Environment" | "Logs" | "Status",
-): Promise<void> {
-  if ((await pane.getByRole("tab", { name: "Logs" }).count()) === 0) {
-    await pane.getByRole("button", { name: "Menu", exact: true }).click();
-    await pane
-      .page()
-      .locator(".menu")
-      .getByRole("button", { name: "System Monitor" })
-      .click();
-  }
-
-  const tab = pane.getByRole("tab", { name: tabName });
-  await expect(tab).toBeVisible();
-  if ((await tab.getAttribute("aria-selected")) !== "true") {
-    await tab.click();
-  }
-}
-
 async function paneStatus(pane: Locator): Promise<Locator> {
   await showSystemMonitorTab(pane, "Status");
   return pane.locator(".pane-content").first();
@@ -154,6 +132,38 @@ async function panePublicKey(pane: Locator): Promise<string> {
     throw new Error(`Pane status did not include a public key: ${statusText}`);
   }
   return match[1];
+}
+
+/** Generates an identity, and waits until the browser keeps its key. */
+async function createPersistedIdentity(
+  page: Page,
+  pane: Locator,
+): Promise<string> {
+  await generateKeyPair(page, pane);
+  await waitForPaneBooted(pane);
+  await expect(
+    (await paneLogs(pane)).getByText("Local identity key package persisted"),
+  ).toBeVisible({ timeout: 20_000 });
+  return panePublicKey(pane);
+}
+
+/** The left pane boots with the identity of `publicKey`. */
+async function expectIdentity(page: Page, publicKey: string): Promise<Locator> {
+  const pane = visiblePane(page, "left");
+  await waitForPaneBooted(pane);
+  await expect
+    .poll(() => paneStatusText(pane))
+    .toContain(`Public Key: ${publicKey}`);
+  return pane;
+}
+
+async function reloadWithIdentity(
+  page: Page,
+  publicKey: string,
+): Promise<Locator> {
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await switchToWindowedDesktop(page);
+  return expectIdentity(page, publicKey);
 }
 
 test("desktop opens in tablet mode and the window toggle still works", async ({
@@ -248,22 +258,10 @@ test("mobile Back unwinds out of a document's Get Info", async ({ page }) => {
 test("windowed Back unwinds an Explorer window's route stack", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1400, height: 900 });
-  await openWindowedDesktop(page);
-
-  const pane = visiblePane(page);
-  await expect(pane).toBeVisible({ timeout: 30_000 });
-  await pane.click({ button: "right", position: { x: 120, y: 120 } });
-  await page.getByRole("button", { name: "Explorer" }).first().click();
-
-  const explorerWindow = page.locator(".window").first();
-  const toolbar = explorerWindow.locator(".window-toolbar");
+  const { explorerWindow, toolbar } = await openExplorerFromDesktop(page);
   const back = toolbar.getByRole("button", { name: "Back" });
 
   // There is no Back action until the window has route history to unwind.
-  await expect(
-    toolbar.getByRole("button", { name: "New Document" }),
-  ).toBeVisible({ timeout: 30_000 });
   await expect(back).toHaveCount(0);
 
   await toolbar.getByRole("button", { name: "New Document" }).click();
@@ -337,21 +335,9 @@ test("SQLite tables survive a hard reload", async ({ page }) => {
   await openWindowedDesktop(page);
 
   const pane = visiblePane(page, "left");
-  await generateKeyPair(page, pane);
-  await waitForPaneBooted(pane);
-  await expect(
-    (await paneLogs(pane)).getByText("Local identity key package persisted"),
-  ).toBeVisible({ timeout: 20_000 });
-  const publicKey = await panePublicKey(pane);
+  const publicKey = await createPersistedIdentity(page, pane);
 
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await switchToWindowedDesktop(page);
-
-  const reloadedPane = visiblePane(page, "left");
-  await waitForPaneBooted(reloadedPane);
-  await expect
-    .poll(() => paneStatusText(reloadedPane))
-    .toContain(`Public Key: ${publicKey}`);
+  const reloadedPane = await reloadWithIdentity(page, publicKey);
   const reloadedLogs = await paneLogs(reloadedPane);
   await expect(
     reloadedLogs.getByText("Local identity key package restored"),
@@ -374,32 +360,14 @@ test("killed worker does not poison a hard reload", async ({ page }) => {
   await openWindowedDesktop(page);
 
   const pane = visiblePane(page, "left");
-  await generateKeyPair(page, pane);
-  await waitForPaneBooted(pane);
-  const publicKey = await panePublicKey(pane);
-  await expect(
-    (await paneLogs(pane)).getByText("Local identity key package persisted"),
-  ).toBeVisible({ timeout: 20_000 });
+  const publicKey = await createPersistedIdentity(page, pane);
 
   // Restore once before forcing the crash so the assertion isolates worker
   // termination from the independent first-generation persistence race.
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await switchToWindowedDesktop(page);
-  const restoredPane = visiblePane(page, "left");
-  await waitForPaneBooted(restoredPane);
-  await expect
-    .poll(() => paneStatusText(restoredPane))
-    .toContain(`Public Key: ${publicKey}`);
+  await reloadWithIdentity(page, publicKey);
 
   await terminateLatestWorker(page);
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await switchToWindowedDesktop(page);
-
-  const reloadedPane = visiblePane(page, "left");
-  await waitForPaneBooted(reloadedPane);
-  await expect
-    .poll(() => paneStatusText(reloadedPane))
-    .toContain(`Public Key: ${publicKey}`);
+  await reloadWithIdentity(page, publicKey);
 });
 
 test("same persisted identity can boot in two tabs", async ({
@@ -416,11 +384,7 @@ test("same persisted identity can boot in two tabs", async ({
   const secondPage = await context.newPage();
   await openWindowedDesktop(secondPage);
 
-  const secondPane = visiblePane(secondPage, "left");
-  await waitForPaneBooted(secondPane);
-  await expect
-    .poll(() => paneStatusText(secondPane))
-    .toContain(`Public Key: ${publicKey}`);
+  const secondPane = await expectIdentity(secondPage, publicKey);
   await expect(
     (await paneLogs(secondPane)).getByText(
       "Local identity key package restored",
@@ -438,15 +402,7 @@ test("same persisted identity can boot in two tabs", async ({
 test("the container header kebab reaches the current folder's actions", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1400, height: 900 });
-  await openWindowedDesktop(page);
-
-  const pane = visiblePane(page);
-  await expect(pane).toBeVisible({ timeout: 30_000 });
-  await pane.click({ button: "right", position: { x: 120, y: 120 } });
-  await page.getByRole("button", { name: "Explorer" }).first().click();
-
-  const explorerWindow = page.locator(".window").first();
+  const { explorerWindow } = await openExplorerFromDesktop(page);
   const header = explorerWindow
     .locator(".explorer-detail .mini-app-header")
     .first();

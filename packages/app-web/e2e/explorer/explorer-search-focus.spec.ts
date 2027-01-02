@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { createFirstIdentity } from "../createFirstIdentity";
-import { openWindowedDesktop } from "../windowedDesktop";
+import { openExplorerWindow } from "../windowedDesktop";
 
 /*
  * Opening Explorer on a folder puts focus in that folder's search box, so
@@ -47,13 +47,6 @@ test("Explorer opened from the app nav focuses its folder search", async ({
 test("an Explorer window opens with its folder search focused", async ({
   page,
 }) => {
-  await openWindowedDesktop(page);
-  await page.locator(".pane-footer-menu-button").first().click();
-  await page
-    .locator(".menu")
-    .getByRole("button", { name: "Explorer", exact: true })
-    .click();
-  const explorerWindow = page.locator(".window").first();
-  await expect(explorerWindow).toBeVisible({ timeout: 30_000 });
+  const explorerWindow = await openExplorerWindow(page);
   await expect(folderSearch(explorerWindow)).toBeFocused({ timeout: 30_000 });
 });

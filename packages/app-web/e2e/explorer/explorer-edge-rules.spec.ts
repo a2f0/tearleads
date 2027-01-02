@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../appTest";
-import { openWindowedDesktop } from "../windowedDesktop";
+import { startNewDocument } from "../newDocument";
+import { openExplorerWindow } from "../windowedDesktop";
 
 /*
  * The Explorer's rules run to the edges of the surface that shows it, in a
@@ -54,13 +55,7 @@ async function openExplorer(
     await page.goto("/app/explorer");
     return { controls: page, scope: page.locator(SURFACE.routed) };
   }
-  await openWindowedDesktop(page);
-  await page.locator(".pane-footer-menu-button").first().click();
-  await page
-    .locator(".menu")
-    .getByRole("button", { name: "Explorer", exact: true })
-    .click();
-  const window = page.locator(".window").first();
+  const window = await openExplorerWindow(page);
   return { controls: window, scope: window };
 }
 
@@ -170,13 +165,7 @@ for (const host of ["routed", "window"] as const) {
   }) => {
     test.setTimeout(90_000);
     const { controls, scope } = await openExplorer(page, host);
-    await controls
-      .getByRole("button", { name: "New Document" })
-      .first()
-      .click();
-    await controls
-      .getByRole("button", { name: "Contact", exact: true })
-      .click();
+    await startNewDocument(controls, "Contact");
     // The first field on screen, as measureDocument takes it: the avatar's
     // hidden file input can come first once it mounts.
     await expect(

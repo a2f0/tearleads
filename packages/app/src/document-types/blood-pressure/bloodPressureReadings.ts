@@ -10,7 +10,6 @@ import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWri
 import type { RowDetailField } from "../shared/DocumentRowDetail";
 import {
   type ReadTrackerRowCell,
-  readTrackerRowCell,
   type TrackerRow,
   toTrackerRows,
   trackerDetailFields,
@@ -33,20 +32,12 @@ export function toBloodPressureReadingRows(
   rows: ReadonlyArray<DocumentRow>,
   readCell: ReadTrackerRowCell,
 ): BloodPressureReadingRow[] {
-  return toTrackerRows(rows, (row) => ({
-    diastolic: readTrackerRowCell(
-      row,
-      readCell,
-      BLOOD_PRESSURE_DIASTOLIC_FIELD,
-    ),
-    measuredAt: readTrackerRowCell(
-      row,
-      readCell,
-      BLOOD_PRESSURE_MEASURED_AT_FIELD,
-    ),
-    notes: readTrackerRowCell(row, readCell, BLOOD_PRESSURE_NOTES_FIELD),
-    pulse: readTrackerRowCell(row, readCell, BLOOD_PRESSURE_PULSE_FIELD),
-    systolic: readTrackerRowCell(row, readCell, BLOOD_PRESSURE_SYSTOLIC_FIELD),
+  return toTrackerRows(rows, readCell, (read) => ({
+    diastolic: read(BLOOD_PRESSURE_DIASTOLIC_FIELD),
+    measuredAt: read(BLOOD_PRESSURE_MEASURED_AT_FIELD),
+    notes: read(BLOOD_PRESSURE_NOTES_FIELD),
+    pulse: read(BLOOD_PRESSURE_PULSE_FIELD),
+    systolic: read(BLOOD_PRESSURE_SYSTOLIC_FIELD),
   }));
 }
 

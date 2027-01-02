@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../appTest";
-import { openWindowedDesktop } from "../windowedDesktop";
+import { startNewDocumentOnPhone } from "../newDocument";
+import { openExplorerFromDesktop } from "../windowedDesktop";
 import {
   expectActionBelowField,
   expectWindowedInputClamps,
@@ -10,45 +11,89 @@ import {
 // steps that follow it.
 test.describe.configure({ timeout: 60_000 });
 
-function visiblePane(page: Page): Locator {
-  return page.locator(".pane:not(.pane-hidden)").first();
-}
-
 function literalPattern(value: string): RegExp {
   return new RegExp(value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u");
 }
 
-async function openExplorerWindow(page: Page): Promise<{
-  explorerWindow: Locator;
-  toolbar: Locator;
-}> {
-  await page.setViewportSize({ width: 1400, height: 900 });
-  await openWindowedDesktop(page);
-
-  const pane = visiblePane(page);
-  await expect(pane).toBeVisible({ timeout: 30_000 });
-  await pane.click({ button: "right", position: { x: 120, y: 120 } });
-  await page.getByRole("button", { name: "Explorer" }).first().click();
-
-  const explorerWindow = page.locator(".window").first();
-  const toolbar = explorerWindow.locator(".window-toolbar");
-  await expect(
-    toolbar.getByRole("button", { name: "New Document" }),
-  ).toBeVisible({ timeout: 30_000 });
-  return { explorerWindow, toolbar };
+interface Tracker {
+  readonly type: ".env File" | "Blood Pressure" | "Weight";
+  /** What a row is called where one is added: "Add Entry", "Save Entry". */
+  readonly item: string;
+  /** What the first row's own controls call it: "Entry 1 actions". */
+  readonly firstRow: string;
+  readonly lastField: string;
+  readonly readRow: string;
+  readonly editRow: string;
+  readonly values: ReadonlyArray<readonly [label: string, value: string]>;
 }
 
-async function createTracker(
-  explorerWindow: Locator,
-  toolbar: Locator,
-  type: ".env File" | "Blood Pressure" | "Weight",
+const BLOOD_PRESSURE: Tracker = {
+  type: "Blood Pressure",
+  item: "Reading",
+  firstRow: "Reading 1",
+  lastField: "Reading 1 notes",
+  readRow: ".tracker-read-row",
+  editRow: ".blood-pressure-reading-row",
+  values: [
+    ["Quick add systolic", "120"],
+    ["Quick add diastolic", "80"],
+  ],
+};
+const WEIGHT: Tracker = {
+  type: "Weight",
+  item: "Entry",
+  firstRow: "Entry 1",
+  lastField: "Entry 1 notes",
+  readRow: ".tracker-read-row",
+  editRow: ".weight-entry-row",
+  values: [["Quick add weight", "180"]],
+};
+const ENV_FILE: Tracker = {
+  type: ".env File",
+  item: "Variable",
+  firstRow: "Env variable 1",
+  lastField: "Env variable 1 value",
+  readRow: ".env-file-variable-read-row",
+  editRow: ".env-file-variable-row",
+  values: [
+    ["Quick add env variable key", "API_URL"],
+    ["Quick add env variable value", "https://example.test"],
+  ],
+};
+
+async function openQuickAdd(
+  scope: Locator | Page,
+  { item }: Tracker,
 ): Promise<void> {
-  await toolbar.getByRole("button", { name: "New Document" }).click();
-  await explorerWindow
-    .getByRole("button", { name: literalPattern(type) })
-    .first()
-    .click();
-  await expect(toolbar.getByRole("button", { name: "Save" })).toBeVisible();
+  const add = scope.getByRole("button", { name: `Add ${item}` });
+  await add.click();
+  await expect(add).toHaveCount(0);
+}
+
+/** Fills and saves the quick add form, then opens the new row to edit it. */
+async function saveAndEditRow(
+  page: Page,
+  scope: Locator | Page,
+  { firstRow, item, readRow, values }: Tracker,
+): Promise<void> {
+  for (const [label, value] of values) {
+    await scope.getByLabel(label, { exact: true }).fill(value);
+  }
+  await scope.getByRole("button", { name: `Save ${item}` }).click();
+  await expect(scope.locator(readRow)).toBeVisible();
+  await scope.getByRole("button", { name: `${firstRow} actions` }).click();
+  await page.getByRole("button", { name: "Edit" }).click();
+}
+
+/** The row's actions: below its last field, in one line of their own. */
+async function expectActionsUnderRow(
+  scope: Locator,
+  { firstRow, lastField }: Tracker,
+  actions: Locator,
+): Promise<void> {
+  const row = `${firstRow.charAt(0).toLowerCase()}${firstRow.slice(1)}`;
+  await expectActionBelowField(scope, lastField, `Remove ${row}`);
+  await expectActionsShareRow(actions, `Save ${row}`, `Remove ${row}`);
 }
 
 async function expectActionsShareRow(
@@ -84,191 +129,73 @@ async function expectActionsFillRow(actions: Locator): Promise<void> {
   expect(Math.abs(saveBox.width - removeBox.width)).toBeLessThanOrEqual(1);
 }
 
-async function checkWindowedBloodPressure(
+/** Adds a row in a window, edits it, and finishes with the toolbar's Save. */
+async function checkWindowedTracker(
   explorerWindow: Locator,
   toolbar: Locator,
-) {
-  await createTracker(explorerWindow, toolbar, "Blood Pressure");
-  await explorerWindow.getByRole("button", { name: "Add Reading" }).click();
-  await expect(
-    explorerWindow.getByRole("button", { name: "Add Reading" }),
-  ).toHaveCount(0);
-  await expectWindowedInputClamps(explorerWindow, [
-    ["Quick add systolic", 7],
-    ["Quick add diastolic", 7],
-    ["Quick add pulse", 7],
-    ["Quick add measured at", 14],
-  ]);
-  await explorerWindow.getByLabel("Quick add systolic").fill("120");
-  await explorerWindow.getByLabel("Quick add diastolic").fill("80");
-  await explorerWindow.getByRole("button", { name: "Save Reading" }).click();
-  await expect(explorerWindow.locator(".tracker-read-row")).toBeVisible();
+  tracker: Tracker,
+  clamps: ReadonlyArray<readonly [label: string, capRem: number]>,
+): Promise<void> {
+  const save = toolbar.getByRole("button", { name: "Save" });
+  await toolbar.getByRole("button", { name: "New Document" }).click();
   await explorerWindow
-    .getByRole("button", { name: "Reading 1 actions" })
-    .click();
-  await explorerWindow.page().getByRole("button", { name: "Edit" }).click();
-  await expectActionBelowField(
-    explorerWindow,
-    "Reading 1 notes",
-    "Remove reading 1",
-  );
-  const readingActions = explorerWindow
-    .locator(".blood-pressure-reading-row")
+    .getByRole("button", { name: literalPattern(tracker.type) })
     .first()
-    .locator(".tracker-row-actions");
-  await expectActionsShareRow(
-    readingActions,
-    "Save reading 1",
-    "Remove reading 1",
-  );
-  await readingActions.getByRole("button", { name: "Save reading 1" }).click();
-  await expect(explorerWindow.locator(".tracker-read-row")).toBeVisible();
-  await expect(toolbar.getByRole("button", { name: "Save" })).toBeVisible();
-  await toolbar.getByRole("button", { name: "Save" }).click();
-  await expect(toolbar.getByRole("button", { name: "Edit" })).toBeVisible();
-}
-
-async function checkWindowedWeight(explorerWindow: Locator, toolbar: Locator) {
-  await toolbar.getByRole("button", { name: "Back" }).click();
-  await createTracker(explorerWindow, toolbar, "Weight");
-  await explorerWindow.getByRole("button", { name: "Add Entry" }).click();
-  await expect(
-    explorerWindow.getByRole("button", { name: "Add Entry" }),
-  ).toHaveCount(0);
-  await expectWindowedInputClamps(explorerWindow, [
-    ["Quick add weight", 7],
-    ["Quick add measured at", 14],
-  ]);
-  await explorerWindow.getByLabel("Quick add weight").fill("180");
-  await explorerWindow.getByRole("button", { name: "Save Entry" }).click();
-  await expect(explorerWindow.locator(".tracker-read-row")).toBeVisible();
-  await explorerWindow.getByRole("button", { name: "Entry 1 actions" }).click();
-  await explorerWindow.page().getByRole("button", { name: "Edit" }).click();
-  await expectActionBelowField(
-    explorerWindow,
-    "Entry 1 notes",
-    "Remove entry 1",
-  );
-  const entryActions = explorerWindow
-    .locator(".weight-entry-row")
-    .locator(".tracker-row-actions");
-  await expectActionsShareRow(entryActions, "Save entry 1", "Remove entry 1");
-  await entryActions.getByRole("button", { name: "Save entry 1" }).click();
-  await expect(explorerWindow.locator(".tracker-read-row")).toBeVisible();
-  await expect(toolbar.getByRole("button", { name: "Save" })).toBeVisible();
-  await toolbar.getByRole("button", { name: "Save" }).click();
-  await expect(toolbar.getByRole("button", { name: "Edit" })).toBeVisible();
-}
-
-async function checkWindowedEnvFile(explorerWindow: Locator, toolbar: Locator) {
-  await toolbar.getByRole("button", { name: "Back" }).click();
-  await createTracker(explorerWindow, toolbar, ".env File");
-  await explorerWindow.getByRole("button", { name: "Add Variable" }).click();
-  await expect(
-    explorerWindow.getByRole("button", { name: "Add Variable" }),
-  ).toHaveCount(0);
-  await explorerWindow.getByLabel("Quick add env variable key").fill("API_URL");
-  await explorerWindow
-    .getByLabel("Quick add env variable value", { exact: true })
-    .fill("https://example.test");
-  await explorerWindow.getByRole("button", { name: "Save Variable" }).click();
-  await expect(
-    explorerWindow.locator(".env-file-variable-read-row"),
-  ).toBeVisible();
-  await explorerWindow
-    .getByRole("button", { name: "Env variable 1 actions" })
     .click();
-  await explorerWindow.page().getByRole("button", { name: "Edit" }).click();
-  await expectActionBelowField(
-    explorerWindow,
-    "Env variable 1 value",
-    "Remove env variable 1",
-  );
-  const variableActions = explorerWindow
-    .locator(".env-file-variable-row")
-    .first()
+  await expect(save).toBeVisible();
+  await openQuickAdd(explorerWindow, tracker);
+  await expectWindowedInputClamps(explorerWindow, clamps);
+  await saveAndEditRow(explorerWindow.page(), explorerWindow, tracker);
+
+  const actions = explorerWindow
+    .locator(tracker.editRow)
     .locator(".tracker-row-actions");
-  await expectActionsShareRow(
-    variableActions,
-    "Save env variable 1",
-    "Remove env variable 1",
-  );
-  await variableActions
-    .getByRole("button", { name: "Save env variable 1" })
+  await expectActionsUnderRow(explorerWindow, tracker, actions);
+  await actions
+    .getByRole("button", { name: `Save ${tracker.firstRow}` })
     .click();
-  await expect(
-    explorerWindow.locator(".env-file-variable-read-row"),
-  ).toBeVisible();
-  await expect(toolbar.getByRole("button", { name: "Save" })).toBeVisible();
-  await toolbar.getByRole("button", { name: "Save" }).click();
+  await expect(explorerWindow.locator(tracker.readRow)).toBeVisible();
+  await expect(save).toBeVisible();
+  await save.click();
   await expect(toolbar.getByRole("button", { name: "Edit" })).toBeVisible();
 }
 
 test("windowed health trackers share compact fields and finish actions", async ({
   page,
 }) => {
-  const { explorerWindow, toolbar } = await openExplorerWindow(page);
-  await checkWindowedBloodPressure(explorerWindow, toolbar);
-  await checkWindowedWeight(explorerWindow, toolbar);
-  await checkWindowedEnvFile(explorerWindow, toolbar);
+  const { explorerWindow, toolbar } = await openExplorerFromDesktop(page);
+  const back = toolbar.getByRole("button", { name: "Back" });
+  await checkWindowedTracker(explorerWindow, toolbar, BLOOD_PRESSURE, [
+    ["Quick add systolic", 7],
+    ["Quick add diastolic", 7],
+    ["Quick add pulse", 7],
+    ["Quick add measured at", 14],
+  ]);
+  await back.click();
+  await checkWindowedTracker(explorerWindow, toolbar, WEIGHT, [
+    ["Quick add weight", 7],
+    ["Quick add measured at", 14],
+  ]);
+  await back.click();
+  await checkWindowedTracker(explorerWindow, toolbar, ENV_FILE, []);
 });
 
-test("mobile tracker actions span their rows", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/app/explorer");
+for (const [title, tracker] of [
+  ["mobile tracker actions span their rows", WEIGHT],
+  // A variable needs only its key.
+  [
+    "mobile env variable actions span their row",
+    { ...ENV_FILE, values: [["Quick add env variable key", "API_TOKEN"]] },
+  ],
+] as const) {
+  test(title, async ({ page }) => {
+    await startNewDocumentOnPhone(page, literalPattern(tracker.type));
+    await openQuickAdd(page, tracker);
+    await saveAndEditRow(page, page, tracker);
 
-  const newDocument = page.getByRole("button", { name: "New Document" });
-  await expect(newDocument).toBeVisible({ timeout: 30_000 });
-  await newDocument.click();
-  await page
-    .getByRole("button", { name: /Weight/u })
-    .first()
-    .click();
-  await page.getByRole("button", { name: "Add Entry" }).click();
-  await expect(page.getByRole("button", { name: "Add Entry" })).toHaveCount(0);
-  await page.getByLabel("Quick add weight").fill("180");
-  await page.getByRole("button", { name: "Save Entry" }).click();
-  await page.getByRole("button", { name: "Entry 1 actions" }).click();
-  await page.getByRole("button", { name: "Edit" }).click();
-
-  const row = page.locator(".weight-entry-row").first();
-  const rowActions = row.locator(".tracker-row-actions");
-  await expectActionBelowField(row, "Entry 1 notes", "Remove entry 1");
-  await expectActionsShareRow(rowActions, "Save entry 1", "Remove entry 1");
-  await expectActionsFillRow(rowActions);
-});
-
-test("mobile env variable actions span their row", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/app/explorer");
-
-  const newDocument = page.getByRole("button", { name: "New Document" });
-  await expect(newDocument).toBeVisible({ timeout: 30_000 });
-  await newDocument.click();
-  await page
-    .getByRole("button", { name: literalPattern(".env File") })
-    .first()
-    .click();
-  await page.getByRole("button", { name: "Add Variable" }).click();
-  await expect(page.getByRole("button", { name: "Add Variable" })).toHaveCount(
-    0,
-  );
-  await page.getByLabel("Quick add env variable key").fill("API_TOKEN");
-  await page.getByRole("button", { name: "Save Variable" }).click();
-  await page.getByRole("button", { name: "Env variable 1 actions" }).click();
-  await page.getByRole("button", { name: "Edit" }).click();
-
-  const row = page.locator(".env-file-variable-row").first();
-  const rowActions = row.locator(".tracker-row-actions");
-  await expectActionBelowField(
-    row,
-    "Env variable 1 value",
-    "Remove env variable 1",
-  );
-  await expectActionsShareRow(
-    rowActions,
-    "Save env variable 1",
-    "Remove env variable 1",
-  );
-  await expectActionsFillRow(rowActions);
-});
+    const row = page.locator(tracker.editRow).first();
+    const actions = row.locator(".tracker-row-actions");
+    await expectActionsUnderRow(row, tracker, actions);
+    await expectActionsFillRow(actions);
+  });
+}

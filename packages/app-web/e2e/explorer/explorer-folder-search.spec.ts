@@ -1,5 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../appTest";
+import { boxOf } from "../domMeasure";
+import { createNote } from "../newDocument";
 
 /*
  * Explorer searches the open folder from its header. The search box sits at
@@ -11,22 +13,8 @@ import { expect, test } from "../appTest";
 
 const NOTE_TEXT = "Zebra migration plan";
 
-async function boxOf(locator: Locator) {
-  const box = await locator.boundingBox();
-  if (!box) {
-    throw new Error("Expected a rendered box.");
-  }
-  return box;
-}
-
 async function createNoteInOpenFolder(page: Page): Promise<void> {
-  await page
-    .getByRole("button", { name: "New Document" })
-    .first()
-    .click({ timeout: 30_000 });
-  await page.getByRole("button", { name: "Note", exact: true }).click();
-  const editor = page.getByRole("textbox", { name: "Notes editor" });
-  await expect(editor).toBeEditable({ timeout: 30_000 });
+  const editor = await createNote(page);
   await editor.pressSequentially(NOTE_TEXT);
 }
 

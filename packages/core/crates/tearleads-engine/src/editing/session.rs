@@ -89,12 +89,6 @@ impl DocumentSession {
         }
     }
 
-    /// Returns the explicit deferred-search-index state for this session.
-    #[must_use]
-    pub const fn search_index_state(&self) -> SessionSearchIndexState {
-        self.search_index
-    }
-
     /// Returns the explicit lifecycle state for this session.
     #[must_use]
     pub const fn lifecycle(&self) -> DocumentSessionLifecycle {

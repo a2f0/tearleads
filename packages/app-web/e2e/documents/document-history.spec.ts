@@ -5,6 +5,7 @@ import { measureAttached } from "../domMeasure";
 import { createFolder, createNote } from "../explorer/signedInGetInfo";
 import { SIGNED_IN_APP_URL } from "../signedInServer";
 import { themeForeground } from "../themeForeground";
+import { addresses, createContact } from "./contactPage";
 
 /*
  * Explorer History on a phone: a timeline (transport buttons, a slider over
@@ -22,19 +23,8 @@ test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 const TOUCH_TARGET = 44;
 const STREET = "17 Maple Street";
 
-function addresses(page: Page): Locator {
-  return page.getByRole("region", { name: "Addresses", exact: true });
-}
-
 async function createContactWithAddress(page: Page, name: string) {
-  await page.goto("/app/contacts/new");
-  await page.getByLabel("Nickname", { exact: true }).fill(name);
-  await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(page).toHaveURL(/\/app\/contacts\/contact\/[^/]+$/u);
-  await expect(
-    page.getByRole("button", { name: "Edit", exact: true }),
-  ).toBeVisible();
-  await expect(addresses(page)).toHaveCount(0);
+  await createContact(page, name);
   // History keeps one step per second of edits: let the creation's second
   // pass so the address is a step of its own.
   await page.waitForTimeout(2100);
@@ -78,6 +68,31 @@ async function expectSettled(page: Page) {
     "aria-busy",
     "false",
   );
+}
+
+async function openHistory(page: Page) {
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await expect(slider(page)).toBeVisible();
+  await expectSettled(page);
+}
+
+/** The contact is on screen as it was before it had an address. */
+async function expectNoAddress(page: Page) {
+  await expect(page.locator(".contact-document-fields")).toBeVisible();
+  await expect(addresses(page)).toHaveCount(0);
+}
+
+/** Steps back until the address is gone. Returns the newest step. */
+async function stepBackToNoAddress(page: Page): Promise<number> {
+  const lastStop = Number(await slider(page).getAttribute("max"));
+  expect(lastStop).toBeGreaterThanOrEqual(1);
+  for (let steps = 0; steps < lastStop; steps += 1) {
+    if ((await addresses(page).getByText(STREET).count()) === 0) break;
+    await page.getByRole("button", { name: "Previous change" }).click();
+    await expectSettled(page);
+  }
+  await expectNoAddress(page);
+  return lastStop;
 }
 
 interface TimelineGeometry {
@@ -135,10 +150,8 @@ test("History fits a phone: touch-sized controls above the document, nothing ove
   await createContactWithAddress(page, name);
   await openExplorerContact(page, name);
 
-  await page.getByRole("button", { name: "History", exact: true }).click();
+  await openHistory(page);
   await expect(page).toHaveURL(/\/documents\/[^/]+\/history$/u);
-  await expect(slider(page)).toBeVisible();
-  await expectSettled(page);
 
   const geometry = await measureTimeline(page);
   expect(geometry.controls.map((control) => control.name)).toEqual([
@@ -167,8 +180,7 @@ test("History fits a phone: touch-sized controls above the document, nothing ove
   await slider(page).tap({ position: { x: 2, y: 4 } });
   await expect(slider(page)).toHaveValue("0");
   await expectSettled(page);
-  await expect(page.locator(".contact-document-fields")).toBeVisible();
-  await expect(addresses(page)).toHaveCount(0);
+  await expectNoAddress(page);
   const box = await slider(page).boundingBox();
   if (!box) throw new Error("Expected a visible History slider");
   const touch = await page.context().newCDPSession(page);
@@ -201,9 +213,7 @@ test("History steps back to an earlier version and restores it", async ({
   const name = `History Restore ${Date.now()}`;
   await createContactWithAddress(page, name);
   await openExplorerContact(page, name);
-  await page.getByRole("button", { name: "History", exact: true }).click();
-  await expect(slider(page)).toBeVisible();
-  await expectSettled(page);
+  await openHistory(page);
   const historyUrl = page.url();
 
   // The newest step is the document as it is.
@@ -216,16 +226,7 @@ test("History steps back to an earlier version and restores it", async ({
     0,
   );
 
-  const lastStop = Number(await slider(page).getAttribute("max"));
-  expect(lastStop).toBeGreaterThanOrEqual(1);
-  // Step back until the address is gone.
-  for (let steps = 0; steps < lastStop; steps += 1) {
-    if ((await addresses(page).getByText(STREET).count()) === 0) break;
-    await page.getByRole("button", { name: "Previous change" }).click();
-    await expectSettled(page);
-  }
-  await expect(page.locator(".contact-document-fields")).toBeVisible();
-  await expect(addresses(page)).toHaveCount(0);
+  const lastStop = await stepBackToNoAddress(page);
 
   // A restore within a second of the edit before it would share that edit's
   // step; a person never restores that fast, but this test does.
@@ -241,16 +242,14 @@ test("History steps back to an earlier version and restores it", async ({
     .poll(async () => Number(await slider(page).getAttribute("max")))
     .toBeGreaterThan(lastStop);
   await expectSettled(page);
-  await expect(page.locator(".contact-document-fields")).toBeVisible();
-  await expect(addresses(page)).toHaveCount(0);
+  await expectNoAddress(page);
 
   // The live document holds the restored version, and it survives a reload.
   await page.reload();
   await expect(page).toHaveURL(historyUrl);
   await expect(slider(page)).toBeVisible();
   await expectSettled(page);
-  await expect(page.locator(".contact-document-fields")).toBeVisible();
-  await expect(addresses(page)).toHaveCount(0);
+  await expectNoAddress(page);
 });
 
 test("History saves an earlier version as a separate document", async ({
@@ -260,20 +259,9 @@ test("History saves an earlier version as a separate document", async ({
   await createContactWithAddress(page, name);
   await openExplorerContact(page, name);
   const documentUrl = page.url();
-  await page.getByRole("button", { name: "History", exact: true }).click();
-  await expect(slider(page)).toBeVisible();
-  await expectSettled(page);
+  await openHistory(page);
 
-  const lastStop = Number(await slider(page).getAttribute("max"));
-  expect(lastStop).toBeGreaterThanOrEqual(1);
-  // Step back until the address is gone.
-  for (let steps = 0; steps < lastStop; steps += 1) {
-    if ((await addresses(page).getByText(STREET).count()) === 0) break;
-    await page.getByRole("button", { name: "Previous change" }).click();
-    await expectSettled(page);
-  }
-  await expect(page.locator(".contact-document-fields")).toBeVisible();
-  await expect(addresses(page)).toHaveCount(0);
+  const lastStop = await stepBackToNoAddress(page);
 
   // Restore and Save as copy share a row that fits the phone.
   const actions = page.locator(".explorer-document-history-actions button");
@@ -304,13 +292,11 @@ test("History saves an earlier version as a separate document", async ({
     /\/app\/explorer\/containers\/[^/]+\/documents\/[^/]+$/u,
   );
   expect(page.url()).not.toBe(documentUrl);
-  await expect(page.locator(".contact-document-fields")).toBeVisible();
-  await expect(addresses(page)).toHaveCount(0);
+  await expectNoAddress(page);
 
   // Both survive a reload: the copy without the address, the original with.
   await page.reload();
-  await expect(page.locator(".contact-document-fields")).toBeVisible();
-  await expect(addresses(page)).toHaveCount(0);
+  await expectNoAddress(page);
   await page.goto(documentUrl);
   await expect(addresses(page).getByText(STREET)).toBeVisible();
 });

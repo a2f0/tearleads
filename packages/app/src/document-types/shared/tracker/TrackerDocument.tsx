@@ -4,57 +4,74 @@ import { useStructuredDocumentEditAction } from "../structured/StructuredDocumen
 import type { TrackerRow } from "./trackerRows";
 import { type AddTrackerRow, useSavedTrackerRows } from "./useSavedTrackerRows";
 
-interface TrackerRenderContext {
+/** The form that adds a row. */
+export interface TrackerQuickAddProps<QuickEntry> {
   controlsDisabled: boolean;
+  onAddRow: AddTrackerRow<QuickEntry>;
   onPendingChange: (pending: boolean) => void;
 }
 
-interface TrackerDocumentProps<Row extends TrackerRow, QuickEntry> {
+/** One row being edited. `Field` names the cells its inputs write. */
+export interface TrackerEditRowProps<Row, Field extends string = string> {
+  controlsDisabled: boolean;
+  index: number;
+  onRemove: () => void;
+  onSave: () => void;
+  onUpdate: (field: Field, value: string) => void;
+  row: Row;
+}
+
+/** One saved row while the document is being edited. */
+export interface TrackerReadRowProps<Row> {
+  currentAuthorId: string | null;
+  index: number;
+  onEnterEdit?: (() => void) | undefined;
+  /** The row before this one in the document. */
+  previous?: Row | undefined;
+  resolveRowWriter?: RowWriterResolver | undefined;
+  row: Row;
+}
+
+/** Every row of a document that is not being edited. */
+export interface TrackerReadTableProps<Row> {
+  currentAuthorId: string | null;
+  onEnterEdit?: ((id: string) => void) | undefined;
+  resolveRowWriter?: RowWriterResolver | undefined;
+  rows: ReadonlyArray<Row>;
+}
+
+/** What a tracker shows, and where its edits go. */
+export interface TrackerFieldsProps<Row extends TrackerRow, QuickEntry> {
   currentAuthorId?: string | null;
   disabled?: boolean | undefined;
   editingRowId?: string | null | undefined;
+  isEditing?: boolean | undefined;
+  onAddRow: AddTrackerRow<QuickEntry>;
+  onEnterEdit?: ((id: string) => void) | undefined;
+  onRemoveRow: (id: string) => void;
+  onToggleEditing: () => void;
+  onUpdateRow: (id: string, field: string, value: string) => void;
+  ready: boolean;
+  resolveRowWriter?: RowWriterResolver | undefined;
+  rows: ReadonlyArray<Row>;
+}
+
+interface TrackerDocumentProps<Row extends TrackerRow, QuickEntry>
+  extends TrackerFieldsProps<Row, QuickEntry> {
   editActionId: string;
   emptyLabel: string;
   graph?: ReactNode;
-  isEditing?: boolean | undefined;
   listLabel: string;
-  onAddRow: AddTrackerRow<QuickEntry>;
-  onEnterEdit?: ((id: string) => void) | undefined;
-  onToggleEditing: () => void;
   /**
    * The document's own fields in read mode, above the graph and entries. Edit
    * mode shows them through `renderEditFields`.
    */
   readSummary?: ReactNode;
-  ready: boolean;
-  renderEditRow: (
-    row: Row,
-    index: number,
-    context: TrackerRenderContext & { onSave: () => void },
-  ) => ReactNode;
   renderEditFields: (controlsDisabled: boolean) => ReactNode;
-  renderQuickAdd: (
-    context: TrackerRenderContext & {
-      onAddRow: AddTrackerRow<QuickEntry>;
-    },
-  ) => ReactNode;
-  renderReadRow: (
-    row: Row,
-    index: number,
-    rows: ReadonlyArray<Row>,
-    context: {
-      currentAuthorId: string | null;
-      onEnterEdit: () => void;
-      resolveRowWriter?: RowWriterResolver | undefined;
-    },
-  ) => ReactNode;
-  renderReadTable: (context: {
-    currentAuthorId: string | null;
-    onEnterEdit?: ((id: string) => void) | undefined;
-    resolveRowWriter?: RowWriterResolver | undefined;
-  }) => ReactNode;
-  resolveRowWriter?: RowWriterResolver | undefined;
-  rows: ReadonlyArray<Row>;
+  renderEditRow: (props: TrackerEditRowProps<Row>) => ReactNode;
+  renderQuickAdd: (props: TrackerQuickAddProps<QuickEntry>) => ReactNode;
+  renderReadRow: (props: TrackerReadRowProps<Row>) => ReactNode;
+  renderReadTable: (props: TrackerReadTableProps<Row>) => ReactNode;
 }
 
 function TrackerEditFields<Row extends TrackerRow, QuickEntry>(
@@ -77,6 +94,8 @@ function TrackerEditFields<Row extends TrackerRow, QuickEntry>(
     listLabel,
     onAddRow,
     onPendingChange,
+    onRemoveRow,
+    onUpdateRow,
     renderEditRow,
     renderEditFields,
     renderQuickAdd,
@@ -109,15 +128,21 @@ function TrackerEditFields<Row extends TrackerRow, QuickEntry>(
         {rows.map((row, index) => (
           <Fragment key={row.id}>
             {isRowSaved(row.id)
-              ? renderReadRow(row, index, rows, {
+              ? renderReadRow({
                   currentAuthorId,
+                  index,
                   onEnterEdit: () => setRowSaved(row.id, false),
+                  previous: rows[index - 1],
                   resolveRowWriter,
+                  row,
                 })
-              : renderEditRow(row, index, {
+              : renderEditRow({
                   controlsDisabled,
-                  onPendingChange,
+                  index,
+                  onRemove: () => onRemoveRow(row.id),
                   onSave: () => setRowSaved(row.id, true),
+                  onUpdate: (field, value) => onUpdateRow(row.id, field, value),
+                  row,
                 })}
           </Fragment>
         ))}
@@ -178,6 +203,7 @@ function TrackerReadFields<Row extends TrackerRow, QuickEntry>(
               currentAuthorId,
               onEnterEdit: entryPending ? undefined : onEnterEdit,
               resolveRowWriter,
+              rows,
             })}
         <div className="tracker-entry-list-footer">{rows.length} entries</div>
       </section>

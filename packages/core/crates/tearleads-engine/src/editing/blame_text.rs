@@ -9,8 +9,8 @@ use crate::crdt::document_shape::DOCUMENT_TEXT_KEY;
 
 use super::blame::OpIdResolver;
 use super::blame_types::{
-    CharacterOpId, DocumentAttributionInterval, DocumentBlameRange, DocumentCharacterBlame,
-    DocumentCharacterBlameSummary, DocumentTextBlameSummary, OpIdAttribution, TextCharBlameSource,
+    DocumentAttributionInterval, DocumentBlameRange, DocumentCharacterBlame,
+    DocumentCharacterBlameSummary, DocumentTextBlameSummary, OpIdAttribution,
 };
 use super::error::EditingError;
 
@@ -268,110 +268,4 @@ pub fn summarize_text_blame_from_doc(
         )?;
     }
     Ok(Some(acc.finish()))
-}
-
-fn append_chunk_char_op_ids(
-    text: &LoroText,
-    slice: &str,
-    unicode_start: usize,
-    char_len: usize,
-    code_points: &mut Vec<char>,
-    op_ids: &mut Vec<CharacterOpId>,
-) -> Result<(), EditingError> {
-    if char_len == 0 {
-        return Ok(());
-    }
-    let (start_peer, start_counter) = cursor_op_id(text, unicode_start)?;
-    if char_len == 1 {
-        let peer_id = start_peer.to_string();
-        for ch in slice.chars() {
-            code_points.push(ch);
-            op_ids.push(CharacterOpId {
-                peer_id: peer_id.clone(),
-                counter: start_counter,
-            });
-        }
-        return Ok(());
-    }
-    let (end_peer, end_counter) = cursor_op_id(text, unicode_start + char_len - 1)?;
-    let expected_end = i64::from(start_counter) + i64::try_from(char_len - 1).unwrap_or(i64::MAX);
-    if end_peer == start_peer && i64::from(end_counter) == expected_end {
-        let peer_id = start_peer.to_string();
-        for (offset, ch) in slice.chars().enumerate() {
-            code_points.push(ch);
-            op_ids.push(CharacterOpId {
-                peer_id: peer_id.clone(),
-                counter: start_counter.saturating_add(i32::try_from(offset).unwrap_or(0)),
-            });
-        }
-        return Ok(());
-    }
-    let mid = char_len / 2;
-    let (left, right) = split_str_at_char(slice, mid);
-    append_chunk_char_op_ids(text, left, unicode_start, mid, code_points, op_ids)?;
-    append_chunk_char_op_ids(
-        text,
-        right,
-        unicode_start + mid,
-        char_len - mid,
-        code_points,
-        op_ids,
-    )
-}
-
-/// Extracts per-code-point `(peer_id, counter)` op IDs from `doc.get_text("text")`
-/// using span-based chunk cursor extraction. Returns `Ok(None)` only when an
-/// explicit `max_utf16_chars` bound is exceeded.
-///
-/// # Errors
-/// Returns [`EditingError::InvalidInput`] if a live code point has no op ID.
-pub fn extract_text_char_blame_source(
-    doc: &LoroDoc,
-    max_utf16_chars: Option<usize>,
-) -> Result<Option<TextCharBlameSource>, EditingError> {
-    let text = doc.get_text(DOCUMENT_TEXT_KEY);
-    if let Some(limit) = max_utf16_chars
-        && text.len_utf16() > limit
-    {
-        return Ok(None);
-    }
-    let (full, chunks) = collect_text_chunks(&text);
-    let mut code_points = Vec::with_capacity(full.chars().count());
-    let mut op_ids = Vec::with_capacity(code_points.capacity());
-    for chunk in chunks {
-        let slice = full.get(chunk.byte_start..chunk.byte_end).unwrap_or("");
-        append_chunk_char_op_ids(
-            &text,
-            slice,
-            chunk.unicode_start,
-            chunk.char_len,
-            &mut code_points,
-            &mut op_ids,
-        )?;
-    }
-    Ok(Some(TextCharBlameSource {
-        code_points,
-        op_ids,
-    }))
-}
-
-/// Derives per-writer character counts and coalesced prose blame ranges in one
-/// pass (`summarizeDocumentBlame`).
-#[must_use]
-pub fn summarize_document_blame(
-    source: &TextCharBlameSource,
-    segments: &[DocumentAttributionInterval],
-) -> DocumentTextBlameSummary {
-    let resolver = OpIdResolver::new(segments);
-    let mut acc = TextBlameAccumulator::new();
-    let mut buf = [0u8; 4];
-    for (idx, &ch) in source.code_points.iter().enumerate() {
-        let attr = source
-            .op_ids
-            .get(idx)
-            .and_then(|op| resolver.resolve(&op.peer_id, op.counter));
-        let ch_str = ch.encode_utf8(&mut buf);
-        acc.push_span(idx, 1, ch_str, attr);
-    }
-    acc.finish()
 }
