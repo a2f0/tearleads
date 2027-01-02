@@ -364,3 +364,7 @@ fn unwrap_head_epoch_secret(
         .map_err(|_| SyncError::crypto("unwrapped user key epoch secret is not 32 bytes"))?;
     Ok(Zeroizing::new(head_secret_arr))
 }
+
+#[cfg(test)]
+#[path = "device_keys_tests.rs"]
+mod tests;

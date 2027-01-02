@@ -66,6 +66,43 @@ fn sign_group(
     draft.sign(seed, &actor.author, &actor.target)
 }
 
+/// The policy of `org-1`, which `founder` founds with `admins` as its Admins group.
+pub(super) fn organization_of(
+    founder: &TestActor,
+    admins: &PrincipalHeadRef,
+) -> SignedPrincipalPolicyOutput {
+    let (author, target) = (&founder.author, &founder.target);
+    build_initial_organization_policy(
+        &mut TestRng(0x91),
+        &PrincipalSigner {
+            user_id: &author.signer_user_id,
+            device_id: "root",
+            signing_public_key: &author.signer_public_key,
+            signing_secret_key: &author.signer_secret_key,
+            checkpoints: RecipientCheckpoints::none(),
+        },
+        &InitialOrgPolicyInput {
+            organization_id: "org-1",
+            admin_group_id: &admins.principal_id,
+            member_group_id: "grp-members",
+            group_heads: &[admins.clone(), group_head("grp-members", "c", "d")],
+            founder_projection: &PrincipalProjectionEntry {
+                user_id: author.signer_user_id.clone(),
+                role: "admin".to_owned(),
+                identity_bundle_fingerprint: "a".repeat(64),
+            },
+            founder_target: &MemberEncryptionTarget {
+                user_id: target.user_id.clone(),
+                user_device_state_hash: target.user_device_state_hash.clone(),
+                user_key_epoch: u64::from(target.user_key_epoch),
+                public_key: target.public_key.clone(),
+            },
+            signed_at: "2026-04-07T00:00:00.000Z",
+        },
+    )
+    .unwrap()
+}
+
 fn group_head(group_id: &str, state_hash: &str, key_fingerprint: &str) -> PrincipalHeadRef {
     PrincipalHeadRef {
         principal_type: "group".to_owned(),
@@ -148,35 +185,7 @@ fn policy_warmup_reads_the_authority_that_the_organization_names() {
 
     let admins = sign_group(&actor, "grp-auth", None, 0x92);
     let custom = sign_group(&actor, "grp-custom", Some(&admins.head), 0x93);
-    let organization = build_initial_organization_policy(
-        &mut rng,
-        &PrincipalSigner {
-            user_id: "alice",
-            device_id: "root",
-            signing_public_key: &actor.author.signer_public_key,
-            signing_secret_key: &actor.author.signer_secret_key,
-            checkpoints: RecipientCheckpoints::none(),
-        },
-        &InitialOrgPolicyInput {
-            organization_id: "org-1",
-            admin_group_id: "grp-auth",
-            member_group_id: "grp-members",
-            group_heads: &[admins.head.clone(), group_head("grp-members", "c", "d")],
-            founder_projection: &PrincipalProjectionEntry {
-                user_id: "alice".to_owned(),
-                role: "admin".to_owned(),
-                identity_bundle_fingerprint: "a".repeat(64),
-            },
-            founder_target: &MemberEncryptionTarget {
-                user_id: "alice".to_owned(),
-                user_device_state_hash: actor.target.user_device_state_hash.clone(),
-                user_key_epoch: u64::from(actor.target.user_key_epoch),
-                public_key: actor.target.public_key.clone(),
-            },
-            signed_at: "2026-04-07T00:00:00.000Z",
-        },
-    )
-    .unwrap();
+    let organization = organization_of(&actor, &admins.head);
     let mut server = MockRosterHttp::new();
     server.register_policy("organization", "org-1", &[&organization]);
     let org_bundle = &server.policies["/principals/organization/org-1/policy"];

@@ -106,6 +106,28 @@ fn policy_history_rejects_pinned_head_mismatch_and_cross_page_drift() {
 }
 
 #[test]
+fn policy_history_refuses_a_forged_signature_and_stores_nothing() {
+    let mut fx = AdminHistoryFixture::new("admin-ph-forged", "ph-forged.db", 63, 0xE3);
+    let mut forged = chain_entry(&fx.g2);
+    forged["state"]["signature"] = fx.g1.request_json["state"]["signature"].clone();
+    let page = history_page_json(&fx.g3, &[chain_entry(&fx.g1), forged], 0, None);
+    let target = HistoryFetchTarget::group(&fx.signers, None, NOW_EPOCH_MS);
+    let answers = vec![json_resp(200, &page)];
+    let (refused, _) = fetch_principal_history_scripted(&mut fx.db, &fx.clock, answers, &target);
+    let refused = refused.unwrap_err();
+    assert!(
+        matches!(
+            &refused,
+            SyncError::Keying(r) if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::SignatureMismatch)
+        ),
+        "{refused:?}"
+    );
+    for table in ["principal_history_entries", "principal_history_prefixes"] {
+        assert_eq!(count_table_rows(&mut fx.db, table), 0, "{table}");
+    }
+}
+
+#[test]
 fn policy_history_finalize_rolls_back_atomically_on_checkpoint_failure_and_rejects_partial_override()
  {
     let mut fx = AdminHistoryFixture::new("admin-ph-atomic", "ph-atomic.db", 62, 0xE2);

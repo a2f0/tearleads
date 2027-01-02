@@ -169,3 +169,7 @@ fn verify_bundle_delta(delta: HistoryRun<'_>) -> Result<(), SyncError> {
     let _accepted = accepted?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "principal_sync_resume_tests.rs"]
+mod tests;
