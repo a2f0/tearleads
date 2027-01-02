@@ -9,30 +9,22 @@ use tearleads_client::repos::verdicts::{
 };
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::sync_document_voids_tests::{
-    WireUpdateTarget, build_encrypted_wire_update, build_partial_taint_loro_blob, make_apply_input,
-    make_doc_auths, make_single_dek, make_valid_note_update_bytes, make_writer_keys,
-    seed_own_peer_tail, single_page_resp,
+    build_partial_taint_loro_blob, make_valid_note_update_bytes, seed_own_peer_tail,
 };
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
+use super::written_document::{WrittenDocument, authorizations, single_page_resp, writer_keys};
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::crdt::{create_document_with_peer_id, encode_version_vector};
-use crate::materializer::DocumentMaterializationInput;
 use crate::sync::SyncError;
 use crate::sync::document_pull::{
     ApplyPulledPageInput, DOCUMENT_VERDICT_JUDGE, judge_and_apply_pulled_document_page,
 };
-use crate::sync::document_sync_wire::{
-    DocumentSyncResponseWire, DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence,
-    WriterKeyMap,
-};
 use crate::sync::document_write::{DocumentCreatePlanExpectation, create_document_on_server};
-use crate::sync::projections_logs::RecoveredDocumentDeks;
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_document_stub};
+use crate::test_support::{FixedClock, TempTestDir, open_chacha_db, seed_document_stub};
 
 struct TransientIoCryptoPort;
 
@@ -66,67 +58,7 @@ impl BulkCryptoPort for TransientIoCryptoPort {
     }
 }
 
-struct DocGuardFixture {
-    db: NativeSqliteConnection,
-    pub_k: Vec<u8>,
-    deks: RecoveredDocumentDeks,
-    update: DocumentSyncUpdateWire,
-    resp: DocumentSyncResponseWire,
-    // Keep last so `db` drops before `TempTestDir` cleans up.
-    _dir: TempTestDir,
-}
-
-impl DocGuardFixture {
-    fn new(dir_prefix: &str, db_name: &str, (db_seed, rng_seed, key_seed): (u8, u8, u8)) -> Self {
-        let dir = TempTestDir::new(dir_prefix);
-        let db = open_chacha_db(&dir, db_name, db_seed);
-        let mut rng = TestRng(rng_seed);
-        let (pub_k, priv_k) = ml_dsa87_keygen(&[key_seed; 32]).unwrap();
-        let real_dek = [0x8b_u8; 32];
-        let deks = make_single_dek(real_dek);
-        let valid_bytes = make_valid_note_update_bytes();
-        let update = build_encrypted_wire_update(
-            &mut rng,
-            WireUpdateTarget::new(
-                "doc-sec",
-                "org-1",
-                "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-                1,
-            ),
-            &real_dek,
-            &valid_bytes,
-            (&pub_k, &priv_k),
-            false,
-        );
-        let resp = single_page_resp("doc-sec", "0/1", vec![update.clone()]);
-        Self {
-            db,
-            pub_k,
-            deks,
-            update,
-            resp,
-            _dir: dir,
-        }
-    }
-}
-
-fn apply_doc_page_err<C: BulkCryptoPort + ?Sized>(
-    db: &mut NativeSqliteConnection,
-    crypto: &C,
-    resp: &DocumentSyncResponseWire,
-    deks: &RecoveredDocumentDeks,
-    writer_keys: &WriterKeyMap,
-    doc_auths: &StringMap<DocumentWriteAuthorizationEvidence>,
-    now_iso: &str,
-) -> SyncError {
-    judge_and_apply_pulled_document_page(
-        db,
-        crypto,
-        resp,
-        &make_apply_input("loc-sec", deks, writer_keys, doc_auths, None, now_iso),
-    )
-    .unwrap_err()
-}
+const GUARDED_UPDATE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
 fn create_ack_json(id: &str, digest_ch: &str, epoch: i64, initial_sync: Option<Value>) -> Value {
     let mut ack = json!({
@@ -148,11 +80,7 @@ fn create_ack_json(id: &str, digest_ch: &str, epoch: i64, initial_sync: Option<V
 fn last_voided_loro_update_rebuilds_clean_scratch_before_materializing_projection() {
     let dir = TempTestDir::new("voids-last-clean-scratch");
     let mut db = open_chacha_db(&dir, "last-void.db", 0x58);
-    let crypto = PureRustBulkCrypto;
-    let mut rng = TestRng(29);
-    let (pub_k, priv_k) = ml_dsa87_keygen(&[0x66_u8; 32]).unwrap();
-    let real_dek = [0x8a_u8; 32];
-    let real_deks = make_single_dek(real_dek);
+    let mut doc = WrittenDocument::new("doc-last", 0x66);
 
     seed_own_peer_tail(&mut db);
     let expected_doc = create_document_with_peer_id(999).unwrap();
@@ -160,45 +88,19 @@ fn last_voided_loro_update_rebuilds_clean_scratch_before_materializing_projectio
     set_document_text(&expected_doc, "own local original").unwrap();
     let expected_vv = encode_version_vector(&expected_doc);
 
-    let reused_delta = build_partial_taint_loro_blob();
-    let u_last_void = build_encrypted_wire_update(
-        &mut rng,
-        WireUpdateTarget::new(
-            "doc-last",
-            "org-1",
-            "99999999-9999-4999-8999-999999999999",
-            1,
-        ),
-        &real_dek,
-        &reused_delta,
-        (&pub_k, &priv_k),
-        false,
+    let u_last_void = doc.seal(
+        "99999999-9999-4999-8999-999999999999",
+        &build_partial_taint_loro_blob(),
     );
-    let resp = single_page_resp("doc-last", "0/5", vec![u_last_void.clone()]);
-    let writer_keys = make_writer_keys("writer-1", "dev-1", pub_k);
-    let doc_auths = make_doc_auths("doc-last", "org-1", "writer-1", "write");
-    let proj_meta = DocumentMaterializationInput {
-        local_id: "loc-b",
-        document_id: Some("doc-last"),
-        container_id: Some("ctr-clean"),
-        organization_id: Some("org-1"),
-        icon: None,
-        updated_at: "2026-04-01T00:00:05Z",
-    };
+    let resp = doc.page("0/5", vec![u_last_void.clone()]);
+    let now_iso = "2026-04-01T00:00:05Z";
     let out = judge_and_apply_pulled_document_page(
         &mut db,
-        &crypto,
+        &PureRustBulkCrypto,
         &resp,
         &ApplyPulledPageInput {
-            projection_metadata: Some(&proj_meta),
-            ..make_apply_input(
-                "loc-b",
-                &real_deks,
-                &writer_keys,
-                &doc_auths,
-                None,
-                "2026-04-01T00:00:05Z",
-            )
+            projection_metadata: Some(&doc.placed_in("ctr-clean", "loc-b", now_iso)),
+            ..doc.input("loc-b", now_iso)
         },
     )
     .unwrap();
@@ -210,20 +112,9 @@ fn last_voided_loro_update_rebuilds_clean_scratch_before_materializing_projectio
 
     // Cross-document rebind refusal: applying doc-other against loc-b bound to doc-last MUST fail!
     let other_resp = single_page_resp("doc-other", "0/5", Vec::new());
-    let rebind_err = judge_and_apply_pulled_document_page(
-        &mut db,
-        &crypto,
-        &other_resp,
-        &make_apply_input(
-            "loc-b",
-            &real_deks,
-            &writer_keys,
-            &doc_auths,
-            None,
-            "2026-04-01T00:00:06Z",
-        ),
-    )
-    .unwrap_err();
+    let rebind_err = doc
+        .pull(&mut db, &other_resp, "loc-b", "2026-04-01T00:00:06Z")
+        .unwrap_err();
     assert!(matches!(
         rebind_err,
         SyncError::Repo(RepoError::InvalidInput(_))
@@ -232,92 +123,58 @@ fn last_voided_loro_update_rebuilds_clean_scratch_before_materializing_projectio
 
 #[test]
 fn write_auth_impersonation_readonly_and_missing_auth_refuse() {
-    let mut fx = DocGuardFixture::new("voids-auth-guards", "auth-g.db", (0x59, 33, 0x67));
-    let crypto = PureRustBulkCrypto;
-    let impersonation_keys = make_writer_keys("bob-readonly", "dev-1", fx.pub_k.clone());
-    let writer_keys = make_writer_keys("writer-1", "dev-1", fx.pub_k);
-    let write_auths = make_doc_auths("doc-sec", "org-1", "writer-1", "write");
-    let readonly_auths = make_doc_auths("doc-sec", "org-1", "writer-1", "read");
-    let empty_auths = StringMap::new();
-    let ts = "2026-04-01T00:00:00Z";
+    let dir = TempTestDir::new("voids-auth-guards");
+    let mut db = open_chacha_db(&dir, "auth-g.db", 0x59);
+    let mut doc = WrittenDocument::new("doc-sec", 0x67);
+    let update = doc.seal(GUARDED_UPDATE, &make_valid_note_update_bytes());
+    let resp = doc.page("0/1", vec![update]);
+    let mut refusal = |doc: &WrittenDocument| {
+        doc.pull(&mut db, &resp, "loc-sec", "2026-04-01T00:00:00Z")
+            .unwrap_err()
+    };
 
     // Writer impersonation: key belongs to bob-readonly while writeHeader names writer-1!
-    let imp_err = apply_doc_page_err(
-        &mut fx.db,
-        &crypto,
-        &fx.resp,
-        &fx.deks,
-        &impersonation_keys,
-        &write_auths,
-        ts,
-    );
-    assert!(matches!(imp_err, SyncError::Crypto(_)));
+    let keys = writer_keys("bob-readonly", doc.writer_public.clone());
+    let keys = std::mem::replace(&mut doc.writer_keys, keys);
+    assert!(matches!(refusal(&doc), SyncError::Crypto(_)));
+    doc.writer_keys = keys;
 
     // Read-only member's validly signed update MUST be refused by assert_document_authorization!
-    let ro_err = apply_doc_page_err(
-        &mut fx.db,
-        &crypto,
-        &fx.resp,
-        &fx.deks,
-        &writer_keys,
-        &readonly_auths,
-        ts,
-    );
-    assert!(matches!(ro_err, SyncError::Keying(_)));
+    doc.authorizations = authorizations("doc-sec", "read");
+    assert!(matches!(refusal(&doc), SyncError::Keying(_)));
 
     // Missing documentAuthorization for (accessManifestHash, targetHash) MUST be refused!
-    let missing_err = apply_doc_page_err(
-        &mut fx.db,
-        &crypto,
-        &fx.resp,
-        &fx.deks,
-        &writer_keys,
-        &empty_auths,
-        ts,
-    );
-    assert!(matches!(missing_err, SyncError::Crypto(_)));
+    doc.authorizations = StringMap::new();
+    assert!(matches!(refusal(&doc), SyncError::Crypto(_)));
 }
 
 #[test]
 fn bad_author_fingerprint_and_transient_crypto_errors_never_void() {
-    let mut fx = DocGuardFixture::new("voids-fp-io-guards", "fp-io.db", (0x5d, 34, 0x68));
-    let crypto = PureRustBulkCrypto;
-    let writer_keys = make_writer_keys("writer-1", "dev-1", fx.pub_k);
-    let write_auths = make_doc_auths("doc-sec", "org-1", "writer-1", "write");
+    let dir = TempTestDir::new("voids-fp-io-guards");
+    let mut db = open_chacha_db(&dir, "fp-io.db", 0x5d);
+    let mut doc = WrittenDocument::new("doc-sec", 0x68);
+    let mut update = doc.seal(GUARDED_UPDATE, &make_valid_note_update_bytes());
+    let resp = doc.page("0/1", vec![update.clone()]);
 
     // Transient BulkCryptoPort IO error MUST propagate without recording a void!
-    let io_err = apply_doc_page_err(
-        &mut fx.db,
-        &TransientIoCryptoPort,
-        &fx.resp,
-        &fx.deks,
-        &writer_keys,
-        &write_auths,
-        "2026-04-01T00:00:00Z",
-    );
+    let crypto = TransientIoCryptoPort;
+    let io_err = doc
+        .pull_through(&crypto, &mut db, &resp, "loc-sec", "2026-04-01T00:00:00Z")
+        .unwrap_err();
     assert!(matches!(io_err, SyncError::Port(PortError::Io(_))));
     assert_eq!(
-        list_final_void_update_ids(&mut fx.db, "doc-sec", DOCUMENT_VERDICT_JUDGE)
+        list_final_void_update_ids(&mut db, "doc-sec", DOCUMENT_VERDICT_JUDGE)
             .unwrap()
             .len(),
         0
     );
 
     // Server authorFingerprint mismatch MUST fail before decrypt!
-    fx.update.author_fingerprint = "0".repeat(64);
-    let bad_fp_resp = DocumentSyncResponseWire {
-        updates: vec![fx.update],
-        ..fx.resp
-    };
-    let fp_err = apply_doc_page_err(
-        &mut fx.db,
-        &crypto,
-        &bad_fp_resp,
-        &fx.deks,
-        &writer_keys,
-        &write_auths,
-        "2026-04-01T00:00:01Z",
-    );
+    update.author_fingerprint = "0".repeat(64);
+    let bad_fp_resp = doc.page("0/1", vec![update]);
+    let fp_err = doc
+        .pull(&mut db, &bad_fp_resp, "loc-sec", "2026-04-01T00:00:01Z")
+        .unwrap_err();
     assert!(matches!(fp_err, SyncError::Crypto(_)));
 }
 

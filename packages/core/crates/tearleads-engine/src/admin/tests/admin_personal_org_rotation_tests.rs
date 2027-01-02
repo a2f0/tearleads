@@ -31,7 +31,7 @@ use crate::auth::tests::auth_device_enrollment_tests::{StatefulDeviceChainHttp, 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::crypto::derive_user_encryption_key_pair;
 use crate::sync::hex_lower;
-use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::http::SyncHttpClient;
 use crate::sync::ids::OrganizationId;
 use crate::sync::mutations::SyncLanePorts;
 use crate::sync::projections_wire::HeldProjectionCitations;
@@ -77,12 +77,7 @@ pub(crate) fn setup_with_admin_grants(
         } else {
             let mut client = SyncHttpClient::new(ORIGIN, chain, &clock).unwrap();
             client
-                .set_session(SessionContext {
-                    user_id: ALICE.to_owned(),
-                    token: "tok".to_owned(),
-                    issued_at_ms: clock.0,
-                    login_ws_ticket: None,
-                })
+                .set_session(crate::test_support::test_session(ALICE, clock.0))
                 .unwrap();
             enroll_user_device(db, &mut client, &PureRustBulkCrypto, rng, &enroll_input).unwrap()
         };
@@ -196,12 +191,7 @@ pub(crate) fn remove_device(
     let clock = FixedClock(NOW_MS);
     let mut client = SyncHttpClient::new(ORIGIN, chain, &clock).unwrap();
     client
-        .set_session(SessionContext {
-            user_id: ALICE.to_owned(),
-            token: "tok".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })
+        .set_session(crate::test_support::test_session(ALICE, clock.0))
         .unwrap();
     let row = get_user_device_enrollment(db, ORIGIN, ALICE)
         .unwrap()

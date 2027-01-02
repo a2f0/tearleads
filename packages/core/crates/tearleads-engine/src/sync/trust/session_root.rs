@@ -9,7 +9,7 @@
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::containers::{
     ContainerRecord, VerifiedSessionRoot, get_verified_root_signer, list_all_containers,
-    list_verified_organization_roots, upsert_verified_session_root,
+    list_verified_organization_roots, upsert_personal_root_proof, upsert_verified_session_root,
 };
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin,
@@ -34,7 +34,7 @@ pub(crate) mod proof;
 
 pub use self::proof::verify_personal_root_proof;
 use self::proof::{
-    record_personal_root_proof_from_projection, verified_personal_root_proof_creator,
+    extract_personal_root_proof_from_projection, verified_personal_root_proof_creator,
 };
 use crate::sync::steps::policy::step_projection_checkpoints::keying_incident_code;
 use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
@@ -378,7 +378,7 @@ where
     };
     upsert_verified_session_root(storage, &verified)?;
     if let RootAuthority::Owner(user_id) = authority {
-        record_personal_root_proof_from_projection(
+        let proof = extract_personal_root_proof_from_projection(
             storage,
             client.api_origin(),
             VerifiedContainerProjectionRef::from_verified(&projection),
@@ -387,6 +387,9 @@ where
             user_id,
             now_iso,
         )?;
+        if let Some(proof) = proof {
+            upsert_personal_root_proof(storage, &proof)?;
+        }
     }
     Ok(RootCheck::Verified)
 }

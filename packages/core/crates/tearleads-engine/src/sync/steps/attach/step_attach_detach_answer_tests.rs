@@ -19,6 +19,7 @@ use crate::crdt::document_shape::{
     DocumentAttachment, add_document_attachments, initialize_document_kind,
 };
 use crate::crdt::{create_document_with_peer_id, encode_base64, export_updates_since};
+use crate::test_support::json_resp;
 use crate::test_support::{AttachmentTestFixture, TestRng};
 
 use crate::sync::SyncError;
@@ -26,9 +27,7 @@ use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_http::SyncStepProgress;
-use crate::sync::steps::step_machine_attach_security_tests::{
-    SEC_ENV, sec_deps, sec_json_resp, seed_loro_doc,
-};
+use crate::sync::steps::step_machine_attach_security_tests::{SEC_ENV, sec_deps, seed_loro_doc};
 use crate::sync::steps::step_machine_repair_fixture::{
     TestActor, build_stale_ancestor_doc_fixture,
 };
@@ -141,7 +140,7 @@ impl Device {
                 if let Some((slot, _)) = self.restored.take_if(|(_, during)| *during == moment) {
                     record_slot_again(deps.storage, slot);
                 }
-                sec_json_resp(200, body)
+                json_resp(200, body)
             };
             incoming = Some(Ok(answer));
         }
@@ -192,7 +191,7 @@ fn binding(slot: &str) -> Value {
 }
 
 fn detached(slot: &str) -> HttpResponse {
-    sec_json_resp(
+    json_resp(
         200,
         &json!({
             "bindingId": format!("bind-{slot}"), "blobId": format!("blob-{slot}"),
@@ -202,7 +201,7 @@ fn detached(slot: &str) -> HttpResponse {
 }
 
 fn refused(code: &str) -> HttpResponse {
-    sec_json_resp(409, &json!({ "code": code, "error": code }))
+    json_resp(409, &json!({ "code": code, "error": code }))
 }
 
 #[test]

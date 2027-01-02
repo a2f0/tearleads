@@ -22,6 +22,7 @@ use crate::sync::tests::sync_container_query_helpers::{
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, signer_keys_for, status_resp,
 };
+use crate::test_support::SyncPage;
 use crate::test_support::{FixedClock, seed_document_stub};
 
 use crate::sync::documents::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
@@ -447,23 +448,9 @@ fn as_folder_name(answer: &HttpResponse) -> HttpResponse {
 }
 
 fn accept_push(body: &Value, older: &[Value]) -> HttpResponse {
-    let ids: Vec<&Value> = body["outgoingUpdates"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|update| &update["id"])
-        .collect();
-    status_resp(
-        200,
-        &json!({
-            "documentId": DOC, "commitLsn": "0/0", "commitLsnMode": "untracked",
-            "acceptedOutgoingUpdateIds": ids, "contentKeyBundles": older, "updates": [],
-            "pullPage": {
-                "hasMore": false, "nextCursor": Value::Null,
-                "throughUpdateCount": 0, "throughUpdateId": Value::Null,
-            },
-        }),
-    )
+    let mut page = SyncPage::of(DOC).accepting_sent(body).json();
+    page["contentKeyBundles"] = json!(older);
+    status_resp(200, &page)
 }
 
 fn queue_edit(storage: &mut NativeSqliteConnection, app_kind: &str, local_id: &str, edit: &Edit) {

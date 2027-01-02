@@ -21,6 +21,7 @@ use crate::sync::tests::sync_container_test_helpers::{
 };
 use crate::sync::tests::sync_device_chain_tests::DeviceChainFixture;
 use crate::sync::tests::sync_transport_tests::json_resp;
+use crate::test_support::SyncPage;
 use crate::test_support::{FixedClock, staged_pending_attachment};
 
 use super::fixture::{DOCUMENT, NOTE, Removed, SECRET, SLOT, last_kek, served_in};
@@ -350,17 +351,12 @@ impl Server {
         if !req.url.ends_with("/sync") {
             return status_resp(500, &json!({ "error": "kept what it was sent" }));
         }
-        let updates = body["outgoingUpdates"].as_array().into_iter().flatten();
-        let ids: Vec<Value> = updates.map(|update| update["id"].clone()).collect();
         json_resp(
             200,
-            &json!({
-                "documentId": DOCUMENT, "acceptedOutgoingUpdateIds": ids,
-                "commitLsn": "0/16B3748", "commitLsnMode": "tracked", "contentKeyBundles": [],
-                "pullPage": { "hasMore": false, "nextCursor": null,
-                    "throughUpdateCount": 0, "throughUpdateId": null },
-                "updates": [],
-            }),
+            &SyncPage::of(DOCUMENT)
+                .at_lsn("0/16B3748")
+                .accepting_sent(&body)
+                .json(),
         )
     }
 }

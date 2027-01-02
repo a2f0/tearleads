@@ -4,7 +4,7 @@
 
 use std::cell::Cell;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::repos::checkpoints::{
     advance_principal_policy_checkpoint, get_access_manifest_checkpoint, pin_principal_policy_owner,
 };
@@ -22,6 +22,7 @@ use crate::sync::tests::sync_container_query_helpers::{
 };
 use crate::sync::tests::sync_container_stale_projection_helpers::assert_refused;
 use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor};
+use crate::sync::trust::signed_policy_fixture::served_policy;
 
 use crate::sync::mutations::{ContainerShareRecipient, GroupPrincipalPolicyRef};
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
@@ -30,9 +31,7 @@ use crate::sync::steps::repair::step_recipient_refresh_identity_tests::{Here, ro
 use crate::sync::trust::held_people_fixtures::{
     FOLDER, Person, rekeyed_by, rekeyed_in, shared_by, two_danas,
 };
-use crate::sync::trust::invented_signer_policy_v2_tests::{
-    assert_no_policy_checkpoint, policy_bundle,
-};
+use crate::sync::trust::invented_signer_policy_v2_tests::assert_no_policy_checkpoint;
 use crate::sync::trust::invented_signer_tests::{Group, two_bobs};
 use crate::sync::trust::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::trust::served_organization_tests::{DOCUMENT, document_in};
@@ -85,7 +84,7 @@ pub(in crate::sync) fn self_signed_v1_group(
         .as_str()
         .unwrap()
         .to_owned();
-    let bundle = policy_bundle("group", group_id, &built, &json!([]));
+    let bundle = served_policy(&built, &[]);
     let policy = GroupPrincipalPolicyRef {
         principal_id: group_id.to_owned(),
         version: built.head.version,

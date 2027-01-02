@@ -3,7 +3,7 @@
 
 use tearleads_client::ports::RngPort;
 use tearleads_core::canonical::{StringSet, compare_canonical_strings, sort_stable_by};
-use tearleads_core::envelope::dek::{DekRecipient, WrappedDekRef, unwrap_dek, wrap_dek};
+use tearleads_core::envelope::dek::{DekRecipient, wrap_dek};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::pqc::{ML_KEM1024_PUBLIC_KEY_BYTES, ML_KEM1024_SECRET_KEY_BYTES};
@@ -13,6 +13,7 @@ use super::policy_types::{
     CurrentPrincipalPolicySnapshot, MemberEncryptionTarget, PrincipalMemberEnvelope,
     PrincipalProjectionEntry,
 };
+use crate::sync::device_keys::unwrap_base64_dek;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::{SyncError, hex_lower, is_sha256_hex};
 
@@ -108,24 +109,19 @@ pub fn unwrap_principal_secret_with_key(
     member_secret_key: &[u8],
     expected_public_key_b64: &str,
 ) -> Result<Zeroizing<Vec<u8>>, SyncError> {
-    let mut decoded = Vec::with_capacity(envelopes.len());
-    for env in envelopes {
-        let ct = decode_canonical_base64(&env.kem_cipher_text)
-            .ok_or_else(|| SyncError::crypto("invalid base64 in envelope kemCipherText"))?;
-        let wk = decode_canonical_base64(&env.wrapped_key)
-            .ok_or_else(|| SyncError::crypto("invalid base64 in envelope wrappedKey"))?;
-        decoded.push((env.member_key_fingerprint.as_str(), ct, wk));
-    }
-    let refs: Vec<WrappedDekRef<'_>> = decoded
-        .iter()
-        .map(|(fp, ct, wk)| WrappedDekRef {
-            key_fingerprint: fp,
-            kem_ciphertext: ct,
-            wrapped_key: wk,
-        })
-        .collect();
-    let secret = unwrap_dek(refs, member_secret_key)
-        .map_err(|e| SyncError::Crypto(format!("failed to unwrap principal secret key: {e}")))?;
+    let envelopes = envelopes.iter().map(|it| {
+        (
+            &it.member_key_fingerprint,
+            &it.kem_cipher_text,
+            &it.wrapped_key,
+        )
+    });
+    let secret = unwrap_base64_dek(
+        envelopes,
+        member_secret_key,
+        "invalid base64 in envelope",
+        "failed to unwrap principal secret key",
+    )?;
     if !principal_secret_matches_public_key(&secret, expected_public_key_b64) {
         return Err(SyncError::Crypto(
             "unwrapped principal secret key does not match signed encapsulationPublicKey"

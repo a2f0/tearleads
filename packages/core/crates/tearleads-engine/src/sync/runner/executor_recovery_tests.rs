@@ -18,6 +18,7 @@ use crate::crdt::document_shape::{read_document_text, set_document_text};
 use crate::crdt::{
     create_document_with_peer_id, encode_version_vector, export_updates_since, import_updates,
 };
+use crate::test_support::SyncPage;
 
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::documents::peer_rebase::PeerRefusalKind;
@@ -289,20 +290,7 @@ fn parse_document_sync_response_handles_authorization_targets_field() {
             "containerKeyEpoch": 1
         }]
     });
-    let resp = json!({
-        "documentId": "doc-1",
-        "acceptedOutgoingUpdateIds": [],
-        "commitLsn": "0/0",
-        "commitLsnMode": "untracked",
-        "contentKeyBundles": [],
-        "pullPage": {
-            "hasMore": false,
-            "nextCursor": null,
-            "throughUpdateCount": 1,
-            "throughUpdateId": "u-1"
-        },
-        "updates": [base_update]
-    });
+    let resp = SyncPage::of("doc-1").holding(vec![base_update]).json();
     let parsed =
         crate::sync::documents::document_sync_wire::parse_document_sync_response(&resp, "doc-1", 1)
             .unwrap();

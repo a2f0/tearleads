@@ -10,10 +10,11 @@ use tearleads_core::canonical::StringSet;
 
 use crate::blobs::{BlobStorePort, MemoryBlobStore};
 use crate::test_support::StorageFullBlobStore;
+use crate::test_support::json_resp;
 
 use super::{
     HeldProjectionCitations, HydrateAttachmentsStep, NEWER, NEWER_BLOB, SEC_ENV, SHARED,
-    SHARED_BLOB, SyncStepProgress, World, local_key, sec_deps, sec_json_resp,
+    SHARED_BLOB, SyncStepProgress, World, local_key, sec_deps,
 };
 
 impl World {
@@ -127,7 +128,7 @@ fn a_settled_attachment_whose_file_opens_is_not_fetched() {
 #[test]
 fn a_lost_file_that_the_server_does_not_have_is_asked_for_once() {
     let (mut world, mut served) = World::with_lost_file(0x36);
-    served[1] = sec_json_resp(404, &json!({ "error": "Blob not found" }));
+    served[1] = json_resp(404, &json!({ "error": "Blob not found" }));
     let (asked, result) = world.try_download_pass("a", &served);
     assert_eq!(asked.len(), 2, "{asked:?}");
     assert!(!result.unwrap_err().is_transient_failure());
@@ -175,7 +176,7 @@ fn a_refused_version_is_not_downloaded_again_on_every_pass() {
 fn a_retry_asks_once_more_for_the_lost_files_of_its_note() {
     let (mut world, served) = World::with_lost_file(0x38);
     let mut gone = served.clone();
-    gone[1] = sec_json_resp(404, &json!({ "error": "Blob not found" }));
+    gone[1] = json_resp(404, &json!({ "error": "Blob not found" }));
     let (_, refused) = world.try_download_pass("a", &gone);
     refused.unwrap_err();
 
@@ -195,7 +196,7 @@ fn a_retry_asks_once_more_for_the_lost_files_of_its_note() {
 fn a_lost_file_is_asked_for_again_after_a_server_failure() {
     let (mut world, served) = World::with_lost_file(0x37);
     let mut failing = served.clone();
-    failing[1] = sec_json_resp(503, &json!({ "error": "try later" }));
+    failing[1] = json_resp(503, &json!({ "error": "try later" }));
     let (_, result) = world.try_download_pass("a", &failing);
     assert!(result.unwrap_err().is_transient_failure());
 

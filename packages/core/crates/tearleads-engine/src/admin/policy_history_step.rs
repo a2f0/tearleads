@@ -27,13 +27,14 @@ use super::policy_history_step_resume::{
 };
 use super::policy_history_walk::{
     HistoryWalkState, Restarts, VerifiedPageSlice, WalkPageContext,
-    check_missing_signer_against_checkpoint, checkpoint_to_json, walk_and_verify_page,
+    check_missing_signer_against_checkpoint, walk_and_verify_page,
 };
 use super::policy_signer_identities::{
     check_held_signer_identities, lacks_only_unpinned_signers, retain_used_held_signers,
 };
 use super::policy_types::PrincipalHeadRef;
 use crate::sync::SyncError;
+use crate::sync::checkpoint_pin_to_json;
 use crate::sync::named_identity::UnstoredIdentity;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::verified_read::{
@@ -280,7 +281,7 @@ impl PolicyHistoryReadStep {
         mut walk: Box<Walk>,
         page: &VerifiedPageSlice,
     ) -> Result<Progress, SyncError> {
-        let checkpoint = checkpoint_to_json(&walk.checkpoint);
+        let checkpoint = checkpoint_pin_to_json(&walk.checkpoint);
         let walk_ctx = WalkPageContext {
             principal_type: &self.read.principal_type,
             principal_id: &self.read.principal_id,

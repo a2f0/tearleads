@@ -29,6 +29,7 @@ use zeroize::Zeroizing;
 
 use crate::admin::tests::admin_roster_vouching_fixtures::ORIGIN;
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource};
+use crate::test_support::json_resp;
 use crate::test_support::{
     AttachmentBindingIds, AttachmentTestFixture, TestRng, build_signed_attachment_summary_json,
     raw_resp, seed_document_stub,
@@ -47,7 +48,7 @@ use crate::sync::steps::attach::step_attach_recover::{
     RecoverDetachedTargetSlot, RecoveredDetachedAttachment,
 };
 use crate::sync::steps::step_http::SyncStepProgress;
-use crate::sync::steps::step_machine_attach_security_tests::{SEC_ENV, sec_deps, sec_json_resp};
+use crate::sync::steps::step_machine_attach_security_tests::{SEC_ENV, sec_deps};
 use crate::sync::trust::held_people_fixtures::Person;
 
 #[path = "step_attach_recover_replaced_tests.rs"]
@@ -327,7 +328,7 @@ fn paginates_filters_skips_tampered_oversized_and_substituted_and_recovers_valid
     );
 
     let desc_resp = |bid: &str, len: u64, sha: &str| {
-        sec_json_resp(
+        json_resp(
             200,
             &json!({ "blobId": bid, "byteLength": len, "sha256": sha, "source": { "kind": "api" } }),
         )
@@ -336,21 +337,21 @@ fn paginates_filters_skips_tampered_oversized_and_substituted_and_recovers_valid
         .drive(&mut machine, |req| {
             seen_urls.push(req.url.clone());
             if req.url.contains("/kek-log") {
-                return sec_json_resp(200, &json!({ "epochs": [] }));
+                return json_resp(200, &json!({ "epochs": [] }));
             }
             if req
                 .url
                 .contains("/attachments/recoverable?limit=100&slotId=slot-1")
                 && !req.url.contains("afterBindingId=")
             {
-                return sec_json_resp(200, &page1);
+                return json_resp(200, &page1);
             }
             if req.url.contains("afterBindingId=bind-2")
                 && req
                     .url
                     .contains("beforeDetachedAt=2026-04-07T00%3A00%3A04.000000Z")
             {
-                return sec_json_resp(200, &page2);
+                return json_resp(200, &page2);
             }
             if req
                 .url
@@ -436,11 +437,11 @@ fn stops_on_non_advancing_cursor_and_refuses_terminally_purged_document() {
     let res = h
         .drive(&mut machine, |req| {
             if req.url.contains("/kek-log") {
-                return sec_json_resp(200, &json!({ "epochs": [] }));
+                return json_resp(200, &json!({ "epochs": [] }));
             }
             if req.url.contains("/attachments/recoverable?") {
                 list_calls += 1;
-                return sec_json_resp(200, &stuck_page);
+                return json_resp(200, &stuck_page);
             }
             panic!("unexpected request: {}", req.url);
         })

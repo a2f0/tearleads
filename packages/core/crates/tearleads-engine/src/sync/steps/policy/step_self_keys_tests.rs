@@ -12,6 +12,7 @@ use tearleads_core::identity::user_identity_bundle_fingerprint;
 use zeroize::Zeroizing;
 
 use crate::admin::policy_mutations_ops::{InitialGroupPolicyInput, build_initial_group_policy};
+use crate::admin::policy_types::PrincipalHeadRef;
 use crate::admin::policy_types::{
     MemberEncryptionTarget, PrincipalProjectionEntry, PrincipalSigner,
 };
@@ -27,9 +28,8 @@ use crate::sync::SyncError;
 use crate::sync::crypto::derive_user_encryption_key_pair;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::hex_lower;
-use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{CallerUnwrapKeys, ContainerMutationAuthor};
-use crate::sync::principal_sync::ExpectedPrincipalHead;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::runner::executor_principal_signers::ReferencedGroupTarget;
@@ -171,7 +171,7 @@ fn a_forged_link_of_the_own_chain_is_no_incident_of_the_group() {
         state: HistoricalEnvelopeState {
             target: ReferencedGroupTarget {
                 organization_id: ORG_ID.to_owned(),
-                head: ExpectedPrincipalHead {
+                head: PrincipalHeadRef {
                     principal_type: "group".to_owned(),
                     principal_id: GRP_ID.to_owned(),
                     version: group.version,
@@ -229,12 +229,7 @@ fn surviving_device_refreshes_epoch2_mid_session_while_removed_device_stays_isol
     let removal = {
         let mut client = SyncHttpClient::new(ORIGIN, &mut chain_http, &clock).unwrap();
         client
-            .set_session(SessionContext {
-                user_id: ALICE.to_owned(),
-                token: "tok".to_owned(),
-                issued_at_ms: clock.0,
-                login_ws_ticket: None,
-            })
+            .set_session(crate::test_support::test_session(ALICE, clock.0))
             .unwrap();
         let row1 = get_user_device_enrollment(&mut db1, ORIGIN, ALICE)
             .unwrap()

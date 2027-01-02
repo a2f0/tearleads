@@ -16,7 +16,6 @@ use tearleads_client::repos::verdicts::{
     MAX_LORO_RUNTIME_ATTEMPTS, get_document_sync_progress, list_final_void_update_ids,
     list_recorded_import_voids,
 };
-use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::blobs::PureRustBulkCrypto;
@@ -28,17 +27,15 @@ use crate::sync::document_loro_isolation::{
     claim_foreign_loro_windows_with_policy, open_loro_window, read_isolating_page_limit,
 };
 use crate::sync::document_pull::{
-    DOCUMENT_VERDICT_JUDGE, judge_and_apply_pulled_document_page_in_window,
+    ApplyPulledPageInput, DOCUMENT_VERDICT_JUDGE, judge_and_apply_pulled_document_page_in_window,
 };
 use crate::sync::document_sync_wire::{
     DocumentSyncPullPageWire, DocumentSyncResponseWire, DocumentSyncUpdateWire,
 };
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
-use crate::sync::tests::sync_document_voids_tests::{
-    WireUpdateTarget, build_encrypted_wire_update, make_apply_input, make_doc_auths,
-    make_single_dek, make_valid_note_update_bytes, make_writer_keys,
-};
-use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
+use crate::sync::tests::sync_document_voids_tests::make_valid_note_update_bytes;
+use crate::sync::tests::written_document::{WrittenDocument, first_dek, single_page_resp};
+use crate::test_support::{TempTestDir, open_chacha_db};
 
 pub(in crate::sync) const APP: &str = "notes";
 pub(in crate::sync) const DOC_ID: &str = "doc-iso-1";
@@ -115,22 +112,15 @@ fn make_page(
     through_update_count: i64,
     through_update_id: Option<&str>,
 ) -> DocumentSyncResponseWire {
-    DocumentSyncResponseWire {
-        document_id: DOC_ID.to_owned(),
-        accepted_outgoing_update_ids: Vec::new(),
-        accepted_outgoing_update_created_at: None,
-        commit_lsn: Some("0/1".to_owned()),
-        commit_lsn_tracked: true,
-        content_key_bundles: Vec::new(),
-        pull_page: DocumentSyncPullPageWire {
-            has_more,
-            next_cursor: has_more.then(|| "cursor-next".to_owned()),
-            through_update_count,
-            through_update_id: through_update_id.map(str::to_owned),
-            ..DocumentSyncPullPageWire::default()
-        },
-        updates,
-    }
+    let mut page = single_page_resp(DOC_ID, "0/1", updates);
+    page.pull_page = DocumentSyncPullPageWire {
+        has_more,
+        next_cursor: has_more.then(|| "cursor-next".to_owned()),
+        through_update_count,
+        through_update_id: through_update_id.map(str::to_owned),
+        ..DocumentSyncPullPageWire::default()
+    };
+    page
 }
 
 pub(in crate::sync) fn scope<'a>(
@@ -238,48 +228,20 @@ pub(in crate::sync) fn iso_limit(db: &mut impl StoragePort, lid: &str) -> Option
 }
 
 struct PullCtx {
-    _dir: TempTestDir,
     db: NativeSqliteConnection,
-    rng: TestRng,
-    pub_k: Vec<u8>,
-    priv_k: Vec<u8>,
-    dek: [u8; 32],
-    deks: crate::sync::projections_logs::RecoveredDocumentDeks,
-    writer_keys: crate::sync::document_sync_wire::WriterKeyMap,
-    doc_auths: tearleads_core::canonical::StringMap<
-        crate::sync::document_sync_wire::DocumentWriteAuthorizationEvidence,
-    >,
+    doc: WrittenDocument,
+    // Last, so that the database closes before its directory goes.
+    _dir: TempTestDir,
 }
 
 impl PullCtx {
-    fn open(name: &str, seed: u8, dek: [u8; 32]) -> Self {
+    fn open(name: &str, seed: u8) -> Self {
         let dir = TempTestDir::new(name);
-        let db = open_chacha_db(&dir, "loro.db", seed);
-        let (pub_k, priv_k) = ml_dsa87_keygen(&[seed.wrapping_add(0x10); 32]).unwrap();
-        let writer_keys = make_writer_keys("writer-1", "dev-1", pub_k.clone());
-        let doc_auths = make_doc_auths(DOC_ID, ORG_ID, "writer-1", "write");
         Self {
+            db: open_chacha_db(&dir, "loro.db", seed),
+            doc: WrittenDocument::new(DOC_ID, seed.wrapping_add(0x10)),
             _dir: dir,
-            db,
-            rng: TestRng(seed),
-            pub_k,
-            priv_k,
-            dek,
-            deks: make_single_dek(dek),
-            writer_keys,
-            doc_auths,
         }
-    }
-
-    fn enc(&mut self, id: &str, bytes: &[u8]) -> DocumentSyncUpdateWire {
-        build_encrypted_wire_update(
-            &mut self.rng,
-            WireUpdateTarget::new(DOC_ID, ORG_ID, id, 1),
-            &self.dek,
-            bytes,
-            (&self.pub_k, &self.priv_k),
-            false,
-        )
     }
 
     fn apply(
@@ -288,21 +250,14 @@ impl PullCtx {
         page: &DocumentSyncResponseWire,
         first: bool,
         win: (&str, &str),
-        override_deks: Option<&crate::sync::projections_logs::RecoveredDocumentDeks>,
     ) -> Result<
         crate::sync::documents::document_sync_types::AppliedPullPageOutcome,
         crate::sync::SyncError,
     > {
-        let deks = override_deks.unwrap_or(&self.deks);
-        let mut inp = make_apply_input(
-            LOCAL_ID,
-            deks,
-            &self.writer_keys,
-            &self.doc_auths,
-            None,
-            NOW,
-        );
-        inp.is_first_page = first;
+        let inp = ApplyPulledPageInput {
+            is_first_page: first,
+            ..self.doc.input(LOCAL_ID, NOW)
+        };
         judge_and_apply_pulled_document_page_in_window(
             &mut self.db,
             crypto,
@@ -315,16 +270,16 @@ impl PullCtx {
 
 #[test]
 fn multi_update_crash_isolates_and_single_update_crashes_converge_to_final_void() {
-    let mut ctx = PullCtx::open("loro-iso-full", 0x61, [0x44_u8; 32]);
+    let mut ctx = PullCtx::open("loro-iso-full", 0x61);
     let crypto = PureRustBulkCrypto;
     let [b1, b3] = make_sequential_note_updates(&["alpha", "alpha beta"])
         .try_into()
         .unwrap();
     let killer_bytes = make_valid_note_update_bytes();
     let (u1, u2, u3) = (
-        ctx.enc(U1_ID, &b1),
-        ctx.enc(U2_ID, &killer_bytes),
-        ctx.enc(U3_ID, &b3),
+        ctx.doc.seal(U1_ID, &b1),
+        ctx.doc.seal(U2_ID, &killer_bytes),
+        ctx.doc.seal(U3_ID, &b3),
     );
 
     // Lifetime 1: pulls [u1, u2, u3] and aborts mid-import on u2.
@@ -336,7 +291,7 @@ fn multi_update_crash_isolates_and_single_update_crashes_converge_to_final_void(
     );
     let crash_l1 = catch_unwind(AssertUnwindSafe(|| {
         let abort = AbortOnNthOpenCrypto::abort_on(2);
-        let _ = ctx.apply(&abort, &batch, true, ("life-1", "w-1"), None);
+        let _ = ctx.apply(&abort, &batch, true, ("life-1", "w-1"));
     }));
     assert!(crash_l1.is_err());
     let orphaned = list_foreign_loro_windows(&mut ctx.db, APP, LOCAL_ID, "life-2").unwrap();
@@ -355,9 +310,7 @@ fn multi_update_crash_isolates_and_single_update_crashes_converge_to_final_void(
 
     // Lifetime 2 Page 1 ([u1]): succeeds cleanly, narrows isolation to [u2, u3].
     let p1 = make_page(vec![u1], true, 1, None);
-    let out1 = ctx
-        .apply(&crypto, &p1, true, ("life-2", "w-1"), None)
-        .unwrap();
+    let out1 = ctx.apply(&crypto, &p1, true, ("life-2", "w-1")).unwrap();
     assert_eq!(out1.accepted_update_ids, vec![U1_ID]);
     assert!(!has_open_loro_window_for_lifetime(&mut ctx.db, "life-2").unwrap());
     assert_eq!(iso_limit(&mut ctx.db, LOCAL_ID), Some(1));
@@ -367,7 +320,7 @@ fn multi_update_crash_isolates_and_single_update_crashes_converge_to_final_void(
     for (life_idx, life_id) in [(1_i64, "life-2"), (2, "life-3"), (3, "life-4")] {
         let crashed = catch_unwind(AssertUnwindSafe(|| {
             let abort = AbortOnNthOpenCrypto::abort_on(1);
-            let _ = ctx.apply(&abort, &killer_page, life_idx > 1, (life_id, "w-2"), None);
+            let _ = ctx.apply(&abort, &killer_page, life_idx > 1, (life_id, "w-2"));
         }));
         assert!(crashed.is_err());
         let claim = claim_for(&mut ctx.db, LOCAL_ID, &format!("life-{}", life_idx + 2));
@@ -383,13 +336,7 @@ fn multi_update_crash_isolates_and_single_update_crashes_converge_to_final_void(
     // Lifetime 5: u2 is now a final void, so AbortOnNthOpenCrypto(1) is NEVER called!
     let abort_if_touched = AbortOnNthOpenCrypto::abort_on(1);
     let out_skip = ctx
-        .apply(
-            &abort_if_touched,
-            &killer_page,
-            true,
-            ("life-5", "w-1"),
-            None,
-        )
+        .apply(&abort_if_touched, &killer_page, true, ("life-5", "w-1"))
         .unwrap();
     assert_eq!(out_skip.voided_update_ids, vec![U2_ID]);
     assert_eq!(
@@ -401,9 +348,7 @@ fn multi_update_crash_isolates_and_single_update_crashes_converge_to_final_void(
 
     // Lifetime 5 Page 2 ([u3]): imports cleanly, clears isolation, advances cursor.
     let p2 = make_page(vec![u3], false, 3, Some(U3_ID));
-    let out_final = ctx
-        .apply(&crypto, &p2, false, ("life-5", "w-2"), None)
-        .unwrap();
+    let out_final = ctx.apply(&crypto, &p2, false, ("life-5", "w-2")).unwrap();
     assert_eq!(out_final.accepted_update_ids, vec![U3_ID]);
     assert_eq!(iso_limit(&mut ctx.db, LOCAL_ID), None);
     assert!(!has_open_loro_window_for_lifetime(&mut ctx.db, "life-5").unwrap());
@@ -417,10 +362,10 @@ fn multi_update_crash_isolates_and_single_update_crashes_converge_to_final_void(
 
 #[test]
 fn clean_read_clears_runtime_attempts_and_handled_error_closes_window() {
-    let mut ctx = PullCtx::open("loro-iso-clean", 0x62, [0x55_u8; 32]);
+    let mut ctx = PullCtx::open("loro-iso-clean", 0x62);
     let crypto = PureRustBulkCrypto;
     let valid_bytes = make_valid_note_update_bytes();
-    let u1 = ctx.enc(UCLEAN_ID, &valid_bytes);
+    let u1 = ctx.doc.seal(UCLEAN_ID, &valid_bytes);
     let page = make_page(vec![u1], false, 1, Some(UCLEAN_ID));
 
     for expected in [1_i64, 2] {
@@ -430,16 +375,15 @@ fn clean_read_clears_runtime_attempts_and_handled_error_closes_window() {
         );
     }
 
-    let wrong_deks = make_single_dek([0xaa_u8; 32]);
+    ctx.doc.deks = first_dek([0xaa_u8; 32]);
     assert!(
-        ctx.apply(&crypto, &page, true, ("life-err", "w-1"), Some(&wrong_deks))
+        ctx.apply(&crypto, &page, true, ("life-err", "w-1"))
             .is_err()
     );
     assert!(!has_open_loro_window_for_lifetime(&mut ctx.db, "life-err").unwrap());
+    ctx.doc.deks = first_dek(WrittenDocument::DEK);
 
-    let out = ctx
-        .apply(&crypto, &page, true, ("life-ok", "w-1"), None)
-        .unwrap();
+    let out = ctx.apply(&crypto, &page, true, ("life-ok", "w-1")).unwrap();
     assert_eq!(out.accepted_update_ids, vec![UCLEAN_ID]);
     assert_eq!(
         list_recorded_import_voids(&mut ctx.db, APP, LOCAL_ID, DOCUMENT_VERDICT_JUDGE).unwrap(),

@@ -23,7 +23,7 @@ use crate::auth::device_enrollment::{
 };
 use crate::auth::enrolled_signer::{EnrolledSigner, enrolled_user_keys, load_enrolled_signer};
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, hex_lower};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
@@ -102,12 +102,7 @@ impl World {
         let clock = FixedClock(1_775_100_000_000);
         let mut client = SyncHttpClient::new(ORIGIN, &mut self.server, &clock).unwrap();
         client
-            .set_session(SessionContext {
-                user_id: ALICE.to_owned(),
-                token: "tok".to_owned(),
-                issued_at_ms: clock.0,
-                login_ws_ticket: None,
-            })
+            .set_session(crate::test_support::test_session(ALICE, clock.0))
             .unwrap();
         call(&mut client, &self.root, &mut self.rng)
     }

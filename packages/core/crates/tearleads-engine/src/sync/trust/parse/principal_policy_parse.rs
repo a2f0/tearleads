@@ -5,9 +5,10 @@
 use serde_json::Value;
 use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
 
+use crate::admin::policy_types::PrincipalHeadRef;
 use crate::sync::SyncError;
 use crate::sync::trust::organization_admins::{OrganizationAdmins, unauthorized};
-use crate::sync::trust::principal_sync::{ExpectedPrincipalHead, VerifiedPrincipalPolicyHead};
+use crate::sync::trust::principal_sync::VerifiedPrincipalPolicyHead;
 
 /// Borrowed wire-JSON view over an unverified principal policy bundle or policy
 /// history page decoded from HTTP or local SQLite storage.
@@ -144,7 +145,7 @@ impl<'a> PolicyBundleWire<'a> {
 
     /// Returns `true` if any state in this bundle matches `expected`.
     #[must_use]
-    pub(in crate::sync) fn contains_head(self, expected: &ExpectedPrincipalHead) -> bool {
+    pub(in crate::sync) fn contains_head(self, expected: &PrincipalHeadRef) -> bool {
         self.states().any(|st| {
             st.get("version").and_then(Value::as_u64) == Some(expected.version)
                 && st.get("keyEpoch").and_then(Value::as_u64) == Some(expected.key_epoch)

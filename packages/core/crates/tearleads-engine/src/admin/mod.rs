@@ -113,7 +113,7 @@ mod policy_history_signers;
 mod policy_history_signers_tests;
 mod policy_history_step;
 mod policy_history_step_resume;
-mod policy_history_walk;
+pub(crate) mod policy_history_walk;
 /// Durable write-ahead journal for principal policy mutations with fail-closed recovery.
 pub mod policy_journal;
 mod policy_journal_codec;

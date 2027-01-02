@@ -3,21 +3,21 @@
 use serde_json::Value;
 use tearleads_client::repos::checkpoints::PrincipalPolicyPin;
 use tearleads_core::keying::principal::history::{
-    HistoryIndex, HistoryPageFailure, HistoryPageInput, verify_history_page,
+    HistoryIndex, HistoryPageAccepted, HistoryPageFailure, HistoryPageInput, verify_history_page,
 };
 use tearleads_core::keying::principal::history_index_leaf;
 use tearleads_core::keying::principal::policy::PolicyChainPrincipal;
 use tearleads_core::keying::{
-    JsValue, KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode, Obligations, read_artifact,
-    read_artifacts,
+    JsValue, KeyingRefusal, KeyingRefusalKind, KeyingResult, KeyingVerificationCode, Obligations,
+    read_artifact, read_artifacts,
 };
 
 use super::policy_history::VerifiedPolicyAuthority;
-use super::policy_history::parse::{extract_state_hash, opt_artifact};
+use super::policy_history::parse::extract_state_hash;
 use super::policy_types::PrincipalHeadRef;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::{
-    SyncError, artifact_from_json, artifact_undefined, hex_lower, verify_obligations,
+    SyncError, artifact_from_json, hex_lower, opt_artifact, signers_to_json, verify_obligations,
 };
 
 /// How often a read started over, by what another operation did meanwhile. Each
@@ -135,6 +135,107 @@ pub(super) struct WalkPageContext<'a> {
     pub(super) more: bool,
 }
 
+/// A run of history entries, and what its verifier holds before it.
+pub(crate) struct HistoryRun<'a> {
+    pub(crate) principal_type: &'a str,
+    pub(crate) principal_id: &'a str,
+    /// The entry accepted last.
+    pub(crate) previous: Option<&'a Value>,
+    /// The head that the last entry with an external authority cites.
+    pub(crate) latest_authority: Option<&'a PrincipalHeadRef>,
+    pub(crate) entries: &'a [Value],
+    pub(crate) signers: &'a [PrincipalPolicySignerKey],
+    pub(crate) external_authority: Option<&'a VerifiedPolicyAuthority>,
+    /// Heads that the history has to hold.
+    pub(crate) references: &'a [PrincipalHeadRef],
+    pub(crate) checkpoint: Option<&'a Value>,
+    pub(crate) index: Option<HistoryIndex>,
+    /// Whether another run follows.
+    pub(crate) more: bool,
+}
+
+/// Verifies everything about `run` except its signatures, which are in the returned
+/// obligations. The run is accepted only when both they and the result hold.
+pub(crate) fn verify_history_run(
+    run: HistoryRun<'_>,
+) -> Result<(Obligations, KeyingResult<HistoryPageAccepted>), SyncError> {
+    let authority = run.latest_authority.map(PrincipalHeadRef::to_json);
+    let references = (!run.references.is_empty()).then(|| {
+        Value::Array(
+            run.references
+                .iter()
+                .map(PrincipalHeadRef::to_json)
+                .collect(),
+        )
+    });
+    let previous_art = opt_artifact(run.previous)?;
+    let authority_art = opt_artifact(authority.as_ref())?;
+    let entries_art = artifact_from_json(&Value::Array(run.entries.to_vec()))?;
+    let signers_art = artifact_from_json(&signers_to_json(run.signers))?;
+    let external_art = opt_artifact(
+        run.external_authority
+            .map(VerifiedPolicyAuthority::as_value),
+    )?;
+    let references_art = opt_artifact(references.as_ref())?;
+    let checkpoint_art = opt_artifact(run.checkpoint)?;
+    let signer_public_keys: Vec<Vec<u8>> = run
+        .signers
+        .iter()
+        .map(|signer| signer.signing_public_key.clone())
+        .collect();
+    let mut obligations = Obligations::new();
+    let accepted = read_artifacts(
+        [
+            (Some(&previous_art), "previous"),
+            (Some(&authority_art), "latestAuthority"),
+            (Some(&entries_art), "entries"),
+            (Some(&signers_art), "signers"),
+            (Some(&external_art), "externalAuthority"),
+            (Some(&references_art), "references"),
+            (Some(&checkpoint_art), "checkpoint"),
+        ],
+        |[
+            previous,
+            latest_authority,
+            entries,
+            signers,
+            external_authority,
+            references,
+            checkpoint,
+        ]| {
+            let entries: Vec<JsValue<'_>> = entries
+                .as_array()
+                .map(|entries| entries.iter().collect())
+                .unwrap_or_default();
+            let input = HistoryPageInput {
+                principal: PolicyChainPrincipal {
+                    principal_type: Some(run.principal_type),
+                    principal_id: Some(run.principal_id),
+                },
+                previous: run.previous.is_some().then_some(previous),
+                latest_authority: run.latest_authority.is_some().then_some(latest_authority),
+                entries: Some(&entries),
+                signers,
+                signer_public_keys: &signer_public_keys,
+                detached_signer_keys: None,
+                external_authority,
+                references,
+                checkpoint: run.checkpoint.is_some().then_some(checkpoint),
+                index: run.index,
+                more: run.more,
+            };
+            verify_history_page(&input, &mut obligations).map_err(|err| match err {
+                HistoryPageFailure::Malformed(m) => KeyingRefusal::verification(
+                    KeyingVerificationCode::InvalidShape,
+                    format!("malformed history state: {}", m.0),
+                ),
+                HistoryPageFailure::Refused(r) => r.refusal,
+            })
+        },
+    )?;
+    Ok((obligations, accepted))
+}
+
 pub(super) fn walk_and_verify_page(
     walk: &mut HistoryWalkState,
     page: &VerifiedPageSlice,
@@ -146,95 +247,20 @@ pub(super) fn walk_and_verify_page(
             "principal history page contained zero entries",
         ));
     }
-    let prev_art = opt_artifact(walk.previous_entry.as_ref())?;
-    let latest_auth_json = walk
-        .latest_authority
-        .as_ref()
-        .map(PrincipalHeadRef::to_json);
-    let auth_art = opt_artifact(latest_auth_json.as_ref())?;
-    let entries_art = artifact_from_json(&Value::Array(entries.clone()))?;
-    let signers_art = artifact_from_json(&Value::Array(
-        ctx.signers
-            .iter()
-            .map(|s| crate::json_obj! { "userId": &s.user_id, "signingKeyFingerprint": &s.signing_key_fingerprint })
-            .collect(),
-    ))?;
-    let ext_art = opt_artifact(
-        ctx.external_authority
-            .map(VerifiedPolicyAuthority::as_value),
-    )?;
-    let refs_art = if ctx.expected_references.is_empty() {
-        artifact_undefined()
-    } else {
-        artifact_from_json(&Value::Array(
-            ctx.expected_references
-                .iter()
-                .map(PrincipalHeadRef::to_json)
-                .collect(),
-        ))?
-    };
-    let cp_art = opt_artifact(ctx.checkpoint_json)?;
-
-    let has_prev = walk.previous_entry.is_some();
-    let has_auth = walk.latest_authority.is_some();
-    let has_cp = ctx.checkpoint_json.is_some();
-    let pks: Vec<Vec<u8>> = ctx
-        .signers
-        .iter()
-        .map(|s| s.signing_public_key.clone())
-        .collect();
-    let mut obligations = Obligations::new();
-    let index_clone = walk.index.clone();
-
-    let accepted = read_artifacts(
-        [
-            (Some(&prev_art), "previous"),
-            (Some(&auth_art), "latestAuthority"),
-            (Some(&entries_art), "entries"),
-            (Some(&signers_art), "signers"),
-            (Some(&ext_art), "externalAuthority"),
-            (Some(&refs_art), "references"),
-            (Some(&cp_art), "checkpoint"),
-        ],
-        |[
-            prev_js,
-            auth_js,
-            entries_js,
-            signers_js,
-            ext_js,
-            refs_js,
-            cp_js,
-        ]| {
-            let entry_vec: Vec<JsValue<'_>> = entries_js
-                .as_array()
-                .map(|arr| arr.iter().collect())
-                .unwrap_or_default();
-            let input = HistoryPageInput {
-                principal: PolicyChainPrincipal {
-                    principal_type: Some(ctx.principal_type),
-                    principal_id: Some(ctx.principal_id),
-                },
-                previous: has_prev.then_some(prev_js),
-                latest_authority: has_auth.then_some(auth_js),
-                entries: Some(&entry_vec),
-                signers: signers_js,
-                signer_public_keys: &pks,
-                detached_signer_keys: None,
-                external_authority: ext_js,
-                references: refs_js,
-                checkpoint: has_cp.then_some(cp_js),
-                index: Some(index_clone),
-                more: ctx.more,
-            };
-            verify_history_page(&input, &mut obligations).map_err(|err| match err {
-                HistoryPageFailure::Malformed(m) => KeyingRefusal::verification(
-                    KeyingVerificationCode::InvalidShape,
-                    format!("malformed history state: {}", m.0),
-                ),
-                HistoryPageFailure::Refused(r) => r.refusal,
-            })
-        },
-    )??;
+    let (obligations, accepted) = verify_history_run(HistoryRun {
+        principal_type: ctx.principal_type,
+        principal_id: ctx.principal_id,
+        previous: walk.previous_entry.as_ref(),
+        latest_authority: walk.latest_authority.as_ref(),
+        entries,
+        signers: ctx.signers,
+        external_authority: ctx.external_authority,
+        references: ctx.expected_references,
+        checkpoint: ctx.checkpoint_json,
+        index: Some(walk.index.clone()),
+        more: ctx.more,
+    })?;
+    let accepted = accepted?;
     verify_obligations(&obligations)?;
     record_verified_page_entries(
         walk,
@@ -282,17 +308,6 @@ pub(super) fn validate_principal_kind(principal_type: &str) -> Result<(), SyncEr
         Err(SyncError::Protocol(format!(
             "unsupported principal_type '{principal_type}'"
         )))
-    }
-}
-
-pub(super) fn checkpoint_to_json(pin: &PrincipalPolicyPin) -> Option<Value> {
-    match pin {
-        PrincipalPolicyPin::Pinned {
-            version,
-            state_hash,
-            ..
-        } => Some(crate::json_obj! { "version": version, "stateHash": state_hash }),
-        PrincipalPolicyPin::OwnerOnly => None,
     }
 }
 

@@ -16,7 +16,7 @@ use zeroize::Zeroizing;
 
 use super::sync_document_voids_tests::{
     make_note_update_bytes, query_doc_container_links, seed_note_history_update,
-    test_doc_lane_item, test_empty_sync_resp_json, test_lane_page_resp, test_pull_frontier,
+    test_doc_lane_item, test_lane_page_resp, test_pull_frontier,
 };
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::blobs::PureRustBulkCrypto;
@@ -30,6 +30,7 @@ use crate::sync::containers::crawl_container_document_lane;
 use crate::sync::document_push::{DocumentPushRequest, push_queued_document_updates};
 use crate::sync::document_sync_wire::{DocumentPeerFrontier, parse_document_sync_response};
 use crate::sync::peer_rebase::{PeerRefusalKind, PeerRefusalRecovery, plan_peer_refusal_recovery};
+use crate::test_support::SyncPage;
 use crate::test_support::{
     FixedClock, TempTestDir, TestRng, open_chacha_db, read_document_head, seed_document_stub,
     settled_note_update,
@@ -158,7 +159,7 @@ fn close_causal_cut_handles_split_mid_change_counters_and_multi_change_walk() {
 
 #[test]
 fn tracked_commit_lsn_validation_refuses_malformed_lsn() {
-    let bad_lsn_resp = test_empty_sync_resp_json("doc-1", &[], "not-a-wal-lsn");
+    let bad_lsn_resp = SyncPage::of("doc-1").at_lsn("not-a-wal-lsn").json();
     assert!(matches!(
         parse_document_sync_response(&bad_lsn_resp, "doc-1", 1),
         Err(SyncError::Protocol(_))
@@ -189,7 +190,10 @@ fn cross_document_push_settlement_refuses_rebind() {
         },
     );
 
-    let ok_resp = test_empty_sync_resp_json("doc-different", &[uid], "0/1A");
+    let ok_resp = SyncPage::of("doc-different")
+        .at_lsn("0/1A")
+        .accepting(json!([uid]))
+        .json();
     let mut http = ScriptedHttp::new(vec![json_resp(200, &ok_resp)]);
     let mut client = authed_client(&mut http, &clock);
     let frontier = test_pull_frontier("doc-different", 1, "a", "b");

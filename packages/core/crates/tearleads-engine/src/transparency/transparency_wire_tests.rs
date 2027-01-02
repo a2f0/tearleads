@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{
-    ClockPort, HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError, RngPort,
-    SqlQuery, SqlValue, StoragePort,
+    ClockPort, HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError, RngPort, SqlQuery,
+    SqlValue, StoragePort,
 };
 use tearleads_client::repos::document_attribution::{
     AttributionAuthorityKind, list_document_verified_attribution,
@@ -39,7 +39,8 @@ use crate::sync::document_push::{
     DocumentPushOutcome, DocumentPushRequest, push_queued_document_updates,
 };
 use crate::sync::document_sync_wire::DocumentPullFrontier;
-use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::http::SyncHttpClient;
+pub(crate) use crate::test_support::json_resp;
 use crate::transparency::{
     KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER, TransparencyInFlight, TransparencyRouteKind as Route,
     WireVerifyMeta, classify_transparency_route, prepare_transparency_request_dyn,
@@ -90,17 +91,6 @@ impl HttpPort for ScriptedHttp {
         self.responses
             .pop_front()
             .ok_or_else(|| PortError::Network("unexpected extra HTTP request".to_owned()))
-    }
-}
-
-pub(crate) fn json_resp(status: u16, body: &Value) -> HttpResponse {
-    HttpResponse {
-        status,
-        headers: vec![HttpHeader {
-            name: "content-type".to_owned(),
-            value: "application/json".to_owned(),
-        }],
-        body: serde_json::to_vec(body).unwrap(),
     }
 }
 
@@ -204,12 +194,7 @@ pub(crate) fn make_authed_client<'a>(
 ) -> SyncHttpClient<'a, ScriptedHttp, FixedClock> {
     let mut client = SyncHttpClient::new(API_ORIGIN, http, clock).unwrap();
     client
-        .set_session(SessionContext {
-            user_id: "alice".to_owned(),
-            token: "tok-1".to_owned(),
-            issued_at_ms: NOW_MS,
-            login_ws_ticket: None,
-        })
+        .set_session(crate::test_support::test_session("alice", NOW_MS))
         .unwrap();
     client.set_transparency_manifest_arc(Some(manifest));
     client

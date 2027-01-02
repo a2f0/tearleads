@@ -12,6 +12,7 @@ use tearleads_core::keying::principal::policy::{
 use tearleads_core::keying::principal::principal_member_envelopes_root;
 use tearleads_core::keying::{Obligations, read_artifact, read_artifacts};
 
+use crate::admin::policy_types::PrincipalHeadRef;
 use crate::sync::transport::http::SyncHttpClient;
 use crate::sync::trust::organization_admins::OrganizationAdmins;
 use crate::sync::trust::parse::principal_policy_parse::PolicyBundleWire;
@@ -30,23 +31,6 @@ pub struct PrincipalPolicySignerKey {
     pub signing_key_fingerprint: String,
     /// Raw ML-DSA-87 public key bytes (`2,592` bytes).
     pub signing_public_key: Vec<u8>,
-}
-
-/// Optional expected head reference that the fetched policy chain must hold.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ExpectedPrincipalHead {
-    /// Principal kind (`"organization"` or `"group"`).
-    pub principal_type: String,
-    /// Principal ID.
-    pub principal_id: String,
-    /// Expected version (`>= 1`).
-    pub version: u64,
-    /// Expected key epoch (`>= 1`).
-    pub key_epoch: u64,
-    /// Expected 64-hex `keyFingerprint`.
-    pub key_fingerprint: String,
-    /// Expected 64-hex `stateHash`.
-    pub state_hash: String,
 }
 
 /// Verified principal policy head summary returned by [`sync_principal_policy`].
@@ -98,7 +82,7 @@ pub struct PrincipalPolicySyncRequest<'a> {
     pub signers: &'a [PrincipalPolicySignerKey],
     /// Optional expected head reference that the fetched policy chain must satisfy.
     /// Forces an unconditional fetch and refuses `{ unchanged: true }`.
-    pub expected_reference: Option<&'a ExpectedPrincipalHead>,
+    pub expected_reference: Option<&'a PrincipalHeadRef>,
     /// Current ISO-8601 timestamp for checkpoint persistence.
     pub now_iso: &'a str,
 }
@@ -174,7 +158,7 @@ pub(in crate::sync) fn verify_principal_policy_bundle_json(
     resp: PolicyBundleWire<'_>,
     signers: &[PrincipalPolicySignerKey],
     admins: Option<&OrganizationAdmins>,
-    expected_reference: Option<&ExpectedPrincipalHead>,
+    expected_reference: Option<&PrincipalHeadRef>,
     existing_cp: &PrincipalPolicyCheckpoint,
 ) -> Result<VerifiedPrincipalPolicyHead, SyncError> {
     let arts = resp.build_artifacts(signers, admins, expected_reference, existing_cp)?;

@@ -21,7 +21,6 @@ use crate::admin::policy_mutations::{
     build_set_group_container_grant_policy,
 };
 use crate::admin::tests::admin_group_commit_fixtures::{ADMINS, BOB, MEMBERS, ORG, SIGNED_AT};
-use crate::admin::tests::admin_policy_history_tests::wire_state;
 use crate::admin::tests::admin_policy_tests::snapshot_from_output;
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, share_container_to,
@@ -40,6 +39,7 @@ use crate::sync::steps::repair::step_recipient_refresh_identity_tests::{
 use crate::sync::trust::held_people_fixtures::{FOLDER, rekeyed_by, shared_by};
 use crate::sync::trust::invented_signer_tests::two_bobs;
 use crate::sync::trust::recipient_checkpoints::RecipientCheckpoints;
+use crate::sync::trust::signed_policy_fixture::{member_envelopes, served_policy};
 
 const ORIGIN: &str = "https://api.tearleads.test";
 const MISMATCH: KeyingVerificationCode = KeyingVerificationCode::HashMismatch;
@@ -80,31 +80,7 @@ fn actor_target(actor: &UserActor) -> MemberEncryptionTarget {
     }
 }
 
-pub(in crate::sync) fn policy_bundle(
-    principal_type: &str,
-    principal_id: &str,
-    out: &SignedPrincipalPolicyOutput,
-    previous_states: &Value,
-) -> Value {
-    json!({
-        "principalType": principal_type,
-        "principalId": principal_id,
-        "currentState": wire_state(out),
-        "currentProjection": out.request_json["projection"],
-        "currentGrants": out.request_json["grants"],
-        "currentPayload": out.request_json["encryptedPayload"],
-        "currentMemberEnvelopes": {
-            "principalType": principal_type,
-            "principalId": principal_id,
-            "stateHash": out.head.state_hash,
-            "epoch": out.head.key_epoch,
-            "envelopes": out.request_json["memberEnvelopes"],
-        },
-        "previousStates": previous_states,
-    })
-}
-
-fn v1_group_ref(
+pub(in crate::sync) fn v1_group_ref(
     group_id: &str,
     out: &SignedPrincipalPolicyOutput,
     members: &[&UserActor],
@@ -210,7 +186,7 @@ pub(in crate::sync) fn v1_org_bundle(org_id: &str, founder: &UserActor) -> Value
         },
     )
     .unwrap();
-    policy_bundle("organization", org_id, &org, &json!([]))
+    served_policy(&org, &[])
 }
 
 fn two_step_group(
@@ -246,19 +222,8 @@ fn two_step_group(
         "write",
     )
     .unwrap();
-    let prev = json!([{
-        "state": wire_state(&g1),
-        "projection": g1.request_json["projection"],
-        "grants": g1.request_json["grants"],
-    }]);
-    let bundle = policy_bundle("group", group_id, &g2, &prev);
-    let g1_envelopes = json!({
-        "principalType": "group",
-        "principalId": group_id,
-        "stateHash": g1.head.state_hash,
-        "epoch": g1.head.key_epoch,
-        "envelopes": g1.request_json["memberEnvelopes"],
-    });
+    let bundle = served_policy(&g2, &[&g1]);
+    let g1_envelopes = member_envelopes(&g1);
     (
         v1_group_ref(group_id, &g1, &[alice, real_bob]),
         bundle,
@@ -373,7 +338,7 @@ fn v1_policy_signer_with_substituted_recovery_key_is_refused() {
     );
     let policy_v1 = v1_group_ref(GRP, &g1, &[&bob, &here.alice]);
     let folder = share_folder_with_group(71, &here.alice, &policy_v1);
-    let served = StringMap::from([(GRP.to_owned(), policy_bundle("group", GRP, &g1, &json!([])))]);
+    let served = StringMap::from([(GRP.to_owned(), served_policy(&g1, &[]))]);
     // Serve Bob's REAL signing key paired with ATTACKER's encapsulationPublicKey.
     let substituted = identity(
         ORIGIN,

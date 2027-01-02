@@ -10,23 +10,18 @@ use tearleads_client::repos::documents::{
     list_document_projections_in_container, replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::incidents::list_security_incidents;
-use tearleads_core::canonical::StringMap;
 use tearleads_core::pqc::ml_dsa87_keygen;
 
 use super::sync_projections_verify_tests as proj_fx;
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
+use super::written_document::WrittenDocument;
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::create_document_with_peer_id;
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::SyncError;
-use crate::sync::device_chain::EpochSecretMap;
 use crate::sync::document_pull::{ApplyPulledPageInput, judge_and_apply_pulled_document_page};
-use crate::sync::document_sync_wire::{
-    DocumentSyncPullPageWire, DocumentSyncResponseWire, WriterKeyMap,
-};
 use crate::sync::ids::{DocumentId, OrganizationId};
-use crate::sync::projections_logs::RecoveredDocumentDeks;
 use crate::sync::purge::{
     DocumentPurgeCommitContext, VerifiedContainerPath, fetch_document_purge_proof,
     submit_document_purge, verify_and_commit_document_purge_proof,
@@ -307,40 +302,15 @@ fn verified_document_purge_proof_pins_terminal_anchor_deletes_projections_and_bl
 }
 
 fn assert_purged_doc_refuses_pull(db: &mut tearleads_sqlite::NativeSqliteConnection) {
-    let crypto = PureRustBulkCrypto;
-    let empty_pull = DocumentSyncResponseWire {
-        document_id: "doc-p".to_owned(),
-        accepted_outgoing_update_ids: Vec::new(),
-        accepted_outgoing_update_created_at: None,
-        commit_lsn: Some("0/1".to_owned()),
-        commit_lsn_tracked: true,
-        content_key_bundles: Vec::new(),
-        pull_page: DocumentSyncPullPageWire::default(),
-        updates: Vec::new(),
-    };
-    let empty_deks = RecoveredDocumentDeks {
-        by_epoch: EpochSecretMap::new(),
-    };
-    let empty_writers = WriterKeyMap::new();
-    let empty_auths = StringMap::new();
+    let doc = WrittenDocument::new("doc-p", 1);
     let pull_err = judge_and_apply_pulled_document_page(
         db,
-        &crypto,
-        &empty_pull,
+        &PureRustBulkCrypto,
+        &doc.page("0/1", Vec::new()),
         &ApplyPulledPageInput {
-            app_kind: "notes",
-            local_id: "loc-p",
             organization_id: "org-p",
             own_peer_id: 800,
-            deks: &empty_deks,
-            writer_public_keys: &empty_writers,
-            document_authorizations: &empty_auths,
-            is_first_page: true,
-            sent_processed_cursor: None,
-            rebuild_budget_bytes: None,
-            new_row_salt: None,
-            projection_metadata: None,
-            now_iso: "2026-04-01T00:00:04Z",
+            ..doc.input("loc-p", "2026-04-01T00:00:04Z")
         },
     )
     .unwrap_err();

@@ -24,14 +24,14 @@ use crate::crdt::document_shape::{
 };
 use crate::crdt::{create_document_with_peer_id, encode_base64, export_updates_since};
 use crate::sync::tests::sync_container_test_helpers::{UserActor, make_root_plan, signer_keys_for};
+use crate::test_support::SyncPage;
+use crate::test_support::json_resp;
 use crate::test_support::{
     AttachmentBindingIds, AttachmentTestFixture, TestRng, build_signed_attachment_summary_json,
     seed_document_stub,
 };
 
-use super::{
-    SEC_ENV, fixture_exec, hydrate_doc_projection, sec_deps, sec_json_resp, seed_loro_doc,
-};
+use super::{SEC_ENV, fixture_exec, hydrate_doc_projection, sec_deps, seed_loro_doc};
 use crate::sync::SyncError;
 use crate::sync::attachments::prepare_blob_encryption;
 use crate::sync::documents::document_sync_types::DocumentSyncUpdateWire;
@@ -209,22 +209,12 @@ fn drive_pull(
             SyncStepProgress::NeedHttp(req) => {
                 let resp = dana.introduce(&req).unwrap_or_else(|| {
                     assert!(req.url.ends_with("/sync"), "unexpected url: {}", req.url);
-                    sec_json_resp(
+                    json_resp(
                         200,
-                        &json!({
-                            "documentId": DOC,
-                            "acceptedOutgoingUpdateIds": [],
-                            "commitLsn": "0/10",
-                            "commitLsnMode": "tracked",
-                            "contentKeyBundles": [],
-                            "pullPage": {
-                                "hasMore": false,
-                                "nextCursor": null,
-                                "throughUpdateCount": 1,
-                                "throughUpdateId": UPDATE_ID,
-                            },
-                            "updates": [update_json],
-                        }),
+                        &SyncPage::of(DOC)
+                            .at_lsn("0/10")
+                            .holding(vec![update_json.clone()])
+                            .json(),
                     )
                 });
                 incoming = Some(Ok(resp));
@@ -378,7 +368,7 @@ fn attachment_hydration_refuses_unvouched_binding_signer_without_pinning() {
                     saw_download |= req.url.ends_with("/download");
                     let resp = dana
                         .introduce(&req)
-                        .unwrap_or_else(|| sec_json_resp(200, &json!({ "attachments": [bogus] })));
+                        .unwrap_or_else(|| json_resp(200, &json!({ "attachments": [bogus] })));
                     incoming = Some(Ok(resp));
                 }
                 Err(err) => break err,

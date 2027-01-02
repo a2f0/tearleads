@@ -19,8 +19,9 @@ use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_doc::DocumentSyncStepMachine;
 use crate::sync::step_http::SyncStepProgress;
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
-use crate::sync::steps::step_machine_attach_security_tests::{sec_deps, sec_json_resp};
+use crate::sync::steps::step_machine_attach_security_tests::sec_deps;
 use crate::sync::steps::step_machine_repair_fixture::TestActor;
+use crate::test_support::json_resp;
 use crate::test_support::{TestRng, seed_container};
 
 const FOLDER: &str = "ctr-leaf-direct";
@@ -87,7 +88,7 @@ fn an_answer_that_corrects_the_folder_ends_the_read() {
     let asked = read.step(&mut deps, None).unwrap();
     assert!(matches!(asked, SyncStepProgress::NeedHttp(_)));
 
-    let answer = sec_json_resp(200, &wrong.answer);
+    let answer = json_resp(200, &wrong.answer);
     let ended = read.step(&mut deps, Some(Ok(answer))).unwrap();
 
     assert!(matches!(ended, SyncStepProgress::Done(())));
@@ -124,7 +125,7 @@ fn a_name_query_that_is_sent_again_still_asks_for_the_name() {
     .unwrap();
     deps.exec.note_trust_commit();
 
-    let answer = sec_json_resp(200, &wrong.answer);
+    let answer = json_resp(200, &wrong.answer);
     let again = query
         .step(&mut deps, Some(Ok(answer)), &mut warmed)
         .unwrap();
@@ -150,7 +151,7 @@ fn a_folder_that_claims_a_document_manifest_is_still_the_folder() {
             FetchVerifiedProjectionStep::container_metadata_batch(FOLDER, "meta-wrong", Vec::new());
         let mut deps = sec_deps(&mut exec, &mut wrong.db, None, &mut wrong.rng, &mut held);
         let _ = query.step(&mut deps, None, &mut warmed).unwrap();
-        let answer = sec_json_resp(200, &answer);
+        let answer = json_resp(200, &answer);
         let done = query
             .step(&mut deps, Some(Ok(answer)), &mut warmed)
             .unwrap();

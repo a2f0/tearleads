@@ -28,6 +28,7 @@ use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client,
 };
 use crate::sync::tests::sync_transport_tests::json_resp;
+use crate::test_support::SyncPage;
 use crate::test_support::TestRng;
 
 use crate::sync::SyncError;
@@ -291,21 +292,9 @@ pub(in crate::sync) fn served(document: &DocumentCreatePlan, folder: &Value) -> 
 
 pub(in crate::sync) fn accepted(document: &DocumentCreatePlan, request: &HttpRequest) -> Value {
     let body: Value = serde_json::from_slice(&request.body).unwrap();
-    let sent = body["outgoingUpdates"].as_array().into_iter().flatten();
-    json!({
-        "documentId": document.document_id,
-        "commitLsn": "0/0",
-        "commitLsnMode": "untracked",
-        "acceptedOutgoingUpdateIds": sent.map(|update| &update["id"]).collect::<Vec<_>>(),
-        "contentKeyBundles": [],
-        "updates": [],
-        "pullPage": {
-            "hasMore": false,
-            "nextCursor": Value::Null,
-            "throughUpdateCount": 0,
-            "throughUpdateId": Value::Null,
-        },
-    })
+    SyncPage::of(&document.document_id)
+        .accepting_sent(&body)
+        .json()
 }
 
 impl Install {

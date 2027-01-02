@@ -31,7 +31,7 @@ use crate::admin::shared_org_rotation::{
 };
 use crate::admin::shared_org_rotation_refusals::KeyRefusal;
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::http::SyncHttpClient;
 use crate::sync::ids::OrganizationId;
 use crate::sync::mutations::SyncLanePorts;
 use crate::sync::projections_wire::HeldProjectionCitations;
@@ -444,12 +444,7 @@ impl SharedOrg {
         let clock = FixedClock(self.now_ms);
         let mut client = SyncHttpClient::new(ORIGIN, &mut self.http, &clock).unwrap();
         client
-            .set_session(SessionContext {
-                user_id: BOB.to_owned(),
-                token: "tok".to_owned(),
-                issued_at_ms: clock.0,
-                login_ws_ticket: None,
-            })
+            .set_session(crate::test_support::test_session(BOB, clock.0))
             .unwrap();
         let mut user_keys = StringMap::new();
         let _ = user_keys.insert(

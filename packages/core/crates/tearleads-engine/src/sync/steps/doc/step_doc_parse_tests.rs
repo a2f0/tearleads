@@ -11,6 +11,7 @@ use super::{
 use crate::sync::documents::document_sync_types::MAX_DOCUMENT_PULL_BATCH_ITEMS;
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::steps::doc::step_doc_pull_batch::PrimaryBatchOutcome;
+use crate::test_support::SyncPage;
 
 #[test]
 fn bundle_wire_and_projection_field_parsers_validate_fields() {
@@ -106,18 +107,7 @@ fn only_pages_that_were_asked_for_are_kept_from_a_batch() {
     let page = |id: &str| {
         json!({
             "documentId": id,
-            "sync": {
-                "documentId": id,
-                "acceptedOutgoingUpdateIds": [],
-                "commitLsn": "0/1",
-                "commitLsnMode": "tracked",
-                "contentKeyBundles": [],
-                "pullPage": {
-                    "hasMore": false, "nextCursor": null,
-                    "throughUpdateCount": 0, "throughUpdateId": null,
-                },
-                "updates": [],
-            },
+            "sync": SyncPage::of(id).at_lsn("0/1").json(),
         })
     };
     let mut extras = StringMap::new();

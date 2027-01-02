@@ -10,7 +10,7 @@ use crate::admin::policy_history_org::{
 use crate::admin::policy_history_walk::VerifiedPageSlice;
 use crate::admin::policy_types::{PrincipalHeadRef, parse_organization_authority_descriptor};
 use crate::admin::wire::{opt_u64, req_array, req_non_empty_str, req_obj, req_u64};
-use crate::sync::{SyncError, artifact_from_json, artifact_undefined, hex_lower, is_sha256_hex};
+use crate::sync::{SyncError, hex_lower, is_sha256_hex};
 
 /// Unverified HTTP JSON body returned by `GET /principals/{type}/{id}/policy`
 /// or `GET /principals/history`.
@@ -454,16 +454,6 @@ pub(in crate::admin) fn parse_head_from_state(
         state_hash: state_hash_from_obj(obj)?,
         key_fingerprint: req_non_empty_str(obj, "keyFingerprint", ctx)?,
     })
-}
-
-/// Converts an optional JSON value into a keying artifact (or `undefined` when `None`).
-pub(in crate::admin) fn opt_artifact(
-    value: Option<&Value>,
-) -> Result<tearleads_proto::v1::ArtifactJson, SyncError> {
-    match value {
-        Some(v) => artifact_from_json(v),
-        None => Ok(artifact_undefined()),
-    }
 }
 
 #[cfg(test)]

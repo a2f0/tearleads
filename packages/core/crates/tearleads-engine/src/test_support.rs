@@ -6,9 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
-use tearleads_client::ports::{
-    ClockPort, HttpHeader, HttpResponse, PortError, RngPort, StoragePort,
-};
+use tearleads_client::ports::{ClockPort, PortError, RngPort, StoragePort};
 use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, StagedAttachmentUpload, StagedMultipartUpload,
 };
@@ -48,8 +46,11 @@ use crate::sync::hex_lower;
 mod attachments;
 #[path = "test_support_identity.rs"]
 mod identity;
+#[path = "test_support_sync.rs"]
+mod sync;
 
 pub(crate) use self::identity::device_list_change;
+pub(crate) use self::sync::{SyncPage, authed_client, json_resp, raw_resp, test_session};
 
 pub(crate) use self::attachments::{
     AttachmentBindingIds, AttachmentPlace, DirectContainerAuthFixture, blob_kek_targets_json,
@@ -188,17 +189,6 @@ impl AttachmentTestFixture {
             }],
             container_public_keys_by_epoch_id: pks,
         }
-    }
-}
-
-pub(crate) fn raw_resp(status: u16, body: Vec<u8>) -> HttpResponse {
-    HttpResponse {
-        status,
-        headers: vec![HttpHeader {
-            name: "X-Tearleads-Api-Version".to_owned(),
-            value: "7".to_owned(),
-        }],
-        body,
     }
 }
 

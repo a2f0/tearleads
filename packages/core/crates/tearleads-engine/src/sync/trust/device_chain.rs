@@ -21,7 +21,7 @@ use crate::sync::transport::http::SyncHttpClient;
 use crate::sync::transport::verified_read::run_verified_read;
 pub(crate) use crate::sync::trust::device_chain_step::PreparedDeviceChainSync;
 use crate::sync::trust::device_chain_step::{
-    DeviceChainSyncStep, DeviceChainTarget, refuse_withheld_chain,
+    DeviceChainSyncStep, DeviceChainTarget, PinScope, refuse_withheld_chain,
 };
 pub use crate::sync::trust::device_keys::{
     DeviceKeysResponseWire, EpochSecretMap, RecoveredUserKeyEpochs,
@@ -124,6 +124,25 @@ pub(crate) fn finalize_device_chain_sync<S: StoragePort + ?Sized>(
     let mut synced = verify_device_chain_pages(api_origin, params, prep, pages)?;
     synced.checkpoint = advance_user_device_chain_checkpoint(storage, &synced.checkpoint)?;
     Ok(synced)
+}
+
+impl PreparedDeviceChainSync {
+    /// For [`verify_device_chain_pages`] with a chain from its first state. That reads no pin,
+    /// so `pin_scope` says nothing about the identity here.
+    pub(crate) const fn from_genesis(
+        root_signing_fp: String,
+        root_recovery_fp: String,
+        stored_cp: Option<UserDeviceChainCheckpoint>,
+    ) -> Self {
+        Self {
+            root_signing_fp,
+            root_recovery_fp,
+            pin_scope: PinScope::Global,
+            stored_cp,
+            start_version: 0,
+            starting_head_hash: None,
+        }
+    }
 }
 
 /// Verifies the pages of a device chain. The checkpoint in the result is not stored yet.

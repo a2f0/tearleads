@@ -13,11 +13,10 @@ use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
 use super::sync_document_voids_tests::{
-    WireUpdateTarget, build_encrypted_wire_update, make_apply_input, make_doc_auths,
-    make_single_dek, make_valid_note_update_bytes, make_writer_keys, seed_note_history_update,
-    single_page_resp, test_pull_frontier,
+    make_valid_note_update_bytes, seed_note_history_update, test_pull_frontier,
 };
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
+use super::written_document::WrittenDocument;
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::crdt::{
@@ -25,7 +24,6 @@ use crate::crdt::{
     export_full_history_snapshot, export_updates_since,
 };
 use crate::sync::SyncError;
-use crate::sync::document_pull::judge_and_apply_pulled_document_page;
 use crate::sync::document_push::{
     DocumentPushOutcome, DocumentPushRequest, push_queued_document_updates,
 };
@@ -338,13 +336,7 @@ fn compact_deferred_tail_cas_returns_cas_conflict_when_checkpoint_revision_chang
 fn pull_never_pollutes_committed_version_with_unsent_queued_local_ops() {
     let dir = TempTestDir::new("pull-committed-vv");
     let mut db = open_chacha_db(&dir, "cvv.db", 0x5d);
-    let crypto = PureRustBulkCrypto;
-    let mut rng = TestRng(41);
-    let (pub_k, priv_k) = ml_dsa87_keygen(&[0x69_u8; 32]).unwrap();
-    let dek = [0x8c_u8; 32];
-    let deks = make_single_dek(dek);
-    let writer_keys = make_writer_keys("writer-1", "dev-1", pub_k.clone());
-    let doc_auths = make_doc_auths("doc-q", "org-1", "writer-1", "write");
+    let mut doc = WrittenDocument::new("doc-q", 0x69);
 
     // Queue an UNSENT local edit authored by own peer 999.
     seed_note_history_update(
@@ -361,31 +353,15 @@ fn pull_never_pollutes_committed_version_with_unsent_queued_local_ops() {
     );
 
     // Pull a remote update authored by peer 303.
-    let remote_bytes = make_valid_note_update_bytes();
-    let u_rem = build_encrypted_wire_update(
-        &mut rng,
-        WireUpdateTarget::new("doc-q", "org-1", "cccccccc-cccc-4ccc-8ccc-cccccccccccc", 1),
-        &dek,
-        &remote_bytes,
-        (&pub_k, &priv_k),
-        false,
+    let u_rem = doc.seal(
+        "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        &make_valid_note_update_bytes(),
     );
     let expected_remote_vv = u_rem.partial_end_version_vector.clone();
-    let resp = single_page_resp("doc-q", "0/7", vec![u_rem]);
-    let _ = judge_and_apply_pulled_document_page(
-        &mut db,
-        &crypto,
-        &resp,
-        &make_apply_input(
-            "loc-q",
-            &deks,
-            &writer_keys,
-            &doc_auths,
-            None,
-            "2026-04-01T00:00:01Z",
-        ),
-    )
-    .unwrap();
+    let resp = doc.page("0/7", vec![u_rem]);
+    let _ = doc
+        .pull(&mut db, &resp, "loc-q", "2026-04-01T00:00:01Z")
+        .unwrap();
 
     // committed_version MUST equal ONLY remote peer 303's end VV — NOT unsent peer 999!
     let row = get_document(&mut db, "notes", "loc-q").unwrap().unwrap();

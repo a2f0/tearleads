@@ -6,6 +6,7 @@ use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::plan_parse::parse_kek_keyring_wire;
+use crate::admin::policy_types::PrincipalHeadRef;
 use crate::sync::SyncError;
 use crate::sync::crypto_kek::ContainerKekKeyringWire;
 use crate::sync::folders::folder_group_keys::NewerGroupKeys;
@@ -16,7 +17,6 @@ use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 use crate::sync::mutations::projection_verify::{ContainerProjectionWire, DocumentProjectionWire};
 use crate::sync::steps::repair::step_repair_parse::parse_group_head;
 use crate::sync::transport::fields_parse::{req_epoch, req_str};
-use crate::sync::trust::principal_sync::ExpectedPrincipalHead;
 
 /// Borrowed `(path, containerKeks)` arrays of matching non-empty length.
 #[derive(Clone, Copy)]
@@ -163,7 +163,7 @@ pub(in crate::sync::mutations) struct CitedGroupHeadWire<'a> {
 
 impl CitedGroupHeadWire<'_> {
     #[must_use]
-    pub(in crate::sync::mutations) fn parse_cited_group(self) -> Option<ExpectedPrincipalHead> {
+    pub(in crate::sync::mutations) fn parse_cited_group(self) -> Option<PrincipalHeadRef> {
         parse_group_head(self.raw)
     }
 }

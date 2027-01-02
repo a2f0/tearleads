@@ -15,7 +15,7 @@ use crate::sync::crawl::containers::container_roles::{
 };
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
-use crate::sync::mutations::projection_signers::{Signatures, named_in_verified_document};
+use crate::sync::mutations::projection_signers::{Named, Signatures, named_in_verified_document};
 use crate::sync::mutations::projection_verify::{
     ContainerProjectionWire, DocumentProjectionWire as VerifyDocumentWire,
 };
@@ -38,7 +38,7 @@ use crate::sync::steps::step_http::StepHttpEnv;
 use crate::sync::transport::remote_reset::run_sync_savepoint;
 use crate::sync::trust::group_owners::check_stored_group_owners;
 use crate::sync::trust::held_people::HeldPeople;
-use crate::sync::trust::named_identity::have_had;
+use crate::sync::trust::named_identity::{UnstoredIdentity, have_had};
 use crate::sync::trust::parse::trust_projection_parse::{
     DocumentProjectionWire, VerifiedSignedProjectionRef,
 };
@@ -86,10 +86,7 @@ impl VouchedUsers {
         held: &HeldPeople,
         groups: &StringMap<GroupPrincipalPolicyRef>,
     ) -> Result<Self, SyncError> {
-        let mut out = Self {
-            users: StringSet::new(),
-            corroborated: StringSet::new(),
-        };
+        let mut out = Self::nobody();
         for signed in signatures {
             let one = Self::compared_one(organization_id, signed, held, groups)?;
             out.extend(&one);
@@ -103,41 +100,50 @@ impl VouchedUsers {
         held: &HeldPeople,
         groups: &StringMap<GroupPrincipalPolicyRef>,
     ) -> Result<Self, SyncError> {
-        let mut users = StringSet::new();
-        let mut corroborated = StringSet::new();
+        let mut vouched = Self::nobody();
         if held.is_empty() {
-            return Ok(Self {
-                users,
-                corroborated,
-            });
+            return Ok(vouched);
         }
         let signers = signed.signers();
         for person in held
             .iter()
             .filter(|it| it.belongs_to(organization_id) && signers.contains(it.user_id()))
         {
-            let user_id = person.user_id();
-            let named = signed.named_by_others(user_id, groups);
-            let has_corroboration = !named.is_empty();
-            let is_expected = has_corroboration || signed.made_a_root(user_id);
-            if !is_expected || !named.into_iter().all(|it| person.matches(it)) {
-                return Err(SyncError::Keying(KeyingRefusal::verification(
-                    KeyingVerificationCode::HashMismatch,
-                    format!(
-                        "the identity served for user {user_id} is not the one that folders name"
-                    ),
-                )));
-            }
-            let key = scoped_user_key(person.organization_id(), user_id);
-            let _ = users.insert(key.clone());
-            if has_corroboration {
-                let _ = corroborated.insert(key);
-            }
+            let named = signed.named_by_others(person.user_id(), groups);
+            vouched.admit(person, named, signed.made_a_root(person.user_id()))?;
         }
-        Ok(Self {
-            users,
-            corroborated,
-        })
+        Ok(vouched)
+    }
+
+    const fn nobody() -> Self {
+        Self {
+            users: StringSet::new(),
+            corroborated: StringSet::new(),
+        }
+    }
+
+    /// Admits `person` if everything in `named`, which is what others say of them, fits. If
+    /// others say nothing, only whoever made a root is admitted.
+    fn admit(
+        &mut self,
+        person: &UnstoredIdentity,
+        named: Vec<Named<'_>>,
+        made_a_root: bool,
+    ) -> Result<(), SyncError> {
+        let user_id = person.user_id();
+        let corroborated = !named.is_empty();
+        if !(corroborated || made_a_root) || !named.into_iter().all(|it| person.matches(it)) {
+            return Err(SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::HashMismatch,
+                format!("the identity served for user {user_id} is not the one that folders name"),
+            )));
+        }
+        let key = scoped_user_key(person.organization_id(), user_id);
+        if corroborated {
+            let _ = self.corroborated.insert(key.clone());
+        }
+        let _ = self.users.insert(key);
+        Ok(())
     }
 
     /// Those of `held` whom the verified folders of `document` vouch for (such as
@@ -153,30 +159,16 @@ impl VouchedUsers {
         held: &HeldPeople,
         groups: &StringMap<GroupPrincipalPolicyRef>,
     ) -> Result<Self, SyncError> {
-        let mut users = StringSet::new();
-        let mut corroborated = StringSet::new();
+        let mut vouched = Self::nobody();
         for person in held
             .iter()
             .filter(|it| it.belongs_to(Some(organization_id)))
         {
             let user_id = person.user_id();
             let named = named_in_verified_document(document, organization_id, user_id, groups);
-            if named.is_empty() || !named.into_iter().all(|it| person.matches(it)) {
-                return Err(SyncError::Keying(KeyingRefusal::verification(
-                    KeyingVerificationCode::HashMismatch,
-                    format!(
-                        "the identity served for user {user_id} is not the one that folders name"
-                    ),
-                )));
-            }
-            let key = scoped_user_key(person.organization_id(), user_id);
-            let _ = users.insert(key.clone());
-            let _ = corroborated.insert(key);
+            vouched.admit(person, named, false)?;
         }
-        Ok(Self {
-            users,
-            corroborated,
-        })
+        Ok(vouched)
     }
 
     pub(in crate::sync) fn extend(&mut self, other: &Self) {
