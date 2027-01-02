@@ -127,7 +127,8 @@ pub(crate) fn finalize_device_chain_sync<S: StoragePort + ?Sized>(
 }
 
 impl PreparedDeviceChainSync {
-    /// Verifies a chain from its first state, for an identity that is not pinned.
+    /// For [`verify_device_chain_pages`] with a chain from its first state. That reads no pin,
+    /// so `pin_scope` says nothing about the identity here.
     pub(crate) const fn from_genesis(
         root_signing_fp: String,
         root_recovery_fp: String,
