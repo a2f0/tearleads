@@ -4,9 +4,7 @@
 use serde_json::json;
 
 use crate::sync::keys::crypto_dek::MAX_DOCUMENT_DEK_TARGETS_PER_EPOCH;
-use crate::sync::proj::projections_bundle_parse::{
-    parse_access_manifest_bundle_parts, parse_document_content_key_bundle_wire,
-};
+use crate::sync::proj::projections_bundle_parse::parse_document_content_key_bundle_wire;
 use crate::sync::proj::projections_logs_parse::{
     parse_container_kek_log_epochs, parse_document_dek_log_epochs, parse_document_dek_targets,
     parse_optional_container_kek_keyring, parse_optional_document_dek_keyring,
@@ -124,8 +122,7 @@ fn parse_optional_keyrings_ignore_null_and_incomplete_objects() {
 }
 
 #[test]
-fn parse_bundle_parts_and_ckb_wire_reject_missing_fields() {
-    assert!(parse_access_manifest_bundle_parts(&json!({}), "container").is_err());
+fn a_key_bundle_with_missing_fields_is_refused() {
     assert!(parse_document_content_key_bundle_wire(&json!("not-object")).is_err());
     assert!(
         parse_document_content_key_bundle_wire(&json!({

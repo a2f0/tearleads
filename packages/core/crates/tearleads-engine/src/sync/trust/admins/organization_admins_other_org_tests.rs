@@ -23,8 +23,8 @@ use crate::test_support::{TestRng, open_chacha_db};
 
 use crate::sync::SyncError;
 use crate::sync::mutations::{
-    ContainerShareRecipient, GroupPrincipalPolicyRef, SyncLanePorts, recite_container,
-    recite_held_descendants, rekey_container, verify_container_writer_projection,
+    ContainerShareRecipient, GroupPrincipalPolicyRef, SyncLanePorts, rekey_container,
+    verify_container_writer_projection,
 };
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::steps::policy::step_policy_warmup::GroupPolicyWarmupStep;
@@ -289,41 +289,17 @@ fn a_folder_that_is_read_again_names_no_group_of_another_organization() {
     assert!(refused(&sent.result), "{:?}", sent.result);
 }
 
-/// The other places that take a folder, or a document in one, from the caller.
 #[test]
-fn a_document_or_a_citation_names_no_group_of_another_organization() {
+fn a_document_names_no_group_of_another_organization() {
     let (mut install, eves) = two_organizations("other-org-cited");
     read_together(&mut install, &[&eves], 0).unwrap();
     let folder = &install.folder.current;
     let document = served(&install.document_in(folder, 1), folder);
-    let (ctx, db) = (install.lane.mutation_context(SIGNED_AT), &mut install.db);
-    let mut http = DynamicMockHttp::new(|_: &HttpRequest| stop(folder));
-    let mut client = authed_mock_client(&mut http, &CLOCK);
-    let mut rng = SplitMixRng(9);
-    let held = std::slice::from_ref(folder);
-    let results = [
-        ctx.accept_document(
-            db,
-            crate::sync::mutations::DocumentProjectionWire::from_wire(&document),
-        ),
-        recite_container(
-            db,
-            &mut client,
-            &mut rng,
-            crate::sync::mutations::ContainerProjectionWire::from_wire(folder),
-            &ctx,
-        )
-        .map(drop),
-        recite_held_descendants(
-            db,
-            &mut client,
-            &mut rng,
-            crate::sync::mutations::ContainerProjectionSliceWire::from_slice(held),
-            &ctx,
-        )
-        .map(drop),
-    ];
-    assert!(results.iter().all(refused), "{results:?}");
+    let result = install.lane.mutation_context(SIGNED_AT).accept_document(
+        &mut install.db,
+        crate::sync::mutations::DocumentProjectionWire::from_wire(&document),
+    );
+    assert!(refused(&result), "{result:?}");
 }
 
 /// The check relies on the organization that a folder's state names.

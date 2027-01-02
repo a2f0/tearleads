@@ -35,6 +35,8 @@ export type {
 
 export { heldSummary, primary };
 
+type Persistence = Pick<WorldOptions, "persistent">;
+
 /**
  * Users, their devices, and the reference model, driven together. Each
  * operation runs through a real device first and is mirrored into the model
@@ -62,18 +64,13 @@ export class World {
     return new World(await startApiServer(), options);
   }
 
-  private deviceOptions(
-    overrides?: Pick<WorldOptions, "persistent">,
-  ): WorldOptions {
+  private deviceOptions(overrides?: Persistence): WorldOptions {
     return overrides?.persistent !== undefined
       ? { ...this.options, persistent: overrides.persistent }
       : this.options;
   }
 
-  async register(
-    name: string,
-    overrides?: Pick<WorldOptions, "persistent">,
-  ): Promise<User> {
+  async register(name: string, overrides?: Persistence): Promise<User> {
     const { device, keys } = await Device.register(
       this.origin,
       name,
@@ -91,28 +88,40 @@ export class World {
   }
 
   /** A fresh install of `user` with an empty local database. */
-  async newDevice(
-    user: User,
-    overrides?: Pick<WorldOptions, "persistent">,
-  ): Promise<Device> {
-    const label = `${user.name}-device-${user.devices.length + 1}`;
-    const device = await Device.login(
-      this.origin,
-      label,
-      user.keys,
-      this.deviceOptions(overrides),
-    );
-    const organizationId = this.workingOrganizations.get(user.userId);
-    if (organizationId) device.enterOrganization(organizationId);
-    user.devices.push(device);
+  async newDevice(user: User, overrides?: Persistence): Promise<Device> {
+    const none = () => undefined;
+    const [device] = await this.newPreparedDevice(user, none, overrides);
     return device;
+  }
+
+  /**
+   * A fresh install that `prepare` changes before it signs in. Its first sync
+   * starts with the sign-in, so a change made later can come too late for it.
+   */
+  async newPreparedDevice<T>(
+    user: User,
+    prepare: (device: Device) => T,
+    overrides?: Persistence,
+  ): Promise<[Device, T]> {
+    const label = `${user.name}-device-${user.devices.length + 1}`;
+    const device = await this.openBlankDevice(label, user, overrides);
+    try {
+      const prepared = prepare(device);
+      if (await device.addDeviceSignIn()) {
+        return [this.attachDevice(user, device), prepared];
+      }
+      throw new Error(`${label} could not log in`);
+    } catch (error) {
+      device.dispose();
+      throw error;
+    }
   }
 
   /** An install that has not signed in, with an empty database and no key but `user`'s. */
   openBlankDevice(
     label: string,
     user?: User,
-    overrides?: Pick<WorldOptions, "persistent">,
+    overrides?: Persistence,
   ): Promise<Device> {
     return Device.openBlank(
       this.origin,

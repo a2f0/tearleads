@@ -29,10 +29,8 @@ use tearleads_host::keychain::KeychainBackend;
 
 use crate::args::GlobalOptions;
 use crate::error::CliError;
-use crate::io_ctx::{
-    CliEnv, CliIo, HttpPortFactory, open_sync_account_store, resolve_api_origin,
-    resolve_credential, with_authenticated_session,
-};
+use crate::io_ctx::{CliEnv, CliIo, HttpPortFactory, open_sync_account_store, resolve_credential};
+use crate::store_session::with_store_session;
 use crate::trace::Tracer;
 
 use super::consistency::{
@@ -90,26 +88,17 @@ pub(super) fn run_transparency_audit<K: KeychainBackend, F: HttpPortFactory, I: 
     io: &mut I,
 ) -> Result<(), CliError> {
     let cred = resolve_credential(env, global, io)?;
-    let api_origin = resolve_api_origin(env, global).to_owned();
-    let mut store = open_sync_account_store(env, global, &cred)?;
     let clock = env.clock;
-
-    let report = with_authenticated_session(
+    let report = with_store_session(
         env,
-        &api_origin,
-        &cred.derived,
-        cred.user_id(),
+        global,
+        &cred,
+        open_sync_account_store,
         tracer,
         io,
-        |client, _auth, _rng| {
-            audit_manifest_logs(
-                client,
-                manifest,
-                store.db_mut(),
-                &api_origin,
-                &clock,
-                tracer,
-            )
+        |store, client, _rng, session| {
+            let api_origin = session.api_origin;
+            audit_manifest_logs(client, manifest, store.db_mut(), api_origin, &clock, tracer)
         },
     )?;
 

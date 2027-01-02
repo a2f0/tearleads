@@ -55,7 +55,7 @@ pub(in crate::sync) fn collect_document_container_keks<C: BulkCryptoPort + ?Size
     known_keks: &StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<StringMap<Zeroizing<[u8; 32]>>, SyncError> {
     let mut collected = known_keks.clone();
-    for auth_path in doc_projection.authorizing_container_paths()?.iter() {
+    for auth_path in doc_projection.authorizing_container_paths()? {
         match unwrap_container_kek_path_for_mutation(crypto, auth_path, caller_keys, &collected) {
             Ok(unwrapped) => {
                 for (k, v) in unwrapped {

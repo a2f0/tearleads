@@ -14,8 +14,9 @@ use crate::keepass::kdbx_header::{CIPHER_AES256, KDBX_SIG1, KDBX_SIG2};
 use crate::keepass::streams::InnerStreamCipher;
 use crate::keepass::xml::{escape_xml, parse_xml};
 use crate::keepass::{
-    KeepassCredentials, KeepassCustomField, KeepassErrorKind, KeepassKdfConfig, KeepassOutputEntry,
-    KeepassOutputGroup, KeepassWriteOptions, read_keepass_database, write_keepass_database,
+    KeepassCredentials, KeepassCustomField, KeepassDatabase, KeepassError, KeepassErrorKind,
+    KeepassKdfConfig, KeepassOutputEntry, KeepassOutputGroup, KeepassWriteOptions,
+    read_keepass_database, write_keepass_database,
 };
 
 pub(crate) const FAST_TEST_KDF: KeepassKdfConfig = KeepassKdfConfig {
@@ -23,6 +24,49 @@ pub(crate) const FAST_TEST_KDF: KeepassKdfConfig = KeepassKdfConfig {
     iterations: 1,
     parallelism: 1,
 };
+
+pub(crate) fn open_with(
+    bytes: &[u8],
+    password: &str,
+    key_file: Option<&[u8]>,
+) -> Result<KeepassDatabase, KeepassError> {
+    let credentials = KeepassCredentials {
+        password: Some(password),
+        key_file,
+    };
+    read_keepass_database(bytes, &credentials)
+}
+
+/// The first of `items`, or an error that names `what` is missing.
+pub(crate) fn first<'a, T>(items: &'a [T], what: &str) -> Result<&'a T, CliError> {
+    items
+        .first()
+        .ok_or_else(|| CliError::Runtime(format!("missing {what}")))
+}
+
+pub(crate) fn custom_field(name: &str, value: &str, protected: bool) -> KeepassCustomField {
+    KeepassCustomField {
+        name: name.to_owned(),
+        value: value.to_owned(),
+        protected,
+    }
+}
+
+/// An entry to write that holds only a login.
+pub(crate) fn login(title: &str, username: &str, password: &str, url: &str) -> KeepassOutputEntry {
+    KeepassOutputEntry {
+        id: None,
+        title: title.to_owned(),
+        username: username.to_owned(),
+        password: password.to_owned(),
+        url: url.to_owned(),
+        notes: String::new(),
+        tags: Vec::new(),
+        expires_at: None,
+        created_at: None,
+        custom_fields: Vec::new(),
+    }
+}
 
 fn build_xml_v2_keyfile(key: &[u8; 32]) -> Vec<u8> {
     let hex_key = hex_lower(key).to_ascii_uppercase();
@@ -40,13 +84,13 @@ fn build_xml_v2_keyfile(key: &[u8; 32]) -> Vec<u8> {
 fn key_file_formats_and_xml_parser_handle_all_keepass_variants() -> Result<(), CliError> {
     let raw_key = [0xAB_u8; 32];
     assert_eq!(
-        *parse_key_file(&raw_key).map_err(|e| CliError::Runtime(e.to_string()))?,
+        *parse_key_file(&raw_key).map_err(CliError::runtime)?,
         raw_key
     );
 
     let hex_key = hex_lower(&raw_key);
     assert_eq!(
-        *parse_key_file(hex_key.as_bytes()).map_err(|e| CliError::Runtime(e.to_string()))?,
+        *parse_key_file(hex_key.as_bytes()).map_err(CliError::runtime)?,
         raw_key
     );
 
@@ -55,13 +99,13 @@ fn key_file_formats_and_xml_parser_handle_all_keepass_variants() -> Result<(), C
         "<?xml version=\"1.0\"?><KeyFile><Meta><Version>1.00</Version></Meta><Key><Data>{v1_b64}</Data></Key></KeyFile>"
     );
     assert_eq!(
-        *parse_key_file(v1_xml.as_bytes()).map_err(|e| CliError::Runtime(e.to_string()))?,
+        *parse_key_file(v1_xml.as_bytes()).map_err(CliError::runtime)?,
         raw_key
     );
 
     let v2_xml = build_xml_v2_keyfile(&raw_key);
     assert_eq!(
-        *parse_key_file(&v2_xml).map_err(|e| CliError::Runtime(e.to_string()))?,
+        *parse_key_file(&v2_xml).map_err(CliError::runtime)?,
         raw_key
     );
 
@@ -73,7 +117,7 @@ fn key_file_formats_and_xml_parser_handle_all_keepass_variants() -> Result<(), C
     let arbitrary = b"arbitrary key material bytes";
     let expected_arb: [u8; 32] = Sha256::digest(arbitrary).into();
     assert_eq!(
-        *parse_key_file(arbitrary).map_err(|e| CliError::Runtime(e.to_string()))?,
+        *parse_key_file(arbitrary).map_err(CliError::runtime)?,
         expected_arb
     );
 
@@ -81,7 +125,7 @@ fn key_file_formats_and_xml_parser_handle_all_keepass_variants() -> Result<(), C
     let parsed = parse_xml(
         "<!-- comment --><Root attr=\"a&amp;b\"><Child><![CDATA[<raw & text>]]></Child><Num>&#x41;&#66;</Num></Root>",
     )
-    .map_err(|e| CliError::Runtime(e.to_string()))?;
+    .map_err(CliError::runtime)?;
     assert_eq!(parsed.attr("attr"), Some("a&b"));
     assert_eq!(parsed.child_text("Child"), Some("<raw & text>"));
     assert_eq!(parsed.child_text("Num"), Some("AB"));
@@ -109,16 +153,12 @@ fn sample_kdbx4_tree() -> KeepassOutputGroup {
                 expires_at: Some("2027-01-15T00:00:00.000Z".to_owned()),
                 created_at: Some("2026-04-01T12:00:00.000Z".to_owned()),
                 custom_fields: vec![
-                    KeepassCustomField {
-                        name: "otp".to_owned(),
-                        value: "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP".to_owned(),
-                        protected: true,
-                    },
-                    KeepassCustomField {
-                        name: "Region".to_owned(),
-                        value: "us-east-1".to_owned(),
-                        protected: false,
-                    },
+                    custom_field(
+                        "otp",
+                        "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP",
+                        true,
+                    ),
+                    custom_field("Region", "us-east-1", false),
                 ],
             }],
         }],
@@ -140,29 +180,15 @@ fn kdbx4_roundtrip_password_keyfile_tampering_and_wrong_key_checks() -> Result<(
             kdf: FAST_TEST_KDF,
         },
     )
-    .map_err(|e| CliError::Runtime(e.to_string()))?;
+    .map_err(CliError::runtime)?;
 
-    let db = read_keepass_database(
-        &kdbx,
-        &KeepassCredentials {
-            password: Some("correct-horse"),
-            key_file: Some(&key_file),
-        },
-    )
-    .map_err(|e| CliError::Runtime(e.to_string()))?;
+    let db = open_with(&kdbx, "correct-horse", Some(&key_file)).map_err(CliError::runtime)?;
     assert_eq!(db.name, "Vault & Keys");
     assert_eq!(db.root.name, "Personal");
     assert_eq!(db.root.groups.len(), 1);
-    let work = db
-        .root
-        .groups
-        .first()
-        .ok_or_else(|| CliError::Runtime("missing work group".to_owned()))?;
+    let work = first(&db.root.groups, "work group")?;
     assert_eq!(work.name, "Work <Ops>");
-    let entry = work
-        .entries
-        .first()
-        .ok_or_else(|| CliError::Runtime("missing entry".to_owned()))?;
+    let entry = first(&work.entries, "entry")?;
     assert_ne!(entry.id, db.root.id);
     assert_eq!(entry.title, "GitHub");
     assert_eq!(entry.username, "alice@example.com");
@@ -197,27 +223,14 @@ fn kdbx4_roundtrip_password_keyfile_tampering_and_wrong_key_checks() -> Result<(
             kdf: FAST_TEST_KDF,
         },
     )
-    .map_err(|e| CliError::Runtime(e.to_string()))?;
-    let reopened = read_keepass_database(
-        &kf_only,
-        &KeepassCredentials {
-            password: Some(""),
-            key_file: Some(&key_file),
-        },
-    )
-    .map_err(|e| CliError::Runtime(e.to_string()))?;
+    .map_err(CliError::runtime)?;
+    let reopened = open_with(&kf_only, "", Some(&key_file)).map_err(CliError::runtime)?;
     assert_eq!(reopened.name, "KeyFileOnly");
     Ok(())
 }
 
 fn assert_kdbx4_error_cases(kdbx: &[u8], key_file: &[u8]) {
-    let wrong = read_keepass_database(
-        kdbx,
-        &KeepassCredentials {
-            password: Some("wrong-horse"),
-            key_file: Some(key_file),
-        },
-    );
+    let wrong = open_with(kdbx, "wrong-horse", Some(key_file));
     assert_eq!(
         wrong.err().map(|e| e.kind),
         Some(KeepassErrorKind::WrongKey)
@@ -227,25 +240,13 @@ fn assert_kdbx4_error_cases(kdbx: &[u8], key_file: &[u8]) {
     if let Some(last) = tampered.last_mut() {
         *last ^= 0xFF;
     }
-    let tampered_err = read_keepass_database(
-        &tampered,
-        &KeepassCredentials {
-            password: Some("correct-horse"),
-            key_file: Some(key_file),
-        },
-    );
+    let tampered_err = open_with(&tampered, "correct-horse", Some(key_file));
     assert_eq!(
         tampered_err.err().map(|e| e.kind),
         Some(KeepassErrorKind::Corrupt)
     );
 
-    let not_kdbx = read_keepass_database(
-        b"not a keepass database at all",
-        &KeepassCredentials {
-            password: Some("x"),
-            key_file: None,
-        },
-    );
+    let not_kdbx = open_with(b"not a keepass database at all", "x", None);
     assert_eq!(
         not_kdbx.err().map(|e| e.kind),
         Some(KeepassErrorKind::NotKdbx)
@@ -282,8 +283,7 @@ fn build_test_kdbx31(password: &str) -> Result<Vec<u8>, CliError> {
     push_tlv_u16(&mut header, 0, b"\r\n\r\n");
 
     let header_hash_b64 = encode_canonical_base64(&Sha256::digest(&header));
-    let mut salsa =
-        InnerStreamCipher::new(2, &protected_key).map_err(|e| CliError::Runtime(e.to_string()))?;
+    let mut salsa = InnerStreamCipher::new(2, &protected_key).map_err(CliError::runtime)?;
     let mut enc_val = |plain: &str| -> String {
         let mut b = plain.as_bytes().to_vec();
         salsa.apply_keystream(&mut b);
@@ -329,15 +329,14 @@ fn build_test_kdbx31(password: &str) -> Result<Vec<u8>, CliError> {
 
     let pw_hash: [u8; 32] = Sha256::digest(password.as_bytes()).into();
     let composite: [u8; 32] = Sha256::digest(pw_hash).into();
-    let transformed = derive_aes_kdf(&composite, &transform_seed, 10)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    let transformed = derive_aes_kdf(&composite, &transform_seed, 10).map_err(CliError::runtime)?;
     let mut mh = Sha256::new();
     mh.update(master_seed);
     mh.update(*transformed);
     let master_key: [u8; 32] = mh.finalize().into();
 
-    let encrypted = encrypt_outer_aes256_cbc(&master_key, &iv, &payload)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    let encrypted =
+        encrypt_outer_aes256_cbc(&master_key, &iv, &payload).map_err(CliError::runtime)?;
     header.extend_from_slice(&encrypted);
     Ok(header)
 }
@@ -346,52 +345,30 @@ fn build_test_kdbx31(password: &str) -> Result<Vec<u8>, CliError> {
 fn kdbx31_reader_decrypts_salsa20_in_document_order_and_skips_recycle_bin() -> Result<(), CliError>
 {
     let kdbx3 = build_test_kdbx31("legacy-pass")?;
-    let db = read_keepass_database(
-        &kdbx3,
-        &KeepassCredentials {
-            password: Some("legacy-pass"),
-            key_file: None,
-        },
-    )
-    .map_err(|e| CliError::Runtime(e.to_string()))?;
+    let db = open_with(&kdbx3, "legacy-pass", None).map_err(CliError::runtime)?;
     assert_eq!(db.name, "Legacy31");
     assert_eq!(db.skipped.recycled_groups, 1);
     assert_eq!(db.skipped.recycled_entries, 1);
     assert_eq!(db.root.groups.len(), 1);
-    let active = db
-        .root
-        .groups
-        .first()
-        .ok_or_else(|| CliError::Runtime("missing active group".to_owned()))?;
+    let active = first(&db.root.groups, "active group")?;
     assert_eq!(active.name, "Active");
-    let entry = active
-        .entries
-        .first()
-        .ok_or_else(|| CliError::Runtime("missing server entry".to_owned()))?;
+    let entry = first(&active.entries, "server entry")?;
     assert_eq!(entry.title, "Server");
     assert_eq!(entry.password, "live-secret-after-history");
     assert_eq!(entry.history_count, 1);
 
     assert_eq!(
-        read_keepass_database(
-            &kdbx3,
-            &KeepassCredentials {
-                password: Some("bad"),
-                key_file: None,
-            },
-        )
-        .err()
-        .map(|e| e.kind),
+        open_with(&kdbx3, "bad", None).err().map(|e| e.kind),
         Some(KeepassErrorKind::WrongKey)
     );
     // ChaCha20 outer cipher decrypt is its own involution and rejects non-12-byte IVs.
     let key = [0x33_u8; 32];
     let nonce = [0x44_u8; 12];
     let enc = decrypt_outer_payload(OuterCipher::ChaCha20, &key, &nonce, b"chacha20-outer")
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+        .map_err(CliError::runtime)?;
     assert_ne!(enc.as_slice(), b"chacha20-outer");
     let dec = decrypt_outer_payload(OuterCipher::ChaCha20, &key, &nonce, &enc)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+        .map_err(CliError::runtime)?;
     assert_eq!(dec.as_slice(), b"chacha20-outer");
     assert_eq!(
         decrypt_outer_payload(OuterCipher::ChaCha20, &key, &[0_u8; 16], &enc)

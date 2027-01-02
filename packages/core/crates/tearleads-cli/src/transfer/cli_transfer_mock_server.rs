@@ -109,6 +109,7 @@ fn build_initial_transfer_state(
         created_doc_count: 0,
         logout_calls: 0,
         omit_device_chain: false,
+        refuse_documents: false,
         misnamed: BTreeMap::new(),
         fail_next_write_sync: BTreeMap::new(),
         peer_updates_on_next_push: BTreeMap::new(),
@@ -139,6 +140,7 @@ fn route(request: &MockRequest, st: &mut TransferState) -> (u16, Value) {
         "/containers/documents/query" => return (200, st.handle_doc_lanes(body)),
         "/documents/writer-projections/query" => return (200, st.handle_doc_projections(body)),
         "/containers/with-metadata-document" => st.handle_create_container(body),
+        "/documents" if st.refuse_documents => return (403, json!({ "error": "refused" })),
         "/documents" => st.handle_create_document(body),
         _ => {
             if let Some(doc_id) = document_of_path(path, "sync") {

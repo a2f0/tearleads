@@ -5,17 +5,17 @@ import {
   type EngineClient,
 } from "@tearleads/client-sdk";
 import { createEngineWasmHost } from "@tearleads/core/engine-wasm";
+import {
+  type BunSqliteBinding,
+  createBunSqliteAdapter,
+  createMemoryEngineBlobStore,
+} from "@tearleads/test-utils";
 import type { CreateEngineClientOptions } from "../../src/host/AppHostConfig";
 import { registerTestEngineVaultCleanup } from "./engine/testEngineVaultHooks";
 import { createTestSyncNetwork } from "./engine/testSyncNetwork";
 import { wsUrl } from "./msw/server";
 import { trackPersistedPaneEngineClients } from "./persistedPaneStorage";
-import {
-  createBunSqliteAdapter,
-  createMemoryEngineBlobStore,
-  loadEngineWasmModule,
-  type WasmSqliteBinding,
-} from "./wasmTestEngine";
+import { loadEngineWasmModule } from "./wasmTestEngine";
 
 const openDatabases = new Set<Database>();
 
@@ -125,7 +125,7 @@ export function createWasmPersistedPaneStorage() {
 
   const execEngineSql = (
     sql: string,
-    bindings: ReadonlyArray<WasmSqliteBinding> = [],
+    bindings: ReadonlyArray<BunSqliteBinding> = [],
     dbName = lastEngineDbName,
   ): Record<string, unknown>[] => {
     if (!dbName) {

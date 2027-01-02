@@ -134,6 +134,7 @@ export const apiSubsystems: readonly Subsystem[] = definePackageSubsystems(
         "realtime/movedContainerMemory.ts",
         "realtime/organizationMembershipsRevision.ts",
         "realtime/organizationReadModelCursor.ts",
+        "realtime/websocketUpgrade.ts",
         "realtime/wsConnection.ts",
         "realtime/wsOrganizationRouting.ts",
         "realtime/wsRouting.ts",

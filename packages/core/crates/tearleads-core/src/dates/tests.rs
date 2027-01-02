@@ -134,14 +134,16 @@ fn weeks_start_on_the_chosen_day() {
 
 #[test]
 fn timestamps_are_written_as_javascript_writes_them() {
-    for (ms, text) in [
+    let written = [
         (0, "1970-01-01T00:00:00.000Z"),
         (86_399_999, "1970-01-01T23:59:59.999Z"),
         (1_700_000_000_123, "2023-11-14T22:13:20.123Z"),
         (1_709_164_800_123, "2024-02-29T00:00:00.123Z"),
         (1_768_480_496_789, "2026-01-15T12:34:56.789Z"),
         (253_402_300_799_999, "9999-12-31T23:59:59.999Z"),
-    ] {
-        assert_eq!(format_epoch_ms_iso(ms), text);
-    }
+    ];
+    assert_eq!(
+        written.map(|(ms, _)| format_epoch_ms_iso(ms)),
+        written.map(|(_, text)| text)
+    );
 }

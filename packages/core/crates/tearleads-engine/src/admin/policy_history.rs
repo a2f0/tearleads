@@ -31,7 +31,7 @@ pub fn principal_history_scope_id(principal_type: &str, principal_id: &str) -> S
     format!("{principal_type}:{principal_id}")
 }
 
-/// Request parameters for [`fetch_and_verify_principal_policy_history`].
+/// Request parameters for [`read_principal_history`].
 #[derive(Debug, Clone, Copy)]
 pub struct PrincipalHistoryFetchRequest<'a> {
     /// Owning organization identifier.
@@ -229,29 +229,13 @@ pub(super) fn authority_states_of(entries: HistoryEntriesRef<'_>) -> Option<Vec<
 /// chain link & ML-DSA-87 signature, enforces `principal_policy_checkpoints`
 /// anti-rollback/equivocation, and persists entries, Merkle nodes, stage, and prefix.
 ///
-/// # Errors
-/// Returns [`SyncError`] on invalid IDs, HTTP error, signature/chain/checkpoint refusal,
-/// pagination loop/stall, or storage failure.
-pub fn fetch_and_verify_principal_policy_history<S, H, K>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    req: &PrincipalHistoryFetchRequest<'_>,
-) -> Result<VerifiedPrincipalHistorySummary, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    read_principal_history(storage, client, req, false)
-}
-
-/// [`fetch_and_verify_principal_policy_history`] for a principal of any
-/// organization. In a shared one, a user whom this install has not pinned may have
+/// In a shared organization, a user whom this install has not pinned may have
 /// signed. It cannot check that, which is a protocol error and no refusal of the
 /// server.
 ///
 /// # Errors
-/// Like [`fetch_and_verify_principal_policy_history`].
+/// Returns [`SyncError`] on invalid IDs, HTTP error, signature/chain/checkpoint refusal,
+/// pagination loop/stall, or storage failure.
 pub(crate) fn read_principal_history<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,

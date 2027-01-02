@@ -15,11 +15,10 @@ use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::{KeychainBackend, MemoryKeychain};
 use zeroize::Zeroizing;
 
-use crate::args::parse_cli_args;
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, HttpPortFactory};
 use crate::mock_http::{has_signed_challenge, sign_in_fingerprint};
-use crate::test_support::{argv, empty_env, env_with_keys};
+use crate::test_support::{empty_env, env_with_keys};
 
 pub(crate) fn lock_state(
     state: &Arc<Mutex<MockRegisterState>>,
@@ -33,21 +32,6 @@ pub(crate) fn req_field<'a>(obj: &'a Value, field: &str) -> Result<&'a str, CliE
     obj.get(field)
         .and_then(Value::as_str)
         .ok_or_else(|| CliError::Runtime(format!("missing {field}")))
-}
-
-pub(crate) fn assert_usage_err(args: &[&str], needle: &str) {
-    let err = parse_cli_args(&argv(args)).err();
-    assert!(
-        matches!(err, Some(CliError::Usage(_))),
-        "expected Usage error for {args:?}, got {err:?}"
-    );
-    if let Some(e) = err {
-        assert_eq!(e.exit_code(), 2);
-        assert!(
-            e.to_string().contains(needle),
-            "expected error containing {needle:?}, got: {e}"
-        );
-    }
 }
 
 #[derive(Clone)]

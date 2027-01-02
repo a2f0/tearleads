@@ -13,8 +13,7 @@ use super::test_admin_client;
 use crate::admin::policy_history::{
     PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource, PrincipalHistoryFetchRequest,
     VerifiedPolicyAuthority, VerifiedPrincipalHistorySummary,
-    fetch_and_verify_principal_policy_history, load_verified_principal_history_entry,
-    principal_history_scope_id,
+    load_verified_principal_history_entry, principal_history_scope_id, read_principal_history,
 };
 use crate::admin::policy_history_org::{
     diff_organization_group_heads, diff_principal_projection_members,
@@ -186,7 +185,7 @@ pub(crate) fn fetch_principal_history(
         now_epoch_ms,
         stage_id,
     } = *target;
-    fetch_and_verify_principal_policy_history(
+    read_principal_history(
         db,
         client,
         &PrincipalHistoryFetchRequest {
@@ -201,6 +200,7 @@ pub(crate) fn fetch_principal_history(
             now_epoch_ms,
             stage_id,
         },
+        false,
     )
 }
 

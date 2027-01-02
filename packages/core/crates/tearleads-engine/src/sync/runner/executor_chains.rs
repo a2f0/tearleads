@@ -10,22 +10,14 @@
 
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::device::progress::{HeldSigningKey, UserDeviceChain};
+use tearleads_core::keying::device::progress::UserDeviceChain;
 
 use crate::sync::mutations::author::UserEncryptionTarget;
 use crate::sync::runner::executor_chains_merge::{
-    decode_added_device, merge_snapshot_into_history, rebuild_user_signers_from_history,
-    validate_history_matches_chain,
+    decode_added_device, rebuild_user_signers_from_history, validate_history_matches_chain,
 };
 use crate::sync::trust::device_chain::SyncedUserDeviceChain;
 use crate::sync::{SyncError, WriterKeyMap, f64_to_u64, hex_lower};
-
-pub(in crate::sync) struct SnapshotDevice {
-    pub(in crate::sync) device_id: String,
-    pub(in crate::sync) signing_key_fingerprint: String,
-    pub(in crate::sync) signing_public_key: Vec<u8>,
-    pub(in crate::sync) active: bool,
-}
 
 #[derive(Debug, Clone)]
 pub(in crate::sync) struct TrackedChainDevice {
@@ -54,7 +46,7 @@ fn get_version_hash(entries: &[(u64, String)], ver: u64) -> Option<&str> {
         .map(|(_, h)| h.as_str())
 }
 
-pub(in crate::sync) fn put_version_hash(entries: &mut Vec<(u64, String)>, ver: u64, hash: String) {
+fn put_version_hash(entries: &mut Vec<(u64, String)>, ver: u64, hash: String) {
     if let Some((_, slot)) = entries.iter_mut().find(|(v, _)| *v == ver) {
         *slot = hash;
     } else {
@@ -212,80 +204,6 @@ pub(crate) fn register_synced_chain_signers(
     Ok(())
 }
 
-/// Registers a standalone verified [`UserDeviceChain`] snapshot (without an
-/// accompanying [`tearleads_core::keying::device::progress::ChainAdvance`]).
-///
-/// Checks monotonic version and same-version hash agreement, preserving earlier
-/// verified `(version -> stateHash)` entries across advances. Because a standalone
-/// snapshot omits intermediate link hashes, cross-version chain extension is only
-/// proven by [`crate::sync::trust::device_chain::sync_user_device_chain`] +
-/// [`register_synced_chain_signers`] (preferred).
-pub(in crate::sync) fn register_chain_snapshot_signers(
-    histories: &mut StringMap<TrustedUserChainHistory>,
-    signers: &mut crate::sync::WriterKeyMap,
-    root_signing_public_key: &[u8],
-    chain: &UserDeviceChain,
-) -> Result<(), SyncError> {
-    let root_fp = verify_root_fingerprint(root_signing_public_key, chain)?;
-    let head_version = f64_to_u64(chain.head_version)?;
-    let verified_devices = verify_snapshot_devices(chain)?;
-
-    let next_history = if let Some(prev) = histories.get(&chain.user_id) {
-        if prev.root_signing_key_fingerprint != root_fp {
-            return Err(SyncError::Crypto(format!(
-                "device chain root key fingerprint changed for {}",
-                chain.user_id
-            )));
-        }
-        if head_version < prev.head_version {
-            return Err(SyncError::Protocol(format!(
-                "device chain snapshot rollback for {} (stored {}, candidate {head_version})",
-                chain.user_id, prev.head_version
-            )));
-        }
-        if head_version == prev.head_version
-            && let (Some(prev_h), Some(next_h)) = (
-                get_version_hash(&prev.state_hashes_by_version, head_version),
-                chain.head_state_hash.as_deref(),
-            )
-            && prev_h != next_h
-        {
-            return Err(SyncError::Protocol(format!(
-                "device chain snapshot equivocation at version {head_version} for {}",
-                chain.user_id
-            )));
-        }
-        merge_snapshot_into_history(prev, head_version, chain, verified_devices)
-    } else {
-        let mut state_hashes_by_version = Vec::new();
-        if let Some(ref head_sh) = chain.head_state_hash {
-            put_version_hash(&mut state_hashes_by_version, head_version, head_sh.clone());
-        }
-        let devices = verified_devices
-            .into_iter()
-            .map(|dev| TrackedChainDevice {
-                device_id: dev.device_id,
-                signing_key_fingerprint: dev.signing_key_fingerprint,
-                signing_public_key: dev.signing_public_key,
-                added_version: head_version,
-                removed_version: if dev.active { None } else { Some(head_version) },
-            })
-            .collect();
-        TrustedUserChainHistory {
-            user_id: chain.user_id.clone(),
-            root_signing_key_fingerprint: root_fp,
-            root_signing_public_key: root_signing_public_key.to_vec(),
-            state_hashes_by_version,
-            devices,
-            head_version,
-        }
-    };
-
-    rebuild_user_signers_from_history(&next_history, signers);
-    let _ = histories.insert(chain.user_id.clone(), next_history);
-    Ok(())
-}
-
 fn verify_root_fingerprint(
     root_signing_public_key: &[u8],
     chain: &UserDeviceChain,
@@ -298,28 +216,6 @@ fn verify_root_fingerprint(
         )));
     }
     Ok(root_fp)
-}
-
-fn verify_snapshot_devices(chain: &UserDeviceChain) -> Result<Vec<SnapshotDevice>, SyncError> {
-    let mut out = Vec::with_capacity(chain.devices.len());
-    for dev in &chain.devices {
-        if let HeldSigningKey::Bytes(ref pk) = dev.signing_public_key {
-            let actual_fp = hex_lower(&sha256_bytes(pk));
-            if actual_fp != dev.signing_key_fingerprint {
-                return Err(SyncError::Crypto(format!(
-                    "device {} signing public key disagrees with signed chain fingerprint",
-                    dev.device_id
-                )));
-            }
-            out.push(SnapshotDevice {
-                device_id: dev.device_id.clone(),
-                signing_key_fingerprint: dev.signing_key_fingerprint.clone(),
-                signing_public_key: pk.clone(),
-                active: dev.active,
-            });
-        }
-    }
-    Ok(out)
 }
 
 fn build_history_from_genesis(

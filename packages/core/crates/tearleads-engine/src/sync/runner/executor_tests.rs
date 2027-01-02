@@ -17,7 +17,7 @@ use tearleads_core::canonical::device_signer_name;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
-use crate::test_support::{FixedClock, TestRng};
+use crate::test_support::{FixedClock, TestRng, read_from_the_start};
 
 use crate::sync::crawl::container_restorations::containers_batch_entry::LatePages;
 use crate::sync::crawl::containers_apply::{
@@ -70,7 +70,8 @@ fn register_trusted_signer_rejects_mismatched_fingerprint_and_accepts_chain() {
         chain_device(revoked_uuid, &revoked_pk, "e", false),
     ];
     let chain = user_chain("u2", &root_fp, 2.0, &head_hash, devices);
-    exec.register_trusted_user_chain(&root_pk, chain).unwrap();
+    let chain = read_from_the_start(chain, &["1".repeat(64)]);
+    exec.register_synced_user_chain(&root_pk, &chain).unwrap();
     for root_name in [format!("signing-key:{root_fp}"), "root".to_owned()] {
         assert!(
             exec.signer_public_keys()

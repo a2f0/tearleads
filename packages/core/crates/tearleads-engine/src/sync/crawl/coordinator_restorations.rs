@@ -257,7 +257,6 @@ impl SyncEngine {
                 self.request_attachment_sync(doc.local_id, doc_id.to_owned());
             }
         }
-        self.record_purge_hints(&effects.purge_hint_document_ids);
         Ok(())
     }
 

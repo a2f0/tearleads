@@ -24,9 +24,9 @@ use crate::args::GlobalOptions;
 use crate::error::CliError;
 use crate::io_ctx::{
     CliEnv, CliIo, HttpPortFactory, open_account_store, open_sync_account_store,
-    resolve_api_origin, resolve_credential, with_authenticated_session,
+    resolve_api_origin, resolve_credential,
 };
-use crate::online_sync::{OnlineSyncMode, OnlineSyncParams, sync_account_online};
+use crate::online_sync::{OnlineSyncMode, sync_account_online};
 use crate::online_sync_keys::DOCUMENTS_APP_KIND;
 use crate::provenance::format::{
     DocumentReportData, LabelContext, access_event_json, blob_event_json, format_access_event_line,
@@ -34,6 +34,7 @@ use crate::provenance::format::{
     write_printable_lines,
 };
 use crate::provenance::{AttributionTarget, load_own_device_labels, resolve_attribution_target};
+use crate::store_session::with_store_session;
 use crate::trace::Tracer;
 
 /// Executes `tearleads attribution <target> [--offline] [--json]`.
@@ -50,46 +51,32 @@ pub(crate) fn run_attribution<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     io: &mut I,
 ) -> Result<(), CliError> {
     let cred = resolve_credential(env, global, io)?;
-    let api_origin = resolve_api_origin(env, global).to_owned();
     let report = if offline {
+        let api_origin = resolve_api_origin(env, global);
         let mut store = open_account_store(env, global, &cred)?;
         let own_user_id = cred
             .saved
             .as_ref()
             .map(|s| s.user_id.clone())
             .unwrap_or_default();
-        let res = read_provenance_report(store.db_mut(), target, &api_origin, &own_user_id);
+        let res = read_provenance_report(store.db_mut(), target, api_origin, &own_user_id);
         store.close_now();
         res?
     } else {
-        let now_iso = env.clock.now_iso();
-        let mut store = open_sync_account_store(env, global, &cred)?;
-        let res = with_authenticated_session(
+        with_store_session(
             env,
-            &api_origin,
-            &cred.derived,
-            cred.user_id(),
+            global,
+            &cred,
+            open_sync_account_store,
             tracer,
             io,
-            |client, auth, rng| {
-                let _ = sync_account_online(
-                    &mut store,
-                    client,
-                    rng,
-                    &OnlineSyncParams {
-                        user_id: &auth.session.user_id,
-                        derived: &cred.derived,
-                        requested_org_id: global.org.as_deref(),
-                        mode: OnlineSyncMode::ProvenanceMetadata,
-                        now_iso: &now_iso,
-                    },
-                    tracer,
-                )?;
-                read_provenance_report(store.db_mut(), target, &api_origin, &auth.session.user_id)
+            |store, client, rng, session| {
+                let params = session.sync_params(OnlineSyncMode::ProvenanceMetadata);
+                let _ = sync_account_online(store, client, rng, &params, tracer)?;
+                let own_user_id = &session.auth.session.user_id;
+                read_provenance_report(store.db_mut(), target, session.api_origin, own_user_id)
             },
-        );
-        store.close_now();
-        res?
+        )?
     };
 
     if json_out {

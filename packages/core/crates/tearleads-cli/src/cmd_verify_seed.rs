@@ -18,7 +18,7 @@ use tearleads_engine::seed::documents::{
     SELF_CONTACT_LOCAL_ID_PREFIX, SeedDocument, continuity_documents, owner_seed_document,
     resolve_seed_document_for_account, trash_seed_documents,
 };
-use tearleads_engine::seed::spec::{LoadedContinuityAssets, load_continuity_assets};
+use tearleads_engine::seed::spec::LoadedContinuityAssets;
 use tearleads_engine::sync::containers::crawl_container_document_lane;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::{DocumentSyncPassOutcome, SyncError};
@@ -31,13 +31,12 @@ use crate::cmd_verify_seed_content::{
 };
 use crate::error::CliError;
 use crate::io_ctx::{
-    CliEnv, CliIo, HttpPortFactory, derive_identity_from_phrase, printable, resolve_api_origin,
-    resolve_credential, with_authenticated_session,
+    CliEnv, CliIo, HttpPortFactory, derive_identity_from_phrase, open_empty_account_store,
+    printable, resolve_credential,
 };
 use crate::seed_assets::FsSeedAssetSource;
-use crate::sync_transfer::{
-    PersonalAccountContext, ResolvePersonalAccountParams, resolve_personal_account,
-};
+use crate::store_session::with_store_session;
+use crate::sync_transfer::{PersonalAccountContext, resolve_personal_account};
 use crate::trace::Tracer;
 
 pub(crate) const DOCUMENTS_APP_KIND: &str = "documents";
@@ -78,53 +77,29 @@ pub(crate) fn run_verify_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     tracer: &Tracer,
     io: &mut I,
 ) -> Result<(), CliError> {
-    let mut asset_source = FsSeedAssetSource::discover(dataset_dir)?;
-    let assets = tracer.span("load Continuity dataset", || {
-        load_continuity_assets(&mut asset_source).map_err(CliError::from)
-    })?;
+    let (mut asset_source, assets) = FsSeedAssetSource::load(dataset_dir, tracer)?;
     let cred = resolve_credential(env, global, io)?;
-    let api_origin = resolve_api_origin(env, global).to_owned();
-    let now_ms = i64::try_from(env.clock.now_ms()).unwrap_or(i64::MAX);
-    let now_iso = env.clock.now_iso();
-
-    let mut store = NativeAccountStore::open_ephemeral(
-        global.target,
-        &cred.derived.signing_fingerprint,
-        now_ms,
-    )?;
-    let res = with_authenticated_session(
+    let summary = with_store_session(
         env,
-        &api_origin,
-        &cred.derived,
-        cred.user_id(),
+        global,
+        &cred,
+        open_empty_account_store,
         tracer,
         io,
-        |client, auth, rng| {
-            let mut account = resolve_personal_account(
-                &mut store,
-                client,
-                rng,
-                ResolvePersonalAccountParams::new(
-                    auth,
-                    &cred.derived,
-                    global.org.as_deref(),
-                    "verify-seed",
-                    &now_iso,
-                ),
-                tracer,
-            )?;
+        |store, client, rng, session| {
+            let params = session.account_params("verify-seed");
+            let mut account = resolve_personal_account(store, client, rng, params, tracer)?;
             let mut run = VerifyRun {
-                store: &mut store,
+                store,
                 account: &mut account,
                 asset_source: &mut asset_source,
                 assets: &assets,
-                now_iso: &now_iso,
+                now_iso: session.now_iso,
             };
-            verify_all_fixtures(&mut run, client, rng, &cred.derived, &api_origin, tracer)
+            let api_origin = session.api_origin;
+            verify_all_fixtures(&mut run, client, rng, &cred.derived, api_origin, tracer)
         },
-    );
-    store.close_now();
-    let summary = res?;
+    )?;
     io.write_stdout_line(&printable(&format!(
         "Verified {} documents, {} attachments and {} plaintext bytes.",
         summary.documents, summary.attachments, summary.bytes

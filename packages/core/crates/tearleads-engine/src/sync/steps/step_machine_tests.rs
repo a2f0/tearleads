@@ -372,7 +372,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
             .map(Vec::as_slice),
         Some(peer.dev_sign_pk.as_slice())
     );
-    assert!(exec.trusted_user_chain(&peer.user_id).is_some());
+    assert!(exec.trusted_user_chains.contains_key(&peer.user_id));
 
     // Second warmup for the same user skips GET /auth/user-identity because the pin exists!
     let mut attempted2 = StringSet::new();
@@ -431,7 +431,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
             .unwrap()
             .is_none()
     );
-    assert!(deps.exec.trusted_user_chain(missing_uid).is_none());
+    assert!(!deps.exec.trusted_user_chains.contains_key(missing_uid));
 
     // Tampered signingKeyFingerprint on /auth/user-identity/{uid} must fail closed
     let bad_uid = "88888888-7777-4666-8555-444444444444";

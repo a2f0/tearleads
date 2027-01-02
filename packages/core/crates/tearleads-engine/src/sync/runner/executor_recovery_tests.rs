@@ -29,9 +29,10 @@ use crate::sync::runner::fixtures::{
     HistoricalDocument, chain_device, history_row, migrated_storage, note_executor, note_record,
     recover_refused_push, signing_key, typed_note, user_chain,
 };
+use crate::test_support::read_from_the_start;
 
 #[test]
-fn register_trusted_user_chain_evicts_previously_active_revoked_device() {
+fn a_removed_device_keeps_only_its_earlier_signer_name() {
     let mut exec = note_executor(1, 42);
     let (root_pk, root_fp) = signing_key(2);
     let (dev_pk, dev_fp) = signing_key(3);
@@ -41,7 +42,7 @@ fn register_trusted_user_chain_evicts_previously_active_revoked_device() {
 
     let active = vec![chain_device(dev_uuid, &dev_pk, "c", true)];
     let chain_v1 = user_chain("u-peer", &root_fp, 1.0, &h1, active);
-    exec.register_trusted_user_chain(&root_pk, chain_v1)
+    exec.register_synced_user_chain(&root_pk, &read_from_the_start(chain_v1, &[]))
         .unwrap();
     let name_v1 = device_signer_name(dev_uuid, &h1).unwrap();
     assert!(
@@ -56,7 +57,8 @@ fn register_trusted_user_chain_evicts_previously_active_revoked_device() {
         key_epoch_fingerprints: vec!["b".repeat(64), "d".repeat(64)],
         ..user_chain("u-peer", &root_fp, 2.0, &h2, revoked)
     };
-    exec.register_trusted_user_chain(&root_pk, chain_v2_revoked)
+    let chain_v2_revoked = read_from_the_start(chain_v2_revoked, &[h1]);
+    exec.register_synced_user_chain(&root_pk, &chain_v2_revoked)
         .unwrap();
     let name_v2 = device_signer_name(dev_uuid, &h2).unwrap();
     assert!(

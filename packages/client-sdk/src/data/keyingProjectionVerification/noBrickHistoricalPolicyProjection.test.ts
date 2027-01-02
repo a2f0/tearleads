@@ -29,7 +29,7 @@ import {
 /**
  * Projects historical-policy delivery onto NoBrickedDevice using real Rust
  * `verifyPrincipalPolicyBundle` (`tearleads-core`) and `GroupPolicyWarmupStep`
- * + `verify_container_writer_projection` (`tearleads-engine-wasm`): fresh
+ * + `verify_container_writer_projection_with_memo` (`tearleads-engine-wasm`): fresh
  * devices verify a revoked container whose historical epoch cited a group that
  * subsequently advanced and was deleted from the active directory.
  */
@@ -145,7 +145,7 @@ test("fresh devices verify historical container authority after the group advanc
     ).toBe(true);
 
     // Cold device verifies [revoked] (history: [root]) through Rust
-    // tearleads-engine-wasm (GroupPolicyWarmupStep + verify_container_writer_projection).
+    // tearleads-engine-wasm (GroupPolicyWarmupStep + verify_container_writer_projection_with_memo).
     const device = createNoBrickEngineDevice({
       anchor,
       author: alice,

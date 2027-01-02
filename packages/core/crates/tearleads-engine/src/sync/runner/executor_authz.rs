@@ -7,6 +7,7 @@ use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 
 use crate::sync::SyncError;
+use crate::sync::documents::document_pull::document_authorization_key;
 use crate::sync::documents::document_sync_types::{
     DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence,
 };
@@ -116,7 +117,7 @@ pub(crate) fn build_document_write_authorizations_for_updates(
         "documentKekTargets",
     )?;
     let _ = map.insert(
-        format!("{current_manifest_hash}\0{current_target_hash}"),
+        document_authorization_key(current_manifest_hash, current_target_hash),
         current,
     );
 
@@ -134,7 +135,7 @@ pub(crate) fn build_document_write_authorizations_for_updates(
     for update in updates {
         let access_hash = req_str(&update.write_header, "accessManifestHash", "writeHeader")?;
         let target_hash = req_str(&update.write_header, "targetHash", "writeHeader")?;
-        let key = format!("{access_hash}\0{target_hash}");
+        let key = document_authorization_key(access_hash, target_hash);
         if map.contains_key(&key) {
             if update.authorization_targets.is_some() {
                 let _ = verify_update_target_hash(update, target_hash, doc_projection, &bundles)?;

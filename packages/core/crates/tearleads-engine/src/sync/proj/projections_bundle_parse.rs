@@ -9,20 +9,6 @@ use crate::sync::ids::{DocumentId, ManifestHash};
 use crate::sync::proj::projections_citations::{ProjectionBatchFailure, UsedHeldCitations};
 use crate::sync::transport::fields_parse::{req_epoch, req_str, req_value};
 
-/// Parsed wire slices extracted from a completed container or document access-manifest
-/// bundle prior to `tearleads-core::keying` cryptographic verification.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct AccessManifestBundleParts<'a> {
-    /// Signed `event.event` JSON artifact for `tearleads-core::keying`.
-    pub(crate) raw_event: &'a Value,
-    /// Signed `event.body` JSON artifact for `tearleads-core::keying`.
-    pub(crate) raw_body: &'a Value,
-    /// Signed `manifest` JSON artifact for `tearleads-core::keying`.
-    pub(crate) raw_manifest: &'a Value,
-    /// Claimed 64-hex `manifestHash`.
-    pub(crate) expected_manifest_hash: ManifestHash<'a>,
-}
-
 /// Parsed wire fields of a `DocumentContentKeyBundleResponse` prior to
 /// `tearleads-core::keying::document::verify_document_content_key_bundle`.
 #[derive(Debug, Clone, Copy)]
@@ -41,25 +27,6 @@ pub(crate) struct DocumentContentKeyBundleWire<'a> {
     pub(crate) predecessor_bridge: Option<&'a Value>,
     /// Optional raw `sealedKeyring` JSON object for `tearleads-core::keying`.
     pub(crate) sealed_keyring: Option<&'a Value>,
-}
-
-/// Extracts required event, body, manifest, and `manifestHash` parts from a
-/// completed access-manifest bundle JSON object.
-///
-/// # Errors
-/// Returns [`SyncError::Protocol`] if any required bundle field is absent.
-pub(crate) fn parse_access_manifest_bundle_parts<'a>(
-    bundle: &'a Value,
-    label: &str,
-) -> Result<AccessManifestBundleParts<'a>, SyncError> {
-    let event = req_value(bundle, "event", label)?;
-    let event_label = "access event";
-    Ok(AccessManifestBundleParts {
-        raw_event: req_value(event, "event", event_label)?,
-        raw_body: req_value(event, "body", event_label)?,
-        raw_manifest: req_value(bundle, "manifest", label)?,
-        expected_manifest_hash: ManifestHash::new(req_str(bundle, "manifestHash", label)?),
-    })
 }
 
 /// Parses a `DocumentContentKeyBundleResponse` JSON object into typed header

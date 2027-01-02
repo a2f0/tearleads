@@ -7,6 +7,7 @@ import {
 import { signRootIdentityPop } from "@tearleads/crypto/transparency";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
+  createBunSqliteAdapter,
   type MemberIdentityChainUser,
   type MemberIdentityOutcome,
   readEngineWasm,
@@ -24,7 +25,7 @@ import {
   type ChainScenarioSpec,
   servedPolicyJson,
 } from "./memberIdentityChainFixtures";
-import { createBunSqliteAdapter, jsonResponse } from "./noBrickEngineHarness";
+import { jsonResponse } from "./noBrickEngineHarness";
 import { bundleJson } from "./noBrickManifestFixtures";
 
 export {
