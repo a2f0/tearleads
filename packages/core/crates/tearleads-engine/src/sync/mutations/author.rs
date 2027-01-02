@@ -323,7 +323,7 @@ pub struct DerivedAccessManifestResult {
 pub struct AccessEventSignInput<'a> {
     /// `"container"`, `"document"` or `"blob"`.
     pub object_kind: &'a str,
-    /// Target container or document ID.
+    /// Target container, document or blob ID.
     pub object_id: &'a str,
     /// Owning organization ID committed into the event.
     pub organization_id: &'a str,

@@ -18,7 +18,6 @@ use super::wire_types::{
     BlobDownloadSourceWire, MultipartFirstPartRequest, MultipartPartUploadGrantWire,
     MultipartStageStatusWire,
 };
-
 use crate::sync::transport::fields_parse::{opt_string, req_epoch, req_str};
 
 /// Calls `POST /blobs/stages/multipart`.
