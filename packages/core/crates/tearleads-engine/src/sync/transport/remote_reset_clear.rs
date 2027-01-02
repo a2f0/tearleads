@@ -1,7 +1,8 @@
 //! Derived remote-table clearing phase for
 //! [`crate::sync::transport::remote_reset::clear_remote_sync_state`].
 
-use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::binds;
+use tearleads_client::ports::{RngPort, StoragePort, exec_sql};
 use tearleads_client::repos::attachments::forget_started_uploads;
 use tearleads_client::repos::document_runtime::delete_document_loro_state;
 use tearleads_client::repos::typed_places::{forget_typed_places, keep_places_of_all_unsent_work};
@@ -10,8 +11,8 @@ use crate::editing::{CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND};
 use crate::sync::SyncError;
 use crate::sync::transport::remote_reset_plans::{build_reset_plans, queue_document_content};
 use crate::sync::transport::remote_reset_scope::{
-    CONTAINER_ID_LANES, CONTAINER_PARENT_LANE, PARENT_LANE_PREFIX, ROOT_LANE_ID,
-    RemoteSyncStateSnapshot, ResetDocumentRow,
+    CONTAINER_ID_LANES, CONTAINER_PARENT_LANE, OF_DOCUMENT, PARENT_LANE_PREFIX, ROOT_LANE_ID,
+    RemoteSyncStateSnapshot, ResetDocumentRow, delete_from,
 };
 
 pub(in crate::sync) fn clear_derived_remote_tables<S: StoragePort + ?Sized>(
@@ -19,76 +20,60 @@ pub(in crate::sync) fn clear_derived_remote_tables<S: StoragePort + ?Sized>(
     organization_id: &str,
     snapshot: &RemoteSyncStateSnapshot,
 ) -> Result<(), SyncError> {
-    for table in [
-        "organization_data_usage_snapshots",
-        "organization_read_model_container_grants",
-        "organization_read_model_group_members",
-        "organization_read_model_directory_users",
-        "organization_group_names",
-        "organization_leave_request_checks",
-        "organization_policy_directories",
-        "organization_read_model_groups",
-        "organization_read_model_requesters",
-        "organization_read_model_state",
-        "organization_presentation_denials",
-        "dormant_container_metadata",
-        "folders_left_out",
-        "personal_root_proofs",
-        "verified_session_roots",
-        "verified_access_manifest_bundles",
-        "principal_history_entries",
-        "principal_history_nodes",
-        "principal_history_prefixes",
-        "principal_history_stages",
-    ] {
-        tx.exec(&SqlQuery {
-            sql: format!(r#"DELETE FROM "{table}" WHERE "organization_id" = ?1"#),
-            bindings: vec![SqlValue::Text(organization_id.to_owned())],
-        })?;
-    }
+    delete_from(
+        tx,
+        &[
+            "organization_data_usage_snapshots",
+            "organization_read_model_container_grants",
+            "organization_read_model_group_members",
+            "organization_read_model_directory_users",
+            "organization_group_names",
+            "organization_leave_request_checks",
+            "organization_policy_directories",
+            "organization_read_model_groups",
+            "organization_read_model_requesters",
+            "organization_read_model_state",
+            "organization_presentation_denials",
+            "dormant_container_metadata",
+            "folders_left_out",
+            "personal_root_proofs",
+            "verified_session_roots",
+            "verified_access_manifest_bundles",
+            "principal_history_entries",
+            "principal_history_nodes",
+            "principal_history_prefixes",
+            "principal_history_stages",
+        ],
+        r#""organization_id" = ?1"#,
+        &[organization_id],
+    )?;
     for (table, col) in [
         ("refuted_container_roles", "container_id"),
         ("container_signed_places", "id"),
         ("container_listed_places", "id"),
     ] {
-        tx.exec(&SqlQuery {
-            sql: format!(
-                r#"DELETE FROM "{table}"
-                   WHERE "{col}" IN (
-                     SELECT "lane_id" FROM "container_sync_watermarks"
-                     WHERE "lane_kind" = 'container_organization' AND "watermark_id" = ?1
-                   )"#
-            ),
-            bindings: vec![SqlValue::Text(organization_id.to_owned())],
-        })?;
+        let was_listed = format!(
+            r#""{col}" IN (
+                 SELECT "lane_id" FROM "container_sync_watermarks"
+                 WHERE "lane_kind" = 'container_organization' AND "watermark_id" = ?1
+               )"#
+        );
+        delete_from(tx, &[table], &was_listed, &[organization_id])?;
     }
-    clear_principal_caches(tx, snapshot)?;
+    for key in &snapshot.principal_keys {
+        delete_from(
+            tx,
+            &[
+                "principal_policy_bundles",
+                "principal_policy_bundle_references",
+            ],
+            r#""principal_type" = ?1 AND "principal_id" = ?2"#,
+            &[&key.principal_type, &key.principal_id],
+        )?;
+    }
     clear_container_and_placement_rows(tx, snapshot)?;
     clear_document_sync_rows(tx, snapshot)?;
     clear_sync_cursors(tx, &snapshot.container_ids)?;
-    Ok(())
-}
-
-fn clear_principal_caches<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    snapshot: &RemoteSyncStateSnapshot,
-) -> Result<(), SyncError> {
-    for key in &snapshot.principal_keys {
-        for table in [
-            "principal_policy_bundles",
-            "principal_policy_bundle_references",
-        ] {
-            tx.exec(&SqlQuery {
-                sql: format!(
-                    r#"DELETE FROM "{table}" WHERE "principal_type" = ?1 AND "principal_id" = ?2"#
-                ),
-                bindings: vec![
-                    SqlValue::Text(key.principal_type.clone()),
-                    SqlValue::Text(key.principal_id.clone()),
-                ],
-            })?;
-        }
-    }
     Ok(())
 }
 
@@ -97,76 +82,69 @@ fn clear_container_and_placement_rows<S: StoragePort + ?Sized>(
     snapshot: &RemoteSyncStateSnapshot,
 ) -> Result<(), SyncError> {
     for cid in &snapshot.container_ids {
-        tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "document_container_projection" WHERE "container_id" = ?1"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text(cid.clone())],
-        })?;
-        tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "local_intents"
-                    WHERE "lane" IN ('container.create', 'container.move') AND "subject_id" = ?1"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text(cid.clone())],
-        })?;
-        for table in [
-            "container_hydration_tombstones",
-            "container_restorations",
-            "container_role_claims",
-            "refuted_container_roles",
-        ] {
-            tx.exec(&SqlQuery {
-                sql: format!(r#"DELETE FROM "{table}" WHERE "container_id" = ?1"#),
-                bindings: vec![SqlValue::Text(cid.clone())],
-            })?;
-        }
-        for table in ["container_signed_places", "container_listed_places"] {
-            tx.exec(&SqlQuery {
-                sql: format!(r#"DELETE FROM "{table}" WHERE "id" = ?1"#),
-                bindings: vec![SqlValue::Text(cid.clone())],
-            })?;
-        }
-        tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "container_verified_attribution"
-                    WHERE "object_kind" = 'container' AND "object_id" = ?1"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text(cid.clone())],
-        })?;
+        delete_from(
+            tx,
+            &[
+                "document_container_projection",
+                "container_hydration_tombstones",
+                "container_restorations",
+                "container_role_claims",
+                "refuted_container_roles",
+            ],
+            r#""container_id" = ?1"#,
+            &[cid],
+        )?;
+        delete_from(
+            tx,
+            &["local_intents"],
+            r#""lane" IN ('container.create', 'container.move') AND "subject_id" = ?1"#,
+            &[cid],
+        )?;
+        delete_from(
+            tx,
+            &["container_signed_places", "container_listed_places"],
+            r#""id" = ?1"#,
+            &[cid],
+        )?;
+        delete_from(
+            tx,
+            &["container_verified_attribution"],
+            r#""object_kind" = 'container' AND "object_id" = ?1"#,
+            &[cid],
+        )?;
         forget_typed_places(tx, CONTAINER_METADATA_APP_KIND, cid)?;
     }
     for did in &snapshot.old_document_ids {
-        tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "document_container_projection" WHERE "document_id" = ?1"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text(did.clone())],
-        })?;
-        tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "container_verified_attribution"
-                    WHERE "object_kind" = 'document' AND "object_id" = ?1"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text(did.clone())],
-        })?;
-        tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "blob_verified_attribution" WHERE "document_id" = ?1"#.to_owned(),
-            bindings: vec![SqlValue::Text(did.clone())],
-        })?;
+        delete_from(
+            tx,
+            &["document_container_projection", "blob_verified_attribution"],
+            r#""document_id" = ?1"#,
+            &[did],
+        )?;
+        delete_from(
+            tx,
+            &["container_verified_attribution"],
+            r#""object_kind" = 'document' AND "object_id" = ?1"#,
+            &[did],
+        )?;
     }
     for lid in &snapshot.document_local_ids {
         forget_typed_places(tx, DOCUMENTS_APP_KIND, lid)?;
-        tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "document_intent_link_targets"
-                    WHERE "intent_id" IN (
-                      SELECT "id" FROM "local_intents"
-                      WHERE "lane" = 'document.placement' AND "local_id" = ?1
-                    )"#
-            .to_owned(),
-            bindings: vec![SqlValue::Text(lid.clone())],
-        })?;
-        tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "local_intents"
-                    WHERE "lane" = 'document.placement' AND "local_id" = ?1"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text(lid.clone())],
-        })?;
+        delete_from(
+            tx,
+            &["document_intent_link_targets"],
+            r#""intent_id" IN (
+                 SELECT "id" FROM "local_intents"
+                 WHERE "lane" = 'document.placement' AND "local_id" = ?1
+               )"#,
+            &[lid],
+        )?;
+        delete_from(
+            tx,
+            &["local_intents"],
+            r#""lane" = 'document.placement' AND "local_id" = ?1"#,
+            &[lid],
+        )?;
     }
     Ok(())
 }
@@ -178,18 +156,16 @@ fn clear_document_sync_rows<S: StoragePort + ?Sized>(
     snapshot: &RemoteSyncStateSnapshot,
 ) -> Result<(), SyncError> {
     for lid in &snapshot.document_local_ids {
-        tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "document_pending_attachments" WHERE "local_id" = ?1"#.to_owned(),
-            bindings: vec![SqlValue::Text(lid.clone())],
-        })?;
-        tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "blob_verified_attribution" WHERE "local_id" = ?1"#.to_owned(),
-            bindings: vec![SqlValue::Text(lid.clone())],
-        })?;
-        tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "document_listing_revalidations" WHERE "local_id" = ?1"#.to_owned(),
-            bindings: vec![SqlValue::Text(lid.clone())],
-        })?;
+        delete_from(
+            tx,
+            &[
+                "document_pending_attachments",
+                "blob_verified_attribution",
+                "document_listing_revalidations",
+            ],
+            r#""local_id" = ?1"#,
+            &[lid],
+        )?;
     }
     for row in &snapshot.document_rows {
         forget_sent_updates(tx, &row.app_kind, &row.local_id)?;
@@ -203,38 +179,32 @@ fn forget_sent_updates<S: StoragePort + ?Sized>(
     app_kind: &str,
     local_id: &str,
 ) -> Result<(), SyncError> {
-    let document = || {
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-        ]
-    };
-    tx.exec(&SqlQuery {
-        sql: r#"DELETE FROM "document_history_updates"
-                WHERE "app_kind" = ?1 AND "local_id" = ?2 AND "origin" = 'outbox'"#
-            .to_owned(),
-        bindings: document(),
-    })?;
-    tx.exec(&SqlQuery {
-        sql: r#"UPDATE "document_history_updates"
-                SET "update_id" = NULL, "partial_start_version_vector" = NULL,
-                    "partial_end_version_vector" = NULL, "rekey_count" = 0,
-                    "push_attempted" = 0
-                WHERE "app_kind" = ?1 AND "local_id" = ?2 AND "update_id" IS NOT NULL"#
-            .to_owned(),
-        bindings: document(),
-    })?;
-    for table in [
-        "document_sync_progress",
-        "document_verified_attribution",
-        "document_void_updates",
-        "document_peer_preemptions",
-    ] {
-        tx.exec(&SqlQuery {
-            sql: format!(r#"DELETE FROM "{table}" WHERE "app_kind" = ?1 AND "local_id" = ?2"#),
-            bindings: document(),
-        })?;
-    }
+    delete_from(
+        tx,
+        &["document_history_updates"],
+        r#""app_kind" = ?1 AND "local_id" = ?2 AND "origin" = 'outbox'"#,
+        &[app_kind, local_id],
+    )?;
+    exec_sql(
+        tx,
+        r#"UPDATE "document_history_updates"
+           SET "update_id" = NULL, "partial_start_version_vector" = NULL,
+               "partial_end_version_vector" = NULL, "rekey_count" = 0,
+               "push_attempted" = 0
+           WHERE "app_kind" = ?1 AND "local_id" = ?2 AND "update_id" IS NOT NULL"#,
+        binds![app_kind, local_id],
+    )?;
+    delete_from(
+        tx,
+        &[
+            "document_sync_progress",
+            "document_verified_attribution",
+            "document_void_updates",
+            "document_peer_preemptions",
+        ],
+        OF_DOCUMENT,
+        &[app_kind, local_id],
+    )?;
     delete_document_loro_state(tx, app_kind, &[local_id.to_owned()])?;
     Ok(())
 }
@@ -270,32 +240,19 @@ fn clear_sync_cursors<S: StoragePort + ?Sized>(
     tx: &mut S,
     container_ids: &[String],
 ) -> Result<(), SyncError> {
-    tx.exec(&SqlQuery {
-        sql: r#"DELETE FROM "container_sync_watermarks" WHERE "lane_kind" = ?1 AND "lane_id" = ?2"#
-            .to_owned(),
-        bindings: vec![
-            SqlValue::Text(CONTAINER_PARENT_LANE.to_owned()),
-            SqlValue::Text(ROOT_LANE_ID.to_owned()),
-        ],
-    })?;
+    let mut forget = |lane_kind: &str, lane_id: &str| {
+        delete_from(
+            tx,
+            &["container_sync_watermarks"],
+            r#""lane_kind" = ?1 AND "lane_id" = ?2"#,
+            &[lane_kind, lane_id],
+        )
+    };
+    forget(CONTAINER_PARENT_LANE, ROOT_LANE_ID)?;
     for cid in container_ids {
-        tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "container_sync_watermarks" WHERE "lane_kind" = ?1 AND "lane_id" = ?2"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(CONTAINER_PARENT_LANE.to_owned()),
-                SqlValue::Text(format!("{PARENT_LANE_PREFIX}{cid}")),
-            ],
-        })?;
+        forget(CONTAINER_PARENT_LANE, &format!("{PARENT_LANE_PREFIX}{cid}"))?;
         for lane in CONTAINER_ID_LANES {
-            tx.exec(&SqlQuery {
-                sql: r#"DELETE FROM "container_sync_watermarks" WHERE "lane_kind" = ?1 AND "lane_id" = ?2"#
-                    .to_owned(),
-                bindings: vec![
-                    SqlValue::Text((*lane).to_owned()),
-                    SqlValue::Text(cid.clone()),
-                ],
-            })?;
+            forget(lane, cid)?;
         }
     }
     Ok(())

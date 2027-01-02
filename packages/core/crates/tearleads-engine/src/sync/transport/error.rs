@@ -5,7 +5,7 @@ use tearleads_client::ports::PortError;
 use tearleads_client::repos::RepoError;
 use tearleads_core::CoreError;
 use tearleads_core::canonical::StringMap;
-use tearleads_core::keying::KeyingRefusal;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use thiserror::Error;
 
 use crate::blobs::BlobError;
@@ -251,18 +251,14 @@ impl SyncError {
         }
     }
 
-    /// Returns `true` when sending best-effort follow-up requests (such as
-    /// descendant re-citations for already-committed mutations) would be futile
-    /// or unsafe because the transport, session, database, or server is
-    /// unavailable, or the step tape is yielding.
-    #[must_use]
-    pub fn blocks_best_effort_followup(&self) -> bool {
+    /// Whether the cause is this device's storage or connection, or the account: another
+    /// request would fare no better.
+    fn stops_every_request(&self) -> bool {
         #[cfg(feature = "billing")]
         if matches!(self, Self::PaymentRequired(_)) {
             return true;
         }
-        self.is_step_http_yield()
-            || self.is_storage_full()
+        self.is_storage_full()
             || matches!(
                 self,
                 Self::Port(_)
@@ -274,6 +270,16 @@ impl SyncError {
                     | Self::TransparencyWitnessFreshnessExpired(_)
                     | Self::TransparencyFollowupFailed(_)
             )
+    }
+
+    /// Returns `true` when sending best-effort follow-up requests (such as
+    /// descendant re-citations for already-committed mutations) would be futile
+    /// or unsafe because the transport, session, database, or server is
+    /// unavailable, or the step tape is yielding.
+    #[must_use]
+    pub fn blocks_best_effort_followup(&self) -> bool {
+        self.is_step_http_yield()
+            || self.stops_every_request()
             || matches!(
                 self,
                 Self::HttpStatus(http) if matches!(http.status, 401 | 402 | 408 | 429 | 500..=599)
@@ -323,27 +329,12 @@ impl SyncError {
     /// Whether the failure says nothing about what was read or sent.
     #[must_use]
     pub(crate) fn is_temporary(&self) -> bool {
-        #[cfg(feature = "billing")]
-        if matches!(self, Self::PaymentRequired(_)) {
-            return true;
-        }
         if matches!(self, Self::Repo(RepoError::FalseGroupPolicy(_))) {
             return false;
         }
         self.is_transient_failure()
-            || self.is_storage_full()
+            || self.stops_every_request()
             || self.is_unreadable_answer()
-            || matches!(
-                self,
-                Self::Port(_)
-                    | Self::Repo(_)
-                    | Self::TwoFactorRequired(_)
-                    | Self::AccountDeleted(_)
-                    | Self::AccountSuspended(_)
-                    | Self::SessionActorChanged(_)
-                    | Self::TransparencyWitnessFreshnessExpired(_)
-                    | Self::TransparencyFollowupFailed(_)
-            )
             || matches!(
                 self,
                 Self::HttpStatus(http) if matches!(http.status, 401 | 402 | 409 | 429)
@@ -407,6 +398,12 @@ impl SyncError {
     #[must_use]
     pub fn crypto(msg: &str) -> Self {
         Self::Crypto(msg.to_owned())
+    }
+
+    /// A refusal of something signed or sealed, with the code that callers match on.
+    #[must_use]
+    pub(crate) fn refused(code: KeyingVerificationCode, reason: impl Into<String>) -> Self {
+        Self::Keying(KeyingRefusal::verification(code, reason))
     }
 
     /// Returns `true` when this error is an HTTP status error with `status`.

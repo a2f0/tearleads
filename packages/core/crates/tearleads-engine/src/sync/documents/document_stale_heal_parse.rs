@@ -39,7 +39,7 @@ pub(in crate::sync) enum ParsedBundleStaleness<'a> {
 }
 
 /// Parsed `documentManifest` and `authorizingContainerPaths` inputs for
-/// [`crate::sync::documents::document_stale_heal::finish_stale_heal_with_prior_entries`].
+/// a [`crate::sync::documents::document_stale_heal_seal::DekRotation`].
 pub(in crate::sync) struct StaleHealWrapPlan {
     pub(in crate::sync) verified_targets: Vec<VerifiedDocWrapTarget>,
     pub(in crate::sync) auth_hashes: Vec<String>,

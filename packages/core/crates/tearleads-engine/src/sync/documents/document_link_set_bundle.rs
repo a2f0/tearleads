@@ -14,17 +14,13 @@ use super::document_link_set_parse::{
 };
 use super::document_stale_heal::is_content_key_bundle_stale;
 use super::document_stale_heal_parse::{parse_active_bundle, parse_stale_content_key_bundle};
-use super::document_stale_heal_seal::{
-    SealHealedBundleSpec, seal_and_sign_healed_bundle, wrap_dek_for_targets,
-};
+use super::document_stale_heal_seal::{DekRotation, rotate_document_dek};
 use super::document_stale_heal_support::{
     VerifiedDocWrapTarget, collect_document_container_keks, recover_prior_document_deks,
 };
 use crate::sync::SyncError;
-use crate::sync::ids::DocumentId;
-use crate::sync::keys::crypto_dek::{
-    derive_document_content_key_commitment, unwrap_document_dek_from_parsed_targets,
-};
+use crate::sync::ids::{DocumentId, ManifestHash, OrganizationId};
+use crate::sync::keys::crypto_dek::unwrap_document_dek_from_parsed_targets;
 use crate::sync::keys::crypto_dek_wrap::{self, compute_document_content_key_target_hash};
 use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::mutations::wraps::unwrap_container_kek_path_for_mutation;
@@ -120,7 +116,7 @@ pub(super) fn build_link_set_content_key_bundle<S, H, K, C, R>(
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
-    spec: LinkSetBundleSpec<'_>,
+    spec: &LinkSetBundleSpec<'_>,
 ) -> Result<BuiltLinkSetBundle, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -132,7 +128,7 @@ where
     let raw_doc = spec.doc_proj.as_raw();
     let must_rotate = spec.op == DocumentLinkSetOp::Unlink || is_content_key_bundle_stale(raw_doc)?;
     if !must_rotate {
-        return carry_link_set_bundle(rng, &spec);
+        return carry_link_set_bundle(rng, spec);
     }
     let bundle = doc_content_key_bundle(raw_doc)
         .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
@@ -149,57 +145,31 @@ where
         &parsed_bundle,
         spec.collected_keks,
     )?;
-    let prior_dek = prior_entries
-        .last()
-        .filter(|e| e.epoch == spec.current_ck_epoch)
-        .map(|e| e.key.clone())
-        .ok_or_else(|| SyncError::crypto("missing prior document DEK for link-set rotation"))?;
-    let next_ck_epoch = spec
-        .current_ck_epoch
-        .checked_add(1)
-        .ok_or_else(|| SyncError::protocol("contentKeyEpoch overflow"))?;
-    let mut new_dek = Zeroizing::new([0_u8; 32]);
-    rng.fill_bytes(&mut *new_dek)?;
-    let next_commitment =
-        derive_document_content_key_commitment(spec.document_id, next_ck_epoch, &new_dek)?;
     let expected_target_refs: Vec<Value> =
         spec.next_targets.iter().map(wrap_target_ref_json).collect();
-    let expected_target_hash =
+    let target_hash =
         compute_document_content_key_target_hash(&Value::Array(expected_target_refs))?;
-    let (target_envelopes, opening_hashes, computed_target_hash) = wrap_dek_for_targets(
-        rng,
-        spec.document_id,
-        next_ck_epoch,
-        &new_dek,
-        spec.next_targets,
-        spec.collected_keks,
-        &expected_target_hash,
-    )?;
-    let healed = seal_and_sign_healed_bundle(
+    let healed = rotate_document_dek(
         crypto,
         rng,
-        SealHealedBundleSpec {
-            document_id: spec.document_id.to_owned(),
-            organization_id: spec.org_id,
-            link_set_manifest_hash: spec.next_manifest_hash,
+        &DekRotation {
+            document_id: DocumentId::new(spec.document_id),
+            organization_id: OrganizationId::new(spec.org_id),
+            link_set_manifest_hash: ManifestHash::new(spec.next_manifest_hash),
             stale_epoch: spec.current_ck_epoch,
             stale_commitment: spec.current_commitment,
-            prior_dek: &prior_dek,
             prior_entries: &prior_entries,
-            next_epoch: next_ck_epoch,
-            next_commitment,
-            new_dek,
-            computed_target_hash,
-            target_envelopes,
-            opening_hashes,
-            auth_hashes: spec.auth_hashes,
+            targets: spec.next_targets,
+            target_hash: &target_hash,
+            collected_keks: spec.collected_keks,
+            auth_hashes: &spec.auth_hashes,
             author: spec.author,
             signed_at: spec.now_iso,
         },
     )?;
     Ok(BuiltLinkSetBundle {
         request_bundle: healed.request_bundle,
-        final_ck_epoch: next_ck_epoch,
+        final_ck_epoch: healed.content_key_epoch,
     })
 }
 

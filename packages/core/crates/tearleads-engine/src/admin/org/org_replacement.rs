@@ -17,10 +17,9 @@ use tearleads_core::keying::principal::{
     organization_replacement_frame, verify_organization_replacement,
 };
 use tearleads_core::keying::{Obligations, read_artifact};
-use tearleads_core::pqc::ml_dsa87_sign;
-use zeroize::Zeroizing;
 
 use super::org_create::CreateOrganizationResponse;
+use crate::sync::crypto::sign_hedged;
 use crate::sync::device_chain_history::fetch_and_verify_staged_device_chain_history;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, artifact_from_json, hex_lower, verify_obligations};
@@ -111,9 +110,7 @@ pub fn sign_organization_replacement_authorization<R: RngPort + ?Sized>(
         "replacementAuthorization",
         organization_replacement_frame,
     )??;
-    let mut hedge = Zeroizing::new([0_u8; 32]);
-    rng.fill_bytes(&mut *hedge)?;
-    let sig = ml_dsa87_sign(&frame, signing_secret_key, &*hedge, &[], false)?;
+    let sig = sign_hedged(rng, signing_secret_key, &frame)?;
     let mut signed = unsigned.clone();
     signed.signature = encode_canonical_base64(&sig);
     verify_replacement_signature(&signed, signing_public_key)?;

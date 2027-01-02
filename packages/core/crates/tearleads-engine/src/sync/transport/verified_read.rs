@@ -8,7 +8,7 @@
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpHeader, HttpPort, StoragePort, TransparencyStepTape};
 use tearleads_client::repos::RepoError;
-use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
+use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::sync::SyncError;
 use crate::sync::transport::http::SyncHttpClient;
@@ -246,7 +246,7 @@ pub(crate) fn as_contradiction(err: SyncError) -> SyncError {
         SyncError::Repo(RepoError::OwnershipMismatch(_)) => KeyingVerificationCode::Unauthorized,
         _ => return err,
     };
-    SyncError::Keying(KeyingRefusal::verification(code, err.to_string()))
+    SyncError::refused(code, err.to_string())
 }
 
 /// [`as_contradiction`] for what another operation cannot be the reason for: the server shows

@@ -167,7 +167,7 @@ fn prepare_link_set_submission<P: PortTypes>(
         ports.client,
         ports.crypto,
         ports.rng,
-        LinkSetBundleSpec {
+        &LinkSetBundleSpec {
             document_id: t.document_id,
             org_id: t.parsed.org_id,
             op: t.op,

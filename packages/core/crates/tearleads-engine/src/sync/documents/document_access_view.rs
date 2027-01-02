@@ -4,7 +4,7 @@
 use serde_json::Value;
 use tearleads_client::repos::RepoError;
 use tearleads_core::canonical::{compare_canonical_strings, sort_stable_by};
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::sync::SyncError;
 use crate::sync::attachments::BlobAttachmentSummaryWire;
@@ -40,10 +40,7 @@ pub(super) fn map_attachment_verification_incident(err: &SyncError) -> Option<Sy
             } else {
                 KeyingVerificationCode::InvalidShape
             };
-            Some(SyncError::Keying(KeyingRefusal::verification(
-                code,
-                msg.clone(),
-            )))
+            Some(SyncError::refused(code, msg.clone()))
         }
         SyncError::Protocol(msg) => {
             let code = if msg.contains("duplicate slotId") {
@@ -51,10 +48,7 @@ pub(super) fn map_attachment_verification_incident(err: &SyncError) -> Option<Sy
             } else {
                 KeyingVerificationCode::InvalidShape
             };
-            Some(SyncError::Keying(KeyingRefusal::verification(
-                code,
-                msg.clone(),
-            )))
+            Some(SyncError::refused(code, msg.clone()))
         }
         // Keying/FalseGroupPolicy are already recorded verbatim by the caller;
         // network, HTTP, and SQLite I/O errors are not keying incidents.

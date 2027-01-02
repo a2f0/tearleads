@@ -317,20 +317,10 @@ pub(in crate::sync) fn find_purge_signer_pk<'a>(
     device_id: &str,
     fp: &str,
 ) -> Option<&'a [u8]> {
-    if let Some(pk) = signers.get(&WriterKeyIdentity::new(user_id, device_id, fp)) {
-        return Some(pk.as_slice());
-    }
-    match parse_artifact_signer(device_id) {
-        ArtifactSigner::Root => signers
-            .get(&WriterKeyIdentity::new(user_id, "root", fp))
-            .or_else(|| {
-                signers.get(&WriterKeyIdentity::new(
-                    user_id,
-                    &format!("signing-key:{fp}"),
-                    fp,
-                ))
-            })
-            .map(Vec::as_slice),
-        ArtifactSigner::Device { .. } => None,
-    }
+    let key = signers.signer_key(user_id, device_id, fp).or_else(|| {
+        let is_root = parse_artifact_signer(device_id) == ArtifactSigner::Root;
+        let root = WriterKeyIdentity::new(user_id, &format!("signing-key:{fp}"), fp);
+        signers.get(&root).filter(|_| is_root)
+    });
+    key.map(Vec::as_slice)
 }

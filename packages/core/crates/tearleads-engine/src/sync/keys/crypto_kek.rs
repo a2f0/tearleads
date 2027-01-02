@@ -12,7 +12,7 @@ use tearleads_core::keying::limits::MAX_CONTAINER_KEY_EPOCH;
 use tearleads_core::pqc::ml_kem1024_keygen;
 use zeroize::Zeroizing;
 
-use crate::sync::keys::crypto::{KemKeyPair, canonical_domain_bytes, canonical_obj, canonical_u64};
+use crate::sync::keys::crypto::{KemKeyPair, canonical, canonical_domain_bytes};
 use crate::sync::keys::crypto_kek_wrap::{
     unwrap_container_kek_from_wrap, wrap_container_kek_for_recipient,
 };
@@ -75,12 +75,12 @@ pub fn compute_container_kek_material_id(
     }
     let pair = derive_container_kek_wrapping_key_pair(container_id, kek)?;
     let pk_b64 = encode_canonical_base64(&pair.public_key);
-    let payload = canonical_obj(vec![
-        ("containerId", CanonicalJson::from(container_id)),
-        ("keyEpoch", canonical_u64(u64::from(key_epoch))?),
-        ("publicKey", CanonicalJson::from(pk_b64.as_str())),
-        ("version", canonical_u64(2)?),
-    ])?;
+    let payload = canonical! {
+        "containerId": container_id,
+        "keyEpoch": key_epoch,
+        "publicKey": pk_b64.as_str(),
+        "version": 2_u32,
+    }?;
     let digest = keying_domain_hash(
         KeyingHashDomain::ContainerKekPublicCommitment,
         &CanonicalJson::Object(payload),
@@ -179,18 +179,12 @@ pub(in crate::sync) fn container_kek_keyring_aad(
     container_id: &str,
     container_key_epoch_id: &str,
 ) -> Result<Vec<u8>, SyncError> {
-    let payload = canonical_obj(vec![
-        ("version", canonical_u64(1)?),
-        (
-            "sealingSuite",
-            CanonicalJson::from(CONTAINER_KEK_KEYRING_SEAL_SUITE),
-        ),
-        ("containerId", CanonicalJson::from(container_id)),
-        (
-            "containerKeyEpochId",
-            CanonicalJson::from(container_key_epoch_id),
-        ),
-    ])?;
+    let payload = canonical! {
+        "version": 1_u32,
+        "sealingSuite": CONTAINER_KEK_KEYRING_SEAL_SUITE,
+        "containerId": container_id,
+        "containerKeyEpochId": container_key_epoch_id,
+    }?;
     canonical_domain_bytes("tearleads.container-kek-keyring.aad", payload)
 }
 
@@ -235,22 +229,13 @@ pub(in crate::sync) fn container_kek_predecessor_bridge_aad(
     predecessor_epoch_id: &str,
     successor_epoch_id: &str,
 ) -> Result<Vec<u8>, SyncError> {
-    let payload = canonical_obj(vec![
-        ("version", canonical_u64(1)?),
-        (
-            "wrappingSuite",
-            CanonicalJson::from(CONTAINER_KEK_PREDECESSOR_WRAP_SUITE),
-        ),
-        ("containerId", CanonicalJson::from(container_id)),
-        (
-            "predecessorContainerKeyEpochId",
-            CanonicalJson::from(predecessor_epoch_id),
-        ),
-        (
-            "successorContainerKeyEpochId",
-            CanonicalJson::from(successor_epoch_id),
-        ),
-    ])?;
+    let payload = canonical! {
+        "version": 1_u32,
+        "wrappingSuite": CONTAINER_KEK_PREDECESSOR_WRAP_SUITE,
+        "containerId": container_id,
+        "predecessorContainerKeyEpochId": predecessor_epoch_id,
+        "successorContainerKeyEpochId": successor_epoch_id,
+    }?;
     canonical_domain_bytes("tearleads.container-kek-predecessor-bridge.aad", payload)
 }
 

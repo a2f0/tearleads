@@ -60,9 +60,7 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::uuid_v4_from_bytes;
 
-pub(crate) use crate::sync::crypto::{
-    canonical_domain_bytes, canonical_obj, canonical_u64, hkdf_32,
-};
+pub(crate) use crate::sync::crypto::{canonical, canonical_domain_bytes, hkdf_32};
 use crate::sync::error::HttpErrorParts;
 use crate::sync::http::canonical_auth_origin;
 use crate::sync::{SyncError, hex_nibble};
@@ -160,11 +158,11 @@ pub fn derive_organization_system_slot(
             "organization system slot requires non-empty namespace and organizationId",
         ));
     }
-    let label = CanonicalJson::Object(canonical_obj(vec![
-        ("namespace", CanonicalJson::from(namespace)),
-        ("organizationId", CanonicalJson::from(organization_id)),
-        ("version", canonical_u64(1)?),
-    ])?)
+    let label = CanonicalJson::Object(canonical! {
+        "namespace": namespace,
+        "organizationId": organization_id,
+        "version": 1_u32,
+    }?)
     .to_canonical_string();
     let digest = sha256_bytes(label.as_bytes());
     let encoded = encode_canonical_base64(&digest)

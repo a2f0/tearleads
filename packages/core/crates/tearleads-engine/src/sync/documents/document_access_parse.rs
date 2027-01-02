@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value};
 use tearleads_core::canonical::{compare_canonical_strings, sort_stable_by};
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::sync::SyncError;
 use crate::sync::crawl::places::places_parse::json_array as list;
@@ -192,10 +192,7 @@ pub(in crate::sync) fn projection_has_document_manifest(
 
 #[inline(never)]
 pub(in crate::sync) fn hash_mismatch(message: &str) -> SyncError {
-    SyncError::Keying(KeyingRefusal::verification(
-        KeyingVerificationCode::HashMismatch,
-        message,
-    ))
+    SyncError::refused(KeyingVerificationCode::HashMismatch, message)
 }
 
 #[inline(never)]
