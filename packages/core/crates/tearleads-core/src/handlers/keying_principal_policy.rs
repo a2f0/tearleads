@@ -14,11 +14,11 @@ use crate::CoreError;
 use crate::handlers::request::{invalid, judge_artifact};
 use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_LENGTH;
 use crate::keying::principal::policy::{
-    CurrentMutation, ExpectedCurrent, MalformedCurrent, PolicyChainEntry, PolicyChainEntryInput,
-    PolicyChainInput, PolicyCurrentArtifacts, PolicyCurrentInput, normalize_policy_chain_entry,
+    ExpectedCurrent, MalformedCurrent, PolicyChainEntry, PolicyChainEntryInput, PolicyChainInput,
+    PolicyCurrentArtifacts, PolicyCurrentInput, normalize_policy_chain_entry,
     verify_policy_current, verify_principal_policy,
 };
-use crate::keying::{JsRecord, JsValue, Obligations, read_artifact};
+use crate::keying::{JsValue, Obligations, read_artifact};
 
 /// Where the items of a normalized collection stood as they were given.
 type Places = (Vec<usize>, Vec<usize>);
@@ -118,34 +118,6 @@ fn is_held(value: JsValue<'_>) -> bool {
     !value.is_undefined() && !value.is_null()
 }
 
-/// A record a verifier may hold.
-enum Held<'t> {
-    /// `undefined` or `null`.
-    Nothing,
-    /// A record.
-    Record(JsRecord<'t>),
-    /// Neither: no verifier sends it.
-    Malformed,
-}
-
-impl<'t> Held<'t> {
-    fn read(value: JsValue<'t>) -> Self {
-        if !is_held(value) {
-            return Self::Nothing;
-        }
-        value.as_record().map_or(Self::Malformed, Self::Record)
-    }
-
-    /// The record, `None` for nothing, or `Err` for a malformed value.
-    fn record(self) -> Result<Option<JsRecord<'t>>, ()> {
-        match self {
-            Self::Nothing => Ok(None),
-            Self::Record(record) => Ok(Some(record)),
-            Self::Malformed => Err(()),
-        }
-    }
-}
-
 pub(super) fn verify_current(
     request: &VerifyPrincipalPolicyCurrentRequest,
 ) -> Result<VerifyPrincipalPolicyCurrentResponse, CoreError> {
@@ -158,25 +130,18 @@ pub(super) fn verify_current(
     let answer = judge_artifact(request.current.as_ref(), "current", |current| {
         let malformed = || invalid("current must be an object");
         let current = current.as_record().ok_or_else(malformed)?;
-        let (Some(entry), Ok(expected), Ok(mutation)) = (
-            PolicyChainEntryInput::of(current.get("entry")).ok(),
-            Held::read(current.get("expected")).record(),
-            Held::read(current.get("mutation")).record(),
+        let (Ok(entry), Some(expected)) = (
+            PolicyChainEntryInput::of(current.get("entry")),
+            current.get("expected").as_record(),
         ) else {
             return Err(malformed());
         };
         let input = PolicyCurrentInput {
             entry,
-            expected: expected.map(|expected| ExpectedCurrent {
+            expected: ExpectedCurrent {
                 head: expected.get("head"),
                 signature: expected.get("signature"),
-            }),
-            mutation: mutation.map(|mutation| CurrentMutation {
-                signer_user_id: mutation.get("signerUserId"),
-                external_authority: mutation.get("externalAuthority"),
-                latest_authority: Some(mutation.get("latestAuthority"))
-                    .filter(|head| is_held(*head)),
-            }),
+            },
             artifacts: PolicyCurrentArtifacts {
                 payload_ciphertext: request.payload_ciphertext.as_deref(),
                 detached_payload_hash: Some(current.get("detachedPayloadHash"))

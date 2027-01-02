@@ -2,11 +2,8 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 use tearleads_proto::v1::{
-    ArtifactJson, CheckUserDeviceStateSignatureRequest, CheckUserDeviceStateSignatureResponse,
-    JsValueKind, KeyingVerificationCode, NormalizeUserDeviceStateRequest,
-    NormalizeUserDeviceStateResponse, UserDeviceStateTransitionRequest,
-    UserDeviceStateTransitionResponse, UserDeviceStateValue, VerifyUserDeviceChainRequest,
-    VerifyUserDeviceChainResponse, check_user_device_state_signature_response,
+    ArtifactJson, JsValueKind, KeyingVerificationCode, NormalizeUserDeviceStateRequest,
+    NormalizeUserDeviceStateResponse, VerifyUserDeviceChainRequest, VerifyUserDeviceChainResponse,
     normalize_user_device_state_response, verify_user_device_chain_response,
 };
 
@@ -291,67 +288,4 @@ fn a_signature_with_a_lone_surrogate_is_accepted_and_left_to_the_caller() {
     };
     assert_eq!(normalized.signature, None);
     assert!(normalized.state.is_some());
-}
-
-fn check_signature(signer_path: &str) -> CheckUserDeviceStateSignatureResponse {
-    let request = CheckUserDeviceStateSignatureRequest {
-        state: Some(artifact(&scene_json("bundles.1.link.state"))),
-        signer_public_key: scene_bytes(signer_path),
-    };
-    rpc_call(
-        &format!("{SERVICE}/CheckUserDeviceStateSignature"),
-        &request,
-    )
-    .unwrap()
-}
-
-#[test]
-fn a_state_s_signature_is_an_obligation_under_the_key_its_signer_fields_name() {
-    use check_user_device_state_signature_response::Outcome;
-    let named = check_signature("progress.0.devices.0.signingPublicKey");
-    assert_eq!(named.outcome, Some(Outcome::Value(true)));
-    assert_eq!(named.obligations.len(), 1);
-
-    let other = check_signature("stranger.signingPublicKey");
-    assert_eq!(other.obligations.len(), 0);
-    assert_refused!(
-        other.outcome,
-        Outcome::Refusal,
-        KeyingVerificationCode::SignerMismatch,
-        "user device state signer fingerprint does not match the signer public key"
-    );
-}
-
-fn transition(
-    next: Option<UserDeviceStateValue>,
-) -> Result<UserDeviceStateTransitionResponse, tearleads_proto::v1::ErrorResponse> {
-    let request = UserDeviceStateTransitionRequest {
-        previous: None,
-        next,
-    };
-    rpc_call(&format!("{SERVICE}/UserDeviceStateTransition"), &request)
-}
-
-#[test]
-fn a_trusted_state_that_is_not_one_is_an_rpc_error() {
-    use normalize_user_device_state_response::Outcome;
-    let Outcome::Value(normalized) = normalize(artifact(&scene_json("bundles.1.link.state")), true)
-    else {
-        panic!("expected a state");
-    };
-    let state = normalized.state.unwrap();
-    // The paired state is version 2: it follows no genesis.
-    assert_eq!(
-        transition(Some(state.clone())).unwrap().mismatch,
-        "version_not_contiguous"
-    );
-    assert_malformed(&transition(None).unwrap_err(), "next is required");
-    let unsigned = UserDeviceStateValue {
-        signer_kind: "server".to_owned(),
-        ..state
-    };
-    assert_malformed(
-        &transition(Some(unsigned)).unwrap_err(),
-        "next names no signer kind",
-    );
 }

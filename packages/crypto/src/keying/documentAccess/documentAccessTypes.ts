@@ -64,8 +64,6 @@ export interface VerifiedDocumentLinkSetManifest
   readonly event: VerifiedAccessEvent;
   readonly [verifiedDocumentLinkSetManifestBrand]: true;
 }
-export type VerifiedDocumentLinkSetSnapshot =
-  VerifiedDocumentLinkSetStateEvidence;
 
 export function makeVerifiedDocumentLinkSetManifest(
   value: Omit<

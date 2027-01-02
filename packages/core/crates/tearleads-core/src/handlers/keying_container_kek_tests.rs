@@ -4,10 +4,9 @@
 
 use tearleads_proto::v1::{
     ArtifactJson, ContainerKekPartHashRequest, ContainerKekPartHashResponse,
-    DeriveContainerKekRecipientTargetsRequest, DeriveContainerKekRecipientTargetsResponse,
     KeyingVerificationCode, VerifyContainerKekStateRequest, VerifyContainerKekStateResponse,
     container_kek_part_hash_request::Part, container_kek_part_hash_response,
-    derive_container_kek_recipient_targets_response, verify_container_kek_state_response::Outcome,
+    verify_container_kek_state_response::Outcome,
 };
 
 use crate::encode_lower_hex;
@@ -272,40 +271,6 @@ fn a_request_is_held_to_two_artifacts_of_text_in_all() {
     assert_malformed(
         &verify(&with_key_beside).unwrap_err(),
         "container KEK verification is larger than a keying request carries",
-    );
-}
-
-#[test]
-fn recipient_targets_are_derived_from_evidence_and_user_keys() {
-    use derive_container_kek_recipient_targets_response::Outcome as Derived;
-    let line = root();
-    let (manifest, _) = manifest_and_key(line);
-    let derive = |user_recipient_keys: Option<ArtifactJson>| {
-        let response: DeriveContainerKekRecipientTargetsResponse = rpc_call(
-            &format!("{SERVICE}/DeriveContainerKekRecipientTargets"),
-            &DeriveContainerKekRecipientTargetsRequest {
-                user_recipient_keys,
-                evidence: Some(artifact(&format!(
-                    r#"{{"containerManifest":{manifest},"parentKekState":null}}"#
-                ))),
-            },
-        )
-        .unwrap();
-        response.outcome
-    };
-    let keys = artifact(&at(line, &["args", "input", "userRecipientKeys"]));
-    match derive(Some(keys)) {
-        Some(Derived::Value(targets)) => assert_eq!(
-            targets,
-            at(&accepted(&request(line)), &["recipientTargets"])
-        ),
-        other => panic!("expected targets, got {other:?}"),
-    }
-    assert_refused!(
-        derive(None),
-        Derived::Refusal,
-        KeyingVerificationCode::MissingDependency,
-        "container KEK target derivation requires a user recipient key"
     );
 }
 

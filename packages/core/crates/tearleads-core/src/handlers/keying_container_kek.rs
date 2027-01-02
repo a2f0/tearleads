@@ -4,9 +4,8 @@
 //! sealed artifacts are beside this file.
 
 use tearleads_proto::v1::{
-    ArtifactJson, ContainerKekPartHashRequest, ContainerKekPartHashResponse,
-    DeriveContainerKekRecipientTargetsRequest, DeriveContainerKekRecipientTargetsResponse,
-    VerifyContainerKekStateRequest, VerifyContainerKekStateResponse,
+    ContainerKekPartHashRequest, ContainerKekPartHashResponse, VerifyContainerKekStateRequest,
+    VerifyContainerKekStateResponse,
 };
 
 use super::grants::MAX_VERIFICATION_JSON_BYTES;
@@ -21,48 +20,6 @@ use crate::{CoreError, encode_lower_hex};
 /// UTF-16 code units, each at most three bytes here. An ML-KEM-1024 key is
 /// 2,092 characters of base64.
 const MAX_PUBLIC_KEY_TEXT_BYTES: usize = 4096 * 3;
-
-/// The artifacts of a container KEK request, by the names of their fields.
-/// One a request does not carry reads as `undefined`.
-struct Artifacts<'r> {
-    key_epoch: Option<&'r ArtifactJson>,
-    wraps: Option<&'r ArtifactJson>,
-    user_recipient_keys: Option<&'r ArtifactJson>,
-    evidence: Option<&'r ArtifactJson>,
-}
-
-/// The artifacts as a verifier reads them, in the order of [`Artifacts`].
-type Read<'t> = [JsValue<'t>; 4];
-
-/// Reads a request's artifacts and answers with the canonical JSON of what
-/// `answer` returns for them.
-///
-/// The artifacts are held together to the text one verification may carry:
-/// two artifacts at their bound, as a container access verification is.
-/// `beside_bytes` is the text the request carries beside its artifacts.
-fn answer_with(
-    artifacts: &Artifacts<'_>,
-    beside_bytes: usize,
-    answer: &mut dyn for<'t> FnMut(Read<'t>) -> KeyingResult<Draft<'t>>,
-) -> Result<KeyingResult<String>, CoreError> {
-    let absent = absent();
-    let artifacts = [
-        (artifacts.key_epoch, "key_epoch"),
-        (artifacts.wraps, "wraps"),
-        (artifacts.user_recipient_keys, "user_recipient_keys"),
-        (artifacts.evidence, "evidence"),
-    ];
-    within_bytes(
-        MAX_VERIFICATION_JSON_BYTES,
-        "container KEK verification",
-        beside_bytes,
-        &artifacts.map(|(artifact, _)| artifact),
-    )?;
-    read_artifacts(
-        artifacts.map(|(artifact, field)| (Some(artifact.unwrap_or(&absent)), field)),
-        |read| canonical_text(answer(read)?),
-    )
-}
 
 /// A verified state as its answer carries it: the two hashes, who the key
 /// is wrapped to, and where each wrap was in the list the core read, in the
@@ -95,15 +52,14 @@ fn state_answer<'t>(verified: &VerifiedContainerKekState<'t>) -> Draft<'t> {
     ])
 }
 
+/// Verifies a container's key epoch against its manifests. An artifact the
+/// request does not carry reads as `undefined`.
+///
+/// The artifacts are held together to the text one verification may carry:
+/// two artifacts at their bound, as a container access verification is.
 pub(super) fn verify_state(
     request: &VerifyContainerKekStateRequest,
 ) -> Result<VerifyContainerKekStateResponse, CoreError> {
-    let artifacts = Artifacts {
-        key_epoch: request.key_epoch.as_ref(),
-        wraps: request.wraps.as_ref(),
-        user_recipient_keys: request.user_recipient_keys.as_ref(),
-        evidence: request.evidence.as_ref(),
-    };
     let public_key = request.container_key_public_key.as_deref();
     let beside_bytes = public_key.map_or(0, str::len);
     if beside_bytes > MAX_PUBLIC_KEY_TEXT_BYTES {
@@ -111,42 +67,32 @@ pub(super) fn verify_state(
             "container_key_public_key is longer than a public key",
         ));
     }
-    answer_with(&artifacts, beside_bytes, &mut |[
-        key_epoch,
-        wraps,
-        user_recipient_keys,
-        evidence,
-    ]| {
-        let verified = kek::verify_container_kek_state(&ContainerKekStateInput {
-            key_epoch,
-            wraps,
-            user_recipient_keys,
-            evidence,
-            container_key_public_key: public_key,
-        })?;
-        Ok(state_answer(&verified))
-    })
-    .map(respond)
-}
-
-pub(super) fn derive_recipient_targets(
-    request: &DeriveContainerKekRecipientTargetsRequest,
-) -> Result<DeriveContainerKekRecipientTargetsResponse, CoreError> {
-    let artifacts = Artifacts {
-        key_epoch: None,
-        wraps: None,
-        user_recipient_keys: request.user_recipient_keys.as_ref(),
-        evidence: request.evidence.as_ref(),
-    };
-    answer_with(&artifacts, 0, &mut |[
-        _,
-        _,
-        user_recipient_keys,
-        evidence,
-    ]| {
-        let targets = kek::derive_container_kek_recipient_targets(user_recipient_keys, evidence)?;
-        Ok(kek::targets_answer(&targets))
-    })
+    let artifacts = [
+        (request.key_epoch.as_ref(), "key_epoch"),
+        (request.wraps.as_ref(), "wraps"),
+        (request.user_recipient_keys.as_ref(), "user_recipient_keys"),
+        (request.evidence.as_ref(), "evidence"),
+    ];
+    within_bytes(
+        MAX_VERIFICATION_JSON_BYTES,
+        "container KEK verification",
+        beside_bytes,
+        &artifacts.map(|(artifact, _)| artifact),
+    )?;
+    let absent = absent();
+    read_artifacts(
+        artifacts.map(|(artifact, field)| (Some(artifact.unwrap_or(&absent)), field)),
+        |[key_epoch, wraps, user_recipient_keys, evidence]| {
+            let verified = kek::verify_container_kek_state(&ContainerKekStateInput {
+                key_epoch,
+                wraps,
+                user_recipient_keys,
+                evidence,
+                container_key_public_key: public_key,
+            })?;
+            canonical_text(state_answer(&verified))
+        },
+    )
     .map(respond)
 }
 

@@ -116,31 +116,6 @@ message VerifyDocumentLinkSetManifestResponse {
   }
 }
 
-// `state` is a link-set state and `source` the manifest held as its
-// snapshot, which must have `expected_manifest_hash`, as the manifest the
-// state derives must. `checkpoint` is as for
-// `VerifyDocumentLinkSetManifestRequest`.
-//
-// Without `source` only the state is judged: the answer is `state_held` and
-// never a value.
-message VerifyDocumentLinkSetSnapshotRequest {
-  ArtifactJson state = 1;
-  CitedText expected_manifest_hash = 2;
-  AccessManifestSource source = 3;
-  AccessManifestCheckpointPath checkpoint = 4;
-}
-
-// `state` is the canonical JSON of the normalized state, set beside `value`.
-message VerifyDocumentLinkSetSnapshotResponse {
-  oneof outcome {
-    AccessManifestRead value = 1;
-    KeyingRefusal refusal = 2;
-    // Always true: the state derives a manifest of the expected hash.
-    bool state_held = 3;
-  }
-  string state = 4;
-}
-
 // `event` is a signed attachment event, `body` its body, and
 // `signer_public_key` the key the event names. `evidence` holds which event
 // the verifier is for, the verified link set of the document, whether the

@@ -2,11 +2,9 @@
 //! payload and its member envelopes.
 
 use super::super::PrincipalCollectionKind;
-use super::super::PrincipalStateExternalAuthority;
 use super::super::PrincipalStateMember;
 use super::super::collection::{RunError, normalize_run, run_text};
 use super::super::items::Normalized;
-use super::authority::{ExternalAuthority, ExternalAuthorityProgress};
 use super::entry::{
     EntryProjection, PolicyChainEntry, PolicyChainEntryInput, as_verifier_refusal,
     normalize_policy_chain_entry,
@@ -154,8 +152,8 @@ pub fn verify_principal_policy_member_envelopes(
     Ok(())
 }
 
-/// The head and signature a verified history, or a current policy issued
-/// from one, holds for its current state.
+/// The head and signature a verified history or chain holds for its current
+/// state.
 #[derive(Debug, Clone, Copy)]
 pub struct ExpectedCurrent<'t> {
     /// The state's head, as the verifier that accepted it holds it.
@@ -164,29 +162,13 @@ pub struct ExpectedCurrent<'t> {
     pub signature: JsValue<'t>,
 }
 
-/// The next signer of a group's policy, for a mutation.
-#[derive(Debug, Clone, Copy)]
-pub struct CurrentMutation<'t> {
-    /// The user who will sign the group's next state.
-    pub signer_user_id: JsValue<'t>,
-    /// The external authority the signer may be an admin of, or a falsy
-    /// value for none.
-    pub external_authority: JsValue<'t>,
-    /// The head the policy's history cited last, if it cited one.
-    pub latest_authority: Option<JsValue<'t>>,
-}
-
-/// What `verifyPrincipalPolicyCurrent` and the verifiers built on it are
-/// given.
+/// What `verifyPrincipalPolicyCurrent` is given.
 #[derive(Debug, Clone, Copy)]
 pub struct PolicyCurrentInput<'t, 'k> {
     /// The current state with its projection and grants.
     pub entry: PolicyChainEntryInput<'t>,
-    /// What the state must be. `None` where its caller has already walked
-    /// the state behind its predecessor, as a successor's has.
-    pub expected: Option<ExpectedCurrent<'t>>,
-    /// Set for `verifyPrincipalPolicyCurrentMutation`.
-    pub mutation: Option<CurrentMutation<'t>>,
+    /// What the state must be.
+    pub expected: ExpectedCurrent<'t>,
     /// The payload and the member envelopes beside the state.
     pub artifacts: PolicyCurrentArtifacts<'t, 'k>,
 }
@@ -222,80 +204,18 @@ fn is_expected(entry: &PolicyChainEntry<'_>, expected: &ExpectedCurrent<'_>) -> 
     )
 }
 
-/// The mutation's signer is an admin the current state names, or an admin
-/// of an external authority whose head does not go back. A non-text or
-/// ill-formed signer matches no admin and is refused as `unauthorized`.
-fn check_mutation_signer(
-    entry: &PolicyChainEntry<'_>,
-    mutation: &CurrentMutation<'_>,
-) -> Result<KeyingResult<()>, MalformedCurrent> {
-    let signer = mutation.signer_user_id.well_formed_str();
-    if let Some(signer) = signer {
-        match entry.is_admin(signer) {
-            Ok(true) => return Ok(Ok(())),
-            Ok(false) => {}
-            Err(refusal) => return Ok(Err(refusal)),
-        }
-    }
-    let latest = mutation
-        .latest_authority
-        .map(|head| {
-            PrincipalStateExternalAuthority::read(head)
-                .ok_or(MalformedCurrent("latestAuthority must be a head"))
-        })
-        .transpose()?;
-    let authority = match ExternalAuthority::read(mutation.external_authority) {
-        Ok(authority) => authority,
-        Err(refusal) => return Ok(Err(refusal)),
-    };
-    // The head the signer would cite: the authority's current one.
-    let cited = mutation
-        .external_authority
-        .as_record()
-        .map(|authority| authority.get("currentHead"))
-        .filter(|_| mutation.external_authority.is_truthy());
-    let cited = match cited {
-        None => None,
-        Some(head) => match PrincipalStateExternalAuthority::read(head) {
-            Some(head) => Some(head),
-            None => {
-                return Ok(refuse(
-                    KeyingVerificationCode::InvalidShape,
-                    "principal policy external authority is invalid",
-                ));
-            }
-        },
-    };
-    let mut progress = ExternalAuthorityProgress { latest };
-    if let Err(refusal) = progress.admit(cited) {
-        return Ok(Err(refusal));
-    }
-    if !signer.is_some_and(|signer| authority.includes_admin_signer(cited.as_ref(), signer)) {
-        return Ok(refuse(
-            KeyingVerificationCode::Unauthorized,
-            "group mutation signer is not an authority admin",
-        ));
-    }
-    Ok(Ok(()))
-}
-
-/// `verifyPrincipalPolicyCurrent`, `verifyPrincipalPolicyCurrentMutation`,
-/// and the artifacts of `verifyPrincipalPolicyCurrentSuccessor`: the current
-/// state with its projection and grants, held to what a verifier accepted
-/// and to the payload and member envelopes beside it. No signature is
-/// replayed: the state is the one a history verifier accepted, signature and
-/// all.
+/// `verifyPrincipalPolicyCurrent`: the current state with its projection and
+/// grants, held to what a verifier accepted and to the payload and member
+/// envelopes beside it. No signature is replayed: the state is the one a
+/// history verifier accepted, signature and all.
 ///
 /// # Errors
 ///
 /// [`MalformedCurrent`] for evidence of the verifier's own that is not what
 /// one holds. Otherwise, in the TypeScript's order: the refusal of the
 /// entry's normalizer; `hash_mismatch` for a state or a signature that is
-/// not the expected one; for a mutation, `object_mismatch` for a policy that
-/// is no group's; the refusals of the payload and of the member envelopes;
-/// and, for a mutation whose signer is no admin of the state, the refusal of
-/// the external authority, `rollback` for a head behind the one cited last,
-/// or `unauthorized`. An error that is no `KeyingVerificationError` is
+/// not the expected one; and the refusals of the payload and of the member
+/// envelopes. An error that is no `KeyingVerificationError` is
 /// `invalid_shape` with its message.
 pub fn verify_policy_current<'t>(
     input: &PolicyCurrentInput<'t, '_>,
@@ -304,22 +224,12 @@ pub fn verify_policy_current<'t>(
         Ok(entry) => entry,
         Err(refusal) => return Ok(Err(as_verifier_refusal(refusal))),
     };
-    if let Some(expected) = &input.expected {
-        let matches = is_expected(&entry, expected).ok_or(MalformedCurrent(
-            "expected must be an accepted state's head",
-        ))?;
-        if !matches {
-            return Ok(mismatch(if input.mutation.is_some() {
-                "current artifacts differ from issued policy evidence"
-            } else {
-                "current principal policy does not match verified history"
-            }));
-        }
-    }
-    if input.mutation.is_some() && entry.state.principal_type != "group" {
-        return Ok(refuse(
-            KeyingVerificationCode::ObjectMismatch,
-            "group mutation requires a group policy",
+    let matches = is_expected(&entry, &input.expected).ok_or(MalformedCurrent(
+        "expected must be an accepted state's head",
+    ))?;
+    if !matches {
+        return Ok(mismatch(
+            "current principal policy does not match verified history",
         ));
     }
     let artifacts =
@@ -327,11 +237,6 @@ pub fn verify_policy_current<'t>(
             verify_principal_policy_member_envelopes(input.artifacts.member_envelopes, &entry)
         });
     if let Err(refusal) = artifacts {
-        return Ok(Err(as_verifier_refusal(refusal)));
-    }
-    if let Some(mutation) = &input.mutation
-        && let Err(refusal) = check_mutation_signer(&entry, mutation)?
-    {
         return Ok(Err(as_verifier_refusal(refusal)));
     }
     Ok(Ok(entry))

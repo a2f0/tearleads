@@ -142,13 +142,6 @@ impl DocumentKeyingServiceHandler for DocumentKeyingHandler {
         access::verify_manifest(&request)
     }
 
-    fn verify_document_link_set_snapshot(
-        &self,
-        request: proto::VerifyDocumentLinkSetSnapshotRequest,
-    ) -> Result<proto::VerifyDocumentLinkSetSnapshotResponse, Self::Error> {
-        access::verify_snapshot(&request)
-    }
-
     fn verify_attachment_event(
         &self,
         request: proto::VerifyAttachmentEventRequest,
