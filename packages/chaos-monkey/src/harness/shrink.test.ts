@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { failureKind, shrink } from "./shrink";
+import { failureKind, headline, shrink } from "./shrink";
 
 /** Shrinks 1 to `count` under `fails`, and counts how often it was asked. */
 async function shrinkNumbers(
@@ -45,6 +45,13 @@ test("keeps the whole list when every part matters", async () => {
   );
   expect(kept).toEqual([1, 2, 3, 4]);
   expect(asked).not.toContain("1,2,3,4");
+});
+
+test("a headline leaves the log out and keeps quoted text whole", () => {
+  expect(
+    headline('\nbob: shows "a (b" instead of "c" (logged: HTTP 403)\nx'),
+  ).toBe('bob: shows "a (b" instead of "c"');
+  expect(headline("could not create it")).toBe("could not create it");
 });
 
 test("the same failure is one kind on any device and with any text", () => {

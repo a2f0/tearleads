@@ -129,9 +129,10 @@ CHAOS_REPLAY=<path> bun run --cwd packages/chaos-monkey shrink
 ```
 
 `shrink` leaves steps out for as long as the run still fails in the same way,
-and saves the result beside the original as `<name>-small.json`. It tries each
-candidate three times, because timing can hide a failure (`CHAOS_ATTEMPTS`),
-and stops looking after ten minutes (`CHAOS_MINUTES`).
+and saves the result in `failures/` as `<name>-small.json`, without the
+requests. It tries each candidate three times, because timing can hide a
+failure (`CHAOS_ATTEMPTS`), and stops looking after ten minutes
+(`CHAOS_MINUTES`).
 
 Fix what the run found, and move the small record to [`replays/`](replays)
 under a name that says what it shows. Every test run repeats all of

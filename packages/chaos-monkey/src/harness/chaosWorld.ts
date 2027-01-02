@@ -16,8 +16,11 @@ export async function withChaosWorld<Result>(
   try {
     return await use(world, cleanups);
   } finally {
-    for (const cleanup of cleanups.reverse()) await cleanup();
-    world.dispose();
+    try {
+      for (const cleanup of cleanups.reverse()) await cleanup();
+    } finally {
+      world.dispose();
+    }
   }
 }
 

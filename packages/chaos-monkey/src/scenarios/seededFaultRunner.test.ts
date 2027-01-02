@@ -1,23 +1,14 @@
 import { expect, test } from "bun:test";
 import { runSeed } from "../harness/chaosRun";
 import { recordedRun } from "../harness/chaosWorld";
+import { envInt } from "../harness/envInt";
 
 const DEFAULT_SMOKE_SEEDS = [1337, 2026] as const;
 const DEFAULT_SMOKE_STEPS = 12;
 
-function parseEnvInt(name: string): number | null {
-  const raw = process.env[name];
-  if (raw === undefined || raw.trim() === "") return null;
-  const parsed = Number.parseInt(raw, 10);
-  if (!Number.isFinite(parsed) || parsed < 0) {
-    throw new Error(`${name} must be a non-negative integer (got ${raw})`);
-  }
-  return parsed;
-}
-
-const envSeed = parseEnvInt("CHAOS_SEED");
+const envSeed = envInt("CHAOS_SEED", null);
 const seeds = envSeed === null ? DEFAULT_SMOKE_SEEDS : [envSeed];
-const steps = Math.max(1, parseEnvInt("CHAOS_STEPS") ?? DEFAULT_SMOKE_STEPS);
+const steps = Math.max(1, envInt("CHAOS_STEPS", DEFAULT_SMOKE_STEPS));
 
 // Deterministic seeded chaos fuzzer: interleaves random access-control
 // mutations (shares, revokes, groups, multi-links, restarts, edits) with

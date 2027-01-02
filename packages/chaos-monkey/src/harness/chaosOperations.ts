@@ -28,7 +28,9 @@ const OPERATION_FIELDS = {
 export type OperationKind = keyof typeof OPERATION_FIELDS;
 
 export type OperationOf<Kind extends OperationKind> = {
-  readonly [Field in (typeof OPERATION_FIELDS)[Kind][number]]: string;
+  readonly [Field in (typeof OPERATION_FIELDS)[Kind][number]]: Field extends "level"
+    ? "read" | "write"
+    : string;
 } & { readonly kind: Kind };
 
 /** One step of a chaos run, as data that can be saved and applied again. */
@@ -37,9 +39,10 @@ export type ChaosOperation = {
 }[OperationKind];
 
 export function describeOperation(operation: ChaosOperation): string {
-  const { kind, ...fields } = operation;
-  const values = Object.values(fields).map((value) => value.trim());
-  return `${kind}(${values.join(", ")})`;
+  const values = OPERATION_FIELDS[operation.kind].map((field) =>
+    String(Reflect.get(operation, field)).trim(),
+  );
+  return `${operation.kind}(${values.join(", ")})`;
 }
 
 function isOperation(value: unknown): value is ChaosOperation {

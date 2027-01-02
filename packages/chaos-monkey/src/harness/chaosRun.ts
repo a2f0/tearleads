@@ -55,6 +55,14 @@ function createIdNames(state: ChaosState): (text: string) => string {
     });
 }
 
+/** What went wrong, on every device where something did. */
+function explain(error: unknown): string {
+  if (error instanceof AggregateError) {
+    return error.errors.map(explain).sort().join("\n");
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
 function recordFailure(
   state: ChaosState,
   start: number,
@@ -67,8 +75,11 @@ function recordFailure(
     .flatMap(({ transport }) => transport.requestsSince(start))
     .sort((one, other) => one.at - other.at)
     .map(({ line }) => nameIds(line.trim()));
-  const message = error instanceof Error ? error.message : String(error);
-  return { failure: nameIds(message), operations: [...operations], requests };
+  return {
+    failure: nameIds(explain(error)),
+    operations: [...operations],
+    requests,
+  };
 }
 
 /**

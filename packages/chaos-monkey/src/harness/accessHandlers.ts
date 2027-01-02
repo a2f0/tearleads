@@ -12,7 +12,8 @@ export const accessHandlers: OperationHandlers<
   | "shareWithUser"
 > = {
   addToGroup: {
-    canApply: ({ groups }, { group, user }) =>
+    canApply: ({ groups, peers }, { group, user }) =>
+      peers.some(({ name }) => name === user) &&
       groups.get(group)?.members.has(user) === false,
     async run(state, operation) {
       const { group, members } = named(state.groups, operation.group);
@@ -66,14 +67,15 @@ export const accessHandlers: OperationHandlers<
     async run({ alice, folders, groupGrants, groups, world }, operation) {
       const folder = named(folders, operation.folder);
       const { group } = named(groups, operation.group);
-      const level = operation.level === "read" ? "read" : "write";
-      await world.shareWithGroup(alice, folder, group, level);
+      await world.shareWithGroup(alice, folder, group, operation.level);
       groupGrants.add(grantKey(operation.folder, operation.group));
     },
   },
   shareWithUser: {
-    canApply: ({ directGrants, folders }, { folder, user }) =>
-      folders.has(folder) && !directGrants.has(grantKey(folder, user)),
+    canApply: ({ directGrants, folders, peers }, { folder, user }) =>
+      folders.has(folder) &&
+      peers.some(({ name }) => name === user) &&
+      !directGrants.has(grantKey(folder, user)),
     async run(state, operation) {
       const folder = named(state.folders, operation.folder);
       const user = namedUser(state, operation.user);

@@ -34,7 +34,7 @@ export async function shrink<Item>(
  */
 export function headline(message: string): string {
   const line = message.split("\n").find((each) => each.trim() !== "") ?? "";
-  return line.replace(/ \(.*$/, "");
+  return line.replace(/^((?:"(?:[^"\\]|\\.)*"|[^"])*?) \(.*$/, "$1");
 }
 
 /**

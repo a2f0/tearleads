@@ -40,6 +40,36 @@ test("a failing run records by name what it did and what it asked for", async ()
   expect(requests.join()).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
 }, 120_000);
 
+test("a record tells what each failing device showed", async () => {
+  const failure = await withChaosWorld(async (world, cleanups) => {
+    world.createGroup = async () => {
+      throw new AggregateError(
+        [new Error("carol"), new Error("bob")],
+        "2 failed",
+      );
+    };
+    return replay(world, cleanups, [
+      { group: "Group-1", kind: "createGroup" },
+    ]).catch((error: unknown) => error);
+  });
+  if (!(failure instanceof ChaosRunError)) throw failure;
+  expect(failure.record.failure).toBe("bob\ncarol");
+}, 120_000);
+
+test("a replay skips what names nobody and nothing it has", async () => {
+  const applied = await withChaosWorld((world, cleanups) =>
+    replay(world, cleanups, [
+      { kind: "newDevice", user: "dave" },
+      { folder: "Shared", kind: "shareWithUser", user: "dave" },
+      { group: "Group-1", kind: "addToGroup", user: "bob" },
+      { device: "bob-device-2", kind: "restartDevice" },
+      { document: "note-1", folder: "Shared", kind: "unlinkDocument" },
+      { folder: "Aux", kind: "revokeUser", user: "bob" },
+    ]),
+  );
+  expect(applied).toEqual([{ kind: "verify" }]);
+}, 120_000);
+
 test("a replay always ends with a look at every device", async () => {
   const applied = await withChaosWorld((world, cleanups) =>
     replay(world, cleanups, [{ kind: "newDevice", user: "carol" }]),

@@ -79,8 +79,11 @@ export const noteHandlers: OperationHandlers<
       ),
   },
   newDevice: {
-    canApply: (state, { user }) =>
-      namedUser(state, user).devices.length < MAX_DEVICES_PER_USER,
+    canApply: ({ users }, { user }) =>
+      users.some(
+        ({ devices, name }) =>
+          name === user && devices.length < MAX_DEVICES_PER_USER,
+      ),
     run: (state, { user }) => state.world.newDevice(namedUser(state, user)),
   },
   restartDevice: {

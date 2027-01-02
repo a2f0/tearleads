@@ -119,7 +119,10 @@ function grantChoices(
   shares: readonly { folder: string; group: string }[],
 ): readonly Choice[] {
   const possible = shares
-    .map((share) => ({ ...share, kind: "shareWithGroup", level: "" }) as const)
+    .map(
+      (share) =>
+        ({ ...share, kind: "shareWithGroup", level: "write" }) as const,
+    )
     .filter((share) => canApply(state, share));
   if (possible.length === 0) return [];
   return [
