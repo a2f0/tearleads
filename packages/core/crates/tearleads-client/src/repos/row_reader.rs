@@ -4,8 +4,8 @@
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::{
-    RepoError, in_placeholders, opt_i64, opt_text, query_all, query_first, req_bool, req_i64,
-    req_text, run_sql,
+    RepoError, insert_sql, opt_i64, opt_text, query_all, query_first, req_bool, req_i64, req_text,
+    run_sql, upsert,
 };
 
 /// Reads columns from one [`SqlRow`] for `table`, capturing only the first
@@ -180,17 +180,17 @@ pub(crate) trait WritableRow: TableRow {
             self.bindings(),
         )
     }
+
+    /// Writes the record over the row with the same `key`, if there is one:
+    /// every other column takes the record's value.
+    fn upsert<S: StoragePort + ?Sized>(&self, storage: &mut S, key: &str) -> Result<(), RepoError> {
+        upsert(storage, Self::TABLE, Self::COLUMNS, key, self.bindings())
+    }
 }
 
 #[inline(never)]
 fn select_sql(table: &str, columns: &str, clauses: &str) -> String {
     format!(r#"SELECT {columns} FROM "{table}" {clauses}"#)
-}
-
-#[inline(never)]
-fn insert_sql(insert: &str, table: &str, columns: &str, clauses: &str) -> String {
-    let values = in_placeholders(1, columns.split(", ").count());
-    format!(r#"{insert} INTO "{table}" ({columns}) VALUES ({values}) {clauses}"#)
 }
 
 /// Makes a record a [`TableRow`]: its table, and its fields in the order in

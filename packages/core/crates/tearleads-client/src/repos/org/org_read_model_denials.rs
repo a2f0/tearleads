@@ -3,7 +3,7 @@
 use crate::ports::StoragePort;
 
 use super::org_read_model_types::OrgPresentationProjection;
-use super::{RepoError, row_exists, run_in_savepoint, run_sql, text_binds};
+use super::{RepoError, row_exists, run_in_savepoint, text_binds, upsert};
 
 /// Records or updates `organization_presentation_denials` for `(organization_id, requester_user_id)`.
 ///
@@ -21,13 +21,11 @@ pub fn record_org_presentation_denials<S: StoragePort + ?Sized>(
     }
     run_in_savepoint(storage, "record_org_denials", |tx| {
         for proj in projections {
-            run_sql(
+            upsert(
                 tx,
-                r#"INSERT INTO "organization_presentation_denials"
-                     (organization_id, requester_user_id, projection, denied_at)
-                   VALUES (?1, ?2, ?3, ?4)
-                   ON CONFLICT (organization_id, requester_user_id, projection) DO UPDATE SET
-                     denied_at = excluded.denied_at"#,
+                "organization_presentation_denials",
+                "organization_id, requester_user_id, projection, denied_at",
+                "organization_id, requester_user_id, projection",
                 text_binds(&[organization_id, requester_user_id, proj.as_str(), denied_at]),
             )?;
         }

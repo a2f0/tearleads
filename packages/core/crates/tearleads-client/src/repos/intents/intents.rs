@@ -7,7 +7,8 @@ pub use super::local_sync_notices::{
     list_local_sync_notices, record_local_sync_notice,
 };
 use super::{
-    RepoError, binds, exec_sql, opt_text, query_all, req_i64, req_name, run_sql, text_binds,
+    RepoError, binds, exec_sql, insert_sql, opt_text, overwrite_clause, query_all, req_i64,
+    req_name, run_sql, text_binds,
 };
 
 /// `local_intents.hold_kind` marker for a parked placement reconciled to a server head.
@@ -154,7 +155,7 @@ pub(super) fn decode_local_intent(row: &SqlRow) -> Result<LocalIntentRecord, Rep
     r.finish(rec)
 }
 
-pub(super) const SELECT_INTENT_COLS: &str = "id, lane, intent_type, subject_id, local_id, \
+pub(super) const INTENT_COLUMNS: &str = "id, lane, intent_type, subject_id, local_id, \
     target_container_id, source_container_id, replace_linked_containers, \
     remote_container_id, remote_metadata_document_id, remote_metadata_access_state_hash, \
     sync_status, hold_kind, hold_since, failure_code, last_error, last_attempted_at, \
@@ -176,30 +177,12 @@ pub fn upsert_local_intent<S: StoragePort + ?Sized>(
     };
     run_sql(
         storage,
-        r#"INSERT INTO "local_intents" (
-             id, lane, intent_type, subject_id, local_id, target_container_id,
-             source_container_id, replace_linked_containers, remote_container_id,
-             remote_metadata_document_id, remote_metadata_access_state_hash,
-             sync_status, hold_kind, hold_since, failure_code, last_error,
-             last_attempted_at, created_at, updated_at
-           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
-           ON CONFLICT (lane, subject_id) DO UPDATE SET
-             id = excluded.id,
-             intent_type = excluded.intent_type,
-             local_id = excluded.local_id,
-             target_container_id = excluded.target_container_id,
-             source_container_id = excluded.source_container_id,
-             replace_linked_containers = excluded.replace_linked_containers,
-             remote_container_id = excluded.remote_container_id,
-             remote_metadata_document_id = excluded.remote_metadata_document_id,
-             remote_metadata_access_state_hash = excluded.remote_metadata_access_state_hash,
-             sync_status = excluded.sync_status,
-             hold_kind = excluded.hold_kind,
-             hold_since = excluded.hold_since,
-             failure_code = excluded.failure_code,
-             last_error = excluded.last_error,
-             last_attempted_at = excluded.last_attempted_at,
-             updated_at = excluded.updated_at"#,
+        &insert_sql(
+            "INSERT",
+            "local_intents",
+            INTENT_COLUMNS,
+            &overwrite_clause(INTENT_COLUMNS, "lane, subject_id", "created_at"),
+        ),
         binds![
             &intent.id,
             intent.lane.as_str(),
@@ -231,7 +214,7 @@ fn query_intent_rows<S: StoragePort + ?Sized>(
 ) -> Result<Vec<SqlRow>, RepoError> {
     let lim = i64::try_from(limit).unwrap_or(i64::MAX);
     let sql = format!(
-        r#"SELECT {SELECT_INTENT_COLS} FROM "local_intents" {where_clause} ORDER BY created_at ASC, id ASC LIMIT ?1"#
+        r#"SELECT {INTENT_COLUMNS} FROM "local_intents" {where_clause} ORDER BY created_at ASC, id ASC LIMIT ?1"#
     );
     Ok(exec_sql(storage, &sql, binds![lim])?.rows)
 }
@@ -271,7 +254,7 @@ pub fn list_unsynced_local_intents<S: StoragePort + ?Sized>(
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     let sql = format!(
         "WITH only_these AS (SELECT value FROM json_each(?2))
-         SELECT {SELECT_INTENT_COLS} FROM local_intents WHERE sync_status <> 'synced'
+         SELECT {INTENT_COLUMNS} FROM local_intents WHERE sync_status <> 'synced'
          AND (?2 IS NULL OR local_id IN only_these OR subject_id IN only_these)
          ORDER BY created_at ASC, id ASC LIMIT ?1"
     );
@@ -302,7 +285,7 @@ pub fn list_local_intents_by_lane_status_bounded<S: StoragePort + ?Sized>(
     query_all(
         storage,
         &format!(
-            r#"SELECT {SELECT_INTENT_COLS} FROM "local_intents"
+            r#"SELECT {INTENT_COLUMNS} FROM "local_intents"
                WHERE lane = ?1 AND sync_status = ?2
                ORDER BY created_at ASC, id ASC LIMIT ?3"#
         ),

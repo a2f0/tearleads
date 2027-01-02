@@ -3,8 +3,10 @@
 
 use crate::ports::StoragePort;
 
-use super::row_reader::RowReader;
-use super::{RepoError, binds, exec_sql, opt_i64, run_in_savepoint, run_sql, text_binds};
+use super::{
+    RepoError, TableRow, WritableRow, binds, exec_sql, opt_i64, run_in_savepoint, text_binds,
+    writable_row,
+};
 
 /// Persisted verified organization directory payload row in
 /// `organization_policy_directories`.
@@ -22,6 +24,10 @@ pub struct OrganizationPolicyDirectoryRow {
     pub ciphertext: String,
 }
 
+writable_row! { OrganizationPolicyDirectoryRow in "organization_policy_directories" =>
+    organization_id, version, state_hash, payload_ciphertext_hash, ciphertext
+}
+
 /// Batch-upserts verified organization directory rows into
 /// `organization_policy_directories` inside a `SAVEPOINT`.
 ///
@@ -36,22 +42,7 @@ pub fn write_organization_policy_directories<S: StoragePort + ?Sized>(
     }
     run_in_savepoint(storage, "write_org_policy_dirs", |tx| {
         for row in rows {
-            run_sql(
-                tx,
-                r#"INSERT INTO "organization_policy_directories"
-                     (organization_id, version, state_hash, payload_ciphertext_hash, ciphertext)
-                   VALUES (?1, ?2, ?3, ?4, ?5)
-                   ON CONFLICT (organization_id, version, state_hash) DO UPDATE SET
-                     payload_ciphertext_hash = excluded.payload_ciphertext_hash,
-                     ciphertext = excluded.ciphertext"#,
-                binds![
-                    &row.organization_id,
-                    row.version,
-                    &row.state_hash,
-                    &row.payload_ciphertext_hash,
-                    &row.ciphertext
-                ],
-            )?;
+            row.upsert(tx, "organization_id, version, state_hash")?;
         }
         Ok(())
     })
@@ -76,30 +67,12 @@ pub fn read_organization_policy_directories_range<S: StoragePort + ?Sized>(
     if min_version > max_version {
         return Ok(Vec::new());
     }
-    let table = "organization_policy_directories";
-    let res = exec_sql(
+    OrganizationPolicyDirectoryRow::all(
         storage,
-        r#"SELECT organization_id, version, state_hash, payload_ciphertext_hash, ciphertext
-           FROM "organization_policy_directories"
-           WHERE organization_id = ?1
-             AND version >= ?2
-             AND version <= ?3
-           ORDER BY version ASC, state_hash ASC"#,
+        "WHERE organization_id = ?1 AND version >= ?2 AND version <= ?3
+         ORDER BY version ASC, state_hash ASC",
         binds![organization_id, min_version, max_version],
-    )?;
-    let mut out = Vec::with_capacity(res.rows.len());
-    for row in &res.rows {
-        let mut r = RowReader::new(row, table);
-        let rec = OrganizationPolicyDirectoryRow {
-            organization_id: r.req_text("organization_id"),
-            version: r.req_i64("version"),
-            state_hash: r.req_text("state_hash"),
-            payload_ciphertext_hash: r.req_text("payload_ciphertext_hash"),
-            ciphertext: r.req_text("ciphertext"),
-        };
-        out.push(r.finish(rec)?);
-    }
-    Ok(out)
+    )
 }
 
 /// Returns the highest cached organization policy version in

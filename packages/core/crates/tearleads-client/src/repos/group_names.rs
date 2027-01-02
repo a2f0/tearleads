@@ -1,7 +1,9 @@
 //! Repository for `organization_group_names`: the names that this device has
 //! read out of the signed policies of an organization's custom groups.
 
-use super::{RepoError, TableRow, binds, exec_sql, req_text, run_sql, table_row, text_binds};
+use super::{
+    RepoError, TableRow, binds, exec_sql, req_text, run_sql, table_row, text_binds, upsert,
+};
 use crate::ports::StoragePort;
 
 const TABLE: &str = "organization_group_names";
@@ -85,12 +87,11 @@ pub fn save_group_name<S: StoragePort + ?Sized>(
     group: &UnreadGroupName,
     name: Option<&str>,
 ) -> Result<(), RepoError> {
-    run_sql(
+    upsert(
         storage,
-        r#"INSERT INTO "organization_group_names" (organization_id, group_id, state_hash, name)
-           VALUES (?1, ?2, ?3, ?4)
-           ON CONFLICT (organization_id, group_id) DO UPDATE SET
-             state_hash = excluded.state_hash, name = excluded.name"#,
+        "organization_group_names",
+        "organization_id, group_id, state_hash, name",
+        "organization_id, group_id",
         binds![organization_id, &group.group_id, &group.state_hash, name],
     )
 }

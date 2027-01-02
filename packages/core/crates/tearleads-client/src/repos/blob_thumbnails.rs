@@ -7,7 +7,7 @@ use crate::ports::{SqlRow, StoragePort};
 use super::row_reader::RowReader;
 use super::{
     RepoError, binds, exec_changed, exec_sql, query_all, query_first, req_i64, req_name, req_text,
-    row_exists, text_binds,
+    row_exists, text_binds, upsert,
 };
 
 const TABLE: &str = "blob_thumbnails";
@@ -92,18 +92,11 @@ pub fn record_blob_thumbnail<S: StoragePort + ?Sized>(
     storage: &mut S,
     record: &BlobThumbnailRecord,
 ) -> Result<(), RepoError> {
-    exec_sql(
+    upsert(
         storage,
-        r#"INSERT INTO "blob_thumbnails" (
-             storage_key, status, mime_type, renderer_version, attempt_count, next_retry_at_ms
-           )
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-           ON CONFLICT(storage_key) DO UPDATE SET
-             status = excluded.status,
-             mime_type = excluded.mime_type,
-             renderer_version = excluded.renderer_version,
-             attempt_count = excluded.attempt_count,
-             next_retry_at_ms = excluded.next_retry_at_ms"#,
+        "blob_thumbnails",
+        "storage_key, status, mime_type, renderer_version, attempt_count, next_retry_at_ms",
+        "storage_key",
         binds![
             &record.storage_key,
             record.status.as_str(),
@@ -112,8 +105,7 @@ pub fn record_blob_thumbnail<S: StoragePort + ?Sized>(
             record.attempt_count,
             record.next_retry_at_ms
         ],
-    )?;
-    Ok(())
+    )
 }
 
 /// Records a draw outcome with automatic retry-budget accounting.
