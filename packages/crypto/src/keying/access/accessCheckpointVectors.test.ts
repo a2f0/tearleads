@@ -10,8 +10,6 @@ import {
 } from "../core/keyingVectors.testFixtures";
 import { verifyAccessManifestLocalCheckpoint } from "./checkpoints";
 
-const HEAD = "normalizeIdentityStateHead";
-const IDENTITY = "verifyIdentityStateCheckpoint";
 const LOCAL = "verifyAccessManifestLocalCheckpoint";
 
 type LocalInput = Parameters<typeof verifyAccessManifestLocalCheckpoint>[0];
@@ -178,7 +176,6 @@ test("checkpoints answer as their recorded vectors say", async () => {
   await expectKeyingVectorFile(
     "container/access_checkpoints.jsonl",
     [
-      "normalizeIdentityStateHead, verifyIdentityStateCheckpoint, and",
       "verifyAccessManifestLocalCheckpoint.",
       ...recordedFrom("access", "30a318fc7"),
     ],
@@ -190,6 +187,5 @@ test("checkpoints answer as their recorded vectors say", async () => {
         return true;
       },
     },
-    { coreOnly: [HEAD, IDENTITY] },
   );
 });

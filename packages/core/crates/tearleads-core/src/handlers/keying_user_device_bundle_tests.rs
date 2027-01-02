@@ -115,11 +115,12 @@ fn genesis_head() -> UserDeviceStateValue {
 }
 
 fn head_artifacts(
+    head: Option<UserDeviceStateValue>,
     key_envelopes: Option<ArtifactJson>,
     sealed_user_keyring: Option<ArtifactJson>,
 ) -> Result<VerifyUserDeviceHeadArtifactsResponse, tearleads_proto::v1::ErrorResponse> {
     let request = VerifyUserDeviceHeadArtifactsRequest {
-        head: Some(genesis_head()),
+        head,
         key_envelopes,
         sealed_user_keyring,
     };
@@ -138,7 +139,10 @@ fn a_head_s_artifacts_are_asked_about_together_or_one_at_a_time_and_never_neithe
         (envelopes(), None, 2),
         (None, Some(artifact("null")), 0),
     ] {
-        match head_artifacts(key_envelopes, keyring).unwrap().outcome {
+        match head_artifacts(Some(genesis_head()), key_envelopes, keyring)
+            .unwrap()
+            .outcome
+        {
             Some(Outcome::Value(artifacts)) => {
                 assert_eq!(artifacts.key_envelopes.len(), held);
                 assert_eq!(artifacts.sealed_user_keyring, None);
@@ -149,15 +153,34 @@ fn a_head_s_artifacts_are_asked_about_together_or_one_at_a_time_and_never_neithe
     // A keyring at key epoch 1 is one its state does not commit to.
     let keyring = Some(artifact(&scene_json("bundles.2.sealedUserKeyring")));
     assert_refused!(
-        head_artifacts(None, keyring).unwrap().outcome,
+        head_artifacts(Some(genesis_head()), None, keyring)
+            .unwrap()
+            .outcome,
         Outcome::Refusal,
         KeyingVerificationCode::MissingDependency,
         "sealed user keyring must be present exactly when its state commits to one"
     );
     assert_malformed(
-        &head_artifacts(None, None).unwrap_err(),
+        &head_artifacts(Some(genesis_head()), None, None).unwrap_err(),
         "key_envelopes or sealed_user_keyring is required",
     );
+}
+
+#[test]
+fn a_head_that_is_no_verified_state_is_an_rpc_error() {
+    let refused = |head: Option<UserDeviceStateValue>, problem: &str| {
+        let envelopes = artifact(&scene_json("bundles.0.keyEnvelopes"));
+        assert_malformed(
+            &head_artifacts(head, Some(envelopes), None).unwrap_err(),
+            problem,
+        );
+    };
+    refused(None, "head is required");
+    let unsigned = UserDeviceStateValue {
+        signer_kind: "server".to_owned(),
+        ..genesis_head()
+    };
+    refused(Some(unsigned), "head names no signer kind");
 }
 
 mod pairing {

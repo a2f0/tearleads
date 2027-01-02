@@ -47,15 +47,19 @@ describe("Generated keying service clients over Rust WASM", () => {
       createDocumentKeyingServiceClient(transport).contentRecordNonceDomainHash(
         { domain: artifact(nonceDomain) },
       ),
-      createContainerKeyingServiceClient(
-        transport,
-      ).containerAccessStructuralHash({
-        structural: artifact({
-          parentContainerId: "container-parent",
-          parentManifestHash: hash,
-          systemSlot: `sys_v1_${"A-_z0".repeat(8)}abc`,
-          metadataDocumentId: "document-metadata",
-        }),
+      createContainerKeyingServiceClient(transport).containerKekPartHash({
+        part: {
+          case: "keyEpoch",
+          value: artifact({
+            id: "tearleads.container-kek.v2.sha256:3de56ccbf741fef5f9e94fcf4b1df4b319b26df92953e1fac639468dae162b48",
+            containerId: "container-root",
+            keyEpoch: 1,
+            accessManifestHash: "a1".repeat(32),
+            parentContainerKeyEpochId: null,
+            createdByEventHash: "e1".repeat(32),
+            createdByManifestHash: "a1".repeat(32),
+          }),
+        },
       }),
       createPrincipalKeyingServiceClient(transport).principalHistoryIndexLeaf({
         state: artifact({
@@ -82,7 +86,7 @@ describe("Generated keying service clients over Rust WASM", () => {
     // What `@tearleads/crypto` computed for these before the core did.
     expect(digests).toEqual([
       "3525525510c4eee473e4a72bd25b1842d23731d918fff60185e8d3df36feaf4e",
-      "14cd9098e943def7c4817d7ff9d896668fb4c46146f68cc8d3f5f5dc3394150c",
+      "6b937404997f8cb77c6bbe3d2e533c53c542831f543168bbd677ac8b419bdaa7",
       "745f5076aae5e66034268bdd7b306492321c1da9d3918cf31fe3567ffc6659d1",
       "e775a688366223dfc97060a56c0f16198fda37720d9a9b2f0af98776a136c85a",
     ]);

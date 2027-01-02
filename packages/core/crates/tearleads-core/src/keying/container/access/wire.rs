@@ -7,7 +7,6 @@ use tearleads_proto::v1 as proto;
 use super::checkpoint::{AccessManifestCheckpointPath, AccessManifestLink, ChainResume};
 use super::cited::Cited;
 use super::event::UnsignedAccessEvent;
-use super::identity::IdentityStateHead;
 use super::manifest::{
     AccessEventEvidence, AccessManifest, AccessManifestExpectations, ExpectedAccessObject,
     HashedAccessManifest, hash_access_manifest,
@@ -141,17 +140,6 @@ impl From<&ReferencedPrincipalHead<'_>> for proto::ReferencedPrincipalHeadValue 
             key_epoch: head.key_epoch,
             state_hash: head.state_hash.to_owned(),
             key_fingerprint: head.key_fingerprint.to_owned(),
-        }
-    }
-}
-
-impl From<&IdentityStateHead<'_>> for proto::IdentityStateHeadValue {
-    fn from(head: &IdentityStateHead<'_>) -> Self {
-        Self {
-            identity_id: head.identity_id.as_str().to_owned(),
-            version: head.version,
-            state_hash: head.state_hash.to_owned(),
-            previous_state_hash: head.previous_state_hash.map(str::to_owned),
         }
     }
 }

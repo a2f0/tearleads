@@ -2,9 +2,8 @@
 //! request is bounded and what makes one malformed.
 
 use tearleads_proto::v1::{
-    AccessManifestCheckpointPath, ArtifactJson, CitedText, ContainerAccessPartHashRequest,
-    DeriveContainerAccessManifestRequest, KeyingVerificationCode,
-    NormalizeContainerAccessEventBodyRequest, ReferencedPrincipalKey,
+    AccessManifestCheckpointPath, ArtifactJson, CitedText, DeriveContainerAccessManifestRequest,
+    KeyingVerificationCode, NormalizeContainerAccessEventBodyRequest, ReferencedPrincipalKey,
     VerifyContainerAccessManifestRequest, VerifyContainerAccessManifestResponse, cited_text,
     derive_container_access_manifest_response, normalize_container_access_event_body_response,
     verify_container_access_manifest_response::Outcome,
@@ -257,12 +256,6 @@ fn a_body_and_a_state_are_answered_as_values_or_refusals() {
     )
     .unwrap();
     assert!(matches!(derived.outcome, Some(Derived::Refusal(_))));
-    let no_part = rpc_call::<_, tearleads_proto::v1::ContainerAccessPartHashResponse>(
-        &format!("{SERVICE}/ContainerAccessPartHash"),
-        &ContainerAccessPartHashRequest { part: None },
-    )
-    .unwrap_err();
-    assert_malformed(&no_part, "part is required");
 }
 
 #[test]
@@ -309,80 +302,6 @@ fn a_path_is_answered_for_as_a_whole_and_for_each_container() {
 }
 
 #[test]
-fn a_parent_edge_is_held_or_refused() {
-    const ABSENT: &str = "container parent manifest hash is not present in parent history";
-    const OTHER: &str = "container parent edge history contains the wrong parent container";
-    use tearleads_proto::v1::{
-        VerifyContainerParentEdgeRequest, VerifyContainerParentEdgeResponse,
-        verify_container_parent_edge_response::Outcome as Edge,
-    };
-    let call = |history: &str, more: bool, cited_before: Option<bool>| {
-        let edge = format!(
-            r#"{{"child":{{"containerId":"child","manifestHash":"a2","parentContainerId":"root","parentManifestHash":"a1"}},"parentHistory":{history}}}"#
-        );
-        rpc_call::<_, VerifyContainerParentEdgeResponse>(
-            &format!("{SERVICE}/VerifyContainerParentEdge"),
-            &VerifyContainerParentEdgeRequest {
-                edge: Some(artifact(&edge)),
-                more,
-                cited_before,
-            },
-        )
-        .unwrap()
-        .outcome
-    };
-    let refused =
-        |outcome, code, message: &str| assert_refused!(outcome, Edge::Refusal, code, message);
-    let missing = KeyingVerificationCode::MissingDependency;
-
-    assert!(matches!(
-        call(r#"[["root","a0"],["root","a1"]]"#, false, None),
-        Some(Edge::Value(_))
-    ));
-    refused(call(r#"[["root","a0"]]"#, false, None), missing, ABSENT);
-
-    // A part with more to follow holds nothing: it says what it has met.
-    assert!(matches!(
-        call(r#"[["root","a0"]]"#, true, None),
-        Some(Edge::CitedPending(false))
-    ));
-    assert!(matches!(
-        call(r#"[["root","a1"]]"#, true, Some(false)),
-        Some(Edge::CitedPending(true))
-    ));
-    assert!(matches!(
-        call(r#"[["root","a0"]]"#, true, Some(true)),
-        Some(Edge::CitedPending(true))
-    ));
-    // The last part decides, by what every part met.
-    assert!(matches!(
-        call(r#"[["root","a0"]]"#, false, Some(true)),
-        Some(Edge::Value(_))
-    ));
-    refused(
-        call(r#"[["root","a0"]]"#, false, Some(false)),
-        missing,
-        ABSENT,
-    );
-    // A manifest of another container is refused in whichever part holds it.
-    refused(
-        call(r#"[["other","a1"]]"#, true, Some(true)),
-        KeyingVerificationCode::ObjectMismatch,
-        OTHER,
-    );
-    // Only a whole history may be empty, and is refused for it.
-    refused(
-        call("[]", false, None),
-        missing,
-        "container parent edge requires parent manifest history",
-    );
-    assert!(matches!(
-        call("[]", false, Some(true)),
-        Some(Edge::Refusal(refusal)) if refusal.code == 0
-    ));
-}
-
-#[test]
 fn a_path_request_with_policies_is_held_to_two_artifacts_of_text_in_all() {
     use tearleads_proto::v1::{
         ResolveContainerPathAccessRequest, ResolveContainerPathAccessResponse,
@@ -419,7 +338,6 @@ fn a_path_request_with_policies_is_held_to_two_artifacts_of_text_in_all() {
 fn a_path_request_without_its_path_or_user_is_an_rpc_error() {
     use tearleads_proto::v1::{
         ResolveContainerPathAccessRequest, ResolveContainerPathAccessResponse,
-        VerifyContainerParentEdgeRequest, VerifyContainerParentEdgeResponse,
         resolve_container_path_access_response::Outcome as Access,
     };
     let resolve = |request: &ResolveContainerPathAccessRequest| {
@@ -451,10 +369,4 @@ fn a_path_request_without_its_path_or_user_is_an_rpc_error() {
         ..whole
     };
     assert_malformed(&resolve(&without_user).unwrap_err(), "user_id is required");
-    let without_edge = rpc_call::<_, VerifyContainerParentEdgeResponse>(
-        &format!("{SERVICE}/VerifyContainerParentEdge"),
-        &VerifyContainerParentEdgeRequest::default(),
-    )
-    .unwrap_err();
-    assert_malformed(&without_edge, "edge is required");
 }
