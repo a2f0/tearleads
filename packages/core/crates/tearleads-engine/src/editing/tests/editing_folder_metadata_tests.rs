@@ -21,7 +21,8 @@ use crate::test_support::{local_folder, peer_claim_signer};
 const LATER: &str = "2026-04-02T00:00:00Z";
 const SYSTEM_SLOT: &str = "sys_v1_contacts";
 
-/// A root with a folder in it that the server knows, and that has no icon.
+/// A root, and a folder in it that has a metadata document but no icon. No listing has shown
+/// the folder yet.
 fn device_with_folder(access: &str) -> TestResult<EditingDevice> {
     device_with(access, Some("meta-folder"))
 }
