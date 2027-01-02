@@ -76,6 +76,7 @@ pub(crate) fn default_upload_input<'a>(
         expected_binding_id: None,
         initial_access: fx.access(&"1".repeat(64), &"a".repeat(64)),
         signer: fx.signer(),
+        carried_document_sync: None,
         now_iso: ATTACH_NOW_ISO,
     }
 }
@@ -274,12 +275,15 @@ impl HttpPort for UploadStaleHttp {
         }
         if req.method == HttpMethod::Post && req.url.ends_with("/attachment-bindings") {
             self.bind_calls += 1;
+            let parsed: Value = serde_json::from_slice(&req.body).unwrap();
             if self.bind_calls == 1 {
+                assert!(parsed.get("documentSync").is_some());
                 return Ok(json_resp(
                     409,
                     &json!({ "code": "attachment_access_state_stale", "error": "stale" }),
                 ));
             }
+            assert!(parsed.get("documentSync").is_none());
             return Ok(bind_ack_from_http_request(req));
         }
         panic!("unexpected HTTP request: {:?} {}", req.method, req.url);
@@ -303,7 +307,8 @@ fn resumable_multipart_upload_and_409_access_stale_reuses_stage_without_reupload
     };
     let mut client = authed_client(&mut http, &env.clock);
     let access_v2 = env.fx.access(&"2".repeat(64), &"b".repeat(64));
-    let input = default_upload_input(pending, "doc-1", &env.fx);
+    let mut input = default_upload_input(pending, "doc-1", &env.fx);
+    input.carried_document_sync = Some(json!({ "updates": [] }));
     let outcome = upload_and_bind_document_attachment(
         AttachmentUploadPorts::new(
             &mut env.db,

@@ -27,7 +27,8 @@ use super::upload::{
 };
 use super::wire_http::post_blob_attachment_bind;
 use super::wire_types::{
-    BlobAttachmentBindAck, is_attachment_access_state_stale, is_attachment_document_changed,
+    BlobAttachmentBindAck, CarriedDocumentSyncRef, is_attachment_access_state_stale,
+    is_attachment_document_changed, is_refused_carried_bind,
 };
 
 /// I/O ports required by [`super::upload::upload_and_bind_document_attachment`].
@@ -296,6 +297,7 @@ pub(super) fn bind_with_document_version_retries<S, H, K, FVer>(
     client: &mut SyncHttpClient<'_, H, K>,
     blob_id: &str,
     env: &PreparedBindEnvelope,
+    carried_doc_sync: Option<CarriedDocumentSyncRef<'_>>,
     resolve_version: &mut FVer,
 ) -> Result<BindLoopOutcome, SyncError>
 where
@@ -307,6 +309,7 @@ where
         bool,
     ) -> Result<Option<VerifiedDocumentBindVersion>, SyncError>,
 {
+    let mut carried = carried_doc_sync;
     for refreshes in 0..=MAX_DOCUMENT_VERSION_REFRESHES {
         let Some(ver) = resolve_version(client, refreshes > 0)? else {
             return Ok(BindLoopOutcome::Abandoned);
@@ -317,8 +320,21 @@ where
             &ver.document_version_vector,
             ver.processed_through_update_id.as_deref(),
         );
-        let request = Value::Object(req_map);
-        match post_blob_attachment_bind(storage, client, blob_id, &request) {
+        let attempt = if let Some(sync_val) = carried {
+            let mut carried_map = req_map.clone();
+            carried_map.insert("documentSync".to_owned(), sync_val.to_owned_value());
+            match post_blob_attachment_bind(storage, client, blob_id, &Value::Object(carried_map)) {
+                Ok(ack) => Ok(ack),
+                Err(ref err) if is_refused_carried_bind(err) => {
+                    carried = None;
+                    post_blob_attachment_bind(storage, client, blob_id, &Value::Object(req_map))
+                }
+                Err(err) => Err(err),
+            }
+        } else {
+            post_blob_attachment_bind(storage, client, blob_id, &Value::Object(req_map))
+        };
+        match attempt {
             Ok(ack) => {
                 assert_bind_ack_matches(&ack, env)?;
                 return Ok(BindLoopOutcome::Bound {

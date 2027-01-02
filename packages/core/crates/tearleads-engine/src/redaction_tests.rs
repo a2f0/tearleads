@@ -359,6 +359,7 @@ fn sync_attachment_and_coordinator_types_redact_debug_output() {
             container_public_keys_by_epoch_id: StringMap::new(),
         },
         signer,
+        carried_document_sync: None,
         now_iso: "2026-04-01T00:00:00Z",
     };
     let (mh, th, cmh) = ("b".repeat(64), "c".repeat(64), "d".repeat(64));

@@ -102,5 +102,5 @@ pub use self::wire_types::{
     BlobDownloadSourceWire, MAX_MULTIPART_FIRST_PARTS, MultipartFirstPartRequest,
     MultipartPartUploadGrantWire, MultipartStageStatusWire, MultipartUploadedPartWire,
     RecoverableBlobAttachmentSummaryWire, is_attachment_access_state_stale,
-    is_attachment_document_changed, is_multipart_stage_replaceable,
+    is_attachment_document_changed, is_multipart_stage_replaceable, is_refused_carried_bind,
 };

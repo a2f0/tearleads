@@ -345,6 +345,7 @@ where
             expected_binding_id: None,
             initial_access: state.access.clone(),
             signer: AttachmentEventSigner::from(exec.input.mutation_ctx.author),
+            carried_document_sync: None,
             now_iso: exec.timestamp_iso,
         },
         |_client| {

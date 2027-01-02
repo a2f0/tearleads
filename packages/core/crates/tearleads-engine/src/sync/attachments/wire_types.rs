@@ -58,6 +58,26 @@ pub(crate) struct BlobWrappedKeyTarget {
     pub kem_ciphertext: Option<String>,
 }
 
+/// Borrowed wire JSON payload for an optional carried `documentSync` object
+/// attached to `POST /blobs/{blobId}/attachment-bindings`.
+#[derive(Debug, Clone, Copy)]
+#[repr(transparent)]
+pub(super) struct CarriedDocumentSyncRef<'a>(&'a Value);
+
+impl<'a> CarriedDocumentSyncRef<'a> {
+    /// Wraps a borrowed wire `documentSync` JSON payload.
+    #[must_use]
+    pub(super) const fn from_ref(value: &'a Value) -> Self {
+        Self(value)
+    }
+
+    /// Clones the underlying wire JSON payload for request-body insertion.
+    #[must_use]
+    pub(super) fn to_owned_value(self) -> Value {
+        self.0.clone()
+    }
+}
+
 /// Verified document-manifest anchor fields extracted from
 /// [`DocumentWriteAuthorizationEvidence::document_manifest`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -166,6 +186,9 @@ pub struct BlobAttachmentBindAck {
     pub event_hash: String,
     /// Signed write header hash.
     pub write_header_hash: String,
+    /// Optional carried `documentSync` response payload (unverified raw wire JSON;
+    /// callers must run full document-sync verification before applying it).
+    pub document_sync: Option<Value>,
 }
 
 /// One active attachment binding summary returned by `GET /documents/{documentId}/attachments`.
@@ -299,4 +322,16 @@ pub fn is_attachment_access_state_stale(err: &SyncError) -> bool {
 #[must_use]
 pub fn is_attachment_document_changed(err: &SyncError) -> bool {
     err.is_conflict_with_code("attachment_document_changed")
+}
+
+/// Returns `true` when a carried bind refusal is a client-side `400`/`403`/`404`/`409`
+/// other than `access_state_stale` or `document_changed` (retry once without `documentSync`).
+#[must_use]
+pub fn is_refused_carried_bind(err: &SyncError) -> bool {
+    !is_attachment_access_state_stale(err)
+        && !is_attachment_document_changed(err)
+        && matches!(
+            err,
+            SyncError::HttpStatus(http) if matches!(http.status, 400 | 403 | 404 | 409)
+        )
 }

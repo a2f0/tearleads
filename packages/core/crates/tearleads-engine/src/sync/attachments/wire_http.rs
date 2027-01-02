@@ -92,6 +92,7 @@ pub(crate) fn parse_blob_attachment_bind_ack(
         content_key_epoch: req_epoch(resp, "contentKeyEpoch", "bind ack")?,
         event_hash: text("eventHash")?,
         write_header_hash: text("writeHeaderHash")?,
+        document_sync: resp.get("documentSync").cloned(),
     })
 }
 
