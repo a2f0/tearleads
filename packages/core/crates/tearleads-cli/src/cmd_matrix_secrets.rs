@@ -5,19 +5,18 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use tearleads_client::ports::ClockPort;
 use tearleads_client::repos::containers::ContainerRecord;
-use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::keychain::KeychainBackend;
 
 use crate::args::GlobalOptions;
 use crate::error::CliError;
 use crate::io_ctx::{
-    CliEnv, CliIo, HttpPortFactory, open_sync_account_store, printable, resolve_api_origin,
-    resolve_credential, with_authenticated_session,
+    CliEnv, CliIo, HttpPortFactory, open_empty_account_store, open_sync_account_store, printable,
+    resolve_credential,
 };
 use crate::secrets::documents::{
-    ExportSecretDocument, SecretFileResult, secret_document_from_file, secret_file_from_document,
+    ExportSecretDocument, RestoreDocumentSpec, SecretFileResult, secret_document_from_file,
+    secret_file_from_document,
 };
 use crate::secrets::env_file::env_lines_left_out;
 use crate::secrets::read::read_matrix_secrets;
@@ -26,13 +25,10 @@ use crate::secrets::{
     MATRIX_SECRETS_MAX_FILE_BYTES, MatrixSecretsFileContent, MatrixSecretsFolder,
     MatrixSecretsOutputFile, MatrixSecretsOutputFolder, MatrixSecretsTree,
 };
-use crate::sync_transfer::{
-    ResolvePersonalAccountParams, api_label, collect_export_subtree, partial_restore_error, plural,
-    resolve_personal_account, select_export_folder,
-};
-use crate::sync_transfer_doc_create::{RestoreDocumentsParams, create_restored_documents};
-use crate::sync_transfer_doc_read::{PulledDocumentSnapshot, read_subtree_documents};
-use crate::sync_transfer_folders::{RestoreFolderTree, create_restore_folders};
+use crate::store_session::with_store_session;
+use crate::sync_transfer::{api_label, plural, refuse_unwritable};
+use crate::sync_transfer_doc_read::{PulledDocumentSnapshot, read_export_folder};
+use crate::sync_transfer_restore::{RestoreSource, RestoredTree, restore_tree};
 use crate::trace::Tracer;
 
 const DEFAULT_FOLDER_NAME: &str = "matrix-secrets";
@@ -53,93 +49,45 @@ pub(crate) fn run_restore_matrix_secrets<K: KeychainBackend, F: HttpPortFactory,
     let cred = resolve_credential(env, global, io)?;
     // Read before signing in, so a wrong path costs no session.
     let tree = tracer.span("read matrix-secrets", || read_matrix_secrets(directory))?;
-    let api_origin = resolve_api_origin(env, global).to_owned();
-    let now_iso = env.clock.now_iso();
-    let mut store = open_sync_account_store(env, global, &cred)?;
-
-    let result = with_authenticated_session(
+    let folder_name = [folder_name_override, Some(tree.root.name.as_str())]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_FOLDER_NAME);
+    let restored = with_store_session(
         env,
-        &api_origin,
-        &cred.derived,
-        cred.user_id(),
+        global,
+        &cred,
+        open_sync_account_store,
         tracer,
         io,
-        |client, auth, rng| {
-            let mut account = resolve_personal_account(
-                &mut store,
-                client,
-                rng,
-                ResolvePersonalAccountParams::new(
-                    auth,
-                    &cred.derived,
-                    global.org.as_deref(),
-                    "restore-matrix-secrets",
-                    &now_iso,
-                ),
-                tracer,
-            )?;
-            let base_name = [folder_name_override, Some(tree.root.name.as_str())]
-                .into_iter()
-                .flatten()
-                .map(str::trim)
-                .find(|s| !s.is_empty())
-                .unwrap_or(DEFAULT_FOLDER_NAME);
-            let folder_name = account.unique_top_folder_name(base_name);
-
-            let restore_res = (|| -> Result<String, CliError> {
-                let folders = create_restore_folders(
-                    &mut account,
-                    &mut store,
-                    client,
-                    rng,
-                    &RestoreFolderTree {
-                        root_name: &folder_name,
-                        root_source: &tree.root,
-                        children_of: |f: &MatrixSecretsFolder| f.folders.as_slice(),
-                        child_name_of: matrix_folder_name,
-                    },
-                    &now_iso,
-                    tracer,
-                )?;
-                let restore_folder_id = folders
-                    .first()
-                    .map(|f| f.folder_id.clone())
-                    .ok_or_else(|| CliError::Runtime("The restore has no folder.".to_owned()))?;
-                let docs: Vec<_> = folders
-                    .iter()
-                    .flat_map(|entry| {
-                        entry
-                            .source
-                            .files
-                            .iter()
-                            .map(move |file| secret_document_from_file(&entry.folder_id, file))
-                    })
-                    .collect();
-                let _ = create_restored_documents(
-                    &account,
-                    &mut store,
-                    client,
-                    rng,
-                    &RestoreDocumentsParams {
-                        documents: &docs,
-                        noun: "file",
-                        restore_folder_id: &restore_folder_id,
-                        scope: "tearleads.matrix-secrets",
-                        now_iso: &now_iso,
-                    },
-                    tracer,
-                )?;
-                Ok(restore_folder_id)
-            })();
-            match restore_res {
-                Ok(folder_id) => Ok((folder_id, folder_name)),
-                Err(err) => Err(partial_restore_error(&err, &folder_name)),
-            }
+        |store, client, rng, session| {
+            let source = RestoreSource {
+                command_name: "restore-matrix-secrets",
+                folder_name,
+                root: &tree.root,
+                children_of: |folder: &MatrixSecretsFolder| folder.folders.as_slice(),
+                child_name_of: matrix_folder_name,
+                documents_of: matrix_folder_documents,
+                noun: "file",
+                scope: "tearleads.matrix-secrets",
+            };
+            restore_tree(store, client, rng, session, &source)
         },
-    );
-    store.close_now();
-    let (folder_id, folder_name) = result?;
-    report_restore(io, global, &tree, &folder_id, &folder_name)
+    )?;
+    report_restore(io, global, &tree, &restored)
+}
+
+fn matrix_folder_documents(
+    folder_id: &str,
+    folder: &MatrixSecretsFolder,
+) -> Vec<RestoreDocumentSpec> {
+    folder
+        .files
+        .iter()
+        .map(|file| secret_document_from_file(folder_id, file))
+        .collect()
 }
 
 fn matrix_folder_name(folder: &MatrixSecretsFolder) -> String {
@@ -184,9 +132,13 @@ fn report_restore<I: CliIo>(
     io: &mut I,
     global: &GlobalOptions,
     tree: &MatrixSecretsTree,
-    folder_id: &str,
-    folder_name: &str,
+    restored: &RestoredTree,
 ) -> Result<(), CliError> {
+    let RestoredTree {
+        folder_id,
+        folder_name,
+        ..
+    } = restored;
     let mut counts = RestoreCounts::default();
     count_tree(&tree.root, &mut counts);
     io.write_stdout_line(&printable(&format!(
@@ -262,75 +214,23 @@ pub(crate) fn run_export_matrix_secrets<K: KeychainBackend, F: HttpPortFactory, 
     // Check before signing in, so a non-empty folder costs no session.
     let target = check_matrix_secrets_target(&abs_dir)?;
     let cred = resolve_credential(env, global, io)?;
-    let api_origin = resolve_api_origin(env, global).to_owned();
-    let now_iso = env.clock.now_iso();
-    let now_ms = i64::try_from(env.clock.now_ms()).unwrap_or(i64::MAX);
-    // Force ephemeral store matching TS CLI so every folder listing is complete.
-    let mut store = NativeAccountStore::open_ephemeral(
-        global.target,
-        &cred.derived.signing_fingerprint,
-        now_ms,
-    )?;
-
-    let label = api_label(global);
-    let selector = folder_name_override.unwrap_or(&target.name).to_owned();
-    let res = with_authenticated_session(
+    let selector = folder_name_override.unwrap_or(&target.name);
+    // The store starts empty, so that every folder is listed completely.
+    let exported = with_store_session(
         env,
-        &api_origin,
-        &cred.derived,
-        cred.user_id(),
+        global,
+        &cred,
+        open_empty_account_store,
         tracer,
         io,
-        |client, auth, rng| {
-            let mut account = resolve_personal_account(
-                &mut store,
-                client,
-                rng,
-                ResolvePersonalAccountParams::new(
-                    auth,
-                    &cred.derived,
-                    global.org.as_deref(),
-                    "export-matrix-secrets",
-                    &now_iso,
-                ),
-                tracer,
-            )?;
-            let top = select_export_folder(
-                &account.containers,
-                &account.root_id,
-                &account.metadata_ready_ids,
-                &selector,
-                &label,
-            )?;
-            let subtree =
-                collect_export_subtree(&account.containers, top, &account.metadata_ready_ids)?;
-            let subtree_owned: Vec<ContainerRecord> = subtree.into_iter().cloned().collect();
-            let subtree_refs: Vec<&ContainerRecord> = subtree_owned.iter().collect();
-            let docs = read_subtree_documents(
-                &mut account,
-                &mut store,
-                client,
-                rng,
-                &subtree_refs,
-                &now_iso,
-                tracer,
-            )?;
-            build_exported_tree(&subtree_owned, &docs)
+        |store, client, rng, session| {
+            let command = "export-matrix-secrets";
+            let folder = read_export_folder(store, client, rng, session, command, selector)?;
+            build_exported_tree(&folder.subtree, &folder.documents)
         },
-    );
-    store.close_now();
-    let exported = res?;
+    )?;
 
-    if !exported.problems.is_empty() {
-        for problem in &exported.problems {
-            io.write_stderr_line(&printable(&format!("Cannot write {problem}")))?;
-        }
-        return Err(CliError::Runtime(format!(
-            "Nothing was written to {}: fix {} in the app, then run the export again.",
-            abs_dir.display(),
-            plural(exported.problems.len(), "document", None)
-        )));
-    }
+    refuse_unwritable(io, &exported.problems, &abs_dir, "document")?;
     tracer.span("write matrix-secrets", || {
         write_matrix_secrets(&abs_dir, &exported.root)
     })?;

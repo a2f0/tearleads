@@ -3,7 +3,6 @@
 
 use std::path::{Path, PathBuf};
 
-use tearleads_client::ports::ClockPort;
 use tearleads_engine::backup::pipeline::export_local_backup_to_sink;
 use tearleads_engine::backup::{
     BackupSourceMetadata, ExportLocalBackupOptions, ExportLocalBackupStreamResult,
@@ -26,8 +25,8 @@ use crate::cmd_seed_refusals_remote::{
 };
 use crate::error::CliError;
 use crate::io_ctx::{
-    CliEnv, CliIo, DerivedIdentity, HttpPortFactory, format_bytes, printable, resolve_api_origin,
-    resolve_credential,
+    CliEnv, CliIo, DerivedIdentity, HttpPortFactory, format_bytes, open_empty_account_store,
+    printable, resolve_api_origin, resolve_credential,
 };
 use crate::online_sync::{OnlineSyncMode, OnlineSyncParams, sync_account_online};
 use crate::seed_registrar::with_factory_session;
@@ -76,7 +75,6 @@ pub(crate) fn run_seed_sync_refusals<K: KeychainBackend, F: HttpPortFactory, I: 
     }
 
     let cred = resolve_credential(env, global, io)?;
-    let now_ms = i64::try_from(env.clock.now_ms()).unwrap_or(i64::MAX);
     let now_iso = env.clock.now_iso();
     let default_name = default_refusals_backup_file_name(&now_iso);
     let dest = resolve_backup_destination(opts.output.as_deref(), &default_name, opts.force)?;
@@ -86,11 +84,7 @@ pub(crate) fn run_seed_sync_refusals<K: KeychainBackend, F: HttpPortFactory, I: 
     let mut sink = FileBackupSink::new(temp_file);
 
     let api_origin = resolve_api_origin(env, global).to_owned();
-    let mut store = NativeAccountStore::open_ephemeral(
-        global.target,
-        &cred.derived.signing_fingerprint,
-        now_ms,
-    )?;
+    let mut store = open_empty_account_store(env, global, &cred)?;
     let local_target = match run_refusals_online_phase(
         &mut store,
         &env.http_factory,

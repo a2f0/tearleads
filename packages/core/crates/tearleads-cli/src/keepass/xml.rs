@@ -1,7 +1,7 @@
 //! Bounded, zero-unsafe, panic-free XML parser and writer for `KeePass` KDBX
 //! XML payloads and XML key files.
 
-use crate::keepass::{KeepassError, KeepassErrorKind};
+use crate::keepass::KeepassError;
 
 const MAX_XML_DEPTH: usize = 128;
 const MAX_XML_NODES: usize = 500_000;
@@ -101,10 +101,7 @@ const fn is_valid_xml_char(ch: char) -> bool {
 }
 
 fn corrupt(detail: &str) -> KeepassError {
-    KeepassError::new(
-        KeepassErrorKind::Corrupt,
-        format!("The database could not be read: invalid XML ({detail})."),
-    )
+    KeepassError::unreadable(format!("invalid XML ({detail})"))
 }
 
 struct Parser<'a> {

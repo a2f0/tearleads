@@ -58,6 +58,7 @@ mod runner;
 mod secrets;
 mod seed_assets;
 mod seed_registrar;
+mod store_session;
 #[path = "transfer/sync_transfer.rs"]
 mod sync_transfer;
 #[path = "transfer/sync_transfer_doc_create.rs"]
@@ -66,6 +67,8 @@ mod sync_transfer_doc_create;
 mod sync_transfer_doc_read;
 #[path = "transfer/sync_transfer_folders.rs"]
 mod sync_transfer_folders;
+#[path = "transfer/sync_transfer_restore.rs"]
+mod sync_transfer_restore;
 mod trace;
 mod trace_http;
 mod transparency;

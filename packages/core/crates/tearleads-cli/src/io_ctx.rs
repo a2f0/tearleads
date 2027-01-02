@@ -300,14 +300,26 @@ pub(crate) fn open_sync_account_store<K: KeychainBackend, F: HttpPortFactory>(
     cred: &LoadedCredential,
 ) -> Result<NativeAccountStore, CliError> {
     if should_use_ephemeral_store(env, global) {
-        let now_ms = i64::try_from(env.clock.now_ms()).unwrap_or(i64::MAX);
-        return Ok(NativeAccountStore::open_ephemeral(
-            global.target,
-            &cred.derived.signing_fingerprint,
-            now_ms,
-        )?);
+        return open_empty_account_store(env, global, cred);
     }
     open_account_store(env, global, cred)
+}
+
+/// Opens an empty in-memory account store, for a command that has to list everything anew.
+///
+/// # Errors
+/// Returns [`CliError`] if SQLite or the blob store cannot be set up.
+pub(crate) fn open_empty_account_store<K: KeychainBackend, F: HttpPortFactory>(
+    env: &CliEnv<K, F>,
+    global: &GlobalOptions,
+    cred: &LoadedCredential,
+) -> Result<NativeAccountStore, CliError> {
+    let now_ms = i64::try_from(env.clock.now_ms()).unwrap_or(i64::MAX);
+    Ok(NativeAccountStore::open_ephemeral(
+        global.target,
+        &cred.derived.signing_fingerprint,
+        now_ms,
+    )?)
 }
 
 /// Optional environment variable carrying a serialized

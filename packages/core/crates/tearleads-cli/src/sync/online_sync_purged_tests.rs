@@ -249,7 +249,7 @@ fn read_subtree_documents_omits_purged_doc_while_returning_live_sibling() {
         &mut store,
         &mut client,
         &mut rng,
-        &[&child_ctr],
+        std::slice::from_ref(&child_ctr),
         NOW,
         &tracer,
     )
