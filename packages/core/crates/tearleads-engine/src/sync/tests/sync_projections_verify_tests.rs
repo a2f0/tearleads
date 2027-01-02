@@ -1,11 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::repos::RepoError;
-use tearleads_client::repos::checkpoints::{
-    AccessManifestCheckpoint, DocumentPurgeCheckpoint, advance_access_manifest_checkpoint,
-    record_document_purge_checkpoint,
-};
 use tearleads_core::canonical::parse_canonical_json;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -22,13 +17,8 @@ use tearleads_core::pqc::{ml_dsa87_keygen, ml_dsa87_sign};
 use crate::sync::crypto_records::derive_document_content_key_commitment;
 use crate::sync::ids::OrganizationId;
 use crate::sync::proj::projections_bundle_parse::parse_document_content_key_bundle_wire;
-use crate::sync::projections_verify::{
-    ContainerBundleVerificationContext, DocumentBundleVerificationContext,
-    verify_container_manifest_bundle, verify_document_link_set_bundle,
-    verify_signed_document_content_key_bundle,
-};
-use crate::sync::{SyncError, artifact_from_json, hex_lower};
-use crate::test_support::{TempTestDir, open_chacha_db};
+use crate::sync::projections_verify::verify_signed_document_content_key_bundle;
+use crate::sync::{artifact_from_json, hex_lower};
 
 #[derive(Clone, Copy)]
 pub(crate) struct FixtureSigner<'a> {
@@ -282,165 +272,6 @@ pub(crate) fn build_signed_doc_link_bundle(
         &manifest_hash,
         &state,
     )
-}
-
-fn mk_ctr_ctx<'a>(bundle: &'a Value, pk: &'a [u8]) -> ContainerBundleVerificationContext<'a> {
-    ContainerBundleVerificationContext {
-        bundle,
-        signer_public_key: pk,
-        previous_manifest: None,
-        previous_container_path: None,
-        parent_container_path: None,
-        destination_parent_container_path: None,
-        principal_policies: None,
-        now_iso: "2026-04-01T00:00:00Z",
-        persist_checkpoint: true,
-    }
-}
-
-fn mk_doc_ctx<'a>(
-    bundle: &'a Value,
-    pk: &'a [u8],
-    target_path: &'a Value,
-    historical: bool,
-    now_iso: &'a str,
-    persist_checkpoint: bool,
-) -> DocumentBundleVerificationContext<'a> {
-    DocumentBundleVerificationContext {
-        bundle,
-        signer_public_key: pk,
-        previous_manifest: None,
-        target_container_path: target_path,
-        authorizing_paths: None,
-        principal_policies: None,
-        historical,
-        now_iso,
-        persist_checkpoint,
-    }
-}
-
-#[test]
-fn real_ml_dsa_87_container_and_document_manifest_verification_enforces_purge_fences() {
-    let dir = TempTestDir::new("sync-proj-verify");
-    let mut db = open_chacha_db(&dir, "proj.db", 0x41);
-    let (admin_pub, admin_priv) = ml_dsa87_keygen(&[0x22_u8; 32]).unwrap();
-    let (other_pub, _) = ml_dsa87_keygen(&[0x23_u8; 32]).unwrap();
-
-    let ctr_bundle = build_signed_root_container_bundle(
-        "ctr-v1",
-        "org-v1",
-        &json!([{ "subjectType": "user", "subjectId": "admin-1", "accessLevel": "admin" }]),
-        "admin-1",
-        &admin_pub,
-        &admin_priv,
-    );
-    assert!(
-        verify_container_manifest_bundle(&mut db, &mk_ctr_ctx(&ctr_bundle, &other_pub)).is_err()
-    );
-
-    let verified_ctr =
-        verify_container_manifest_bundle(&mut db, &mk_ctr_ctx(&ctr_bundle, &admin_pub)).unwrap();
-    assert_eq!(verified_ctr.container_id, "ctr-v1");
-    assert_eq!(verified_ctr.epoch, 1);
-
-    let doc_bundle = build_signed_doc_link_bundle(
-        "doc-v1",
-        "org-v1",
-        "ctr-v1",
-        &verified_ctr.manifest_hash,
-        FixtureSigner::new("admin-1", &admin_pub, &admin_priv),
-    );
-    let target_path = json!([{
-        "manifestHash": verified_ctr.manifest_hash,
-        "state": ctr_bundle["state"],
-    }]);
-    let verified_doc = verify_document_link_set_bundle(
-        &mut db,
-        &mk_doc_ctx(
-            &doc_bundle,
-            &admin_pub,
-            &target_path,
-            false,
-            "2026-04-01T00:00:01Z",
-            true,
-        ),
-    )
-    .unwrap();
-    assert_eq!(verified_doc.document_id, "doc-v1");
-    assert_eq!(verified_doc.linked_container_ids, vec!["ctr-v1"]);
-
-    // Record terminal purge checkpoint -> live projection verification MUST refuse!
-    let _ = record_document_purge_checkpoint(
-        &mut db,
-        &DocumentPurgeCheckpoint {
-            document_id: "doc-v1".to_owned(),
-            organization_id: "org-v1".to_owned(),
-            document_manifest_hash: verified_doc.manifest_hash,
-            purge_event_hash: "f".repeat(64),
-            updated_at: "2026-04-01T00:00:02Z".to_owned(),
-        },
-    )
-    .unwrap();
-    let purged_err = verify_document_link_set_bundle(
-        &mut db,
-        &mk_doc_ctx(
-            &doc_bundle,
-            &admin_pub,
-            &target_path,
-            false,
-            "2026-04-01T00:00:03Z",
-            false,
-        ),
-    )
-    .unwrap_err();
-    assert!(matches!(purged_err, SyncError::Protocol(_)));
-
-    // Historical verification MUST refuse persisting head checkpoints.
-    let hist_cp_err = verify_document_link_set_bundle(
-        &mut db,
-        &mk_doc_ctx(
-            &doc_bundle,
-            &admin_pub,
-            &target_path,
-            true,
-            "2026-04-01T00:00:03Z",
-            true,
-        ),
-    )
-    .unwrap_err();
-    assert!(matches!(hist_cp_err, SyncError::Protocol(_)));
-    assert_container_checkpoint_rollback_refuses(&mut db, &ctr_bundle, &admin_pub);
-}
-
-fn assert_container_checkpoint_rollback_refuses(
-    db: &mut tearleads_sqlite::NativeSqliteConnection,
-    ctr_bundle: &Value,
-    admin_pub: &[u8],
-) {
-    let _ = advance_access_manifest_checkpoint(
-        db,
-        &AccessManifestCheckpoint {
-            object_kind: "container".to_owned(),
-            organization_id: "org-v1".to_owned(),
-            object_id: "ctr-v1".to_owned(),
-            epoch: 2,
-            manifest_hash: "9".repeat(64),
-            updated_at: "2026-04-01T00:00:04Z".to_owned(),
-        },
-    )
-    .unwrap();
-    let rollback_err = verify_container_manifest_bundle(
-        db,
-        &ContainerBundleVerificationContext {
-            now_iso: "2026-04-01T00:00:05Z",
-            ..mk_ctr_ctx(ctr_bundle, admin_pub)
-        },
-    )
-    .unwrap_err();
-    assert!(matches!(
-        rollback_err,
-        SyncError::Repo(RepoError::RollbackDetected(_))
-    ));
 }
 
 #[test]

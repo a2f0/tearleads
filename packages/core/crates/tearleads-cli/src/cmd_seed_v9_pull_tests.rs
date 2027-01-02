@@ -36,11 +36,9 @@ fn build_remote_owner_delta_update(
     let base = structured_doc(202, "contact", YOU_CONTACT)?;
     let base_vv = encode_version_vector(&base);
 
-    base.set_peer_id(peer_id)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    base.set_peer_id(peer_id).map_err(CliError::runtime)?;
     write_fields(&base, fields)?;
-    let delta_bytes = export_updates_since(&base, Some(&base_vv))
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    let delta_bytes = export_updates_since(&base, Some(&base_vv)).map_err(CliError::runtime)?;
 
     let st = server.lock()?;
     let doc = st
@@ -87,7 +85,7 @@ fn cache_document(
     record: DocumentRecord,
     revision: &str,
 ) -> Result<(), CliError> {
-    let snap = export_full_history_snapshot(doc).map_err(|e| CliError::Runtime(e.to_string()))?;
+    let snap = export_full_history_snapshot(doc).map_err(CliError::runtime)?;
     let vv = record.snapshot_end_version.clone();
     let checkpoint = DocumentHistoryCheckpoint {
         app_kind: record.app_kind.clone(),

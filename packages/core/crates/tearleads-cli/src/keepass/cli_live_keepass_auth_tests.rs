@@ -24,7 +24,6 @@ use tearleads_core::identity::seed_phrase_from_entropy;
 use tearleads_engine::auth::device_enrollment::self_pin_root_identity;
 use tearleads_engine::auth::device_management::{ListUserDevicesInput, list_user_devices};
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::http_port::{NativeHttpConfig, NativeHttpPort};
 use tearleads_host::targets::TargetName;
 
@@ -32,12 +31,12 @@ use crate::cmd_register::cli_device_descriptor;
 use crate::error::CliError;
 use crate::io_ctx::{HttpPortFactory, derive_identity_from_phrase, with_authenticated_session};
 use crate::keepass::{
-    KeepassCredentials, KeepassOutputEntry, KeepassOutputGroup, KeepassWriteOptions,
-    read_keepass_database, write_keepass_database,
+    KeepassCredentials, KeepassOutputGroup, KeepassWriteOptions, read_keepass_database,
+    write_keepass_database,
 };
-use crate::keepass_tests::FAST_TEST_KDF;
+use crate::keepass_tests::{FAST_TEST_KDF, login};
 use crate::runner::run_cli;
-use crate::test_support::{MockIo, argv, empty_env};
+use crate::test_support::{MockIo, argv, empty_env, run_stdout, run_with_secret};
 use crate::trace::Tracer;
 
 pub(crate) struct LiveOriginHttpFactory(pub(crate) String);
@@ -92,36 +91,27 @@ pub(crate) fn unique_phrase(tag: u8) -> String {
 }
 
 fn sample_live_keepass_tree() -> KeepassOutputGroup {
+    let mut entry = login(
+        "Bank Login",
+        "alice@example.com",
+        "bank-secret-password",
+        "https://bank.example",
+    );
+    entry.notes = "checking account".to_owned();
+    entry.tags = vec!["finance".to_owned()];
     KeepassOutputGroup {
         id: None,
         name: "Live Vault".to_owned(),
-        entries: vec![KeepassOutputEntry {
-            id: None,
-            title: "Bank Login".to_owned(),
-            username: "alice@example.com".to_owned(),
-            password: "bank-secret-password".to_owned(),
-            url: "https://bank.example".to_owned(),
-            notes: "checking account".to_owned(),
-            tags: vec!["finance".to_owned()],
-            expires_at: None,
-            created_at: None,
-            custom_fields: Vec::new(),
-        }],
+        entries: vec![entry],
         groups: vec![KeepassOutputGroup {
             id: None,
             name: "Ops".to_owned(),
-            entries: vec![KeepassOutputEntry {
-                id: None,
-                title: "Bastion".to_owned(),
-                username: "ops".to_owned(),
-                password: "bastion-live-secret".to_owned(),
-                url: "https://ops.example".to_owned(),
-                notes: String::new(),
-                tags: Vec::new(),
-                expires_at: None,
-                created_at: None,
-                custom_fields: Vec::new(),
-            }],
+            entries: vec![login(
+                "Bastion",
+                "ops",
+                "bastion-live-secret",
+                "https://ops.example",
+            )],
             groups: Vec::new(),
         }],
     }
@@ -146,49 +136,36 @@ fn live_api_cli_keepass_roundtrip_identities_switch_storage_clear_and_logout() {
 
     // 1. Register Alice & Bob (saving both via keychain), inspect identities, and switch.
     for (name, phrase) in [("alice", &alice_phrase), ("bob", &bob_phrase)] {
-        let mut reg_io = MockIo::with_secret(phrase);
-        run_cli(
-            &argv(&["register", "--label", name, "--accept-terms"]),
+        let reg_io = run_with_secret(
             &mut env,
-            &mut reg_io,
+            phrase,
+            &["register", "--label", name, "--accept-terms"],
         )
         .expect("register");
         assert!(reg_io.stdout_str().contains("Registered"));
 
         // Verify `login --label` authenticates against the live API and updates saved entry.
-        let mut login_io = MockIo::with_secret(phrase);
-        run_cli(&argv(&["login", "--label", name]), &mut env, &mut login_io).expect("login");
+        let _ = run_with_secret(&mut env, phrase, &["login", "--label", name]).expect("login");
     }
 
-    let mut ids_io = MockIo::new();
-    run_cli(&argv(&["identities"]), &mut env, &mut ids_io).expect("identities");
-    assert!(ids_io.stdout_str().contains("alice"));
-    assert!(ids_io.stdout_str().contains("bob"));
+    let ids_out = run_stdout(&mut env, &["identities"]).expect("identities");
+    assert!(ids_out.contains("alice"));
+    assert!(ids_out.contains("bob"));
 
-    let mut sw_io = MockIo::new();
-    run_cli(&argv(&["switch", "alice"]), &mut env, &mut sw_io).expect("switch alice");
-    let mut who_io = MockIo::new();
-    run_cli(&argv(&["whoami"]), &mut env, &mut who_io).expect("whoami alice");
-    assert!(who_io.stdout_str().contains("user"));
+    let _ = run_stdout(&mut env, &["switch", "alice"]).expect("switch alice");
+    let who_out = run_stdout(&mut env, &["whoami"]).expect("whoami alice");
+    assert!(who_out.contains("user"));
 
     // Verify `--key-stdin` sign-in does not enroll extra undescribed devices and
     // every device the CLI added carries its `cli` + OS UserDeviceDescriptor.
-    let mut who_stdin_io = MockIo::with_secret(&alice_phrase);
-    run_cli(
-        &argv(&["whoami", "--key-stdin"]),
-        &mut env,
-        &mut who_stdin_io,
-    )
-    .expect("whoami alice --key-stdin");
+    let _ = run_with_secret(&mut env, &alice_phrase, &["whoami", "--key-stdin"])
+        .expect("whoami alice --key-stdin");
     let alice_derived = derive_identity_from_phrase(&alice_phrase).expect("derive alice");
     let now_ms = i64::try_from(env.clock.now_ms()).unwrap_or(i64::MAX);
     let now_iso = env.clock.now_iso();
-    let mut inspect_store = NativeAccountStore::open_ephemeral(
-        TargetName::Production,
-        &alice_derived.signing_fingerprint,
-        now_ms,
-    )
-    .expect("open ephemeral inspect store");
+    let mut inspect_store = alice_derived
+        .open_memory_store(TargetName::Production, now_ms)
+        .expect("open ephemeral inspect store");
     let mut inspect_io = MockIo::new();
     let tracer = Tracer::disabled();
     let devices = with_authenticated_session(
@@ -254,18 +231,17 @@ fn live_api_cli_keepass_roundtrip_identities_switch_storage_clear_and_logout() {
     let out_kdbx = tmp.0.join("out.kdbx");
     let out_s = out_kdbx.to_string_lossy().into_owned();
 
-    let mut rk_io = MockIo::with_secret("live-kp-in-pass");
-    run_cli(
-        &argv(&[
+    let rk_io = run_with_secret(
+        &mut env,
+        "live-kp-in-pass",
+        &[
             "restore-keepass",
             &in_s,
             "--key-file",
             &kf_s,
             "--name",
             "Live Vault",
-        ]),
-        &mut env,
-        &mut rk_io,
+        ],
     )
     .expect("restore-keepass");
     assert!(
@@ -274,10 +250,7 @@ fn live_api_cli_keepass_roundtrip_identities_switch_storage_clear_and_logout() {
             .contains("Restored 2 passcodes in 2 folders to \"Live Vault\"")
     );
 
-    let mut ek_io = MockIo::new();
-    ek_io.is_tty = true;
-    ek_io.secrets.push_back("live-kp-out-pass".to_owned());
-    ek_io.secrets.push_back("live-kp-out-pass".to_owned());
+    let mut ek_io = MockIo::on_terminal(&["live-kp-out-pass", "live-kp-out-pass"], &[]);
     run_cli(
         &argv(&[
             "export-keepass",
@@ -312,18 +285,14 @@ fn live_api_cli_keepass_roundtrip_identities_switch_storage_clear_and_logout() {
     );
 
     // 3. storage clear and logout remove local cached data & saved credentials.
-    let mut clear_io = MockIo::new();
-    run_cli(&argv(&["storage", "clear"]), &mut env, &mut clear_io).expect("storage clear");
+    let clear_out = run_stdout(&mut env, &["storage", "clear"]).expect("storage clear");
     assert!(
-        clear_io.stdout_str().contains("Removed the"),
-        "expected storage clear to remove cached account data, got: {}",
-        clear_io.stdout_str()
+        clear_out.contains("Removed the"),
+        "expected storage clear to remove cached account data, got: {clear_out}"
     );
 
-    let mut logout_io = MockIo::new();
-    run_cli(&argv(&["logout"]), &mut env, &mut logout_io).expect("logout alice");
-    let mut logout_bob_io = MockIo::new();
-    run_cli(&argv(&["logout", "bob"]), &mut env, &mut logout_bob_io).expect("logout bob");
+    let _ = run_stdout(&mut env, &["logout"]).expect("logout alice");
+    let _ = run_stdout(&mut env, &["logout", "bob"]).expect("logout bob");
 
     let mut after_logout_io = MockIo::new();
     assert!(run_cli(&argv(&["whoami"]), &mut env, &mut after_logout_io).is_err());

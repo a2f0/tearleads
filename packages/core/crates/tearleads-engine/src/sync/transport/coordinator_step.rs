@@ -50,7 +50,6 @@ impl SyncEngine {
         self.session = None;
         self.pause_gate.clear_parked();
         self.lane_failures.clear();
-        self.purge_hint_document_ids.clear();
         self.attachment_repair_document_ids.clear();
         self.restored_document_lane_ids.clear();
         self.held_citations.bundles.clear();

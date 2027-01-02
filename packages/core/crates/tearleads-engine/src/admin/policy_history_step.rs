@@ -1,5 +1,5 @@
 //! Resumable principal policy history read behind
-//! [`super::policy_history::fetch_and_verify_principal_policy_history`] and the
+//! [`super::policy_history::read_principal_history`] and the
 //! reads of a history page.
 
 use tearleads_core::canonical::StringSet;

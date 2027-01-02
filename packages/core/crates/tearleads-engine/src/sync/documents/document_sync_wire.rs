@@ -7,11 +7,12 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use crate::sync::SyncError;
 pub use crate::sync::documents::document_sync_types::{
     DocumentOutgoingUpdateWire, DocumentPeerFrontier, DocumentPullFrontier,
-    DocumentPullItemFailure, DocumentSyncConflictKind, DocumentSyncPullPageWire,
-    DocumentSyncResponseWire, DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence,
-    MAX_DOCUMENT_PEER_FRONTIERS, MAX_DOCUMENT_PULL_BATCH_ITEMS, MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
+    DocumentSyncConflictKind, DocumentSyncPullPageWire, DocumentSyncResponseWire,
+    DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence, MAX_DOCUMENT_PEER_FRONTIERS,
+    MAX_DOCUMENT_PULL_BATCH_ITEMS, MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
     MAX_DOCUMENT_SYNC_REQUEST_BYTES, MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES, WriterKeyIdentity,
 };
+use crate::sync::mutations::CODE_DOCUMENT_SYNC_DESCENDANT_REKEYS_REQUIRED;
 use crate::sync::transport::fields_parse::{req_epoch, req_str};
 pub use crate::sync::transport::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
 
@@ -365,7 +366,7 @@ pub fn parse_document_sync_conflict(
     match code {
         Some("document_sync_conflict") => Ok(DocumentSyncConflictKind::Conflict),
         Some("document_sync_update_id_conflict") => Ok(DocumentSyncConflictKind::UpdateIdConflict),
-        Some("document_sync_descendant_rekeys_required") => {
+        Some(CODE_DOCUMENT_SYNC_DESCENDANT_REKEYS_REQUIRED) => {
             Ok(DocumentSyncConflictKind::DescendantRekeysRequired)
         }
         Some("document_sync_state_stale") => {
@@ -422,49 +423,6 @@ fn parse_peer_frontiers(body: Option<&Value>) -> Result<Vec<DocumentPeerFrontier
         });
     }
     Ok(out)
-}
-
-/// Parses a per-item failure payload from `POST /documents/pulls/query`.
-///
-/// # Errors
-/// Returns [`SyncError::Protocol`] if the failure status is missing or outside
-/// `{400, 402, 403, 404, 409}`.
-pub fn parse_pull_item_failure(val: &Value) -> Result<DocumentPullItemFailure, SyncError> {
-    let status = val
-        .get("status")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| SyncError::protocol("pull failure missing status"))?;
-    let body = val.get("body");
-    let code = body
-        .and_then(|b| b.get("code"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let error = body
-        .and_then(|b| b.get("error").or_else(|| b.get("message")))
-        .and_then(Value::as_str)
-        .unwrap_or("pull failed")
-        .to_owned();
-    match status {
-        400 => Ok(DocumentPullItemFailure::BadRequest { code, error }),
-        #[cfg(feature = "billing")]
-        402 => Ok(DocumentPullItemFailure::PaymentRequired {
-            organization_id: body
-                .and_then(|b| b.get("organizationId"))
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            error,
-        }),
-        #[cfg(not(feature = "billing"))]
-        402 => Ok(DocumentPullItemFailure::Forbidden { code, error }),
-        403 => Ok(DocumentPullItemFailure::Forbidden { code, error }),
-        404 => Ok(DocumentPullItemFailure::NotFound { code, error }),
-        409 => Ok(DocumentPullItemFailure::Conflict(
-            parse_document_sync_conflict(code.as_deref(), body)?,
-        )),
-        _ => Err(SyncError::Protocol(format!(
-            "unexpected pull failure status: {status}"
-        ))),
-    }
 }
 
 pub(in crate::sync) fn serialize_authorization_json(

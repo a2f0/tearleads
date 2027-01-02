@@ -2,30 +2,25 @@
 
 use std::path::Path;
 
-use tearleads_client::ports::ClockPort;
-use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::keychain::KeychainBackend;
-use zeroize::Zeroizing;
 
 use crate::args::GlobalOptions;
 use crate::cmd_keepass_export::KeepassCommandArgs;
 use crate::error::CliError;
 use crate::io_ctx::{
-    CliEnv, CliIo, HttpPortFactory, open_sync_account_store, printable, resolve_api_origin,
-    resolve_credential, with_authenticated_session,
+    CliEnv, CliIo, HttpPortFactory, open_sync_account_store, printable, refuse_two_piped_secrets,
+    resolve_credential,
 };
 use crate::keepass::file_io::read_local_keepass_file;
 use crate::keepass::passcode_map::passcode_from_entry;
 use crate::keepass::{
-    KEEPASS_KEY_FILE_MAX_BYTES, KEEPASS_MAX_FILE_BYTES, KeepassCredentials, KeepassDatabase,
-    KeepassGroup, read_keepass_database,
+    KEEPASS_MAX_FILE_BYTES, KeepassCredentials, KeepassDatabase, KeepassGroup,
+    read_keepass_database,
 };
-use crate::sync_transfer::{
-    ResolvePersonalAccountParams, api_label, partial_restore_error, plural,
-    resolve_personal_account,
-};
-use crate::sync_transfer_doc_create::{RestoreDocumentsParams, create_restored_documents};
-use crate::sync_transfer_folders::{RestoreFolderTree, create_restore_folders};
+use crate::secrets::documents::RestoreDocumentSpec;
+use crate::store_session::with_store_session;
+use crate::sync_transfer::{api_label, plural};
+use crate::sync_transfer_restore::{RestoreSource, RestoredTree, name_or, restore_tree};
 use crate::trace::Tracer;
 
 const UNNAMED_GROUP: &str = "Untitled group";
@@ -42,23 +37,11 @@ pub(crate) fn run_restore_keepass<K: KeychainBackend, F: HttpPortFactory, I: Cli
     tracer: &Tracer,
     io: &mut I,
 ) -> Result<(), CliError> {
-    if global.key_stdin && !io.stdin_is_terminal() {
-        return Err(CliError::Runtime(
-            "restore-keepass --key-stdin reads the recovery key and then the master password, so it needs a terminal: piped stdin carries only one of them."
-                .to_owned(),
-        ));
-    }
+    refuse_two_piped_secrets(global, io, "restore-keepass", "master password")?;
     let cred = resolve_credential(env, global, io)?;
     let kdbx_bytes =
         read_local_keepass_file(args.file, "KeePass database", KEEPASS_MAX_FILE_BYTES)?;
-    let key_file_bytes = match args.key_file_path {
-        Some(kf) => Some(Zeroizing::new(read_local_keepass_file(
-            kf,
-            "key file",
-            KEEPASS_KEY_FILE_MAX_BYTES,
-        )?)),
-        None => None,
-    };
+    let key_file_bytes = args.read_key_file()?;
     let password = io.read_secret("Master password: ")?;
     // Decrypt before signing in, so a wrong password costs no session.
     let database = tracer.span("decrypt KeePass database", || {
@@ -69,141 +52,42 @@ pub(crate) fn run_restore_keepass<K: KeychainBackend, F: HttpPortFactory, I: Cli
                 key_file: key_file_bytes.as_deref().map(Vec::as_slice),
             },
         )
-        .map_err(|err| CliError::Runtime(err.to_string()))
+        .map_err(CliError::runtime)
     })?;
     drop(password);
     drop(key_file_bytes);
 
-    let api_origin = resolve_api_origin(env, global).to_owned();
-    let now_iso = env.clock.now_iso();
-    let mut store = open_sync_account_store(env, global, &cred)?;
-
-    let res = with_authenticated_session(
+    let folder_name = choose_restore_folder_name(args.folder_name_override, &database, args.file);
+    let restored = with_store_session(
         env,
-        &api_origin,
-        &cred.derived,
-        cred.user_id(),
+        global,
+        &cred,
+        open_sync_account_store,
         tracer,
         io,
-        |client, auth, rng| {
-            upload_keepass_database(
-                &mut store,
-                client,
-                rng,
-                &KeepassRestoreUpload {
-                    auth,
-                    derived: &cred.derived,
-                    requested_org_id: global.org.as_deref(),
-                    file: args.file,
-                    folder_name_override: args.folder_name_override,
-                    database: &database,
-                    now_iso: &now_iso,
-                    tracer,
-                },
-            )
-        },
-    );
-    store.close_now();
-    let (folder_id, folder_name, passcodes) = res?;
-    report_keepass_restore(io, global, &database, &folder_id, &folder_name, passcodes)
-}
-
-struct KeepassRestoreUpload<'a> {
-    auth: &'a tearleads_engine::sync::auth::AuthenticatedSession,
-    derived: &'a crate::io_ctx::DerivedIdentity,
-    requested_org_id: Option<&'a str>,
-    file: &'a Path,
-    folder_name_override: Option<&'a str>,
-    database: &'a KeepassDatabase,
-    now_iso: &'a str,
-    tracer: &'a Tracer,
-}
-
-fn upload_keepass_database<H, K, R>(
-    store: &mut NativeAccountStore,
-    client: &mut tearleads_engine::sync::http::SyncHttpClient<'_, H, K>,
-    rng: &mut R,
-    upload: &KeepassRestoreUpload<'_>,
-) -> Result<(String, String, usize), CliError>
-where
-    H: tearleads_client::ports::HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: tearleads_client::ports::RngPort + ?Sized,
-{
-    let mut account = resolve_personal_account(
-        store,
-        client,
-        rng,
-        ResolvePersonalAccountParams::new(
-            upload.auth,
-            upload.derived,
-            upload.requested_org_id,
-            "restore-keepass",
-            upload.now_iso,
-        ),
-        upload.tracer,
-    )?;
-    let base_name =
-        choose_restore_folder_name(upload.folder_name_override, upload.database, upload.file);
-    let folder_name = account.unique_top_folder_name(&base_name);
-
-    let restore_res = (|| -> Result<(String, usize), CliError> {
-        let folder_tree = RestoreFolderTree {
-            root_name: &folder_name,
-            root_source: &upload.database.root,
-            children_of: |g: &KeepassGroup| g.groups.as_slice(),
-            child_name_of: |g: &KeepassGroup| {
-                let t = g.name.trim();
-                if t.is_empty() {
-                    UNNAMED_GROUP.to_owned()
-                } else {
-                    t.to_owned()
-                }
-            },
-        };
-        let groups = create_restore_folders(
-            &mut account,
-            store,
-            client,
-            rng,
-            &folder_tree,
-            upload.now_iso,
-            upload.tracer,
-        )?;
-        let restore_folder_id = groups
-            .first()
-            .map(|g| g.folder_id.clone())
-            .ok_or_else(|| CliError::Runtime("The restore has no folder.".to_owned()))?;
-        let docs: Vec<_> = groups
-            .iter()
-            .flat_map(|entry| {
-                entry
-                    .source
-                    .entries
-                    .iter()
-                    .map(move |e| passcode_from_entry(&entry.folder_id, e))
-            })
-            .collect();
-        let passcodes = create_restored_documents(
-            &account,
-            store,
-            client,
-            rng,
-            &RestoreDocumentsParams {
-                documents: &docs,
+        |store, client, rng, session| {
+            let source = RestoreSource {
+                command_name: "restore-keepass",
+                folder_name: &folder_name,
+                root: &database.root,
+                children_of: |group: &KeepassGroup| group.groups.as_slice(),
+                child_name_of: |group| name_or(&group.name, UNNAMED_GROUP),
+                documents_of: keepass_group_documents,
                 noun: "passcode",
-                restore_folder_id: &restore_folder_id,
                 scope: "tearleads.keepass",
-                now_iso: upload.now_iso,
-            },
-            upload.tracer,
-        )?;
-        Ok((restore_folder_id, passcodes))
-    })();
-    match restore_res {
-        Ok((folder_id, passcodes)) => Ok((folder_id, folder_name, passcodes)),
-        Err(err) => Err(partial_restore_error(&err, &folder_name)),
-    }
+            };
+            restore_tree(store, client, rng, session, &source)
+        },
+    )?;
+    report_keepass_restore(io, global, &database, &restored)
+}
+
+fn keepass_group_documents(folder_id: &str, group: &KeepassGroup) -> Vec<RestoreDocumentSpec> {
+    group
+        .entries
+        .iter()
+        .map(|entry| passcode_from_entry(folder_id, entry))
+        .collect()
 }
 
 fn choose_restore_folder_name(
@@ -246,15 +130,18 @@ fn report_keepass_restore<I: CliIo>(
     io: &mut I,
     global: &GlobalOptions,
     database: &KeepassDatabase,
-    folder_id: &str,
-    folder_name: &str,
-    passcodes: usize,
+    restored: &RestoredTree,
 ) -> Result<(), CliError> {
+    let RestoredTree {
+        folder_id,
+        folder_name,
+        documents,
+    } = restored;
     let mut counts = GroupCounts::default();
     count_keepass_group(&database.root, &mut counts);
     io.write_stdout_line(&printable(&format!(
         "Restored {} in {} to \"{folder_name}\" ({folder_id}) on {}.",
-        plural(passcodes, "passcode", None),
+        plural(*documents, "passcode", None),
         plural(counts.groups, "folder", None),
         api_label(global),
     )))?;

@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256, Sha512};
 use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::keepass::{KeepassError, KeepassErrorKind};
+use crate::keepass::KeepassError;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -67,12 +67,9 @@ impl InnerStreamCipher {
                     (&*nonce).into(),
                 ))))
             }
-            other => Err(KeepassError::new(
-                KeepassErrorKind::Unsupported,
-                format!(
-                    "This database uses a format the importer does not support (inner stream {other}). KDBX 3.1 and 4 with AES or ChaCha20 are supported; Twofish is not."
-                ),
-            )),
+            other => Err(KeepassError::unsupported_format(format!(
+                "inner stream {other}"
+            ))),
         }
     }
 
@@ -103,46 +100,12 @@ pub(crate) fn decode_hmac_block_stream(
     let mut out = Vec::new();
     let mut block_index = 0_u64;
     loop {
-        let Some(expected_hmac) = take_bytes(&mut stream, 32) else {
-            return Err(KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                "The database could not be read: truncated HMAC block stream.",
-            ));
-        };
-        let Some(size_bytes) = take_bytes(&mut stream, 4) else {
-            return Err(KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                "The database could not be read: truncated HMAC block size.",
-            ));
-        };
-        let block_size = u32::from_le_bytes([
-            *size_bytes.first().unwrap_or(&0),
-            *size_bytes.get(1).unwrap_or(&0),
-            *size_bytes.get(2).unwrap_or(&0),
-            *size_bytes.get(3).unwrap_or(&0),
-        ]);
-        let size_usize = usize::try_from(block_size).unwrap_or(usize::MAX);
-        if out.len().saturating_add(size_usize) > MAX_KDBX_STREAM_BYTES {
-            return Err(KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                "The database payload exceeds the maximum safety size.",
-            ));
-        }
-        let Some(block_data) = take_bytes(&mut stream, size_usize) else {
-            return Err(KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                "The database could not be read: truncated HMAC block data.",
-            ));
-        };
-        let idx_le = block_index.to_le_bytes();
-        let size_le = block_size.to_le_bytes();
-        let block_key = derive_hmac_block_key(block_index, hmac_key_64);
-        let computed = hmac_sha256_slices(&*block_key, &[&idx_le, &size_le, block_data])?;
+        let expected_hmac = take_bytes(&mut stream, 32, "HMAC block stream")?;
+        let block_size = take_u32(&mut stream, "HMAC block size")?;
+        let block_data = take_block_data(&mut stream, block_size, out.len(), "HMAC block data")?;
+        let computed = hmac_of_block(block_index, block_size, block_data, hmac_key_64)?;
         if !bool::from(computed.ct_eq(expected_hmac)) {
-            return Err(KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                "The database could not be read: HMAC block authentication failed.",
-            ));
+            return Err(KeepassError::unreadable("HMAC block authentication failed"));
         }
         if block_size == 0 {
             return Ok(out);
@@ -161,9 +124,8 @@ pub(crate) fn encode_hmac_block_stream(
     let mut out = Vec::with_capacity(ciphertext.len() + 128);
     let mut block_index = 0_u64;
     for chunk in ciphertext.chunks(CHUNK_SIZE) {
-        let len_u32 = u32::try_from(chunk.len()).map_err(|_| {
-            KeepassError::new(KeepassErrorKind::Corrupt, "KDBX block exceeds u32 length.")
-        })?;
+        let len_u32 = u32::try_from(chunk.len())
+            .map_err(|_| KeepassError::corrupt("KDBX block exceeds u32 length."))?;
         append_hmac_block(&mut out, block_index, len_u32, chunk, hmac_key_64)?;
         block_index = block_index.saturating_add(1);
     }
@@ -178,14 +140,29 @@ fn append_hmac_block(
     block_data: &[u8],
     hmac_key_64: &[u8; 64],
 ) -> Result<(), KeepassError> {
-    let idx_le = block_index.to_le_bytes();
-    let size_le = block_size.to_le_bytes();
-    let block_key = derive_hmac_block_key(block_index, hmac_key_64);
-    let mac = hmac_sha256_slices(&*block_key, &[&idx_le, &size_le, block_data])?;
+    let mac = hmac_of_block(block_index, block_size, block_data, hmac_key_64)?;
     out.extend_from_slice(&mac);
-    out.extend_from_slice(&size_le);
+    out.extend_from_slice(&block_size.to_le_bytes());
     out.extend_from_slice(block_data);
     Ok(())
+}
+
+/// The MAC of one block, which covers its place in the stream and its size.
+fn hmac_of_block(
+    block_index: u64,
+    block_size: u32,
+    block_data: &[u8],
+    hmac_key_64: &[u8; 64],
+) -> Result<[u8; 32], KeepassError> {
+    let block_key = derive_hmac_block_key(block_index, hmac_key_64);
+    hmac_sha256_slices(
+        &*block_key,
+        &[
+            &block_index.to_le_bytes(),
+            &block_size.to_le_bytes(),
+            block_data,
+        ],
+    )
 }
 
 /// Decodes and verifies a KDBX 3.1 hashed block stream.
@@ -193,70 +170,22 @@ pub(crate) fn decode_hashed_block_stream(mut stream: &[u8]) -> Result<Vec<u8>, K
     let mut out = Vec::new();
     let mut expected_index = 0_u32;
     loop {
-        let Some(idx_bytes) = take_bytes(&mut stream, 4) else {
-            return Err(KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                "The database could not be read: truncated hashed block stream.",
-            ));
-        };
-        let block_index = u32::from_le_bytes([
-            *idx_bytes.first().unwrap_or(&0),
-            *idx_bytes.get(1).unwrap_or(&0),
-            *idx_bytes.get(2).unwrap_or(&0),
-            *idx_bytes.get(3).unwrap_or(&0),
-        ]);
+        let block_index = take_u32(&mut stream, "hashed block stream")?;
         if block_index != expected_index {
-            return Err(KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                "The database could not be read: hashed block index mismatch.",
-            ));
+            return Err(KeepassError::unreadable("hashed block index mismatch"));
         }
-        let Some(block_hash) = take_bytes(&mut stream, 32) else {
-            return Err(KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                "The database could not be read: truncated hashed block digest.",
-            ));
-        };
-        let Some(size_bytes) = take_bytes(&mut stream, 4) else {
-            return Err(KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                "The database could not be read: truncated hashed block size.",
-            ));
-        };
-        let block_size = u32::from_le_bytes([
-            *size_bytes.first().unwrap_or(&0),
-            *size_bytes.get(1).unwrap_or(&0),
-            *size_bytes.get(2).unwrap_or(&0),
-            *size_bytes.get(3).unwrap_or(&0),
-        ]);
+        let block_hash = take_bytes(&mut stream, 32, "hashed block digest")?;
+        let block_size = take_u32(&mut stream, "hashed block size")?;
         if block_size == 0 {
             if !bool::from(block_hash.ct_eq(&[0_u8; 32])) {
-                return Err(KeepassError::new(
-                    KeepassErrorKind::Corrupt,
-                    "The database could not be read: invalid hashed block terminator.",
-                ));
+                return Err(KeepassError::unreadable("invalid hashed block terminator"));
             }
             return Ok(out);
         }
-        let size_usize = usize::try_from(block_size).unwrap_or(usize::MAX);
-        if out.len().saturating_add(size_usize) > MAX_KDBX_STREAM_BYTES {
-            return Err(KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                "The database payload exceeds the maximum safety size.",
-            ));
-        }
-        let Some(block_data) = take_bytes(&mut stream, size_usize) else {
-            return Err(KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                "The database could not be read: truncated hashed block data.",
-            ));
-        };
+        let block_data = take_block_data(&mut stream, block_size, out.len(), "hashed block data")?;
         let computed = Sha256::digest(block_data);
         if !bool::from(computed.as_slice().ct_eq(block_hash)) {
-            return Err(KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                "The database could not be read: hashed block checksum failed.",
-            ));
+            return Err(KeepassError::unreadable("hashed block checksum failed"));
         }
         out.extend_from_slice(block_data);
         expected_index = expected_index.saturating_add(1);
@@ -275,7 +204,7 @@ fn derive_hmac_block_key(block_index: u64, hmac_key_64: &[u8; 64]) -> Zeroizing<
 
 fn hmac_sha256_slices(key: &[u8], parts: &[&[u8]]) -> Result<[u8; 32], KeepassError> {
     let mut mac = HmacSha256::new_from_slice(key)
-        .map_err(|_| KeepassError::new(KeepassErrorKind::Corrupt, "HMAC-SHA256 init failed."))?;
+        .map_err(|_| KeepassError::corrupt("HMAC-SHA256 init failed."))?;
     for part in parts {
         mac.update(part);
     }
@@ -285,10 +214,32 @@ fn hmac_sha256_slices(key: &[u8], parts: &[&[u8]]) -> Result<[u8; 32], KeepassEr
     Ok(out)
 }
 
-fn take_bytes<'a>(input: &mut &'a [u8], len: usize) -> Option<&'a [u8]> {
-    let (head, tail) = input.split_at_checked(len)?;
-    *input = tail;
-    Some(head)
+/// Takes the next `len` bytes off `input`. `what` names them if they are missing.
+fn take_bytes<'a>(input: &mut &'a [u8], len: usize, what: &str) -> Result<&'a [u8], KeepassError> {
+    input
+        .split_off(..len)
+        .ok_or_else(|| KeepassError::unreadable(format_args!("truncated {what}")))
+}
+
+fn take_u32(input: &mut &[u8], what: &str) -> Result<u32, KeepassError> {
+    let bytes = take_bytes(input, 4, what)?;
+    Ok(read_u32_le(bytes, 0))
+}
+
+/// Takes a block's `size` bytes, unless they and the `held` bytes before them are too many.
+fn take_block_data<'a>(
+    input: &mut &'a [u8],
+    size: u32,
+    held: usize,
+    what: &str,
+) -> Result<&'a [u8], KeepassError> {
+    let size = usize::try_from(size).unwrap_or(usize::MAX);
+    if held.saturating_add(size) > MAX_KDBX_STREAM_BYTES {
+        return Err(KeepassError::corrupt(
+            "The database payload exceeds the maximum safety size.",
+        ));
+    }
+    take_bytes(input, size, what)
 }
 
 /// Pure-Rust Salsa20/20 stream cipher (8-byte nonce, 64-bit block counter)
@@ -311,20 +262,20 @@ impl Salsa20Stream {
     pub(crate) fn new(key: &[u8; 32], nonce: [u8; 8]) -> Self {
         let mut s = [0_u32; 16];
         s[0] = 0x6170_7865;
-        s[1] = le_u32(key, 0);
-        s[2] = le_u32(key, 4);
-        s[3] = le_u32(key, 8);
-        s[4] = le_u32(key, 12);
+        s[1] = read_u32_le(key, 0);
+        s[2] = read_u32_le(key, 4);
+        s[3] = read_u32_le(key, 8);
+        s[4] = read_u32_le(key, 12);
         s[5] = 0x3320_646E;
-        s[6] = le_u32(&nonce, 0);
-        s[7] = le_u32(&nonce, 4);
+        s[6] = read_u32_le(&nonce, 0);
+        s[7] = read_u32_le(&nonce, 4);
         s[8] = 0;
         s[9] = 0;
         s[10] = 0x7962_2D32;
-        s[11] = le_u32(key, 16);
-        s[12] = le_u32(key, 20);
-        s[13] = le_u32(key, 24);
-        s[14] = le_u32(key, 28);
+        s[11] = read_u32_le(key, 16);
+        s[12] = read_u32_le(key, 20);
+        s[13] = read_u32_le(key, 24);
+        s[14] = read_u32_le(key, 28);
         s[15] = 0x6B20_6574;
         Self {
             state: s,
@@ -396,10 +347,12 @@ fn salsa_qr(state: &mut [u32; 16], i0: usize, i1: usize, i2: usize, i3: usize) {
     }
 }
 
-fn le_u32(bytes: &[u8], offset: usize) -> u32 {
-    let b0 = *bytes.get(offset).unwrap_or(&0);
-    let b1 = *bytes.get(offset + 1).unwrap_or(&0);
-    let b2 = *bytes.get(offset + 2).unwrap_or(&0);
-    let b3 = *bytes.get(offset + 3).unwrap_or(&0);
-    u32::from_le_bytes([b0, b1, b2, b3])
+/// The `u32 LE` at `offset`. Bytes past the end count as zero.
+pub(super) fn read_u32_le(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes([
+        *bytes.get(offset).unwrap_or(&0),
+        *bytes.get(offset + 1).unwrap_or(&0),
+        *bytes.get(offset + 2).unwrap_or(&0),
+        *bytes.get(offset + 3).unwrap_or(&0),
+    ])
 }

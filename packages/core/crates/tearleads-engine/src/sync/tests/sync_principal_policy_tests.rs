@@ -15,8 +15,9 @@ use tearleads_core::pqc::{ml_dsa87_keygen, ml_dsa87_sign, ml_kem1024_keygen};
 use super::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::principal_sync::{
-    ExpectedPrincipalHead, PrincipalPolicySignerKey, PrincipalPolicySyncOutcome,
-    PrincipalPolicySyncRequest, fetch_principal_member_envelopes, sync_principal_policy,
+    ExpectedPrincipalHead, MemberEnvelopesResponseWire, PrincipalPolicySignerKey,
+    PrincipalPolicySyncOutcome, PrincipalPolicySyncRequest, sync_principal_policy,
+    verify_principal_member_envelopes_response,
 };
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
@@ -409,80 +410,28 @@ fn principal_policy_expected_reference_enforces_head_and_refuses_unconditional_u
 }
 
 #[test]
-fn fetch_principal_member_envelopes_verifies_signed_root_and_refuses_tampering() {
+fn member_envelopes_are_held_to_the_signed_root() {
     let fx = build_policy_sync_fixture();
-    let valid_root = fx.bundle2["currentState"]["memberEnvelopesRoot"]
-        .as_str()
-        .unwrap();
-    let mut wrong_epoch = fx.bundle2["currentMemberEnvelopes"].clone();
-    wrong_epoch["epoch"] = json!(99);
-    let mut http = ScriptedHttp::new(vec![
-        json_resp(200, &fx.bundle2["currentMemberEnvelopes"]),
-        json_resp(200, &wrong_epoch),
-        json_resp(
-            200,
-            &json!({
-                "principalType": "organization",
-                "principalId": fx.org_id,
-                "epoch": 2,
-                "stateHash": fx.hash2,
-                "envelopes": []
-            }),
-        ),
-    ]);
-    let clock = FixedClock(100_000);
-    let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
-    client
-        .set_session(make_policy_session(fx.admin_id))
-        .unwrap();
-
-    let mut db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
-    assert!(matches!(
-        fetch_principal_member_envelopes(
-            &mut db,
-            &mut client,
+    let root = &fx.bundle2["currentState"]["memberEnvelopesRoot"];
+    let verify = |served: &Value| {
+        verify_principal_member_envelopes_response(
+            MemberEnvelopesResponseWire::from_wire(served),
             "organization",
             fx.org_id,
             2,
-            "not-hex",
-            valid_root,
-        ),
-        Err(SyncError::Protocol(_))
-    ));
+            &fx.hash2,
+            root.as_str().unwrap(),
+        )
+    };
+    let honest = &fx.bundle2["currentMemberEnvelopes"];
+    assert_eq!(honest["envelopes"].as_array().unwrap().len(), 1);
+    verify(honest).unwrap();
 
-    let envs = fetch_principal_member_envelopes(
-        &mut db,
-        &mut client,
-        "organization",
-        fx.org_id,
-        2,
-        &fx.hash2,
-        valid_root,
-    )
-    .unwrap();
-    assert_eq!(envs["envelopes"].as_array().unwrap().len(), 1);
+    let mut wrong_epoch = honest.clone();
+    wrong_epoch["epoch"] = json!(99);
+    assert!(matches!(verify(&wrong_epoch), Err(SyncError::Protocol(_))));
 
-    let wrong_epoch_err = fetch_principal_member_envelopes(
-        &mut db,
-        &mut client,
-        "organization",
-        fx.org_id,
-        2,
-        &fx.hash2,
-        valid_root,
-    )
-    .unwrap_err();
-    assert!(matches!(wrong_epoch_err, SyncError::Protocol(_)));
-
-    let tampered_err = fetch_principal_member_envelopes(
-        &mut db,
-        &mut client,
-        "organization",
-        fx.org_id,
-        2,
-        &fx.hash2,
-        valid_root,
-    )
-    .unwrap_err();
-    assert!(matches!(tampered_err, SyncError::Crypto(_)));
+    let mut nobody = honest.clone();
+    nobody["envelopes"] = json!([]);
+    assert!(matches!(verify(&nobody), Err(SyncError::Crypto(_))));
 }

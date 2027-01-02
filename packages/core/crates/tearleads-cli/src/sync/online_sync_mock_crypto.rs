@@ -146,9 +146,9 @@ impl CryptoFixture {
         deps: &[&str],
         body: &Value,
     ) -> Result<(Value, String), CliError> {
-        let body_str = serde_json::to_string(body).map_err(|e| CliError::Runtime(e.to_string()))?;
+        let body_str = serde_json::to_string(body).map_err(CliError::runtime)?;
         let body_hash = hex_lower(&access_event_body_hash(
-            &parse_canonical_json(&body_str).map_err(|e| CliError::Runtime(e.to_string()))?,
+            &parse_canonical_json(&body_str).map_err(CliError::runtime)?,
         ));
         let mut sorted_deps: Vec<&str> = deps.to_vec();
         sorted_deps.sort_unstable();
@@ -269,8 +269,8 @@ pub(crate) fn build_container(
         });
         Ok::<_, tearleads_core::keying::KeyingRefusal>((m, hex_lower(&hashed.manifest_hash)))
     })
-    .map_err(|e| CliError::Runtime(e.to_string()))?
-    .map_err(|e| CliError::Runtime(e.to_string()))?;
+    .map_err(CliError::runtime)?
+    .map_err(CliError::runtime)?;
 
     let kek_level = build_container_kek_level(
         fx,
@@ -359,8 +359,8 @@ fn build_user_key_envelopes(
         let norm = normalize_user_key_envelopes(v)?;
         Ok::<_, tearleads_core::keying::KeyingRefusal>(hex_lower(&user_key_envelopes_hash(&norm)?))
     })
-    .map_err(|e| CliError::Runtime(e.to_string()))?
-    .map_err(|e| CliError::Runtime(e.to_string()))?;
+    .map_err(CliError::runtime)?
+    .map_err(CliError::runtime)?;
     Ok((envs, envs_hash))
 }
 
@@ -376,8 +376,8 @@ fn sign_device_state_v1(
             hex_lower(&st.hash()?),
         ))
     })
-    .map_err(|e| CliError::Runtime(e.to_string()))?
-    .map_err(|e| CliError::Runtime(e.to_string()))?;
+    .map_err(CliError::runtime)?
+    .map_err(CliError::runtime)?;
     let sig = ml_dsa87_sign(&sign_bytes, root_sign_sk, &[], &[], true).map_err(rt_err)?;
     if let Some(obj) = state.as_object_mut() {
         let _ = obj.insert(
@@ -410,8 +410,7 @@ fn build_container_meta_doc(
         .insert("name", spec.display_name)
         .map_err(rt_err)?;
     meta_loro.commit();
-    let meta_bytes =
-        export_all_updates(&meta_loro).map_err(|e| CliError::Runtime(e.to_string()))?;
+    let meta_bytes = export_all_updates(&meta_loro).map_err(CliError::runtime)?;
     let mut path_hashes: Vec<&str> = spec.parent_hash.into_iter().collect();
     path_hashes.push(spec.manifest_hash);
     build_document(

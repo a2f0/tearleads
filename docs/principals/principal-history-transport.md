@@ -22,7 +22,7 @@ authenticated prefix and inclusion index; see
 [incremental verification](principal-history-pages.md#api-verified-progress).
 
 The engine's
-[`fetch_and_verify_principal_policy_history`](../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs)
+[`read_principal_history`](../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs)
 reads the pages from the first one, checks each before it asks for the next, and
 saves the history with its [checkpoint](../glossary/sync.md#checkpoint) after
 the last one. See [the recovery

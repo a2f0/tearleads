@@ -24,8 +24,7 @@ use super::admin_roster_vouching_fixtures::{
     add_member, init_group,
 };
 use crate::admin::policy_history::{
-    PrincipalHistoryFetchRequest, VerifiedPrincipalHistorySummary,
-    fetch_and_verify_principal_policy_history,
+    PrincipalHistoryFetchRequest, VerifiedPrincipalHistorySummary, read_principal_history,
 };
 use crate::admin::policy_mutations::{PrincipalMemberEnvelope, unwrap_principal_secret_with_key};
 use crate::admin::policy_mutations_ops::{
@@ -224,7 +223,7 @@ impl Team {
         signers: &[PrincipalPolicySignerKey],
     ) -> Result<VerifiedPrincipalHistorySummary, SyncError> {
         let (db, mut client) = self.session();
-        fetch_and_verify_principal_policy_history(
+        read_principal_history(
             db,
             &mut client,
             &PrincipalHistoryFetchRequest {
@@ -239,6 +238,7 @@ impl Team {
                 now_epoch_ms: 1_775_100_000_000,
                 stage_id: None,
             },
+            false,
         )
     }
 }

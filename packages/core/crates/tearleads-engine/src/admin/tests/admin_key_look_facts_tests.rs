@@ -36,7 +36,7 @@ use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::mutations::CallerUnwrapKeys;
 use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::{SyncError, hex_lower};
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, read_from_the_start};
 
 const ORIGIN: &str = "https://api.tearleads.test";
 const ORG: &str = "org-team";
@@ -139,8 +139,9 @@ impl Install {
             devices: Vec::new(),
             key_epoch_fingerprints: Vec::new(),
         };
+        let earlier: Vec<String> = (1..key_epoch).map(|n| n.to_string().repeat(64)).collect();
         self.session
-            .register_trusted_user_chain(&root, chain)
+            .register_synced_user_chain(&root, &read_from_the_start(chain, &earlier))
             .unwrap();
     }
 

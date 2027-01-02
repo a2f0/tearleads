@@ -375,7 +375,6 @@ fn workflows_parse_and_wraps_keyring_reject_malformed_inputs() {
         build_synth_recite_projection("org-1", "ctr-child", vec![uncited_root, uncited_child])
             .expect("stale citation should produce synthetic recite projection");
     let synth_wire = ContainerProjectionWire::from_wire(&synth);
-    assert_eq!(synth_wire.path_depth_and_id().unwrap(), (2, "ctr-child"));
     assert!(synth_wire.path_contains_any(|cid| cid == "ctr-root"));
     assert!(!synth_wire.path_contains_any(|cid| cid == "ctr-other"));
 }

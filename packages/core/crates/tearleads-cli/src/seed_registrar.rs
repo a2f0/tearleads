@@ -10,7 +10,6 @@ use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::auth::AuthenticatedSession;
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::http::SyncHttpClient;
-use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::targets::TargetName;
 
@@ -176,11 +175,7 @@ impl<'a, F: HttpPortFactory, I: CliIo> CliMemberRegistrar<'a, F, I> {
                 let organization_id = auth.organization_id.clone().ok_or_else(|| {
                     CliError::Runtime("missing member organization ID".to_owned())
                 })?;
-                let mut store = NativeAccountStore::open_ephemeral(
-                    target,
-                    &derived.signing_fingerprint,
-                    now_ms,
-                )?;
+                let mut store = derived.open_memory_store(target, now_ms)?;
                 let res = resolve_member_device_state(
                     store.db_mut(),
                     client,

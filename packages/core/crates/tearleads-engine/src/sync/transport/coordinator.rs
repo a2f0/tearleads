@@ -50,7 +50,6 @@ pub struct SyncEngine {
     pub(in crate::sync) pause_gate: OrganizationPauseGate,
     pub(in crate::sync) owed_resume: OwedDiscoveryResumeState,
     pub(in crate::sync) lane_failures: StringMap<LaneFailure>,
-    pub(in crate::sync) purge_hint_document_ids: StringSet,
     pub(in crate::sync) attempted_fenced_root_fallbacks: StringMap<i64>,
     pub(in crate::sync) restored_document_lane_ids: StringSet,
     pub(in crate::sync) attachment_repair_document_ids: StringSet,
@@ -73,7 +72,6 @@ impl SyncEngine {
             pause_gate: OrganizationPauseGate::new(),
             owed_resume: OwedDiscoveryResumeState::AwaitingHydration,
             lane_failures: StringMap::new(),
-            purge_hint_document_ids: StringSet::new(),
             attempted_fenced_root_fallbacks: StringMap::new(),
             restored_document_lane_ids: StringSet::new(),
             attachment_repair_document_ids: StringSet::new(),
@@ -154,21 +152,6 @@ impl SyncEngine {
     /// Mutable access to held projection citation cache.
     pub fn held_citations_mut(&mut self) -> &mut HeldProjectionCitations {
         &mut self.held_citations
-    }
-
-    /// Document IDs hinted as purged via realtime `document.purge` frames.
-    #[must_use]
-    pub const fn purge_hint_document_ids(&self) -> &StringSet {
-        &self.purge_hint_document_ids
-    }
-
-    /// Drains and returns queued realtime `document.purge` document IDs.
-    pub fn take_purge_hint_document_ids(&mut self) -> StringSet {
-        std::mem::take(&mut self.purge_hint_document_ids)
-    }
-
-    pub(in crate::sync) fn record_purge_hints(&mut self, ids: &StringSet) {
-        self.purge_hint_document_ids.extend(ids.iter().cloned());
     }
 
     /// Whether local container tree hydration has completed (`tree_ready`).

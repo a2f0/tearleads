@@ -18,18 +18,17 @@ const SHARD_ORG_ID: &str = "org-shard-1";
 const SHARD_LOG_ID: &str = "transparency.tearleads.com/v1/local/shards/org-shard-1";
 
 fn org_manifest_leaf(org_id: &str, epoch: u64, prev: Option<&str>, fill: char) -> TransparencyLeaf {
-    let repeat = |c: char| std::iter::repeat_n(c, 64).collect::<String>();
     TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
         object_kind: TransparencyManifestObjectKind::Container,
         object_id: "ctr-shard-1".to_owned(),
         organization_id: org_id.to_owned(),
         epoch,
         prev_hash: prev.map(ToOwned::to_owned),
-        manifest_hash: repeat(fill),
+        manifest_hash: hex64(fill),
     })
 }
 
-fn incidents_for(env: &CliEnv<MemoryKeychain, MockMonitorFactory>) -> Vec<String> {
+fn incidents_for(env: &MonitorEnv) -> Vec<String> {
     let mut store = open_test_store(env);
     list_security_incidents(store.db_mut(), 50)
         .unwrap()
@@ -40,7 +39,7 @@ fn incidents_for(env: &CliEnv<MemoryKeychain, MockMonitorFactory>) -> Vec<String
 
 fn verify_corrupt_then_honest_consistency(
     state: &Arc<Mutex<MockServerState>>,
-    env: &mut CliEnv<MemoryKeychain, MockMonitorFactory>,
+    env: &mut MonitorEnv,
     json_args: &[String],
     expected_label: &str,
 ) -> Value {
@@ -49,9 +48,7 @@ fn verify_corrupt_then_honest_consistency(
     assert!(incidents_for(env).contains(&"hash_mismatch".to_owned()));
 
     state.lock().unwrap().faults.consistency_fault = ConsistencyFault::None;
-    let mut io = MockIo::new();
-    run_cli(json_args, env, &mut io).unwrap();
-    serde_json::from_str(&io.stdout_str()).unwrap()
+    audit_report(env, json_args)
 }
 
 #[test]
@@ -61,8 +58,7 @@ fn lagging_witness_checks_consistency_and_witnessed_pin_rollback() {
     // Signed at size 3, witnessed lagging at size 2 -> exercises witnessed->signed proof.
     state.lock().unwrap().faults.witnessed_size_override = Some(2);
     let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
-    let mut json_args = audit_args(&manifest_arg);
-    json_args.push("--json".to_owned());
+    let json_args = json_audit_args(&manifest_arg);
 
     let rep =
         verify_corrupt_then_honest_consistency(&state, &mut env, &json_args, "witnessed->signed");
@@ -97,8 +93,7 @@ fn non_empty_genesis_anchor_enforces_genesis_to_signed_consistency() {
         s.genesis_tree_size = 1;
     }
     let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
-    let mut json_args = audit_args(&manifest_arg);
-    json_args.push("--json".to_owned());
+    let json_args = json_audit_args(&manifest_arg);
 
     let rep =
         verify_corrupt_then_honest_consistency(&state, &mut env, &json_args, "genesis->signed");
@@ -246,9 +241,7 @@ fn global_log_failure_does_not_skip_auditing_org_shards() {
     manifest.validate().unwrap();
 
     let state = Arc::new(Mutex::new(global));
-    let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
-    let args = audit_args(&manifest_arg);
-    run_cli(&args, &mut env, &mut MockIo::new()).unwrap();
+    let (mut env, _tmp, args) = audited_env(&state);
 
     // Now break global log (stale witness) AND roll back org shard (2 -> 1).
     {

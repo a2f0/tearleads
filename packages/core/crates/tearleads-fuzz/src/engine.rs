@@ -171,7 +171,7 @@ fn fuzz_ws_server_message_and_auth_origin_never_panic() {
 
 pub(crate) fn check_projection_and_document_sync_wire_decoders(text: &str) {
     use tearleads_engine::sync::document_sync_wire::{
-        parse_document_sync_conflict, parse_document_sync_response, parse_pull_item_failure,
+        parse_document_sync_conflict, parse_document_sync_response,
     };
     use tearleads_engine::sync::projections_wire::{
         HeldProjectionCitations, complete_served_access_manifest_bundle,
@@ -189,7 +189,6 @@ pub(crate) fn check_projection_and_document_sync_wire_decoders(text: &str) {
         let _ = decode_document_writer_projections_batch(&val, &exp, &held);
         let _ = parse_document_sync_response(&val, "doc-fuzz", 10);
         let _ = parse_document_sync_conflict(Some("document_sync_peer_owned"), Some(&val));
-        let _ = parse_pull_item_failure(&val);
     }
 }
 

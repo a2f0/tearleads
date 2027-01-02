@@ -170,23 +170,10 @@ impl<P: PortTypes> MutationPorts<'_, '_, P> {
     }
 
     /// The key of a person as the server has it now, checked against what this device knows of
-    /// their devices. A refusal says whose devices it is about.
+    /// their devices in `organization_id`. A refusal says whose devices it is about.
     ///
     /// # Errors
     /// Returns the error of the read, or [`SyncError::Protocol`] if they have no key.
-    pub fn newest_key_of(
-        &mut self,
-        user_id: &str,
-        now_iso: &str,
-    ) -> Result<UserEncryptionTarget, SyncError> {
-        let org = self.exec.author().organization_id.clone();
-        self.newest_key_of_in(Some(&org), user_id, now_iso)
-    }
-
-    /// Like [`Self::newest_key_of`], scoped to `organization_id`.
-    ///
-    /// # Errors
-    /// As for [`Self::newest_key_of`].
     pub fn newest_key_of_in(
         &mut self,
         organization_id: Option<&str>,

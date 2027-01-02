@@ -162,13 +162,6 @@ impl AttachmentSyncStepMachine {
         self
     }
 
-    /// Configures per-request `Range` chunk size for signed object-storage URLs.
-    #[must_use]
-    pub const fn with_range_chunk_bytes(mut self, chunk_bytes: u64) -> Self {
-        self.download_limits.range_chunk_bytes = if chunk_bytes == 0 { 1 } else { chunk_bytes };
-        self
-    }
-
     /// Advances the machine until the next HTTP boundary or completion.
     ///
     /// # Errors

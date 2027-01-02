@@ -329,24 +329,6 @@ impl DefaultSyncLaneExecutor {
         self.verified_doc_projections.get(document_id)
     }
 
-    /// Returns `true` when `user_id`'s verified device-chain history already
-    /// records `state_hash`.
-    #[must_use]
-    pub fn has_trusted_chain_state_hash(&self, user_id: &str, state_hash: &str) -> bool {
-        self.trusted_chain_histories
-            .get(user_id)
-            .is_some_and(|hist| hist.has_state_hash(state_hash))
-    }
-
-    /// Returns `user_id`'s pinned `(root_key_fingerprint, root_signing_public_key)`
-    /// when their device-chain history has been verified.
-    #[must_use]
-    pub fn trusted_root_signer(&self, user_id: &str) -> Option<(&str, &[u8])> {
-        self.trusted_chain_histories
-            .get(user_id)
-            .map(super::executor_chains::TrustedUserChainHistory::root_signer)
-    }
-
     /// Resolves verified ML-DSA-87 signer keys for every state in a policy bundle.
     ///
     /// # Errors

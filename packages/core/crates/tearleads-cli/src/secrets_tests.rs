@@ -5,8 +5,8 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 
 use crate::error::CliError;
 use crate::secrets::documents::{
-    ExportSecretDocument, PASSCODE_DOCUMENT_KIND, RestoreDocumentSpec, SecretFileResult,
-    secret_document_from_file, secret_file_from_document,
+    PASSCODE_DOCUMENT_KIND, RestoreDocumentSpec, SecretFileResult, secret_document_from_file,
+    secret_file_from_document,
 };
 use crate::secrets::env_file::{
     EnvFileLine, EnvLinesLeftOut, EnvVariable, env_lines_left_out, format_env_file_line,
@@ -20,7 +20,7 @@ use crate::secrets::{
     MatrixSecretsFile, MatrixSecretsFileContent, MatrixSecretsOutputContent,
     MatrixSecretsOutputFile, MatrixSecretsOutputFolder, MatrixSecretsSkipped,
 };
-use crate::test_support::TempDirGuard;
+use crate::test_support::{TempDirGuard, pulled_document};
 
 #[test]
 fn env_file_classification_parsing_and_formatting_match_ts_rules() {
@@ -269,11 +269,7 @@ fn secret_file(name: &str, content: MatrixSecretsFileContent) -> MatrixSecretsFi
 
 /// The file that the document made from `spec` is exported as.
 fn file_from_spec(spec: RestoreDocumentSpec) -> SecretFileResult {
-    secret_file_from_document(&ExportSecretDocument {
-        kind: spec.kind,
-        fields: spec.fields,
-        rows: spec.rows,
-    })
+    secret_file_from_document(&pulled_document(&spec.kind, "", spec.fields, spec.rows))
 }
 
 fn two_file_folder(first: &str, second: &str) -> MatrixSecretsOutputFolder {
@@ -349,20 +345,22 @@ fn secret_document_mappers_roundtrip_env_text_binary_and_flag_problems() {
     let mut bad_row = BTreeMap::new();
     let _ = bad_row.insert("name".to_owned(), "Contents (base64)".to_owned());
     let _ = bad_row.insert("value".to_owned(), "!!!not-base64!!!".to_owned());
-    let bad_res = secret_file_from_document(&ExportSecretDocument {
-        kind: PASSCODE_DOCUMENT_KIND.to_owned(),
-        fields: BTreeMap::from([("title".to_owned(), "bad.bin".to_owned())]),
-        rows: vec![bad_row],
-    });
+    let bad_res = secret_file_from_document(&pulled_document(
+        PASSCODE_DOCUMENT_KIND,
+        "",
+        BTreeMap::from([("title".to_owned(), "bad.bin".to_owned())]),
+        vec![bad_row],
+    ));
     assert!(matches!(bad_res, SecretFileResult::Unwritable { .. }));
 
-    let skip_res = secret_file_from_document(&ExportSecretDocument {
-        kind: PASSCODE_DOCUMENT_KIND.to_owned(),
-        fields: BTreeMap::from([
+    let skip_res = secret_file_from_document(&pulled_document(
+        PASSCODE_DOCUMENT_KIND,
+        "",
+        BTreeMap::from([
             ("title".to_owned(), "GitHub".to_owned()),
             ("username".to_owned(), "alice".to_owned()),
         ]),
-        rows: Vec::new(),
-    });
+        Vec::new(),
+    ));
     assert_eq!(skip_res, SecretFileResult::NotAFile);
 }

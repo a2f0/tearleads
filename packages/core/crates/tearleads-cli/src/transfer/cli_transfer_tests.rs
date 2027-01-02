@@ -3,27 +3,20 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 
-use tearleads_host::identity_index::SavedIdentity;
-use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::MemoryKeychain;
 use tearleads_host::targets::TargetName;
-use zeroize::Zeroizing;
 
 use crate::args::GlobalOptions;
+use crate::cli_online_sync_tests::make_loopback_env;
 use crate::cli_transfer_mock_server::TransferMockServer;
 use crate::cmd_keepass_export::{KeepassCommandArgs, run_export_keepass_with_kdf};
 use crate::error::CliError;
 use crate::io_ctx::CliEnv;
-use crate::keepass::{
-    KeepassCredentials, KeepassCustomField, KeepassOutputEntry, KeepassOutputGroup,
-    KeepassWriteOptions, read_keepass_database, write_keepass_database,
-};
-use crate::keepass_tests::FAST_TEST_KDF;
-use crate::online_sync_mock_crypto::{ORG_TEAM, USER_ID};
+use crate::keepass::{KeepassOutputGroup, KeepassWriteOptions, write_keepass_database};
+use crate::keepass_tests::{FAST_TEST_KDF, custom_field, first, login, open_with};
+use crate::online_sync_mock_crypto::ORG_TEAM;
 use crate::runner::run_cli;
-use crate::test_support::{
-    LoopbackHttpFactory, MockIo, TempDirGuard, argv, env_with_keys, make_identity,
-};
+use crate::test_support::{LoopbackHttpFactory, MockIo, TempDirGuard, argv, assert_refused};
 use crate::trace::Tracer;
 
 fn make_transfer_env(
@@ -31,25 +24,7 @@ fn make_transfer_env(
     server: &TransferMockServer,
     fill: u8,
 ) -> Result<CliEnv<MemoryKeychain, LoopbackHttpFactory>, CliError> {
-    let id = make_identity(fill)?;
-    let key_store = RecoveryKeyStore::new(MemoryKeychain::default());
-    let _ = key_store.save_identity(
-        TargetName::Development,
-        SavedIdentity {
-            signing_fingerprint: id.fingerprint,
-            user_id: USER_ID.to_owned(),
-            label: Some("alice".to_owned()),
-        },
-        &Zeroizing::new(id.phrase),
-    )?;
-    Ok(env_with_keys(
-        key_store,
-        LoopbackHttpFactory {
-            loopback_origin: server.origin.clone(),
-            expected_origin: TargetName::Development.api_origin().to_owned(),
-        },
-        data_dir,
-    ))
+    Ok(make_loopback_env(data_dir, &server.origin, fill)?.0)
 }
 
 /// A signed-in account of the development environment on a mock server.
@@ -64,9 +39,7 @@ impl TransferBench {
     pub(crate) fn start(fill: u8, name: &str) -> Result<Self, CliError> {
         let server =
             TransferMockServer::start(fill, TargetName::Development.api_origin().to_owned())?;
-        let tmp = TempDirGuard::new(name)?;
-        let data_dir = tmp.path().join("data");
-        fs::create_dir_all(&data_dir)?;
+        let (tmp, data_dir) = TempDirGuard::with_data_dir(name)?;
         let env = make_transfer_env(Some(data_dir.clone()), &server, fill)?;
         Ok(Self {
             env,
@@ -205,47 +178,37 @@ fn assert_matrix_secrets_guards(bench: &mut TransferBench, src_s: &str, dest_s: 
 }
 
 fn sample_keepass_upload_tree() -> KeepassOutputGroup {
+    let mut entry = login(
+        "Root Login",
+        "root@example.com",
+        "root-password-1",
+        "https://root.example",
+    );
+    entry.notes = "primary note".to_owned();
+    entry.tags = vec!["core".to_owned()];
+    entry.expires_at = Some("2028-03-15T00:00:00.000Z".to_owned());
+    entry.created_at = Some("2026-04-01T12:00:00.000Z".to_owned());
+    entry.custom_fields = vec![
+        custom_field(
+            "otp",
+            "otpauth://totp/Root:alice?secret=JBSWY3DPEHPK3PXP",
+            true,
+        ),
+        custom_field("Recovery PIN", "8844", true),
+    ];
     KeepassOutputGroup {
         id: None,
         name: "My Vault".to_owned(),
-        entries: vec![KeepassOutputEntry {
-            id: None,
-            title: "Root Login".to_owned(),
-            username: "root@example.com".to_owned(),
-            password: "root-password-1".to_owned(),
-            url: "https://root.example".to_owned(),
-            notes: "primary note".to_owned(),
-            tags: vec!["core".to_owned()],
-            expires_at: Some("2028-03-15T00:00:00.000Z".to_owned()),
-            created_at: Some("2026-04-01T12:00:00.000Z".to_owned()),
-            custom_fields: vec![
-                KeepassCustomField {
-                    name: "otp".to_owned(),
-                    value: "otpauth://totp/Root:alice?secret=JBSWY3DPEHPK3PXP".to_owned(),
-                    protected: true,
-                },
-                KeepassCustomField {
-                    name: "Recovery PIN".to_owned(),
-                    value: "8844".to_owned(),
-                    protected: true,
-                },
-            ],
-        }],
+        entries: vec![entry],
         groups: vec![KeepassOutputGroup {
             id: None,
             name: "Ops".to_owned(),
-            entries: vec![KeepassOutputEntry {
-                id: None,
-                title: "SSH Bastion".to_owned(),
-                username: "ops".to_owned(),
-                password: "bastion-secret".to_owned(),
-                url: "ssh://bastion.example".to_owned(),
-                notes: String::new(),
-                tags: Vec::new(),
-                expires_at: None,
-                created_at: None,
-                custom_fields: Vec::new(),
-            }],
+            entries: vec![login(
+                "SSH Bastion",
+                "ops",
+                "bastion-secret",
+                "ssh://bastion.example",
+            )],
             groups: Vec::new(),
         }],
     }
@@ -264,29 +227,27 @@ fn assert_keepass_pre_auth_guards(bench: &mut TransferBench, in_s: &str, kf_s: &
     assert_eq!(bench.server.counts(), (0, 0, 0));
 
     let mut piped_io = MockIo::new();
-    assert!(
-        run_cli(
-            &argv(&["restore-keepass", in_s, "--key-stdin"]),
-            &mut bench.env,
-            &mut piped_io
-        )
-        .err()
-        .is_some_and(|e| e.to_string().contains("needs a terminal"))
-    );
-    assert!(
-        run_cli(
-            &argv(&["export-keepass", out_s, "--key-stdin"]),
-            &mut bench.env,
-            &mut piped_io
-        )
-        .err()
-        .is_some_and(|e| e.to_string().contains("needs a terminal"))
-    );
+    for (command, file, secrets) in [
+        (
+            "restore-keepass",
+            in_s,
+            "the recovery key and then the master password",
+        ),
+        (
+            "export-keepass",
+            out_s,
+            "the recovery key and then the new master password",
+        ),
+    ] {
+        let args = argv(&[command, file, "--key-stdin"]);
+        let err = run_cli(&args, &mut bench.env, &mut piped_io).err();
+        assert_refused(
+            err.as_ref(),
+            &format!("{command} --key-stdin reads {secrets}, so it needs a terminal"),
+        );
+    }
 
-    let mut mismatch_io = MockIo::new();
-    mismatch_io.is_tty = true;
-    mismatch_io.secrets.push_back("first-pw".to_owned());
-    mismatch_io.secrets.push_back("second-pw".to_owned());
+    let mut mismatch_io = MockIo::on_terminal(&["first-pw", "second-pw"], &[]);
     assert!(
         bench
             .run(&mut mismatch_io, &["export-keepass", out_s])
@@ -314,7 +275,7 @@ fn restore_and_export_keepass_roundtrip_and_guards_end_to_end() -> Result<(), Cl
             kdf: FAST_TEST_KDF,
         },
     )
-    .map_err(|e| CliError::Runtime(e.to_string()))?;
+    .map_err(CliError::runtime)?;
     fs::write(&in_kdbx, in_bytes)?;
 
     let in_s = in_kdbx.to_string_lossy().into_owned();
@@ -343,10 +304,7 @@ fn restore_and_export_keepass_roundtrip_and_guards_end_to_end() -> Result<(), Cl
     );
     assert_eq!(bench.server.counts(), (2, 2, 1));
 
-    let mut export_io = MockIo::new();
-    export_io.is_tty = true;
-    export_io.secrets.push_back("new-export-pw".to_owned());
-    export_io.secrets.push_back("new-export-pw".to_owned());
+    let mut export_io = MockIo::on_terminal(&["new-export-pw", "new-export-pw"], &[]);
     let global = GlobalOptions {
         target: TargetName::Development,
         identity: None,
@@ -394,20 +352,10 @@ fn verify_exported_keepass_file(
     kf_bytes: &[u8],
 ) -> Result<(), CliError> {
     let exported_bytes = fs::read(out_kdbx)?;
-    let reopened = read_keepass_database(
-        &exported_bytes,
-        &KeepassCredentials {
-            password: Some("new-export-pw"),
-            key_file: Some(kf_bytes),
-        },
-    )
-    .map_err(|e| CliError::Runtime(e.to_string()))?;
+    let reopened =
+        open_with(&exported_bytes, "new-export-pw", Some(kf_bytes)).map_err(CliError::runtime)?;
     assert_eq!(reopened.name, "Team Vault");
-    let root_entry = reopened
-        .root
-        .entries
-        .first()
-        .ok_or_else(|| CliError::Runtime("missing root entry".to_owned()))?;
+    let root_entry = first(&reopened.root.entries, "root entry")?;
     assert_eq!(root_entry.title, "Root Login");
     assert_eq!(root_entry.username, "root@example.com");
     assert_eq!(root_entry.password, "root-password-1");
@@ -430,11 +378,7 @@ fn verify_exported_keepass_file(
             .iter()
             .any(|f| f.name == "Recovery PIN" && f.value == "8844" && f.protected)
     );
-    let ops = reopened
-        .root
-        .groups
-        .first()
-        .ok_or_else(|| CliError::Runtime("missing Ops group".to_owned()))?;
+    let ops = first(&reopened.root.groups, "Ops group")?;
     assert_eq!(ops.name, "Ops");
     assert_eq!(
         ops.entries

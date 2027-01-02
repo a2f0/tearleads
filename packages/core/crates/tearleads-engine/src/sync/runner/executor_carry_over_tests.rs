@@ -11,6 +11,7 @@ use tearleads_core::pqc::ml_dsa87_keygen;
 use crate::sync::hex_lower;
 use crate::sync::mutations::author::UserEncryptionTarget;
 use crate::sync::runner::fixtures::note_executor;
+use crate::test_support::read_from_the_start;
 
 const PEER: &str = "u-peer";
 
@@ -40,7 +41,8 @@ fn the_key_of_known_devices_is_taken_over_unless_a_newer_one_is_there() {
         devices: Vec::new(),
         key_epoch_fingerprints: vec!["e".repeat(64), "f".repeat(64)],
     };
-    prev.register_trusted_user_chain(&root_key, devices)
+    let devices = read_from_the_start(devices, &["1".repeat(64)]);
+    prev.register_synced_user_chain(&root_key, &devices)
         .unwrap();
     prev.register_user_target(key_of_peer(2));
 
@@ -50,7 +52,7 @@ fn the_key_of_known_devices_is_taken_over_unless_a_newer_one_is_there() {
             next.register_user_target(key_of_peer(epoch));
         }
         next.carry_over_caches_from(&prev);
-        assert!(next.trusted_user_chain(PEER).is_some());
+        assert!(next.trusted_user_chains.contains_key(PEER));
         let held = next.user_targets().get(PEER).unwrap();
         assert_eq!(held.user_key_epoch, expected, "{own:?}");
     }
