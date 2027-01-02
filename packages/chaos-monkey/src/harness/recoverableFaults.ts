@@ -42,12 +42,12 @@ export async function verifyWorldState(state: ChaosState): Promise<void> {
   for (const document of state.documents.values()) {
     await expectAccess(state.world, document, isOffline);
   }
+  const notes = [
+    ...state.documents.values(),
+    ...state.purged.documents.values(),
+  ];
   for (const removed of state.users.flatMap((user) => user.removedDevices)) {
-    for (const documents of [state.documents, state.purged.documents]) {
-      for (const document of documents.values()) {
-        await expectStaysRemoved(state.world, document, removed);
-      }
-    }
+    await expectStaysRemoved(state.world, notes, removed);
   }
   for (const folder of state.purged.folders.values()) {
     await expectFolderGone(state.world, folder, isOffline);

@@ -92,6 +92,15 @@ test("the first device can go too, and one can remove itself", async () => {
       ADD_PHONE,
       { by: "bob-device-3", device: "bob-device-3", kind: "removeDevice" },
       edit("alice", "after both\n"),
+      // This is for Bob by name, so the one that is left needs his newest key.
+      { actor: "alice", folder: "Aux", kind: "shareWithUser", user: "bob" },
+      {
+        actor: "alice",
+        document: "note-2",
+        folder: "Aux",
+        kind: "createDocument",
+        line: "for bob\n",
+      },
       VERIFY,
     );
     expect(namedUser(state, "bob").devices.map(({ label }) => label)).toEqual([
@@ -101,19 +110,36 @@ test("the first device can go too, and one can remove itself", async () => {
 }, 120_000);
 
 test("a device that is still signed in does not count as removed", async () => {
-  await withPhone(async ({ documents, world }, apply) => {
+  await withPhone(async ({ documents, world }) => {
     const note = named(documents, "note-1");
     const bob = world.allUsers.find(({ name }) => name === "bob");
     const phone = bob?.devices[1];
     if (!bob || !phone) throw new Error("expected bob's phone");
     const textsBefore = world.model.allTextsVisibleWithoutAccess(bob.userId);
     const removed = { device: phone, textsBefore };
-    await expect(expectStaysRemoved(world, note, removed)).rejects.toThrow(
-      "isSignedOut",
+    const check = () => expectStaysRemoved(world, [note], removed);
+    await expect(check()).rejects.toThrow("signsIn");
+
+    // Nor one that is signed out, but that the server would let in again.
+    await phone.sdk.session.logout();
+    await expect(check()).rejects.toThrow("signsIn");
+  });
+}, 120_000);
+
+test("a removed device that shows something newer fails the check", async () => {
+  await withPhone(async ({ documents, world }, apply) => {
+    const note = named(documents, "note-1");
+    await apply(
+      edit("alice", "newer\n"),
+      VERIFY,
+      { by: "bob", device: PHONE, kind: "removeDevice" },
+      VERIFY,
     );
-    await apply(edit("alice", "newer\n"), VERIFY);
-    await expect(expectStaysRemoved(world, note, removed)).rejects.toThrow(
-      "leaked",
-    );
+    const [phone] = world.allUsers.flatMap((user) => user.removedDevices);
+    if (!phone) throw new Error("expected the removed phone");
+    const textsBefore = new Map([[note.documentId, ["seed-0\n"]]]);
+    await expect(
+      expectStaysRemoved(world, [note], { ...phone, textsBefore }),
+    ).rejects.toThrow("leaked");
   });
 }, 120_000);

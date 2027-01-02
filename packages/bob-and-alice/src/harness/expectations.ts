@@ -9,6 +9,7 @@ import { reportOldText } from "./oldTextReport";
 import { addsOnly } from "./refusedEdits";
 import { trace } from "./trace";
 import type { SharedDocument, World } from "./world";
+import { installsOf } from "./worldHelpers";
 
 /**
  * Fails if `text` is neither one of those that `device` `mayHave`, nor one of its
@@ -147,7 +148,7 @@ export async function expectAccess(
 /** An honest API must never trip a device's trust-boundary checks. */
 export function expectNoSecurityIncidents(world: World): void {
   for (const user of world.allUsers) {
-    for (const device of user.devices) {
+    for (const device of installsOf(user)) {
       expect({ device: device.label, incidents: device.incidents }).toEqual({
         device: device.label,
         incidents: [],

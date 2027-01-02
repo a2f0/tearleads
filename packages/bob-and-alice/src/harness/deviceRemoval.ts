@@ -32,7 +32,9 @@ async function isSignedOut(device: Device): Promise<boolean> {
 /**
  * `by`, another install of `user` or `device` itself, takes `device` off the
  * account. It goes on running, and online, as a stolen one would. The user has a
- * new key from then on that `device` did not have.
+ * new key from then on that none of their installs had. `by` holds it at once if it
+ * stays. The others get it with their next sign-in or once they need it to read
+ * something, which `expectAccess` shows.
  */
 export async function removeDevice(
   world: World,
@@ -43,7 +45,7 @@ export async function removeDevice(
   trace("removeDevice");
   const index = user.devices.indexOf(device);
   if (index < 0) throw new Error("Device does not belong to this user");
-  const known = userKeys(device);
+  const known = new Set(user.devices.flatMap(userKeys));
   const outcome = await by.sdk.devices.remove(enrolledDeviceId(device));
   if (outcome.status !== "removed") {
     throw by.failure(`could not remove ${device.label}: ${outcome.status}`);
@@ -53,11 +55,11 @@ export async function removeDevice(
   user.removedDevices.push({ device, textsBefore });
   if (by !== device) {
     await by.idle();
-    const [newest] = userKeys(by);
-    expect({
+    const hasNewKey = userKeys(by).some((key) => !known.has(key));
+    expect({ device: by.label, hasNewKey }).toEqual({
       device: by.label,
-      hasNewKey: newest !== undefined && !known.includes(newest),
-    }).toEqual({ device: by.label, hasNewKey: true });
+      hasNewKey: true,
+    });
   }
   device.setOnline(true);
   await until(
@@ -67,29 +69,26 @@ export async function removeDevice(
 }
 
 /**
- * A removed device cannot sign in, and has nothing of `document` that was written
- * after its removal. It may still have what its user could read before, and its
- * own edits that it had not sent.
+ * A removed device cannot sign in again, and has nothing of `documents` that was
+ * written after its removal. It may still have what its user could read before,
+ * and its own edits that it had not sent.
  */
 export async function expectStaysRemoved(
   world: World,
-  document: SharedDocument,
+  documents: readonly SharedDocument[],
   { device, textsBefore }: RemovedDevice,
 ): Promise<void> {
-  const { documentId } = document;
-  const { containerIds } = world.documentRef(document);
-  await readText(device, { containerIds, documentId }).catch(() => null);
-  const text = await localDocumentText(device, documentId);
-  trace(`${device.label} removed read=${text}`);
-  assertNoLeak(
-    world,
-    document,
-    device,
-    text,
-    textsBefore.get(documentId) ?? [],
-  );
   expect({
     device: device.label,
     isSignedOut: await isSignedOut(device),
-  }).toEqual({ device: device.label, isSignedOut: true });
+    signsIn: await device.sdk.session.login(),
+  }).toEqual({ device: device.label, isSignedOut: true, signsIn: false });
+  for (const document of documents) {
+    const { documentId } = document;
+    await readText(device, world.documentRef(document)).catch(() => null);
+    const text = await localDocumentText(device, documentId);
+    trace(`${device.label} removed read=${text}`);
+    const mayHave = textsBefore.get(documentId) ?? [];
+    assertNoLeak(world, document, device, text, mayHave);
+  }
 }
