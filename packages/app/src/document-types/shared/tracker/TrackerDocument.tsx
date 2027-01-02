@@ -82,10 +82,13 @@ function TrackerEditEntryList<Row extends TrackerRow, QuickEntry>(
     TrackerDocumentProps<Row, QuickEntry>,
     | "disabled"
     | "editActionId"
+    | "graph"
     | "isEditing"
+    | "onEnterEdit"
     | "onToggleEditing"
     | "ready"
     | "renderDocumentFields"
+    | "renderReadTable"
   > & {
     controlsDisabled: boolean;
     editingRowId: string | null;
@@ -260,14 +263,12 @@ export function TrackerDocument<Row extends TrackerRow, QuickEntry>(
           entryPending={entryPending}
           listLabel={listLabel}
           onAddRow={onAddRow}
-          onEnterEdit={onEnterEdit}
           onPendingChange={onPendingChange}
           onRemoveRow={params.onRemoveRow}
           onUpdateRow={params.onUpdateRow}
           renderEditRow={params.renderEditRow}
           renderQuickAdd={renderQuickAdd}
           renderReadRow={params.renderReadRow}
-          renderReadTable={renderReadTable}
           resolveRowWriter={resolveRowWriter}
           rows={rows}
         />

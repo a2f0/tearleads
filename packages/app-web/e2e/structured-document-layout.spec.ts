@@ -1,4 +1,4 @@
-import type { Locator } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
 import { measureAttached } from "./domMeasure";
 import { startNewDocument } from "./newDocument";
@@ -8,7 +8,7 @@ import { openWindowedDesktop } from "./windowedDesktop";
  * Geometry for structured-document responsive property sheets
  * (`StructuredDocumentFields.css`). Read-only property sheets reflow across
  * wide tablet/desktop panes and floating windows so multi-property documents
- * (Vehicle, Eyeglass Prescription, Credit Card) avoid single-column left-rail
+ * (Vehicle, Eyeglass Prescription, Appliance) avoid single-column left-rail
  * sprawl, while collapsing cleanly to one column on phones with no overflow.
  */
 
@@ -20,6 +20,9 @@ interface Rect {
   readonly top: number;
   readonly width: number;
 }
+
+const SAMPLE_AVATAR_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#3f6d54"/></svg>';
 
 async function readRects(
   label: string,
@@ -64,12 +67,34 @@ async function readThreeRects(
   }
   return [first, second, third];
 }
+
 async function readRect(label: string, locator: Locator): Promise<Rect> {
   const [rect] = await readRectTuple(label, locator, 1);
   if (!rect) {
     throw new Error(`Expected 1 rect for ${label}.`);
   }
   return rect;
+}
+
+async function openExplorerWindow(page: Page): Promise<Locator> {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await openWindowedDesktop(page);
+
+  const pane = page.locator(".pane:not(.pane-hidden)").first();
+  await expect(pane).toBeVisible({ timeout: 30_000 });
+  await expect(pane.locator(".pane-footer")).toBeVisible();
+  await page
+    .waitForLoadState("networkidle", { timeout: 2_000 })
+    .catch(() => {});
+  await pane.getByRole("button", { name: "Menu" }).click();
+  await page
+    .locator(".menu")
+    .getByRole("button", { name: "Explorer", exact: true })
+    .click();
+
+  const explorerWindow = pane.locator(".window").last();
+  await expect(explorerWindow).toBeVisible();
+  return explorerWindow;
 }
 
 test("vehicle property sheet uses side-by-side sections on tablet landscape and desktop, and stacks on phone", async ({
@@ -149,23 +174,7 @@ test("vehicle property sheet uses side-by-side sections on tablet landscape and 
 test("eyeglass prescription compares OD and OS side-by-side in a desktop window", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await openWindowedDesktop(page);
-
-  const pane = page.locator(".pane:not(.pane-hidden)").first();
-  await expect(pane).toBeVisible({ timeout: 30_000 });
-  await expect(pane.locator(".pane-footer")).toBeVisible();
-  await page
-    .waitForLoadState("networkidle", { timeout: 2_000 })
-    .catch(() => {});
-  await pane.getByRole("button", { name: "Menu" }).click();
-  await page
-    .locator(".menu")
-    .getByRole("button", { name: "Explorer", exact: true })
-    .click();
-
-  const explorerWindow = pane.locator(".window").last();
-  await expect(explorerWindow).toBeVisible();
+  const explorerWindow = await openExplorerWindow(page);
   await startNewDocument(explorerWindow, "Eyeglass Prescription");
   await explorerWindow.getByLabel("Patient Name").fill("Alex Rivera");
   await explorerWindow.getByLabel("Right (OD) Sphere").fill("-2.25");
@@ -229,4 +238,69 @@ test("appliance places leading avatar left of flat multi-column properties on wi
     .locator(".structured-document")
     .evaluate((el) => el.scrollWidth - el.clientWidth);
   expect(overflow).toBeLessThanOrEqual(1);
+});
+
+test("avatar crop dialog portals outside section/lead containers to cover its shell or window region", async ({
+  page,
+}) => {
+  // Routed tablet: Vehicle's avatar sits inside a section query container;
+  // opening the crop editor must cover the full `.routed-pane`.
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.goto("/app/explorer");
+  await startNewDocument(page, "Vehicle");
+
+  await page.getByLabel("Set Avatar", { exact: true }).setInputFiles({
+    buffer: Buffer.from(SAMPLE_AVATAR_SVG),
+    mimeType: "image/svg+xml",
+    name: "vehicle.svg",
+  });
+
+  const routedDialog = page.getByRole("dialog", { name: "Set Avatar" });
+  await expect(routedDialog).toBeVisible();
+  const routedDialogBox = await readRect("routed avatar dialog", routedDialog);
+  const routedPaneBox = await readRect(
+    "routed pane",
+    page.locator(".routed-pane"),
+  );
+  // Not trapped inside the section card: fills the entire routed shell.
+  expect(routedDialogBox.left).toBeCloseTo(routedPaneBox.left, 0);
+  expect(routedDialogBox.right).toBeCloseTo(routedPaneBox.right, 0);
+  expect(routedDialogBox.top).toBeCloseTo(routedPaneBox.top, 0);
+  expect(routedDialogBox.bottom).toBeCloseTo(routedPaneBox.bottom, 0);
+  expect(
+    await routedDialog.evaluate((el) =>
+      el.closest(".structured-document-section"),
+    ),
+  ).toBeNull();
+  await routedDialog.getByRole("button", { name: "Cancel" }).click();
+
+  // Windowed desktop: Appliance's avatar sits inside the lead-band query
+  // container; opening the crop editor must cover `.window-body-content`.
+  const explorerWindow = await openExplorerWindow(page);
+  await startNewDocument(explorerWindow, "Appliance");
+
+  await explorerWindow.getByLabel("Set Avatar", { exact: true }).setInputFiles({
+    buffer: Buffer.from(SAMPLE_AVATAR_SVG),
+    mimeType: "image/svg+xml",
+    name: "appliance.svg",
+  });
+
+  const windowDialog = explorerWindow.getByRole("dialog", {
+    name: "Set Avatar",
+  });
+  await expect(windowDialog).toBeVisible();
+  const windowDialogBox = await readRect("window avatar dialog", windowDialog);
+  const windowContentBox = await readRect(
+    "window content section",
+    explorerWindow.locator(".window-body-content"),
+  );
+  expect(windowDialogBox.left).toBeCloseTo(windowContentBox.left, 0);
+  expect(windowDialogBox.right).toBeCloseTo(windowContentBox.right, 0);
+  expect(windowDialogBox.top).toBeCloseTo(windowContentBox.top, 0);
+  expect(windowDialogBox.bottom).toBeCloseTo(windowContentBox.bottom, 0);
+  expect(
+    await windowDialog.evaluate((el) =>
+      el.closest(".structured-document-lead-band"),
+    ),
+  ).toBeNull();
 });

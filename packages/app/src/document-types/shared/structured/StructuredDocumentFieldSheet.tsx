@@ -96,10 +96,7 @@ function StructuredDocumentSectionCard<Key extends string, Item>(params: {
   return (
     <section
       aria-labelledby={headingId}
-      className={classNames(
-        "structured-document-section",
-        Boolean(leading) && "structured-document-section--with-leading",
-      )}
+      className="structured-document-section"
     >
       {leading ? (
         <div className="structured-document-section-layout">
