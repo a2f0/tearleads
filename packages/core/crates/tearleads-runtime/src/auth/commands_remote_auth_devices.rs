@@ -10,8 +10,7 @@ use tearleads_engine::auth::device_enrollment::{
 };
 use tearleads_engine::auth::device_keys::UserDeviceDescriptor;
 use tearleads_engine::auth::device_management::{
-    DeviceFieldUpdate, UpdateUserDeviceFieldInput, UpdateUserDeviceFieldOutcome,
-    update_user_device_field,
+    DeviceFieldUpdate, DeviceListChange, UpdateUserDeviceFieldOutcome, update_user_device_field,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::json_obj;
@@ -31,8 +30,7 @@ pub(crate) fn install_zeroized_user_epochs(
     secrets: &[Zeroizing<[u8; 32]>],
 ) -> Result<(), SyncError> {
     if let Some(exec) = executor {
-        let raw = Zeroizing::new(secrets.iter().map(|s| **s).collect::<Vec<[u8; 32]>>());
-        let _ = install_user_key_epochs_into_executor(exec, user_id, chain_state_hash, &raw)?;
+        let _ = install_user_key_epochs_into_executor(exec, user_id, chain_state_hash, secrets)?;
     }
     Ok(())
 }
@@ -165,15 +163,15 @@ pub(crate) fn execute_device_field_update<H: EngineHostCallbacks>(
                 ctx.client,
                 crypto,
                 ctx.rng,
-                UpdateUserDeviceFieldInput {
+                &DeviceListChange {
                     user_id,
                     root_signing_public_key,
                     root_recovery_public_key,
                     actor: signer.actor(),
-                    target_device_id,
-                    update,
                     now_iso: ctx.now_iso,
                 },
+                target_device_id,
+                update,
             )?;
             Ok((
                 field_update_json(outcome),

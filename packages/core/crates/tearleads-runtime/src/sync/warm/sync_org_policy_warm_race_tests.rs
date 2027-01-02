@@ -11,7 +11,6 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_core::canonical::StringSet;
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_engine::auth::register_policies::{
     BuiltPrincipalPolicy, RegistrationAuthorContext, build_founding_principal_policies,
@@ -67,19 +66,14 @@ impl IdentityFixture {
     }
 
     pub(super) fn pin(&self) -> TrustedUserIdentityPin {
-        TrustedUserIdentityPin {
-            identity_trust_domain: "https://api.tearleads.test".to_owned(),
-            user_id: self.user_id.clone(),
-            format_version: 1,
-            signing_suite: "ML-DSA-87".to_owned(),
-            signing_public_key: encode_canonical_base64(&self.sign_pk),
-            signing_key_fingerprint: self.sign_fp.clone(),
-            encapsulation_suite: "ML-KEM-1024".to_owned(),
-            encapsulation_public_key: encode_canonical_base64(&self.rec_pk),
-            encapsulation_key_fingerprint: self.rec_fp.clone(),
-            provenance: IdentityPinProvenance::Link,
-            first_seen_at: "2026-04-01T00:00:00.000Z".to_owned(),
-        }
+        TrustedUserIdentityPin::of_root_keys(
+            "https://api.tearleads.test",
+            &self.user_id,
+            &self.sign_pk,
+            &self.rec_pk,
+            IdentityPinProvenance::Link,
+            "2026-04-01T00:00:00.000Z",
+        )
     }
 }
 

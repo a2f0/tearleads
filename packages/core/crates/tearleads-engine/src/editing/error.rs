@@ -66,6 +66,12 @@ pub enum EditingError {
     },
 }
 
+impl tearleads_client::repos::SavepointError for EditingError {
+    fn is_storage_full(&self) -> bool {
+        Self::is_storage_full(self)
+    }
+}
+
 impl EditingError {
     /// Returns `true` when this error stems from exhausted local disk space or
     /// browser storage quota.

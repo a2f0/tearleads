@@ -10,7 +10,6 @@ use tearleads_core::keying::device::progress::{ChainDevice, HeldSigningKey, User
 use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::keying::{Obligations, read_artifact};
 
-use super::device_chain_pins::RootPinPolicy;
 pub use super::device_chain_pins::self_pin_root_identity;
 use super::device_chain_read_step::DeviceChainReadStep;
 
@@ -42,6 +41,18 @@ pub struct VerifiedDeviceChainSnapshot {
 }
 
 impl VerifiedDeviceChainSnapshot {
+    /// The version of the newest state.
+    pub(super) fn version(&self) -> Result<u32, SyncError> {
+        u32::try_from(self.checkpoint.version)
+            .map_err(|_| SyncError::protocol("checkpoint version out of u32 range"))
+    }
+
+    /// Whether the newest state lists `device_id` as one of the user's devices.
+    pub(super) fn has_active(&self, device_id: &str) -> bool {
+        let mut devices = self.chain.devices.iter();
+        devices.any(|d| d.device_id == device_id && d.active)
+    }
+
     /// Borrows this snapshot as [`PreviousChainContext`] for authoring a transition.
     #[must_use]
     pub fn as_previous_context(&self) -> PreviousChainContext<'_> {
@@ -79,79 +90,8 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    fetch_optional_verified_device_chain_inner(
-        storage,
-        client,
-        &DeviceChainReadTarget {
-            user_id,
-            root_signing_public_key,
-            root_recovery_public_key,
-        },
-        now_iso,
-        RootPinPolicy::RequirePinned,
-        true,
-    )
-}
-
-/// Fetches and cryptographically verifies the user's device chain against any
-/// stored `user_device_chain_checkpoints` row WITHOUT mutating SQLite, so
-/// `finish_device_pairing` can verify chain membership and unwrap user keys
-/// before committing the root pin, checkpoint, and enrollment atomically in a
-/// single `SAVEPOINT`. If a `trusted_user_identity_pins` row already exists for
-/// `(api_origin, user_id)`, the supplied root keys must still match it.
-pub(crate) fn fetch_optional_verified_device_chain_unpersisted<S, H, K>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    user_id: &str,
-    root_signing_public_key: &[u8],
-    root_recovery_public_key: &[u8],
-    now_iso: &str,
-) -> Result<Option<VerifiedDeviceChainSnapshot>, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    fetch_optional_verified_device_chain_inner(
-        storage,
-        client,
-        &DeviceChainReadTarget {
-            user_id,
-            root_signing_public_key,
-            root_recovery_public_key,
-        },
-        now_iso,
-        RootPinPolicy::AllowUnpinnedForPairing,
-        false,
-    )
-}
-
-struct DeviceChainReadTarget<'a> {
-    user_id: &'a str,
-    root_signing_public_key: &'a [u8],
-    root_recovery_public_key: &'a [u8],
-}
-
-fn fetch_optional_verified_device_chain_inner<S, H, K>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    target: &DeviceChainReadTarget<'_>,
-    now_iso: &str,
-    pin_policy: RootPinPolicy,
-    persist_checkpoint: bool,
-) -> Result<Option<VerifiedDeviceChainSnapshot>, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let mut step = DeviceChainReadStep::new(
-        target.user_id,
-        target.root_signing_public_key,
-        target.root_recovery_public_key,
-        pin_policy,
-        persist_checkpoint,
-    );
+    let mut step =
+        DeviceChainReadStep::pinned(user_id, root_signing_public_key, root_recovery_public_key);
     run_verified_read(&mut step, storage, client, now_iso)
 }
 

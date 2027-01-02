@@ -7,8 +7,6 @@ use serde_json::json;
 use tearleads_client::ports::HttpResponse;
 use tearleads_client::repos::org_identity_pins::upsert_org_observed_identity_pin;
 use tearleads_client::schema::ensure_all_client_tables;
-use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
@@ -60,21 +58,14 @@ fn setup_scope_env() -> (
 }
 
 fn pin_org_observed(db: &mut NativeSqliteConnection, fx: &DeviceChainFixture) {
-    let sign_b64 = encode_canonical_base64(&fx.root_sign_pk);
-    let rec_b64 = encode_canonical_base64(&fx.root_rec_pk);
-    let pin = TrustedUserIdentityPin {
-        provenance: tearleads_client::repos::identity_pins::IdentityPinProvenance::Observed,
-        first_seen_at: NOW_ISO.to_owned(),
-        identity_trust_domain: ORIGIN.to_owned(),
-        user_id: fx.user_id.to_owned(),
-        format_version: 1,
-        signing_suite: "ML-DSA-87".to_owned(),
-        signing_public_key: sign_b64,
-        signing_key_fingerprint: hex_lower(&sha256_bytes(&fx.root_sign_pk)),
-        encapsulation_suite: "ML-KEM-1024".to_owned(),
-        encapsulation_public_key: rec_b64,
-        encapsulation_key_fingerprint: hex_lower(&sha256_bytes(&fx.root_rec_pk)),
-    };
+    let pin = TrustedUserIdentityPin::of_root_keys(
+        ORIGIN,
+        fx.user_id,
+        &fx.root_sign_pk,
+        &fx.root_rec_pk,
+        tearleads_client::repos::identity_pins::IdentityPinProvenance::Observed,
+        NOW_ISO,
+    );
     let _ = upsert_org_observed_identity_pin(db, ORG_A, &pin).unwrap();
 }
 

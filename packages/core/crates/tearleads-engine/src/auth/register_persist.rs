@@ -15,7 +15,6 @@ use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
-use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::verdicts::record_committed_seed_progress;
 use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -33,6 +32,7 @@ use crate::sync::SyncError;
 use crate::sync::document_pull::DOCUMENT_VERDICT_JUDGE;
 use crate::sync::local_root_reconcile::organization_root;
 use crate::sync::provenance::access_records::{RawAccessEventRef, extract_access_event_from_raw};
+use crate::sync::remote_reset::run_sync_savepoint;
 use crate::sync::session_root::proof::{
     CreateEventAndBodyWire, record_personal_root_proof_from_event_and_body,
 };
@@ -73,41 +73,15 @@ pub(super) struct OrgBootstrapPersistInput<'a> {
     pub(super) adopt_local_tree: bool,
 }
 
-fn run_bootstrap_savepoint<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    name: &str,
-    abort_msg: &str,
-    f: impl FnOnce(&mut S) -> Result<(), SyncError>,
-) -> Result<(), SyncError> {
-    let mut inner_err: Option<SyncError> = None;
-    let sp_res = run_in_savepoint(storage, name, |tx| {
-        if let Err(err) = f(tx) {
-            inner_err = Some(err);
-            return Err(tearleads_client::repos::RepoError::Conflict(
-                abort_msg.to_owned(),
-            ));
-        }
-        Ok(())
-    });
-    if let Some(err) = inner_err {
-        return Err(err);
-    }
-    sp_res?;
-    Ok(())
-}
-
 /// Atomically persists the verified organization bootstrap rows inside a
 /// single SQLite `SAVEPOINT` for `POST /organizations`.
 pub(super) fn persist_organization_bootstrap<S: StoragePort + ?Sized>(
     storage: &mut S,
     input: &OrgBootstrapPersistInput<'_>,
 ) -> Result<(), SyncError> {
-    run_bootstrap_savepoint(
-        storage,
-        "persist_org_bootstrap",
-        "organization bootstrap persistence aborted",
-        |tx| persist_organization_bootstrap_rows(tx, input),
-    )
+    run_sync_savepoint(storage, "persist_org_bootstrap", |tx| {
+        persist_organization_bootstrap_rows(tx, input)
+    })
 }
 
 /// Atomically persists the verified registration bootstrap inside a single
@@ -116,23 +90,18 @@ pub(super) fn persist_registration_state<S: StoragePort + ?Sized>(
     storage: &mut S,
     input: &RegistrationPersistInput<'_>,
 ) -> Result<(), SyncError> {
-    run_bootstrap_savepoint(
-        storage,
-        "persist_registration",
-        "registration persistence aborted",
-        |tx| {
-            let organization = &input.organization;
-            let _ = persist_genesis_device_enrollment(
-                tx,
-                input.api_origin,
-                organization.founder_user_id,
-                input.root_keys,
-                input.genesis_device,
-                organization.now_iso,
-            )?;
-            persist_organization_bootstrap_rows(tx, organization)
-        },
-    )
+    let organization = &input.organization;
+    run_sync_savepoint(storage, "persist_registration", |tx| {
+        let _ = persist_genesis_device_enrollment(
+            tx,
+            input.api_origin,
+            organization.founder_user_id,
+            input.root_keys,
+            input.genesis_device,
+            organization.now_iso,
+        )?;
+        persist_organization_bootstrap_rows(tx, organization)
+    })
 }
 
 fn persist_organization_bootstrap_rows<S: StoragePort + ?Sized>(

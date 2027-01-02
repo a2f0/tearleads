@@ -362,7 +362,7 @@ fn cache_own_device_labels_decrypts_multi_epoch_and_formats_fallbacks() {
         "trust-1",
         "user-alice",
         &entries,
-        &[&epoch1, &epoch2],
+        &[Zeroizing::new(epoch1), Zeroizing::new(epoch2)],
         "2026-04-12T10:00:00Z",
     )
     .unwrap();
@@ -401,7 +401,7 @@ fn cache_own_device_labels_decrypts_multi_epoch_and_formats_fallbacks() {
         "trust-1",
         "user-alice",
         &cleared_entries,
-        &[&epoch1, &epoch2],
+        &[Zeroizing::new(epoch1), Zeroizing::new(epoch2)],
         "2026-04-12T10:05:00Z",
     )
     .unwrap();

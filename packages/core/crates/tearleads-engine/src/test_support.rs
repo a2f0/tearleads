@@ -50,6 +50,8 @@ mod attachments;
 #[path = "test_support_identity.rs"]
 mod identity;
 
+pub(crate) use self::identity::device_list_change;
+
 pub(crate) use self::attachments::{
     AttachmentBindingIds, AttachmentPlace, DirectContainerAuthFixture, blob_kek_targets_json,
     build_signed_attachment_summary_json,

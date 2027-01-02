@@ -7,7 +7,7 @@ use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, PortError};
 use tearleads_client::repos::org_read_model::find_personal_organization_id;
-use tearleads_engine::auth::device_management::{RemoveUserDeviceInput, remove_user_device};
+use tearleads_engine::auth::device_management::{DeviceListChange, remove_user_device};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
@@ -190,14 +190,14 @@ pub(crate) fn execute_device_removal<H: EngineHostCallbacks>(
         exec.admin,
         crypto,
         exec.rng,
-        &RemoveUserDeviceInput {
+        &DeviceListChange {
             user_id,
             root_signing_public_key,
             root_recovery_public_key,
             actor: signer.actor(),
-            target_device_id,
             now_iso: exec.now_iso,
         },
+        target_device_id,
     )?;
     let mut slices = vec!["runtime", "system-monitor"];
     let mut personal_org_rotated = false;

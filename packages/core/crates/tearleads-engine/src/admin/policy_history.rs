@@ -33,7 +33,7 @@ pub fn principal_history_scope_id(principal_type: &str, principal_id: &str) -> S
 
 /// Request parameters for [`read_principal_history`].
 #[derive(Debug, Clone, Copy)]
-pub struct PrincipalHistoryFetchRequest<'a> {
+pub(crate) struct PrincipalHistoryFetchRequest<'a> {
     /// Owning organization identifier.
     pub organization_id: &'a str,
     /// `"organization"` or `"group"`.
