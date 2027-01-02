@@ -3,10 +3,7 @@ import { watchCoreVerification } from "../../signing/signatureBatch.testFixtures
 import { verifyHistorySignature } from "../../signing/verifiedHistorySignature";
 import { MAX_SIGNATURE_BATCH_ITEMS } from "../../signing/verifyBatch";
 import type { KeyingVerificationResult } from "../core/verificationError";
-import {
-  advanceUserDeviceChain,
-  verifyUserDeviceChain,
-} from "./userDeviceChain";
+import { verifyUserDeviceChain } from "./userDeviceChain";
 import {
   createUserDevices,
   flipLastBase64Byte,
@@ -42,7 +39,7 @@ async function fiveLinkChain() {
   return chain;
 }
 
-/** The chain verified as it was before batching: one link, one signature. */
+/** The chain verified one link, and so one signature, at a time. */
 async function oneLinkAtATime(
   identity: UserRootIdentity,
   links: Links,
@@ -50,7 +47,7 @@ async function oneLinkAtATime(
   let progress: UserDeviceChainProgress | null = null;
   let result = await verifyUserDeviceChain({ identity, links: [] });
   for (const link of links) {
-    result = await advanceUserDeviceChain({ identity, progress, link });
+    result = await verifyUserDeviceChain({ identity, progress, links: [link] });
     if (!result.ok) return result;
     progress = result.value;
   }

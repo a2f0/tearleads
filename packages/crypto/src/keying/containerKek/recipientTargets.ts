@@ -1,26 +1,9 @@
 import { normalizeReferencedPrincipalHead } from "../access/accessEvent";
-import { encodeIfItFits } from "../access/accessWire";
 import { containerKeyingClient } from "../core/containerKeyingClient";
 import { digestHex } from "../core/coreKeying";
-import { ok, toVerificationResult } from "../core/shared";
-import type { KeyingVerificationResult } from "../core/verificationError";
 import type { ReferencedPrincipalHead } from "../principalPolicy/principalPolicyTypes";
-import {
-  containerKekRecipientEvidence,
-  resolveContainerKekPolicyMatches,
-} from "./containerKekEvidence";
-import type {
-  ContainerKekRecipientTarget,
-  DeriveContainerKekRecipientTargetsInput,
-} from "./containerKekTypes";
-import {
-  answerList,
-  answerOf,
-  assertRequestCrosses,
-  kekArtifact,
-  requestFits,
-  targetFromAnswer,
-} from "./containerKekWire";
+import type { ContainerKekRecipientTarget } from "./containerKekTypes";
+import { kekArtifact } from "./containerKekWire";
 
 /*
  * Who a container's key is wrapped to is derived and hashed by
@@ -44,39 +27,6 @@ export function derivePrincipalRecipientKeyEpochId(
     normalizedReference.keyEpoch,
     normalizedReference.stateHash,
   ].join(":");
-}
-
-/**
- * Who a container's key is wrapped to: each user and group it grants
- * directly, and its parent, in the canonical order of their keys.
- */
-export function deriveContainerKekRecipientTargets(
-  input: DeriveContainerKekRecipientTargetsInput,
-): KeyingVerificationResult<readonly ContainerKekRecipientTarget[]> {
-  try {
-    const userRecipientKeys = kekArtifact(input.userRecipientKeys);
-    const inlineEvidence = encodeIfItFits(containerKekRecipientEvidence(input));
-    const evidence =
-      inlineEvidence && requestFits([userRecipientKeys, inlineEvidence])
-        ? inlineEvidence
-        : (input.principalPolicies?.length ?? 0) > 0
-          ? kekArtifact(
-              containerKekRecipientEvidence(input, {
-                resolvedMatches: resolveContainerKekPolicyMatches(
-                  [input.containerManifest],
-                  input.principalPolicies ?? [],
-                ),
-              }),
-            )
-          : kekArtifact(containerKekRecipientEvidence(input));
-    const request = { userRecipientKeys, evidence };
-    assertRequestCrosses(Object.values(request));
-    const { outcome } =
-      containerKeyingClient.deriveContainerKekRecipientTargets(request);
-    return ok(answerList(answerOf(outcome)).map(targetFromAnswer));
-  } catch (error) {
-    return toVerificationResult(error);
-  }
 }
 
 /** The hash a container KEK state commits to as its `keyTargetHash`. */

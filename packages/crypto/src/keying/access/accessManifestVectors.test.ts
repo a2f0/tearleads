@@ -9,7 +9,6 @@ import {
   recordedFrom,
 } from "../core/keyingVectors.testFixtures";
 import { computeAccessManifestHash, verifyAccessManifest } from "./accessEvent";
-import { verifyAccessManifestSnapshot } from "./accessManifestSnapshot";
 import type { AccessManifest } from "./accessManifestTypes";
 import type { VerifyAccessManifestInput } from "./accessManifestVerificationTypes";
 
@@ -405,31 +404,6 @@ const structuralCases: KeyingVectorCase[] = [
   }),
 ];
 
-async function snapshotCases(): Promise<KeyingVectorCase[]> {
-  const expectedManifestHash = await computeAccessManifestHash(
-    manifest as AccessManifest,
-  );
-  const inputs: readonly (readonly [string, unknown])[] = [
-    ["a manifest and its hash", { manifest, expectedManifestHash }],
-    ["another hash", { manifest, expectedManifestHash: hash("00") }],
-    ["no hash", { manifest }],
-    ["a hash that is no string", { manifest, expectedManifestHash: null }],
-    [
-      "a bad manifest and another hash",
-      { manifest: { ...manifest, epoch: 0 }, expectedManifestHash: hash("00") },
-    ],
-    [
-      "an id with a lone surrogate and another hash",
-      {
-        manifest: { ...manifest, objectId: "o\ud800" },
-        expectedManifestHash: hash("00"),
-      },
-    ],
-    ["no manifest", { expectedManifestHash }],
-  ];
-  return namedCases(SNAPSHOT, inputs, (input) => ({ input }));
-}
-
 test("access manifests answer as their recorded vectors say", async () => {
   const verifyCases = (await verifyInputs()).map(([name, input]) => ({
     name: `${VERIFY} of ${name}`,
@@ -443,18 +417,10 @@ test("access manifests answer as their recorded vectors say", async () => {
       "verifyAccessManifest.",
       ...recordedFrom("access", "30a318fc7"),
     ],
-    [...structuralCases, ...(await snapshotCases()), ...verifyCases],
+    [...structuralCases, ...verifyCases],
     {
       [HASH]: (args: { manifest: AccessManifest }) =>
         computeAccessManifestHash(args.manifest),
-      [SNAPSHOT]: async (args: {
-        input: Parameters<typeof verifyAccessManifestSnapshot>[0];
-      }) => {
-        const result = await verifyAccessManifestSnapshot(args.input);
-        if (!result.ok) throw result.error;
-        const { manifest: verified, manifestHash, checkpoint } = result.value;
-        return { manifest: verified, manifestHash, checkpoint };
-      },
       [VERIFY]: async (args: { input: VerifyAccessManifestInput }) => {
         const result = await verifyAccessManifest(args.input);
         if (!result.ok) throw result.error;
@@ -462,5 +428,6 @@ test("access manifests answer as their recorded vectors say", async () => {
         return { manifest: verified, manifestHash, checkpoint };
       },
     },
+    { coreOnly: [SNAPSHOT] },
   );
 });

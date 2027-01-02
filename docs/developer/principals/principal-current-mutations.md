@@ -1,68 +1,33 @@
 # Authoring from current principal policies
 
-The mutation primitives accept current artifacts with their verified policy,
-without manufactured predecessors. Before built-in member addition/removal and
-group [grant](../../glossary/access.md#grant) revocation, the engine [verifies
-the histories](./principal-history-recovery.md) of the [current
-policies](./current-principal-consumers.md) that they build on. The exact
+The engine authors every change of a group, together with the entry of the
+[organization](../../glossary/principals.md#organization)'s directory that goes
+with it. It builds on the [current policies](./current-principal-consumers.md)
+whose [histories it has verified](./principal-history-recovery.md). The exact
 [compound receipt](./principal-policy-outcomes.md) settles the change.
 
-[`verifyPrincipalPolicyCurrentSuccessor`](../../../packages/crypto/src/keying/principalPolicyCurrent/principalPolicyCurrentSuccessor.ts)
-verifies exactly one signed successor of a
-[`VerifiedPrincipalPolicyCurrent`](../../../packages/crypto/src/keying/principalPolicy/principalPolicyTypes.ts)
-issued by the local crypto verifier. It checks scope, consecutive version and
-predecessor hash, signing identity, authorization, key rotation,
-projection/grant commitments, payload and
-[member envelopes](../../glossary/keys.md#member-envelope). The caller supplies
-trusted signing keys and already verified external authority. A server-provided
-[head](../../glossary/sync.md#head) or a serialized copy of a policy is
-insufficient: recover and verify history locally before using this operation.
+[`author_group_commit`](../../../packages/core/crates/tearleads-engine/src/admin/group_commit.rs)
+signs all policies of a change together: the next one of the group, the entry in
+[Members](../../glossary/principals.md#organization-members-group) that a new
+person may need, and the directory with the new
+[heads](../../glossary/sync.md#head). It reads the current policies from the
+local store, which holds only what this device has verified or signed, and finds
+each by its state hash: the caller names the organization's, and the signed
+directory names the groups'. It does not use the network.
 
-The verifier privately retains the last accepted external-authority citation,
-even when later entries omit that citation and it is absent from the selected
-history. A successor cannot cite an older
-[Admins](../../glossary/principals.md#organization-admins-group) head by following
-an uncited state. History reference selection preserves this private value.
-Public result fields and inputs can be inspected, but modifying them cannot
-replace the privately owned predecessor or its remembered authority. Inputs are
-owned before asynchronous verification.
+[`sign_principal_policy_request`](../../../packages/core/crates/tearleads-engine/src/admin/policy_mutations.rs)
+derives the roots that a state commits to from its members,
+[grants](../../glossary/access.md#grant), payload and
+[member envelopes](../../glossary/keys.md#member-envelope), and signs the state.
+It refuses to follow a state if this device has verified a newer one. The API
+verifies the request again and commits it against the current policy heads.
+[`assert_principal_policy_mutation_receipt`](../../../packages/core/crates/tearleads-engine/src/admin/policy_mutations.rs)
+then compares the head in the answer with the one that was signed.
 
-A successful result retains only its direct predecessor and successor. Repeated
-calls do not accumulate complete history. This result does not advance durable
-[checkpoints](../../glossary/sync.md#checkpoint), publish a resumable prefix, or
-prove arbitrary older citations. Callers must retain or recover the evidence
-those operations need and apply the atomic checkpoint and acknowledgement rules;
-in particular, admit the acknowledged successor before another mutation. A
-checkpoint older than the retained predecessor needs additional verified
-history; the two-entry result alone cannot advance it.
-
-The SDK request builders can accept this verified current evidence and a lifetime
-guard.
-[`verifyPrincipalPolicyCurrentMutation`](../../../packages/crypto/src/keying/principalPolicyCurrent/principalPolicyCurrentMutation.ts)
-binds the group's artifacts to the crypto verifier's private snapshot and checks
-the next signer at the selected external authority, including its remembered
-authority floor. Copied public verification objects are refused. Builders own
-mutable inputs before yielding, check the supplied local checkpoint and signer
-authority, and refuse to return a signed request after expiry. The full-bundle
-variant still performs complete bundle verification. These checks authorize
-construction of a request; the API must independently verify it and commit
-against its current policy heads.
-
-The internal preparation and state-acknowledgement helpers also accept verified
-current evidence. They verify a single group or
-[organization](../../glossary/principals.md#organization) successor with trusted
-signer keys and the selected external authority, retaining the direct
-predecessor and successor. An acknowledgement must match the exact authored
-signed state, including its signature; a claimed matching hash is insufficient.
-Mutable request and response inputs are copied before verification yields, and an
-expired operation cannot return accepted evidence. A supplied durable pin must
-be covered by this pair; an older pin requires additional verified history.
-
-These preparation helpers do not advance checkpoints. To change a group, the SDK
-names only the change: a folder to share with it or to take away from it, a
-person to let in or take out, the name of a new group, or a group to delete. The
-engine reads the policies itself, first the organization's, then those of the
-groups as the signed directory names them
+To change a group, the SDK names only the change: a folder to share with it or to
+take away from it, a person to let in or take out, the name of a new group, or a
+group to delete. The engine reads the policies itself, first the organization's,
+then those of the groups as the signed directory names them
 ([`group_change_reads.rs`](../../../packages/core/crates/tearleads-engine/src/admin/group_change_reads.rs)).
 A deletion changes only the directory, so it reads the policies of the
 organization and of Admins, and not the group. A removal reads the keys of
@@ -81,16 +46,6 @@ nothing if the server acknowledged another state than the signed one, and not
 the organization's policy without those of all groups in the change. A policy
 whose previous state the device does not hold is left out, and the next read
 asks the server for it.
-
-[`selectPrincipalPolicyCurrentPredecessorReferences`](../../../packages/crypto/src/keying/principalPolicyCurrent/principalPolicyCurrentPredecessorReferences.ts)
-combines a privately verified successor with selected citations from its exact
-private predecessor. Scope, consecutive version and predecessor hash must match.
-It retains at most 128 requested citations plus the predecessor/successor pair,
-preserving successor membership and its private authority cursor. Copies and
-mutated public artifacts cannot supply evidence. Container rematerialization
-selects only each path's citations, including carried descendant
-[rekeys](../../glossary/keys.md#rekey). Planning never admits a speculative
-successor; served historical references still resolve to acknowledged policies.
 
 `Organizations.addUserToGroup` and `removeUserFromGroup` return
 [`OrganizationGroupMutationResult`](../../../packages/client-sdk/src/client/organizations/organizationsTypes.ts),

@@ -334,6 +334,7 @@ fn ensure_local_primary_document_metadata<S: StoragePort + ?Sized>(
             folder_id,
             Some(primary_doc_id),
             &writer,
+            None,
             timestamp_iso,
         )
         .map_err(|err| {

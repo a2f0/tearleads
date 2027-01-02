@@ -431,6 +431,7 @@ fn signed_out_device_first_seed_defers_v1_contacts_create_until_v2_promotion() {
             user_id: Some("user-maya"),
             now_iso: "2026-04-01T00:05:00.000Z",
         },
+        None,
     )
     .unwrap();
     assert_eq!(promoted.container.id, report.contacts_container_id);

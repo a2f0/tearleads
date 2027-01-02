@@ -1,7 +1,7 @@
 //! Shared `container-metadata` CRDT read/write, projection refresh, and
 //! FTS5 container search indexing helpers.
 
-use loro::{LoroDoc, LoroMap, LoroValue, PeerID, ValueOrContainer};
+use loro::{LoroDoc, LoroMap, PeerID};
 use tearleads_client::persistence::projections::{
     DOCUMENT_SEARCH_MAX_TITLE_CHARS, normalize_document_search_text,
 };
@@ -376,7 +376,7 @@ pub(super) fn writable_container<S: StoragePort + ?Sized>(
     Ok(container)
 }
 
-fn existing_container<S: StoragePort + ?Sized>(
+pub(super) fn existing_container<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<ContainerRecord, EditingError> {
@@ -384,7 +384,7 @@ fn existing_container<S: StoragePort + ?Sized>(
         .ok_or_else(|| EditingError::ContainerNotFound(container_id.to_owned()))
 }
 
-fn require_writable(container: &ContainerRecord) -> Result<(), EditingError> {
+pub(super) fn require_writable(container: &ContainerRecord) -> Result<(), EditingError> {
     if can_write_effective_access_level(&container.effective_access_level) {
         Ok(())
     } else {
@@ -403,60 +403,4 @@ pub(super) fn edit_container_metadata<S: StoragePort + ?Sized>(
     let _ = persist_container_metadata_edit(storage, rng, spec, mutate)?;
     let updated = existing_container(storage, &spec.container.id)?;
     container_node_from_record(storage, &updated)
-}
-
-/// Renames a non-root container by editing its encrypted `container-metadata`
-/// CRDT document, updating `containers.display_name`, refreshing FTS5 search,
-/// and queuing a metadata outbox update.
-///
-/// # Errors
-/// Returns [`EditingError`] if container is missing, root, read-only, or name is empty.
-pub(super) fn rename_container_inner<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    rng: &mut dyn RngPort,
-    container_id: &str,
-    name: &str,
-    writer: &RecordWriter,
-    claim_signer: Option<&crate::sync::peer_claim::PeerClaimSigner>,
-    now_iso: &str,
-) -> Result<ProjectionContainerNode, EditingError> {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        return Err(EditingError::InvalidInput(
-            "container name must be non-empty".to_owned(),
-        ));
-    }
-    let container = existing_container(storage, container_id)?;
-    if container.parent_id.is_none() {
-        return Err(EditingError::InvalidInput(format!(
-            "cannot rename root container '{container_id}'"
-        )));
-    }
-    require_writable(&container)?;
-    let current_display = container.display_name.clone();
-    let mut mutate = |map: &LoroMap| -> Result<bool, EditingError> {
-        let current = match map.get("name") {
-            Some(ValueOrContainer::Value(LoroValue::String(s))) => Some((*s).clone()),
-            _ => None,
-        };
-        if current.as_deref() == Some(trimmed) && current_display.as_deref() == Some(trimmed) {
-            return Ok(false);
-        }
-        map.insert("name", trimmed)
-            .map_err(crate::crdt::EngineCrdtError::from)?;
-        Ok(true)
-    };
-    edit_container_metadata(
-        storage,
-        rng,
-        &MetadataEditSpec {
-            container: &container,
-            writer,
-            claim_signer,
-            now_iso,
-            savepoint_name: "rename_container",
-            sync_projection_fields: true,
-        },
-        &mut mutate,
-    )
 }

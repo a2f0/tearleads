@@ -25,7 +25,6 @@ import { verifyWriteHeader } from "../writeHeader/writeHeader";
 import { createWriteHeaderFixture } from "../writeHeader/writeHeader.testFixtures";
 import { encodeDomainPayload } from "./canonical";
 import { fixtureHash } from "./canonical.testFixtures";
-import { readSignedAt } from "./shared";
 
 // Canonical `toISOString()` output that a `timestamp` column does not store
 // verbatim: two-digit-year pivot (0001-0099), pre-epoch years no honest clock
@@ -61,17 +60,6 @@ const createPrincipalInput = () =>
     signedAt: "2026-09-12T00:00:00.000Z",
     signerUserId: "alice",
   });
-
-test("signed timestamps must survive database ISO serialization unchanged", () => {
-  for (const signedAt of nonCanonicalTimestamps) {
-    expect(() => readSignedAt({ signedAt }, "signedAt", "event")).toThrow(
-      "event.signedAt must be",
-    );
-  }
-  for (const signedAt of [...boundaryTimestamps, "2026-09-12T00:00:00.123Z"]) {
-    expect(readSignedAt({ signedAt }, "signedAt", "event")).toBe(signedAt);
-  }
-});
 
 test("out-of-range years are canonical toISOString output and still refused", () => {
   // Every vector is exactly what `Date` prints, so `toISOString() === value`

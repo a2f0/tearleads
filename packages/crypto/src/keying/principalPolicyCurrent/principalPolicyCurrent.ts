@@ -1,16 +1,16 @@
 import { runVerifier } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
-import type {
-  PrincipalPolicyCurrent,
-  PrincipalPolicyStateChainEntry,
-  VerifiedPrincipalPolicyCurrent,
+import {
+  makeVerifiedPrincipalPolicyCurrent,
+  type PrincipalPolicyCurrent,
+  type PrincipalPolicyStateChainEntry,
+  type VerifiedPrincipalPolicyCurrent,
 } from "../principalPolicy/principalPolicyTypes";
 import {
   ownVerifiedPrincipalPolicyHistory,
   type VerifiedPrincipalPolicyHistory,
 } from "../principalPolicyHistory/principalPolicyHistoryTypes";
 import { verifyCurrentInCore } from "./principalPolicyCurrentCrossing";
-import { issueVerifiedPrincipalPolicyCurrent } from "./principalPolicyCurrentEvidence";
 
 export type {
   PrincipalPolicyCurrent,
@@ -41,25 +41,22 @@ export function verifyPrincipalPolicyCurrent(input: {
     const retained = history.retainedEntries.map(mutableEntry);
     const toVerify = { current, expected: expected.state };
     const entry = verifyCurrentInCore(toVerify);
-    return issueVerifiedPrincipalPolicyCurrent(
-      {
+    return makeVerifiedPrincipalPolicyCurrent({
+      principalType: entry.state.principalType,
+      principalId: entry.state.principalId,
+      version: entry.state.version,
+      keyEpoch: entry.state.keyEpoch,
+      stateHash: entry.state.stateHash,
+      state: entry.state,
+      projection: entry.projection,
+      grants: entry.grants,
+      retainedHistory: retained,
+      checkpoint: {
         principalType: entry.state.principalType,
         principalId: entry.state.principalId,
         version: entry.state.version,
-        keyEpoch: entry.state.keyEpoch,
         stateHash: entry.state.stateHash,
-        state: entry.state,
-        projection: entry.projection,
-        grants: entry.grants,
-        retainedHistory: retained,
-        checkpoint: {
-          principalType: entry.state.principalType,
-          principalId: entry.state.principalId,
-          version: entry.state.version,
-          stateHash: entry.state.stateHash,
-        },
       },
-      history.latestAuthority,
-    );
+    });
   });
 }

@@ -4,8 +4,6 @@ import {
   normalizeAccessObjectKind,
   normalizeContainerAccessLevel,
   normalizeContainerGrantSubjectType,
-  normalizeContentObjectKind,
-  normalizeContentRecordEncryptionSuite,
   normalizeKekRecipientKind,
   normalizeManagedPrincipalKind,
 } from "./shared";
@@ -35,12 +33,6 @@ const READERS: readonly (readonly [string, NameReader, readonly string[]])[] = [
   ["objectKind", normalizeAccessObjectKind, ["blob", "container", "document"]],
   ["principalType", normalizeManagedPrincipalKind, ["group", "organization"]],
   ["recipientKind", normalizeKekRecipientKind, ["container", "group", "user"]],
-  ["objectKind", normalizeContentObjectKind, ["blob", "document"]],
-  [
-    "encryptionSuite",
-    normalizeContentRecordEncryptionSuite,
-    ["aes-256-gcm-hkdf-sha256-record-key"],
-  ],
   ["accessLevel", normalizeContainerAccessLevel, ["admin", "read", "write"]],
   ["subjectType", normalizeContainerGrantSubjectType, ["group", "user"]],
 ];

@@ -56,8 +56,8 @@ pub(crate) use self::attachments::{
     build_signed_attachment_summary_json,
 };
 pub(crate) use self::identity::{
-    read_from_the_start, test_signed_root_identity_json, test_signed_root_identity_pop,
-    test_signed_user_identity_json,
+    peer_claim_signer, read_from_the_start, test_signed_root_identity_json,
+    test_signed_root_identity_pop, test_signed_user_identity_json,
 };
 
 pub(crate) struct FixedClock(pub(crate) u64);

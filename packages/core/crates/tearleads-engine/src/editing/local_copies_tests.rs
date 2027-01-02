@@ -84,7 +84,7 @@ const fn input(slot: &str) -> EnsureSystemContainerInput<'_> {
 }
 
 fn ensure(db: &mut NativeSqliteConnection, slot: &str) -> EnsureSystemContainerResult {
-    ensure_system_container(db, &mut TestRng(31), &input(slot)).unwrap()
+    ensure_system_container(db, &mut TestRng(31), &input(slot), None).unwrap()
 }
 
 fn role_of(db: &mut NativeSqliteConnection, id: &str) -> Option<String> {
@@ -108,7 +108,7 @@ fn a_copy_waits_while_a_listed_folder_claims_the_role() {
     list_account_folder(&mut db);
     change(&mut db, "account", |it| it.system_slot = None);
     save_container_role_claim(&mut db, "account", Some(ROLE)).unwrap();
-    let err = ensure_system_container(&mut db, &mut TestRng(31), &input(ROLE)).unwrap_err();
+    let err = ensure_system_container(&mut db, &mut TestRng(31), &input(ROLE), None).unwrap_err();
     assert!(err.to_string().contains("not verified yet"), "{err}");
     assert_eq!(role_of(&mut db, "copy").as_deref(), Some(EARLIER));
     assert!(!is_queued(&mut db, "copy"));

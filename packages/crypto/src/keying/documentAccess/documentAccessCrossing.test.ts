@@ -9,7 +9,6 @@ import {
 } from "../../signing/generateKeyPair";
 import { verifyHistorySignature } from "../../signing/verifiedHistorySignature";
 import { computeAccessEventBodyHash } from "../access/accessEvent";
-import { verifyDocumentLinkSetSnapshot } from "../access/accessManifestSnapshot";
 import type { VerifyDocumentLinkSetManifestInput } from "../access/accessManifestVerificationTypes";
 import {
   grant,
@@ -29,7 +28,6 @@ import {
   hashesOf,
   linkBody,
   linkSet,
-  manifestHashOf,
   manifestOf,
   type Scene,
   SECOND,
@@ -43,7 +41,6 @@ import {
  */
 
 type Input = VerifyDocumentLinkSetManifestInput;
-type SnapshotInput = Parameters<typeof verifyDocumentLinkSetSnapshot>[0];
 
 const LINKED = linkSet([FIRST]);
 const BOTH = [FIRST, SECOND].map(({ state }) => state.containerId).sort();
@@ -447,40 +444,4 @@ test("a checkpoint path too long for one call is checked after it", async () => 
     expect(result.ok ? "" : result.error.code).toBe("stale_predecessor");
   });
   expect(methods).toContain("CheckAccessManifestLocalCheckpoint");
-});
-
-test("a snapshot's state is judged before a manifest read in parts", async () => {
-  const state = stateAfter(LINKED, BOTH);
-  const manifest = await manifestOf(state);
-  const expectedManifestHash = await manifestHashOf(state);
-  const held = { state, manifest, expectedManifestHash } as SnapshotInput;
-  const methods = await methodsCalledBy(async () => {
-    expect((await verifyDocumentLinkSetSnapshot(held)).ok).toBe(true);
-  });
-  expect(methods).toEqual(["VerifyDocumentLinkSetSnapshot"]);
-
-  // A manifest too long to cross whole, whose own fields are refused before
-  // the core is asked about the snapshot.
-  const crowded = {
-    ...manifest,
-    epoch: 0,
-    referencedPrincipalHeads: Array.from({ length: 4000 }, (_, index) =>
-      groupHead(`group-${String(index).padStart(8, "0")}`),
-    ),
-  };
-  const badManifest = await verifyDocumentLinkSetSnapshot({
-    ...held,
-    manifest: crowded,
-  } as SnapshotInput);
-  expect(badManifest.ok ? "" : badManifest.error.message).toBe(
-    "access manifest.epoch must be a positive integer",
-  );
-  const badState = await verifyDocumentLinkSetSnapshot({
-    ...held,
-    state: { ...state, epoch: 0 },
-    manifest: crowded,
-  } as SnapshotInput);
-  expect(badState.ok ? "" : badState.error.message).toBe(
-    "document link-set manifest state.epoch must be a positive integer",
-  );
 });
