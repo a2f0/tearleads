@@ -25,6 +25,8 @@ interface ModelDocument {
    * history, so any of them may have it.
    */
   readonly versions: { text: string; observers: Set<string> }[];
+  /** Who could read the document when it was purged, if it was. */
+  purgedFor?: ReadonlySet<string>;
 }
 
 const LEVEL_RANK: Record<AccessLevel, number> = { read: 1, write: 2, admin: 3 };
@@ -112,6 +114,43 @@ export class AccessModel {
     }
     containerIds.delete(containerId);
     this.moved.add(documentId);
+  }
+
+  /** Deletes the document for good. Nobody can read or write it any more. */
+  purgeDocument(documentId: string): void {
+    const document = this.requireDocument(documentId);
+    document.purgedFor = new Set(
+      [...this.users].filter((userId) => this.canRead(userId, documentId)),
+    );
+    document.containerIds.clear();
+  }
+
+  /**
+   * Deletes the container and all that is in it for good. A document that is in
+   * another one too stays there.
+   */
+  purgeContainer(containerId: string): void {
+    const gone = new Set(
+      [...this.containers.keys()].filter((id) =>
+        this.containerPath(id).includes(containerId),
+      ),
+    );
+    for (const [documentId, { containerIds }] of this.documents) {
+      const inside = [...containerIds].filter((id) => gone.has(id));
+      if (inside.length === 0) continue;
+      if (inside.length === containerIds.size) this.purgeDocument(documentId);
+      else for (const id of inside) this.unlinkDocument(documentId, id);
+    }
+    for (const id of gone) this.containers.delete(id);
+  }
+
+  hasContainer(containerId: string): boolean {
+    return this.containers.has(containerId);
+  }
+
+  /** Who could read the document when it was purged, or null if it was not. */
+  purgedFor(documentId: string): ReadonlySet<string> | null {
+    return this.requireDocument(documentId).purgedFor ?? null;
   }
 
   /** Whether the container ever moved, or the document changed containers. */

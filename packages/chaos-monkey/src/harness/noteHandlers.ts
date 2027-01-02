@@ -7,18 +7,10 @@ import {
   named,
   namedDevice,
   namedUser,
+  placesOf,
 } from "./chaosState";
 import { editNote } from "./editNote";
 import { type OperationHandlers, SKIPPED } from "./operationHandler";
-
-/** The folders that `document` is in, or none if the run has no such note. */
-function placesOf(
-  { documents, world }: ChaosState,
-  document: string,
-): readonly string[] {
-  const note = documents.get(document);
-  return note ? world.model.documentContainers(note.documentId) : [];
-}
 
 /** Where `moveFolder` puts a folder, if `actor` may put one there. */
 function destinationOf(
@@ -77,7 +69,9 @@ export const noteHandlers: OperationHandlers<
 > = {
   createDocument: {
     canApply: (state, { actor, document, folder }) =>
-      !state.documents.has(document) && mayUse(state, actor, folder, "write"),
+      !state.documents.has(document) &&
+      !state.purged.documents.has(document) &&
+      mayUse(state, actor, folder, "write"),
     async run(state, operation) {
       const actor = namedUser(state, operation.actor);
       const folder = named(state.folders, operation.folder);
@@ -90,7 +84,9 @@ export const noteHandlers: OperationHandlers<
   },
   createFolder: {
     canApply: (state, { actor, folder, parent }) =>
-      !state.folders.has(folder) && mayUse(state, actor, parent, "write"),
+      !state.folders.has(folder) &&
+      !state.purged.folders.has(folder) &&
+      mayUse(state, actor, parent, "write"),
     async run(state, operation) {
       const actor = namedUser(state, operation.actor);
       const parent = named(state.folders, operation.parent);

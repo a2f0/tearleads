@@ -40,6 +40,28 @@ test("a move takes the subtree's inherited access with it", () => {
   expect(model.containerLevel("carol", "b")).toBe("read");
 });
 
+test("a purge takes a folder with all that is nowhere else", () => {
+  const model = tree();
+  model.grant("a", { kind: "user", id: "bob" }, "read");
+  model.grant("elsewhere", { kind: "user", id: "carol" }, "read");
+  model.addDocument("inside", "b", "v1");
+  model.addDocument("both", "b", "v1");
+  model.linkDocument("both", "elsewhere");
+  model.purgeContainer("a");
+
+  const left = ["root", "a", "b", "elsewhere"];
+  expect(left.filter((id) => model.hasContainer(id))).toEqual([
+    "root",
+    "elsewhere",
+  ]);
+  expect(model.purgedFor("inside")).toEqual(new Set(["alice", "bob"]));
+  expect(model.canRead("alice", "inside")).toBe(false);
+  expect(model.textsVisibleWithoutAccess("bob", "inside")).toEqual(["v1"]);
+  expect(model.purgedFor("both")).toBeNull();
+  expect(model.documentContainers("both")).toEqual(["elsewhere"]);
+  expect(model.canRead("bob", "both")).toBe(false);
+});
+
 test("a reader admitted late may keep the history that predates it", () => {
   const model = tree();
   model.addDocument("doc", "b", "v1");
