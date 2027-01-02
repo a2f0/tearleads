@@ -21,6 +21,19 @@ export interface TrackerIndexRow<TEntry extends TrackerIndexEntry> {
   index: number;
 }
 
+/** What the columns that name a writer need. */
+export interface TrackerColumnContext {
+  currentAuthorId: string | null;
+  resolveRowWriter?: RowWriterResolver | undefined;
+}
+
+/** The rows of a tracker whose columns need only the entry itself. */
+export function toTrackerIndexRows<TEntry extends TrackerIndexEntry>(
+  entries: ReadonlyArray<TEntry>,
+): TrackerIndexRow<TEntry>[] {
+  return entries.map((entry, index) => ({ entry, index }));
+}
+
 /**
  * The entry's position in the document, and the table's default sort: ascending
  * is document order, so the table opens in the order entries were logged.
@@ -112,12 +125,9 @@ export function trackerNotesColumn<
  * truncated every field beside it. The columns menu turns it on for a wide pane,
  * and the row's kebab reaches the same attribution either way.
  */
-export function trackerUpdatedColumn<
-  TEntry extends TrackerIndexEntry,
->(context: {
-  currentAuthorId: string | null;
-  resolveRowWriter?: RowWriterResolver | undefined;
-}): TrackerReadColumn<TrackerIndexRow<TEntry>> {
+export function trackerUpdatedColumn<TEntry extends TrackerIndexEntry>(
+  context: TrackerColumnContext,
+): TrackerReadColumn<TrackerIndexRow<TEntry>> {
   return {
     cell: (row) => {
       const byline = formatRowByline({

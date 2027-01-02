@@ -1,6 +1,9 @@
-import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
+import type { TrackerReadRowProps } from "../shared/tracker/TrackerDocument";
 import { TrackerReadCard } from "../shared/tracker/TrackerReadCard";
-import { formatTrackerMeasuredAt } from "../shared/tracker/trackerValues";
+import {
+  formatTrackerMeasuredAt,
+  TRACKER_ABSENT_VALUE,
+} from "../shared/tracker/trackerValues";
 import {
   formatWeight,
   formatWeightChange,
@@ -8,45 +11,25 @@ import {
   type WeightEntryRow,
 } from "./weightEntries";
 
-export function WeightEntryReadRow(params: {
-  currentAuthorId: string | null;
-  entry: WeightEntryRow;
-  index: number;
-  onEnterEdit?: (() => void) | undefined;
-  previous: WeightEntryRow | undefined;
-  resolveRowWriter?: RowWriterResolver | undefined;
-}) {
-  const {
-    currentAuthorId,
-    entry,
-    index,
-    onEnterEdit,
-    previous,
-    resolveRowWriter,
-  } = params;
-
+export function WeightEntryReadRow(
+  params: TrackerReadRowProps<WeightEntryRow>,
+) {
+  const { previous, resolveRowWriter, row } = params;
   return (
     <TrackerReadCard
-      actionsAriaLabel={`Entry ${index + 1} actions`}
+      {...params}
       cells={[
-        { label: "Weight", text: formatWeight(entry) },
+        { label: "Weight", text: formatWeight(row) },
         {
           label: "Change",
-          text: formatWeightChange(entry, previous) ?? "—",
+          text: formatWeightChange(row, previous) ?? TRACKER_ABSENT_VALUE,
         },
-        { label: "Measured", text: formatTrackerMeasuredAt(entry.measuredAt) },
+        { label: "Measured", text: formatTrackerMeasuredAt(row.measuredAt) },
       ]}
-      currentAuthorId={currentAuthorId}
-      detailFields={toWeightEntryDetailFields(entry, resolveRowWriter)}
+      detailFields={toWeightEntryDetailFields(row, resolveRowWriter)}
       detailLabel="Attribution"
-      detailTitle={`Entry ${index + 1}`}
-      directAriaLabel={`Entry ${index + 1} attribution`}
-      index={index}
-      notes={entry.notes}
-      onEnterEdit={onEnterEdit}
-      resolveRowWriter={resolveRowWriter}
-      row={entry}
-      showFieldValues={false}
+      notes={row.notes}
+      rowLabel="Entry"
     />
   );
 }

@@ -1,8 +1,10 @@
-import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
+import type { TrackerReadTableProps } from "../shared/tracker/TrackerDocument";
 import { TrackerIndexTable } from "../shared/tracker/TrackerIndexTable";
 import type { TrackerReadColumn } from "../shared/tracker/TrackerReadTable";
 import {
+  type TrackerColumnContext,
   type TrackerIndexRow,
+  toTrackerIndexRows,
   trackerOrdinalColumn,
   trackerUpdatedColumn,
 } from "../shared/tracker/trackerIndexColumns";
@@ -12,21 +14,13 @@ import {
   type EnvVariableRow,
   getEnvFileReadValue,
   getEnvFileVariableReadValue,
+  getEnvVariableTitle,
   toEnvVariableDetailFields,
 } from "./envFileVariables";
 
-type EnvFileIndexRow = TrackerIndexRow<EnvVariableRow>;
-
-function buildEnvFileRows(
-  variables: ReadonlyArray<EnvVariableRow>,
-): EnvFileIndexRow[] {
-  return variables.map((entry, index) => ({ entry, index }));
-}
-
-function getEnvFileColumns(context: {
-  currentAuthorId: string | null;
-  resolveRowWriter?: RowWriterResolver | undefined;
-}): ReadonlyArray<TrackerReadColumn<EnvFileIndexRow>> {
+function getEnvFileColumns(
+  context: TrackerColumnContext,
+): ReadonlyArray<TrackerReadColumn<TrackerIndexRow<EnvVariableRow>>> {
   return [
     trackerOrdinalColumn<EnvVariableRow>("Variable order"),
     // Carries no width, so the key is the column that absorbs whatever the
@@ -79,41 +73,23 @@ function getEnvFileColumns(context: {
   ];
 }
 
-/**
- * The .env document's index view: every variable as one row of a single sortable
- * table.
- *
- * The detail overlay is rendered beside the table rather than inside a row,
- * because the table frame is a scroll container *and* a containing block — an
- * absolutely positioned backdrop mounted inside it would be clipped to the frame
- * and scroll away with the rows.
- */
-export function EnvFileReadTable(params: {
-  currentAuthorId: string | null;
-  onEnterEdit?: ((id: string) => void) | undefined;
-  resolveRowWriter?: RowWriterResolver | undefined;
-  variables: ReadonlyArray<EnvVariableRow>;
-}) {
-  const { currentAuthorId, onEnterEdit, resolveRowWriter, variables } = params;
-
+/** The .env document's index view: a sortable table of its variables. */
+export function EnvFileReadTable(
+  params: TrackerReadTableProps<EnvVariableRow>,
+) {
   return (
     <TrackerIndexTable
-      actionsAriaLabel={(row) => `Env variable ${row.index + 1} actions`}
-      ariaLabel="Variables"
-      buildRows={buildEnvFileRows}
+      {...params}
+      buildRows={toTrackerIndexRows}
       columnStorageKey="tearleads.env-file.variables:hidden-columns:v2"
       columnWidthsStorageKey="tearleads.env-file.variables:column-widths"
-      currentAuthorId={currentAuthorId}
       detailFields={toEnvVariableDetailFields}
       detailLabel="Details"
-      detailTitle={(row) => row.entry.key.trim() || `Variable ${row.index + 1}`}
-      directAriaLabel={(row) => `Env variable ${row.index + 1} details`}
+      detailTitle={(row) => getEnvVariableTitle(row.entry, row.index)}
       emptyLabel="No variables"
-      entries={variables}
       getColumns={getEnvFileColumns}
-      onEnterEdit={onEnterEdit}
-      resolveRowWriter={resolveRowWriter}
-      sortMenuLabel="Sort variables"
+      listLabel="Variables"
+      rowLabel="Env variable"
     />
   );
 }

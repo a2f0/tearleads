@@ -1,53 +1,27 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { ENV_FILE_VARIABLE_NAME_PATTERN } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { fireEvent, render, waitFor, within } from "@testing-library/react";
+import { recordClipboardWrites } from "../../../test/helpers/clipboard";
 import { DocumentRowHost } from "../../../test/helpers/documentRowHost";
 import {
   clickButton,
   getButton,
   getInput,
-  sharedFieldsProps,
   type TrackerFieldsTestParams,
   testTrackerDocument,
+  trackerFieldsProps,
 } from "../../../test/helpers/trackers/trackerDocumentSuite";
 import {
   attributedMetadata,
   attributedResolver,
   makeVariable,
 } from "../../../test/helpers/trackers/trackerRowFixtures";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import { EnvFileFields } from "./EnvFile";
-import type { EnvFileQuickVariable } from "./EnvFileQuickAdd";
+import type { EnvFileQuickVariable } from "./EnvFileInputs";
 import type { EnvVariableRow } from "./envFileVariables";
 
-const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(
-  Navigator.prototype,
-  "clipboard",
-);
-
-afterEach(() => {
-  cleanup();
-  if (originalClipboardDescriptor) {
-    Object.defineProperty(
-      Navigator.prototype,
-      "clipboard",
-      originalClipboardDescriptor,
-    );
-  } else {
-    delete (Navigator.prototype as { clipboard?: Clipboard }).clipboard;
-  }
-});
-
-function installClipboard(copied: string[]): void {
-  Object.defineProperty(Navigator.prototype, "clipboard", {
-    configurable: true,
-    get: () => ({
-      writeText: (value: string) => {
-        copied.push(value);
-        return Promise.resolve();
-      },
-    }),
-  });
-}
+const restores = undoAfterEach();
 
 const variables: EnvVariableRow[] = [
   makeVariable({
@@ -76,17 +50,7 @@ function renderEnvFileFields(
   return render(
     <DocumentRowHost>
       <EnvFileFields
-        {...sharedFieldsProps(params)}
-        editingVariableId={params?.editingRowId}
-        fileName={params?.name ?? ".env.local"}
-        fileNameInputId="env-file-name"
-        onAddVariable={
-          params?.onAddRow ?? (() => Promise.resolve("new-variable"))
-        }
-        onRemoveVariable={params?.onRemoveRow ?? (() => undefined)}
-        onRenameFile={params?.onRename ?? (() => undefined)}
-        onUpdateVariable={params?.onUpdateRow ?? (() => undefined)}
-        variables={params?.rows ?? variables}
+        {...trackerFieldsProps({ name: ".env.local", rows: variables }, params)}
       />
     </DocumentRowHost>,
   );
@@ -178,8 +142,7 @@ test("read mode masks every value and shows the final four characters", () => {
 });
 
 test("read mode reveals and copies the original env value", async () => {
-  const copied: string[] = [];
-  installClipboard(copied);
+  const copied = recordClipboardWrites(restores);
   const view = renderEnvFileFields({ isEditing: false });
 
   expect(view.getByText("********test")).toBeTruthy();
@@ -218,6 +181,9 @@ test("read mode drills into a variable detail, keeping secrets masked", () => {
 
   expect(view.getByRole("region", { name: "DATABASE_PASSWORD" })).toBeTruthy();
   // The secret stays masked in the drill-down and never leaks in cleartext.
+  expect(
+    within(view.getByRole("region")).getByText("********cret"),
+  ).toBeTruthy();
   expect(view.queryByText("super-secret")).toBeNull();
   expect(view.getByText("set by you")).toBeTruthy();
   expect(view.getByText("set by user-bob")).toBeTruthy();

@@ -12,11 +12,16 @@ import {
   rowLogDetailFields,
   toRowLogEntries,
 } from "./RowLogControls";
-import { TrackerDocument } from "./tracker/TrackerDocument";
+import {
+  TrackerDocument,
+  type TrackerReadTableProps,
+} from "./tracker/TrackerDocument";
 import { TrackerIndexTable } from "./tracker/TrackerIndexTable";
 import type { TrackerReadColumn } from "./tracker/TrackerReadTable";
 import {
+  type TrackerColumnContext,
   type TrackerIndexRow,
+  toTrackerIndexRows,
   trackerOrdinalColumn,
   trackerUpdatedColumn,
 } from "./tracker/trackerIndexColumns";
@@ -25,7 +30,10 @@ import {
   compareTrackerText,
   TRACKER_ABSENT_VALUE,
 } from "./tracker/trackerValues";
-import type { useTrackerDocument } from "./tracker/useTrackerDocument";
+import {
+  trackerFieldsState,
+  type useTrackerDocument,
+} from "./tracker/useTrackerDocument";
 import "./RowLogDocument.css";
 
 type RowLogTracker = ReturnType<typeof useTrackerDocument>;
@@ -65,25 +73,12 @@ function toTrackerColumn(
   };
 }
 
-function buildRowLogRows(
-  entries: ReadonlyArray<RowLogEntry>,
-): RowLogIndexRow[] {
-  return entries.map((entry, index) => ({ entry, index }));
-}
-
-function RowLogReadTable(params: {
-  currentAuthorId: string | null;
-  definition: RowLogDefinition;
-  entries: ReadonlyArray<RowLogEntry>;
-  onEnterEdit?: ((id: string) => void) | undefined;
-  resolveRowWriter?: RowWriterResolver | undefined;
-}) {
-  const { definition } = params;
+function RowLogReadTable({
+  definition,
+  ...table
+}: TrackerReadTableProps<RowLogEntry> & { definition: RowLogDefinition }) {
   const getColumns = useCallback(
-    (context: {
-      currentAuthorId: string | null;
-      resolveRowWriter?: RowWriterResolver | undefined;
-    }) => [
+    (context: TrackerColumnContext) => [
       trackerOrdinalColumn<RowLogEntry>(`${definition.entryLabel} order`),
       ...definition.columns.map(toTrackerColumn),
       trackerUpdatedColumn<RowLogEntry>(context),
@@ -95,27 +90,19 @@ function RowLogReadTable(params: {
       rowLogDetailFields(definition, entry, resolveRowWriter),
     [definition],
   );
-  const name = (row: RowLogIndexRow) =>
-    `${definition.entryLabel} ${row.index + 1}`;
 
   return (
     <TrackerIndexTable
-      actionsAriaLabel={(row) => `${name(row)} actions`}
-      ariaLabel={definition.listLabel}
-      buildRows={buildRowLogRows}
+      {...table}
+      buildRows={toTrackerIndexRows}
       columnStorageKey={`${definition.storageKey}:hidden-columns:v1`}
       columnWidthsStorageKey={`${definition.storageKey}:column-widths`}
-      currentAuthorId={params.currentAuthorId}
       detailFields={detailFields}
       detailLabel="Details"
-      detailTitle={name}
-      directAriaLabel={(row) => `${name(row)} details`}
       emptyLabel={definition.emptyLabel}
-      entries={params.entries}
       getColumns={getColumns}
-      onEnterEdit={params.onEnterEdit}
-      resolveRowWriter={params.resolveRowWriter}
-      sortMenuLabel={`Sort ${definition.listLabel.toLowerCase()}`}
+      listLabel={definition.listLabel}
+      rowLabel={definition.entryLabel}
     />
   );
 }
@@ -143,61 +130,27 @@ export function RowLogDocument(params: {
 
   return (
     <TrackerDocument
-      currentAuthorId={tracker.currentAuthorId}
-      disabled={!tracker.ready || !tracker.canWrite}
+      {...trackerFieldsState(tracker)}
       editActionId={params.editActionId}
-      editingRowId={tracker.editingRowId}
       emptyLabel={definition.emptyLabel}
-      isEditing={tracker.isEditing && tracker.canWrite}
       listLabel={definition.listLabel}
       onAddRow={(cells: Readonly<Record<string, string>>) =>
         tracker.addRow(cells)
       }
-      onEnterEdit={tracker.enterRowEdit}
-      onToggleEditing={tracker.toggleEditing}
       readSummary={params.readSummary}
-      ready={tracker.ready}
       renderEditFields={params.renderEditFields}
-      renderEditRow={(entry, index, context) => (
-        <RowLogEditRow
-          controlsDisabled={context.controlsDisabled}
-          definition={definition}
-          entry={entry}
-          index={index}
-          onRemove={tracker.removeRow}
-          onSave={context.onSave}
-          onUpdate={tracker.updateRow}
-        />
+      renderEditRow={(row) => (
+        <RowLogEditRow {...row} definition={definition} />
       )}
-      renderQuickAdd={(context) => (
-        <RowLogQuickAdd
-          controlsDisabled={context.controlsDisabled}
-          definition={definition}
-          entries={entries}
-          onAddRow={context.onAddRow}
-          onPendingChange={context.onPendingChange}
-        />
+      renderQuickAdd={(form) => (
+        <RowLogQuickAdd {...form} definition={definition} entries={entries} />
       )}
-      renderReadRow={(entry, index, _rows, context) => (
-        <RowLogSavedCard
-          currentAuthorId={context.currentAuthorId}
-          definition={definition}
-          entry={entry}
-          index={index}
-          onEnterEdit={context.onEnterEdit}
-          resolveRowWriter={context.resolveRowWriter}
-        />
+      renderReadRow={(row) => (
+        <RowLogSavedCard {...row} definition={definition} />
       )}
-      renderReadTable={(context) => (
-        <RowLogReadTable
-          currentAuthorId={context.currentAuthorId}
-          definition={definition}
-          entries={entries}
-          onEnterEdit={context.onEnterEdit}
-          resolveRowWriter={context.resolveRowWriter}
-        />
+      renderReadTable={(table) => (
+        <RowLogReadTable {...table} definition={definition} />
       )}
-      resolveRowWriter={tracker.resolveRowWriter}
       rows={entries}
     />
   );

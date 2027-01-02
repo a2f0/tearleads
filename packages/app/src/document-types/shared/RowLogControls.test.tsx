@@ -1,7 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { VEHICLE_SERVICE_LOG } from "@tearleads/app-domain/document-types/vehicle/vehicleServiceLog";
-import { cleanup, render, within } from "@testing-library/react";
-import { RowLogEditRow, type RowLogEntry } from "./RowLogControls";
+import { cleanup, fireEvent, render, within } from "@testing-library/react";
+import {
+  RowLogEditRow,
+  type RowLogEntry,
+  RowLogQuickAdd,
+} from "./RowLogControls";
 
 afterEach(cleanup);
 
@@ -19,16 +23,19 @@ function entry(cells: Record<string, string>): RowLogEntry {
   };
 }
 
-function renderEditRow(cells: Record<string, string>) {
+function renderEditRow(
+  cells: Record<string, string>,
+  onUpdate: (field: string, value: string) => void = () => undefined,
+) {
   const view = render(
     <RowLogEditRow
       controlsDisabled={false}
       definition={VEHICLE_SERVICE_LOG}
-      entry={entry(cells)}
       index={0}
       onRemove={() => undefined}
       onSave={() => undefined}
-      onUpdate={() => undefined}
+      onUpdate={onUpdate}
+      row={entry(cells)}
     />,
   );
   return within(view.container);
@@ -70,4 +77,32 @@ test("a synced unit the list lacks shows as itself and is flagged", () => {
     "mi",
     "km",
   ]);
+});
+
+test("an edit names the cell it changes", () => {
+  const edits: string[][] = [];
+  const view = renderEditRow({ work: "Tires" }, (...edit) => edits.push(edit));
+
+  fireEvent.change(view.getByLabelText("Service 1 work performed"), {
+    target: { value: "Brakes" },
+  });
+
+  expect(edits).toEqual([["work", "Brakes"]]);
+});
+
+test("a new row starts with the units of the one before it", () => {
+  const view = render(
+    <RowLogQuickAdd
+      controlsDisabled={false}
+      definition={VEHICLE_SERVICE_LOG}
+      entries={[entry({ currency: "EUR", odometerUnit: "km" })]}
+      onAddRow={() => Promise.resolve("added")}
+      onPendingChange={() => undefined}
+    />,
+  );
+
+  fireEvent.click(view.getByRole("button", { name: "Add Service" }));
+
+  expect(view.getByDisplayValue("EUR")).toBeTruthy();
+  expect(view.getByDisplayValue("km")).toBeTruthy();
 });

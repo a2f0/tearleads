@@ -1,9 +1,11 @@
 import { isValidBloodPressureMeasurement } from "@tearleads/app-domain/document-types/blood-pressure/bloodPressureDocumentDefinition";
-import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
+import type { TrackerReadTableProps } from "../shared/tracker/TrackerDocument";
 import { TrackerIndexTable } from "../shared/tracker/TrackerIndexTable";
 import type { TrackerReadColumn } from "../shared/tracker/TrackerReadTable";
 import {
+  type TrackerColumnContext,
   type TrackerIndexRow,
+  toTrackerIndexRows,
   trackerMeasuredAtColumn,
   trackerNotesColumn,
   trackerOrdinalColumn,
@@ -17,18 +19,9 @@ import {
   toBloodPressureReadingDetailFields,
 } from "./bloodPressureReadings";
 
-type BloodPressureIndexRow = TrackerIndexRow<BloodPressureReadingRow>;
-
-function buildBloodPressureRows(
-  readings: ReadonlyArray<BloodPressureReadingRow>,
-): BloodPressureIndexRow[] {
-  return readings.map((entry, index) => ({ entry, index }));
-}
-
-function getBloodPressureColumns(context: {
-  currentAuthorId: string | null;
-  resolveRowWriter?: RowWriterResolver | undefined;
-}): ReadonlyArray<TrackerReadColumn<BloodPressureIndexRow>> {
+function getBloodPressureColumns(
+  context: TrackerColumnContext,
+): ReadonlyArray<TrackerReadColumn<TrackerIndexRow<BloodPressureReadingRow>>> {
   return [
     trackerOrdinalColumn<BloodPressureReadingRow>("Reading order"),
     {
@@ -72,42 +65,22 @@ function getBloodPressureColumns(context: {
   ];
 }
 
-/**
- * The blood pressure tracker's index view: every reading as one row of a single
- * sortable table.
- *
- * The drill-down overlay is rendered here rather than inside a row, because the
- * table frame is a scroll container *and* a containing block — an absolutely
- * positioned backdrop mounted inside it would be clipped to the frame and scroll
- * away with the rows.
- */
-export function BloodPressureReadTable(params: {
-  currentAuthorId: string | null;
-  onEnterEdit?: ((id: string) => void) | undefined;
-  readings: ReadonlyArray<BloodPressureReadingRow>;
-  resolveRowWriter?: RowWriterResolver | undefined;
-}) {
-  const { currentAuthorId, onEnterEdit, readings, resolveRowWriter } = params;
-
+/** The blood pressure tracker's index view: a sortable table of its readings. */
+export function BloodPressureReadTable(
+  params: TrackerReadTableProps<BloodPressureReadingRow>,
+) {
   return (
     <TrackerIndexTable
-      actionsAriaLabel={(row) => `Reading ${row.index + 1} actions`}
-      ariaLabel="Readings"
-      buildRows={buildBloodPressureRows}
+      {...params}
+      buildRows={toTrackerIndexRows}
       columnStorageKey="tearleads.blood-pressure.readings:hidden-columns:v2"
       columnWidthsStorageKey="tearleads.blood-pressure.readings:column-widths"
-      currentAuthorId={currentAuthorId}
       detailFields={toBloodPressureReadingDetailFields}
       detailLabel="Attribution"
-      detailTitle={(row) => `Reading ${row.index + 1}`}
-      directAriaLabel={(row) => `Reading ${row.index + 1} attribution`}
       emptyLabel="No readings"
-      entries={readings}
       getColumns={getBloodPressureColumns}
-      onEnterEdit={onEnterEdit}
-      resolveRowWriter={resolveRowWriter}
-      showFieldValues={false}
-      sortMenuLabel="Sort readings"
+      listLabel="Readings"
+      rowLabel="Reading"
     />
   );
 }

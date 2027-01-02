@@ -4,16 +4,16 @@ import { DocumentRowHost } from "../../../test/helpers/documentRowHost";
 import {
   getButton,
   getInput,
-  sharedFieldsProps,
   type TrackerFieldsTestParams,
   testMeasurementTracker,
+  trackerFieldsProps,
 } from "../../../test/helpers/trackers/trackerDocumentSuite";
 import {
   attributedMetadata,
   makeReading,
 } from "../../../test/helpers/trackers/trackerRowFixtures";
 import { BloodPressureFields } from "./BloodPressure";
-import type { BloodPressureQuickReading } from "./BloodPressureQuickAdd";
+import type { BloodPressureQuickReading } from "./BloodPressureInputs";
 import type { BloodPressureReadingRow } from "./bloodPressureReadings";
 
 afterEach(cleanup);
@@ -47,17 +47,7 @@ function renderBloodPressureFields(
   return render(
     <DocumentRowHost>
       <BloodPressureFields
-        {...sharedFieldsProps(params)}
-        editingReadingId={params?.editingRowId}
-        onAddReading={
-          params?.onAddRow ?? (() => Promise.resolve("new-reading"))
-        }
-        onRemoveReading={params?.onRemoveRow ?? (() => undefined)}
-        onRenameTracker={params?.onRename ?? (() => undefined)}
-        onUpdateReading={params?.onUpdateRow ?? (() => undefined)}
-        readings={params?.rows ?? readings}
-        trackerName={params?.name ?? "Home log"}
-        trackerNameInputId="blood-pressure-name"
+        {...trackerFieldsProps({ name: "Home log", rows: readings }, params)}
       />
     </DocumentRowHost>,
   );
@@ -135,6 +125,7 @@ test("renders readings as editable measurement rows", () => {
 
   expect(getInput(view, "Blood pressure tracker name").value).toBe("Home log");
   expect(getInput(view, "Reading 1 systolic").value).toBe("120");
+  expect(getInput(view, "Reading 1 systolic").pattern).toBe("\\d*");
   expect(getInput(view, "Reading 1 diastolic").value).toBe("80");
   expect(getInput(view, "Reading 1 pulse").value).toBe("72");
   expect(getInput(view, "Reading 1 measured at").value).toBe(

@@ -5,25 +5,19 @@ import {
   PencilSimpleIcon,
 } from "../../../components/icons/themedIcons";
 import { MiniAppRowActionsButton } from "../../../components/mini-app/MiniAppTable";
-import { classNames } from "../../../components/shared/classNames";
+
+/** A row's details show its values; its attribution only who wrote them. */
+export type TrackerDetailLabel = "Attribution" | "Details";
 
 export function TrackerReadActions(params: {
-  actionsAriaLabel: string;
-  className?: string | undefined;
-  detailLabel: string;
-  directAriaLabel: string;
+  detailLabel: TrackerDetailLabel;
   onEnterEdit?: (() => void) | undefined;
   /** Given the row's button, which focus comes back to. */
   onOpenDetails: (opener: HTMLElement | null) => void;
+  /** The row as its controls name it, as in "Reading 1". */
+  rowName: string;
 }) {
-  const {
-    actionsAriaLabel,
-    className,
-    detailLabel,
-    directAriaLabel,
-    onEnterEdit,
-    onOpenDetails,
-  } = params;
+  const { detailLabel, onEnterEdit, onOpenDetails, rowName } = params;
   const [menuPosition, setMenuPosition] = useState<MenuPosition | null>(null);
   const actionsButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -38,8 +32,8 @@ export function TrackerReadActions(params: {
     // making keyboard and pointer users traverse a one-item menu.
     return (
       <MiniAppRowActionsButton
-        aria-label={directAriaLabel}
-        className={classNames("tracker-read-actions", className)}
+        aria-label={`${rowName} ${detailLabel.toLowerCase()}`}
+        className="tracker-read-actions"
         onClick={(event) => onOpenDetails(event.currentTarget)}
       />
     );
@@ -63,8 +57,8 @@ export function TrackerReadActions(params: {
       <MiniAppRowActionsButton
         ref={actionsButtonRef}
         aria-expanded={menuPosition !== null}
-        aria-label={actionsAriaLabel}
-        className={classNames("tracker-read-actions", className)}
+        aria-label={`${rowName} actions`}
+        className="tracker-read-actions"
         onClick={toggleMenu}
         // Keep mousedown away from the Menu outside-click handler so clicking
         // the trigger again can toggle the open menu shut.

@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
+import { trackerFieldsProps } from "../../../../test/helpers/trackers/trackerDocumentSuite";
 import {
   makeEntry,
   makeReading,
@@ -8,152 +9,101 @@ import {
 } from "../../../../test/helpers/trackers/trackerRowFixtures";
 import { WithWindowToolbar } from "../../../../test/helpers/windowToolbarProbe";
 import { BloodPressureFields } from "../../blood-pressure/BloodPressure";
-import type { BloodPressureReadingRow } from "../../blood-pressure/bloodPressureReadings";
 import { EnvFileFields } from "../../env-file/EnvFile";
-import type { EnvVariableRow } from "../../env-file/envFileVariables";
 import { WeightFields } from "../../weight/Weight";
-import type { WeightEntryRow } from "../../weight/weightEntries";
+import type { NamedTrackerFieldsProps } from "./TrackerNameEditFields";
+import type { TrackerRow } from "./trackerRows";
 
 afterEach(cleanup);
 
-function BloodPressureHarness() {
-  const [readings, setReadings] = useState<BloodPressureReadingRow[]>([
-    makeReading({ id: "r-existing", systolic: "120" }),
-  ]);
+/** A tracker being edited that keeps the rows added to it. */
+function EditedTracker<Row extends TrackerRow, QuickRow>(params: {
+  existingRow: Row;
+  makeRow: (added: QuickRow & { id: string }) => Row;
+  renderFields: (props: NamedTrackerFieldsProps<Row, QuickRow>) => ReactNode;
+}) {
+  const [rows, setRows] = useState([params.existingRow]);
 
   return (
     <WithWindowToolbar>
-      <BloodPressureFields
-        isEditing
-        onAddReading={(reading) => {
-          const id = "r-new";
-          setReadings((current) => [
-            ...current,
-            makeReading({ id, ...reading }),
-          ]);
-          return Promise.resolve(id);
-        }}
-        onRemoveReading={() => undefined}
-        onRenameTracker={() => undefined}
-        onToggleEditing={() => undefined}
-        onUpdateReading={() => undefined}
-        readings={readings}
-        ready
-        trackerName="Home log"
-        trackerNameInputId="blood-pressure-name"
-      />
+      {params.renderFields({
+        ...trackerFieldsProps<Row, QuickRow>({ name: "Home log", rows }),
+        isEditing: true,
+        onAddRow: (added) => {
+          const row = params.makeRow({ ...added, id: "added" });
+          setRows((current) => [...current, row]);
+          return Promise.resolve(row.id);
+        },
+      })}
     </WithWindowToolbar>
   );
 }
 
-test("edit-mode blood pressure quick-add saves only the added row", async () => {
-  const view = render(<BloodPressureHarness />);
-  fireEvent.click(view.getByRole("button", { name: "Add Reading" }));
-  fireEvent.change(view.getByLabelText("Quick add systolic"), {
-    target: { value: "118" },
-  });
-  fireEvent.change(view.getByLabelText("Quick add diastolic"), {
-    target: { value: "76" },
-  });
-  fireEvent.click(view.getByRole("button", { name: "Save Reading" }));
-
-  await waitFor(() =>
-    expect(
-      view.getByRole("button", { name: "Reading 2 actions" }),
-    ).toBeTruthy(),
-  );
-  expect(view.queryByLabelText("Reading 2 systolic")).toBeNull();
-  expect(view.getByLabelText("Reading 1 systolic")).toBeTruthy();
-});
-
-function WeightHarness() {
-  const [entries, setEntries] = useState<WeightEntryRow[]>([
-    makeEntry({ id: "e-existing", weight: "180" }),
-  ]);
-
-  return (
-    <WithWindowToolbar>
-      <WeightFields
-        entries={entries}
-        isEditing
-        onAddEntry={(entry) => {
-          const id = "e-new";
-          setEntries((current) => [...current, makeEntry({ id, ...entry })]);
-          return Promise.resolve(id);
-        }}
-        onChangeUnit={() => undefined}
-        onRemoveEntry={() => undefined}
-        onRenameTracker={() => undefined}
-        onToggleEditing={() => undefined}
-        onUpdateEntry={() => undefined}
-        ready
-        trackerName="Morning weigh-ins"
-        trackerNameInputId="weight-name"
-        unit="lb"
-        unitInputId="weight-unit"
+const trackers = [
+  {
+    addLabel: "Add Reading",
+    cell: "systolic",
+    filled: { "Quick add diastolic": "76", "Quick add systolic": "118" },
+    name: "edit-mode blood pressure quick-add saves only the added row",
+    rowLabel: "Reading",
+    saveLabel: "Save Reading",
+    tracker: (
+      <EditedTracker
+        existingRow={makeReading({ id: "existing", systolic: "120" })}
+        makeRow={makeReading}
+        renderFields={(props) => <BloodPressureFields {...props} />}
       />
-    </WithWindowToolbar>
-  );
-}
-
-test("edit-mode weight quick-add saves only the added row", async () => {
-  const view = render(<WeightHarness />);
-  fireEvent.click(view.getByRole("button", { name: "Add Entry" }));
-  fireEvent.change(view.getByLabelText("Quick add weight"), {
-    target: { value: "179" },
-  });
-  fireEvent.click(view.getByRole("button", { name: "Save Entry" }));
-
-  await waitFor(() =>
-    expect(view.getByRole("button", { name: "Entry 2 actions" })).toBeTruthy(),
-  );
-  expect(view.queryByLabelText("Entry 2 weight")).toBeNull();
-  expect(view.getByLabelText("Entry 1 weight")).toBeTruthy();
-});
-
-function EnvFileHarness() {
-  const [variables, setVariables] = useState<EnvVariableRow[]>([
-    makeVariable({ id: "v-existing", key: "DEBUG", value: "true" }),
-  ]);
-
-  return (
-    <WithWindowToolbar>
-      <EnvFileFields
-        fileName=".env"
-        fileNameInputId="env-file-name"
-        isEditing
-        onAddVariable={(variable) => {
-          const id = "v-new";
-          setVariables((current) => [
-            ...current,
-            makeVariable({ id, ...variable }),
-          ]);
-          return Promise.resolve(id);
-        }}
-        onRemoveVariable={() => undefined}
-        onRenameFile={() => undefined}
-        onToggleEditing={() => undefined}
-        onUpdateVariable={() => undefined}
-        ready
-        variables={variables}
+    ),
+  },
+  {
+    addLabel: "Add Entry",
+    cell: "weight",
+    filled: { "Quick add weight": "179" },
+    name: "edit-mode weight quick-add saves only the added row",
+    rowLabel: "Entry",
+    saveLabel: "Save Entry",
+    tracker: (
+      <EditedTracker
+        existingRow={makeEntry({ id: "existing", weight: "180" })}
+        makeRow={makeEntry}
+        renderFields={(props) => (
+          <WeightFields {...props} onChangeUnit={() => undefined} unit="lb" />
+        )}
       />
-    </WithWindowToolbar>
-  );
-}
+    ),
+  },
+  {
+    addLabel: "Add Variable",
+    cell: "key",
+    filled: { "Quick add env variable key": "API_TOKEN" },
+    name: "edit-mode env quick-add saves only the added row",
+    rowLabel: "Env variable",
+    saveLabel: "Save Variable",
+    tracker: (
+      <EditedTracker
+        existingRow={makeVariable({ id: "existing", key: "DEBUG" })}
+        makeRow={makeVariable}
+        renderFields={(props) => <EnvFileFields {...props} />}
+      />
+    ),
+  },
+];
 
-test("edit-mode env quick-add saves only the added row", async () => {
-  const view = render(<EnvFileHarness />);
-  fireEvent.click(view.getByRole("button", { name: "Add Variable" }));
-  fireEvent.change(view.getByLabelText("Quick add env variable key"), {
-    target: { value: "API_TOKEN" },
+for (const { addLabel, cell, filled, name, rowLabel, ...rest } of trackers) {
+  test(name, async () => {
+    const view = render(rest.tracker);
+    fireEvent.click(view.getByRole("button", { name: addLabel }));
+    for (const [label, value] of Object.entries(filled)) {
+      fireEvent.change(view.getByLabelText(label), { target: { value } });
+    }
+    fireEvent.click(view.getByRole("button", { name: rest.saveLabel }));
+
+    await waitFor(() =>
+      expect(
+        view.getByRole("button", { name: `${rowLabel} 2 actions` }),
+      ).toBeTruthy(),
+    );
+    expect(view.queryByLabelText(`${rowLabel} 2 ${cell}`)).toBeNull();
+    expect(view.getByLabelText(`${rowLabel} 1 ${cell}`)).toBeTruthy();
   });
-  fireEvent.click(view.getByRole("button", { name: "Save Variable" }));
-
-  await waitFor(() =>
-    expect(
-      view.getByRole("button", { name: "Env variable 2 actions" }),
-    ).toBeTruthy(),
-  );
-  expect(view.queryByLabelText("Env variable 2 key")).toBeNull();
-  expect(view.getByLabelText("Env variable 1 key")).toBeTruthy();
-});
+}

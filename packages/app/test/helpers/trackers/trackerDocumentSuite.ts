@@ -5,26 +5,14 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import type { NamedTrackerFieldsProps } from "../../../src/document-types/shared/tracker/TrackerNameEditFields";
 import type { TrackerRow } from "../../../src/document-types/shared/tracker/trackerRows";
-import type { RowWriterResolver } from "../../../src/stores/documents/useDocumentRowWriters";
 import { attributedResolver } from "./trackerRowFixtures";
 
-/** One tracker document's props under the names every tracker shares. */
-export interface TrackerFieldsTestParams<Row, QuickRow> {
-  currentAuthorId?: string | null;
-  editingRowId?: string | null;
-  isEditing?: boolean | undefined;
-  name?: string;
-  onAddRow?: (row: QuickRow) => Promise<string | null>;
-  onEnterEdit?: ((id: string) => void) | undefined;
-  onRemoveRow?: (id: string) => void;
-  onRename?: (value: string) => void;
-  onToggleEditing?: () => void;
-  onUpdateRow?: (id: string, field: string, value: string) => void;
-  ready?: boolean;
-  resolveRowWriter?: RowWriterResolver;
-  rows?: Row[];
-}
+/** A tracker's fields, where a test may leave any of them out. */
+export type TrackerFieldsTestParams<Row extends TrackerRow, QuickRow> = Partial<
+  NamedTrackerFieldsProps<Row, QuickRow>
+>;
 
 type LabelledValue = readonly [label: string, value: string];
 
@@ -64,17 +52,20 @@ interface TrackerDocumentSpec<Row extends TrackerRow, QuickRow> {
   readonly secondRowCell: string;
 }
 
-/** The props every tracker's fields component takes under the same name. */
-export function sharedFieldsProps<Row, QuickRow>(
-  params: TrackerFieldsTestParams<Row, QuickRow> | undefined,
-) {
+/** The props of a tracker that is ready and whose edits go nowhere. */
+export function trackerFieldsProps<Row extends TrackerRow, QuickRow>(
+  shown: { name: string; rows: ReadonlyArray<Row> },
+  params?: TrackerFieldsTestParams<Row, QuickRow>,
+): NamedTrackerFieldsProps<Row, QuickRow> {
   return {
-    currentAuthorId: params?.currentAuthorId ?? null,
-    isEditing: params?.isEditing,
-    onEnterEdit: params?.onEnterEdit,
-    onToggleEditing: params?.onToggleEditing ?? (() => undefined),
-    ready: params?.ready ?? true,
-    resolveRowWriter: params?.resolveRowWriter,
+    onAddRow: () => Promise.resolve("new-row"),
+    onRemoveRow: () => undefined,
+    onRename: () => undefined,
+    onToggleEditing: () => undefined,
+    onUpdateRow: () => undefined,
+    ready: true,
+    ...shown,
+    ...params,
   };
 }
 
