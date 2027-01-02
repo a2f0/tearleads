@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { RootRequestOutcome } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { useRootPage } from "./useRootPage";
+import { type RootPageQuery, useRootPage } from "./useRootPage";
 
 afterEach(cleanup);
 type Page = { items: string[]; nextCursor: string | null };
@@ -34,11 +34,13 @@ test("changing the query drops a late reply from the previous listing", async ()
 
 test("paging appends rows and a failed refresh cannot resume an old cursor", async () => {
   let fail = false;
-  const cursors: (string | null)[] = [];
-  const request = async (cursor: string | null) => {
-    cursors.push(cursor);
+  const queries: RootPageQuery[] = [];
+  const request = async (query: RootPageQuery) => {
+    queries.push(query);
     if (fail) throw new Error("Connection lost");
-    return cursor === null ? page(["first"], "next") : page(["second"]);
+    return query.cursor === undefined
+      ? page(["first"], "next")
+      : page(["second"]);
   };
   const view = renderHook(() => useRootPage(request));
   await waitFor(() => expect(view.result.current.nextCursor).toBe("next"));
@@ -56,7 +58,7 @@ test("paging appends rows and a failed refresh cannot resume an old cursor", asy
   expect(view.result.current.items).toEqual([]);
   expect(view.result.current.nextCursor).toBeNull();
   act(() => view.result.current.loadMore());
-  expect(cursors).toEqual([null, "next", null, null]);
+  expect(queries).toEqual([{}, { cursor: "next" }, {}, {}]);
 });
 
 test("a page's context lands only with the latest page and survives a refresh", async () => {

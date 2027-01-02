@@ -1,8 +1,5 @@
 import type { RootJob } from "@tearleads/client-sdk";
-import {
-  useRoutedLayoutTier,
-  useWindowRefreshMenuItem,
-} from "@tearleads/windowing";
+import { useRoutedLayoutTier } from "@tearleads/windowing";
 import { useCallback } from "react";
 import {
   MiniAppSection,
@@ -11,18 +8,15 @@ import {
 } from "../../../components/mini-app/MiniAppLayout";
 import {
   MINI_APP_TABLE_DATE_COLUMN_WIDTH,
-  MiniAppTable,
   MiniAppTableActionButton,
   MiniAppTableCell,
   type MiniAppTableColumn,
-  MiniAppTableEmptyRow,
-  MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableText,
 } from "../../../components/mini-app/MiniAppTable";
 import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
-import { formatRootTimestamp } from "../identities/rootDisplay";
-import { ROOT_TABLE_FRAME_CLASS_NAME } from "../tables/rootTableFrame";
+import { RootTable, RootTimestamp } from "../tables/RootTable";
+import { useRootRefresh } from "../tables/useRootRefresh";
 import { JOB_HEALTH_LABELS } from "./jobDisplay";
 import { useRootRequest } from "./useRootRequest";
 
@@ -68,14 +62,10 @@ function JobRow({
       {!compact && (
         <>
           <MiniAppTableCell>
-            <MiniAppTableText truncate={false}>
-              {formatRootTimestamp(job.lastRun?.startedAt)}
-            </MiniAppTableText>
+            <RootTimestamp value={job.lastRun?.startedAt} />
           </MiniAppTableCell>
           <MiniAppTableCell>
-            <MiniAppTableText truncate={false}>
-              {formatRootTimestamp(job.schedule.nextRunAt, "None")}
-            </MiniAppTableText>
+            <RootTimestamp missing="None" value={job.schedule.nextRunAt} />
           </MiniAppTableCell>
         </>
       )}
@@ -93,11 +83,7 @@ export function JobsView({
   const load = useCallback(() => root.listJobs(), [root]);
   const { refresh, state } = useRootRequest(load);
   const loading = state.status === "loading";
-  useWindowRefreshMenuItem({
-    disabled: loading,
-    onRefresh: refresh,
-    refreshing: loading,
-  });
+  useRootRefresh({ loading, refresh });
   const compact = useRoutedLayoutTier() === "mobile";
   const columns = compact ? COMPACT_COLUMNS : COLUMNS;
   const jobs = state.data?.jobs ?? [];
@@ -113,24 +99,21 @@ export function JobsView({
       {state.status === "failed" && (
         <MiniAppStatus tone="error">{state.message}</MiniAppStatus>
       )}
-      <MiniAppTableFrame className={ROOT_TABLE_FRAME_CLASS_NAME.list}>
-        <MiniAppTable aria-label="Scheduled jobs" columns={columns}>
-          {jobs.length === 0 ? (
-            <MiniAppTableEmptyRow colSpan={columns.length}>
-              {loading ? "Loading jobs..." : "No scheduled jobs."}
-            </MiniAppTableEmptyRow>
-          ) : (
-            jobs.map((job) => (
-              <JobRow
-                compact={compact}
-                job={job}
-                key={job.id}
-                onSelectJob={onSelectJob}
-              />
-            ))
-          )}
-        </MiniAppTable>
-      </MiniAppTableFrame>
+      <RootTable
+        columns={columns}
+        empty={loading ? "Loading jobs..." : "No scheduled jobs."}
+        frame="list"
+        label="Scheduled jobs"
+      >
+        {jobs.map((job) => (
+          <JobRow
+            compact={compact}
+            job={job}
+            key={job.id}
+            onSelectJob={onSelectJob}
+          />
+        ))}
+      </RootTable>
     </MiniAppSection>
   );
 }

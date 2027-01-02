@@ -1,8 +1,6 @@
 import type { RootRevenuecatDisposition } from "@tearleads/validators/response";
-import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { useCallback, useState } from "react";
 import {
-  MiniAppButton,
   MiniAppSection,
   MiniAppSectionHeading,
   MiniAppSelect,
@@ -10,7 +8,13 @@ import {
   MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
 import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
-import { useRootPage } from "../organizations/useRootPage";
+import {
+  type RootPageQuery,
+  toRootPage,
+  useRootPage,
+} from "../organizations/useRootPage";
+import { RootLoadMore } from "../tables/RootTable";
+import { useRootRefresh } from "../tables/useRootRefresh";
 import { RevenuecatDeliveries } from "./RevenuecatDeliveries";
 
 const DISPOSITION_OPTIONS: ReadonlyArray<{
@@ -37,30 +41,16 @@ export function RevenuecatReportView({
   const [disposition, setDisposition] =
     useState<RootRevenuecatDisposition>("both");
   const request = useCallback(
-    async (cursor: string | null) => {
-      const result = await root.listRevenuecatEventsReport({
-        disposition,
-        ...(cursor === null ? {} : { cursor }),
-      });
-      return result.ok
-        ? {
-            ok: true as const,
-            data: {
-              items: result.data.events,
-              nextCursor: result.data.nextCursor,
-            },
-          }
-        : result;
-    },
+    async (query: RootPageQuery) =>
+      toRootPage(
+        await root.listRevenuecatEventsReport({ disposition, ...query }),
+        ({ events }) => ({ items: events }),
+      ),
     [disposition, root],
   );
-  const { items, error, loading, nextCursor, loadMore, refresh } =
-    useRootPage(request);
-  useWindowRefreshMenuItem({
-    disabled: loading,
-    onRefresh: refresh,
-    refreshing: loading,
-  });
+  const page = useRootPage(request);
+  const { items, error, loading, refresh } = page;
+  useRootRefresh({ loading, refresh });
   return (
     <MiniAppSection>
       <MiniAppSectionHeading>
@@ -100,13 +90,7 @@ export function RevenuecatReportView({
           onSelectOrganization={onSelectOrganization}
         />
       )}
-      {nextCursor !== null && (
-        <MiniAppToolbar>
-          <MiniAppButton disabled={loading} onClick={loadMore}>
-            Load more deliveries
-          </MiniAppButton>
-        </MiniAppToolbar>
-      )}
+      <RootLoadMore label="Load more deliveries" page={page} />
     </MiniAppSection>
   );
 }
