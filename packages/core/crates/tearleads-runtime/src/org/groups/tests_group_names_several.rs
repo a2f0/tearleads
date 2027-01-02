@@ -23,14 +23,7 @@ fn organization_with(hidden: &[String], hash: &str) -> Groups {
         state_hash: hash.to_owned(),
         ..fx.members.head.clone()
     }));
-    let mut storage = HostStoragePort::new(&host);
-    let signer = PrincipalSigner {
-        user_id: USER_ID,
-        device_id: "root",
-        signing_public_key: &fx.alice.verify_key,
-        signing_secret_key: &fx.alice.sign_key,
-        checkpoints: RecipientCheckpoints::load_with_identities(&mut storage).unwrap(),
-    };
+    let signer = fx.alice.signer(&host, USER_ID);
     let directory = InitialOrgPolicyInput {
         organization_id: ORG_ID,
         admin_group_id: ADMIN_GRP,

@@ -16,16 +16,15 @@ use tearleads_proto::engine::v1::{
     AbandonPolicyJournalRequest, AbandonPolicyJournalResponse, AuthoredPrincipalMutation,
     AuthoredPrincipalMutationKind, DiscardUnreadablePolicyJournalRequest,
     DiscardUnreadablePolicyJournalResponse, GetBoundUserIdRequest, GetBoundUserIdResponse,
-    GetDeviceEnrollmentRequest, GetDeviceEnrollmentResponse, GetOrgReadModelRequest,
-    GetOrgReadModelResponse, GetPolicyJournalStatusRequest, GetPolicyJournalStatusResponse,
-    IdentityPinProvenance, ListLocalIntentsRequest, ListLocalIntentsResponse,
-    ListLocalOrganizationsRequest, ListLocalOrganizationsResponse, ListLocalSyncNoticesRequest,
-    ListLocalSyncNoticesResponse, ListOrgSyncPausesRequest, ListOrgSyncPausesResponse,
-    ListSecurityIncidentsRequest, ListSecurityIncidentsResponse, MeasureOrgDeviceDataUsageRequest,
-    MeasureOrgDeviceDataUsageResponse, PolicyJournalScope, RecordSecurityIncidentRequest,
-    RecordSecurityIncidentResponse, SetIdentityAccountBindingRequest,
-    SetIdentityAccountBindingResponse, SetOrgSyncPauseRequest, SetOrgSyncPauseResponse,
-    get_policy_journal_status_response,
+    GetDeviceEnrollmentRequest, GetDeviceEnrollmentResponse, GetPolicyJournalStatusRequest,
+    GetPolicyJournalStatusResponse, IdentityPinProvenance, ListLocalIntentsRequest,
+    ListLocalIntentsResponse, ListLocalOrganizationsRequest, ListLocalOrganizationsResponse,
+    ListLocalSyncNoticesRequest, ListLocalSyncNoticesResponse, ListOrgSyncPausesRequest,
+    ListOrgSyncPausesResponse, ListSecurityIncidentsRequest, ListSecurityIncidentsResponse,
+    MeasureOrgDeviceDataUsageRequest, MeasureOrgDeviceDataUsageResponse, PolicyJournalScope,
+    RecordSecurityIncidentRequest, RecordSecurityIncidentResponse,
+    SetIdentityAccountBindingRequest, SetIdentityAccountBindingResponse, SetOrgSyncPauseRequest,
+    SetOrgSyncPauseResponse, get_policy_journal_status_response,
 };
 use tearleads_proto::v1::ErrorCode;
 use tearleads_viewmodels::slice::SliceId;
@@ -142,17 +141,8 @@ fn org_service_orgs_pauses_intents_incidents_and_usage() -> TestRes<()> {
         h.call(&org_rpc("ListOrgSyncPauses"), &ListOrgSyncPausesRequest {})?;
     assert_eq!(pause_list.paused_organization_ids.len(), 0);
 
-    let rm: GetOrgReadModelResponse = h.call(
-        &org_rpc("GetOrgReadModel"),
-        &GetOrgReadModelRequest {
-            organization_id: "org-1".to_owned(),
-            requester_user_id: Some("user-1".to_owned()),
-        },
-    )?;
-    assert_eq!(
-        rm.read_model.as_ref().map(|r| r.organization_id.as_str()),
-        Some("org-1")
-    );
+    let read_model = h.org_read_model("org-1", Some("user-1"))?;
+    assert_eq!(read_model.organization_id, "org-1");
 
     h.expect_err(
         &org_rpc("ListLocalIntents"),

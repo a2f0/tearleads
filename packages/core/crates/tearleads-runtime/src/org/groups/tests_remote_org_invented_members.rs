@@ -33,14 +33,7 @@ fn eves_organization(alice: &TestKeys, bob: &TestKeys) -> NativeCallbackHost {
     }
     let people = people.map(|(id, role, keys)| keys.group_member(id, role));
     let (entries, targets): (Vec<_>, Vec<_>) = people.into_iter().unzip();
-    let storage = &mut HostStoragePort::new(&server);
-    let signer = PrincipalSigner {
-        user_id: EVE_ID,
-        device_id: "root",
-        signing_public_key: &eve.verify_key,
-        signing_secret_key: &eve.sign_key,
-        checkpoints: RecipientCheckpoints::load_with_identities(storage).unwrap(),
-    };
+    let signer = eve.signer(&server, EVE_ID);
     let rng = &mut HostRng::new(&server);
     let groups = [(EVES_ADMINS, 1), (EVES_MEMBERS, 3)].map(|(group_id, count)| {
         let group = InitialGroupPolicyInput {

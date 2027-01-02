@@ -31,14 +31,7 @@ fn forged_policies(groups: &Groups, eve: &TestKeys) -> NativeCallbackHost {
     }
     fx.alice.verify_as(&server, USER_ID);
     eve.verify_as(&server, EVE_ID);
-    let mut storage = HostStoragePort::new(&server);
-    let signer = PrincipalSigner {
-        user_id: EVE_ID,
-        device_id: "root",
-        signing_public_key: &eve.verify_key,
-        signing_secret_key: &eve.sign_key,
-        checkpoints: RecipientCheckpoints::load_with_identities(&mut storage).unwrap(),
-    };
+    let signer = eve.signer(&server, EVE_ID);
     let (eve_entry, eve_target) = eve.group_member(EVE_ID, "admin");
     let foreign = build_initial_group_policy(
         &mut HostRng::new(&groups.host),

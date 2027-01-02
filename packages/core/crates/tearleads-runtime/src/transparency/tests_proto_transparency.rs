@@ -35,12 +35,13 @@ use tearleads_proto::engine::v1::{
     IdentityPinProvenance, RemoteOrgWorkflowOperation, RemoteOrgWorkflowRequest,
     RemoteOrgWorkflowResponse, RemoteWorkflowResult, SyncDeliverHttpResponseRequest,
     SyncDeliverHttpResponseResponse, SyncHttpHeader, SyncInitRequest, SyncInitResponse,
-    SyncSetSessionRequest, SyncSetSessionResponse, host_effect, sync_workflow_result,
+    SyncSetSessionRequest, SyncSetSessionResponse, sync_workflow_result,
 };
 use tearleads_proto::v1::ErrorCode;
 
 use crate::containers::tests_proto_containers::TestRes;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
+use crate::test_host::{NativeCallbackHost, find_send_http_effect};
 use crate::tests_proto_dispatch::ProtoHarness;
 
 pub(crate) const LOG_ID: &str = "transparency.tearleads.com/v1/staging";
@@ -263,6 +264,26 @@ pub(crate) fn build_verified_user_identity(
     (body, leaf, sign_fp)
 }
 
+/// Starts a workflow of an organization, and returns the ID and the headers of
+/// the request it sends.
+fn start_org_workflow(
+    h: &mut ProtoHarness,
+    req: &RemoteOrgWorkflowRequest,
+) -> TestRes<(u64, Vec<(String, String)>)> {
+    let resp: RemoteOrgWorkflowResponse = h.call(
+        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow",
+        req,
+    )?;
+    let status = resp.status.ok_or("missing status")?;
+    let send = find_send_http_effect(&status).ok_or("expected SendHttp effect")?;
+    let headers = send
+        .headers
+        .iter()
+        .map(|hd| (hd.name.clone(), hd.value.clone()))
+        .collect();
+    Ok((send.request_id, headers))
+}
+
 pub(super) fn start_import_user(
     h: &mut ProtoHarness,
     user_id: &str,
@@ -273,25 +294,7 @@ pub(super) fn start_import_user(
     req.user_id = Some(user_id.to_owned());
     req.provenance = IdentityPinProvenance::Link.into();
     req.expected_signing_key_fingerprint = Some(sign_fp.to_owned());
-    let resp: RemoteOrgWorkflowResponse = h.call(
-        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow",
-        &req,
-    )?;
-    let status = resp.status.ok_or("missing status")?;
-    let send = status
-        .effects
-        .iter()
-        .find_map(|e| match &e.effect {
-            Some(host_effect::Effect::SendHttp(s)) => Some(s),
-            _ => None,
-        })
-        .ok_or("expected SendHttp effect")?;
-    let headers = send
-        .headers
-        .iter()
-        .map(|hd| (hd.name.clone(), hd.value.clone()))
-        .collect();
-    Ok((send.request_id, headers))
+    start_org_workflow(h, &req)
 }
 
 pub(crate) fn deliver_json(
@@ -299,11 +302,20 @@ pub(crate) fn deliver_json(
     request_id: u64,
     body: &Value,
 ) -> TestRes<SyncDeliverHttpResponseResponse> {
+    deliver_json_with_status(h, request_id, 200, body)
+}
+
+fn deliver_json_with_status(
+    h: &mut ProtoHarness,
+    request_id: u64,
+    status: u32,
+    body: &Value,
+) -> TestRes<SyncDeliverHttpResponseResponse> {
     h.call(
         "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
         &SyncDeliverHttpResponseRequest {
             request_id,
-            status: 200,
+            status,
             headers: vec![SyncHttpHeader {
                 name: "content-type".to_owned(),
                 value: "application/json".to_owned(),
@@ -311,6 +323,54 @@ pub(crate) fn deliver_json(
             body: serde_json::to_vec(body).unwrap(),
         },
     )
+}
+
+/// The tree size that a request says the client has seen of its only log.
+fn known_tree_size(headers: &[(String, String)]) -> TestRes<u64> {
+    let (_, known) = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER))
+        .ok_or("missing outbound known checkpoints header")?;
+    let known = parse_known_checkpoints_json(known).unwrap();
+    assert_eq!(known.len(), 1);
+    Ok(known[0].seen_tree_size)
+}
+
+/// The tree size that the client has stored as the latest it has seen.
+pub(super) fn pinned_tree_size(host: &NativeCallbackHost) -> u64 {
+    get_transparency_log_pin(&mut HostStoragePort::new(host), LOG_ID)
+        .unwrap()
+        .unwrap()
+        .latest_seen_checkpoint
+        .unsigned
+        .tree_size
+}
+
+/// Advances the stored pin with a proof of one leaf, as another request would.
+pub(super) fn advance_pin(
+    host: &NativeCallbackHost,
+    fx: &ProtoLogFixture,
+    proof: LogProofBundle,
+    leaf: &TransparencyLeaf,
+    (now_unix_seconds, now_iso): (u64, &str),
+) {
+    let manifest = fx.manifest();
+    let mut storage = HostStoragePort::new(host);
+    let captured = capture_all_manifest_transparency_pins(&mut storage, &manifest).unwrap();
+    let ctx = TransparencyEnforcementContext {
+        manifest: &manifest,
+        captured: &captured,
+        envelope: &TransparencyProofEnvelope { logs: vec![proof] },
+        required_leaves: std::slice::from_ref(leaf),
+        required_log_ids: &[],
+        policy: TransparencyVerificationPolicy::default(),
+        trust_domain: Some(API_ORIGIN),
+        operation: "test.advance_pin",
+        organization_id: None,
+        now_unix_seconds,
+        now_iso,
+    };
+    let _ = enforce_transparency_proof_and_commit(&mut storage, &ctx).unwrap();
 }
 
 fn sync_init_manifest_req(manifest: String) -> SyncInitRequest {
@@ -375,6 +435,14 @@ fn remote_workflow_result(
     }
 }
 
+/// The workflow that the response was for failed with `code`.
+#[track_caller]
+fn assert_refused(resp: &SyncDeliverHttpResponseResponse, code: &str) {
+    let workflow = remote_workflow_result(resp).unwrap();
+    assert!(!workflow.ok);
+    assert_eq!(workflow.error_code.as_deref(), Some(code));
+}
+
 #[test]
 fn proto_import_verified_user_blocks_missing_proof_and_commits_honest_proof() -> TestRes<()> {
     let (mut h, mut fx, _now_ms, now_unix, now_iso) =
@@ -384,21 +452,11 @@ fn proto_import_verified_user_blocks_missing_proof_and_commits_honest_proof() ->
     let (bob_raw, bob_leaf, bob_fp) = build_verified_user_identity("bob", 0x31, &now_iso);
     let idx_bob = fx.append(&bob_leaf);
     let (req1, headers1) = start_import_user(&mut h, "bob", &bob_fp)?;
-    let known_raw = headers1
-        .iter()
-        .find(|(n, _)| n.eq_ignore_ascii_case(KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER))
-        .map(|(_, v)| v.as_str())
-        .ok_or("missing outbound known checkpoints header")?;
-    let known1 = parse_known_checkpoints_json(known_raw).unwrap();
-    assert_eq!(known1.len(), 1);
-    assert_eq!(known1[0].seen_tree_size, 0);
+    assert_eq!(known_tree_size(&headers1)?, 0);
 
-    let bad_resp = deliver_json(&mut h, req1, &bob_raw)?;
-    let wf1 = remote_workflow_result(&bad_resp)?;
-    assert!(!wf1.ok);
-    assert_eq!(
-        wf1.error_code.as_deref(),
-        Some("transparency_proof_refused")
+    assert_refused(
+        &deliver_json(&mut h, req1, &bob_raw)?,
+        "transparency_proof_refused",
     );
     {
         let mut storage = HostStoragePort::new(&h.host);
@@ -416,9 +474,8 @@ fn proto_import_verified_user_blocks_missing_proof_and_commits_honest_proof() ->
     {
         let mut storage = HostStoragePort::new(&h.host);
         assert!(get_trusted_user_identity_pin(&mut storage, API_ORIGIN, "bob")?.is_some());
-        let pin = get_transparency_log_pin(&mut storage, LOG_ID)?.unwrap();
-        assert_eq!(pin.latest_seen_checkpoint.unsigned.tree_size, 1);
     }
+    assert_eq!(pinned_tree_size(&h.host), 1);
     Ok(())
 }
 
@@ -441,16 +498,7 @@ fn proto_import_verified_user_blocks_rollback_and_records_incident() -> TestRes<
     carol_ok["transparencyProof"] =
         bundle_envelope_json(&fx.bundle(2, 1, &now_iso, now_unix - 5, idx_carol));
     let (req2, headers2) = start_import_user(&mut h, "carol", &carol_fp)?;
-    let known2 = parse_known_checkpoints_json(
-        headers2
-            .iter()
-            .find(|(n, _)| n.eq_ignore_ascii_case(KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER))
-            .unwrap()
-            .1
-            .as_str(),
-    )
-    .unwrap();
-    assert_eq!(known2[0].seen_tree_size, 1);
+    assert_eq!(known_tree_size(&headers2)?, 1);
     assert!(remote_workflow_result(&deliver_json(&mut h, req2, &carol_ok)?)?.ok);
 
     // Deliver rolled-back treeSize=1 on a fresh request for dave -> fails closed + incident.
@@ -458,12 +506,9 @@ fn proto_import_verified_user_blocks_rollback_and_records_incident() -> TestRes<
     dave_rb["transparencyProof"] =
         bundle_envelope_json(&fx.bundle(1, 0, &now_iso, now_unix - 5, idx_bob));
     let (req3, _) = start_import_user(&mut h, "dave", &dave_fp)?;
-    let rb_resp = deliver_json(&mut h, req3, &dave_rb)?;
-    let wf3 = remote_workflow_result(&rb_resp)?;
-    assert!(!wf3.ok);
-    assert_eq!(
-        wf3.error_code.as_deref(),
-        Some("transparency_security_violation")
+    assert_refused(
+        &deliver_json(&mut h, req3, &dave_rb)?,
+        "transparency_security_violation",
     );
     {
         let mut storage = HostStoragePort::new(&h.host);
@@ -485,25 +530,7 @@ fn start_load_policy_history(
     req.principal_type = Some("organization".to_owned());
     req.principal_id = Some(org_id.to_owned());
     req.pinned_state_hash = Some(pinned_state_hash.to_owned());
-    let resp: RemoteOrgWorkflowResponse = h.call(
-        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow",
-        &req,
-    )?;
-    let status = resp.status.ok_or("missing status")?;
-    let send = status
-        .effects
-        .iter()
-        .find_map(|e| match &e.effect {
-            Some(host_effect::Effect::SendHttp(s)) => Some(s),
-            _ => None,
-        })
-        .ok_or("expected SendHttp effect")?;
-    let headers = send
-        .headers
-        .iter()
-        .map(|hd| (hd.name.clone(), hd.value.clone()))
-        .collect();
-    Ok((send.request_id, headers))
+    start_org_workflow(h, &req)
 }
 
 #[test]
@@ -513,7 +540,6 @@ fn proto_concurrent_pin_advance_triggers_consistency_followup_and_commits() -> T
 
     let (mut h, mut fx, _now_ms, now_unix, now_iso) =
         init_proto_harness_with_log([0x61; 32], [0x62; 32])?;
-    let manifest = fx.manifest();
 
     let (mut u1_body, l1, fp1) = build_verified_user_identity("u1", 0x71, &now_iso);
     let (_, l2, _) = build_verified_user_identity("u2", 0x72, &now_iso);
@@ -542,27 +568,13 @@ fn proto_concurrent_pin_advance_triggers_consistency_followup_and_commits() -> T
     // Start LoadPolicyHistoryPage (captures pin=1 at the HTTP boundary),
     // then concurrently advance durable pin 1 -> 2.
     let (req3, _) = start_load_policy_history(&mut h, "org-1", &pol_state_hash)?;
-    {
-        let mut storage = HostStoragePort::new(&h.host);
-        let cap = capture_all_manifest_transparency_pins(&mut storage, &manifest).unwrap();
-        let env2 = TransparencyProofEnvelope {
-            logs: vec![fx.bundle(2, 1, &now_iso, now_unix - 10, idx1)],
-        };
-        let ctx = TransparencyEnforcementContext {
-            manifest: &manifest,
-            captured: &cap,
-            envelope: &env2,
-            required_leaves: std::slice::from_ref(&l2),
-            required_log_ids: &[],
-            policy: TransparencyVerificationPolicy::default(),
-            trust_domain: Some(API_ORIGIN),
-            operation: "concurrent.test",
-            organization_id: None,
-            now_unix_seconds: now_unix,
-            now_iso: &now_iso,
-        };
-        let _ = enforce_transparency_proof_and_commit(&mut storage, &ctx).unwrap();
-    }
+    advance_pin(
+        &h.host,
+        &fx,
+        fx.bundle(2, 1, &now_iso, now_unix - 10, idx1),
+        &l2,
+        (now_unix, &now_iso),
+    );
 
     // Deliver policy history response built against treeSize=1 -> treeSize=3 and drive bridge follow-up.
     let pol_body = json!({
@@ -583,10 +595,7 @@ fn proto_concurrent_pin_advance_triggers_consistency_followup_and_commits() -> T
     let mut followup_count = 0_usize;
     loop {
         let status = step_resp.status.as_ref().ok_or("missing status")?;
-        let Some(send) = status.effects.iter().find_map(|e| match &e.effect {
-            Some(host_effect::Effect::SendHttp(s)) => Some(s),
-            _ => None,
-        }) else {
+        let Some(send) = find_send_http_effect(status) else {
             break;
         };
         assert!(
@@ -598,9 +607,7 @@ fn proto_concurrent_pin_advance_triggers_consistency_followup_and_commits() -> T
         step_resp = deliver_json(&mut h, send.request_id, &bridge_body)?;
     }
     assert!(followup_count >= 1);
-    let mut storage = HostStoragePort::new(&h.host);
-    let pin = get_transparency_log_pin(&mut storage, LOG_ID)?.unwrap();
-    assert_eq!(pin.latest_seen_checkpoint.unsigned.tree_size, 3);
+    assert_eq!(pinned_tree_size(&h.host), 3);
     Ok(())
 }
 
@@ -618,9 +625,7 @@ fn proto_empty_2xx_response_on_wired_route_fails_closed() -> TestRes<()> {
             body: Vec::new(),
         },
     )?;
-    let wf = remote_workflow_result(&resp)?;
-    assert!(!wf.ok);
-    assert_eq!(wf.error_code.as_deref(), Some("transparency_proof_refused"));
+    assert_refused(&resp, "transparency_proof_refused");
     Ok(())
 }
 
@@ -631,86 +636,31 @@ fn proto_202_preparation_pending_retries_and_unexpected_202_fails_closed() -> Te
 
     // 1. 202 principal_history_preparation_pending is delivered unverified so the runtime retries.
     let (req1, _) = start_load_policy_history(&mut h, "org-1", &"d".repeat(64))?;
-    let pending_resp: SyncDeliverHttpResponseResponse = h.call(
-        "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
-        &SyncDeliverHttpResponseRequest {
-            request_id: req1,
-            status: 202,
-            headers: vec![SyncHttpHeader {
-                name: "content-type".to_owned(),
-                value: "application/json".to_owned(),
-            }],
-            body: serde_json::to_vec(&json!({
-                "code": "principal_history_preparation_pending",
-                "committed": false,
-            }))
-            .unwrap(),
-        },
+    let pending_resp = deliver_json_with_status(
+        &mut h,
+        req1,
+        202,
+        &json!({
+            "code": "principal_history_preparation_pending",
+            "committed": false,
+        }),
     )?;
     let pending_status = pending_resp.status.as_ref().ok_or("missing status")?;
     assert!(pending_status.last_workflow_result.is_none());
-    let retry_req_id = pending_status
-        .effects
-        .iter()
-        .find_map(|e| match &e.effect {
-            Some(host_effect::Effect::SendHttp(s)) => Some(s.request_id),
-            _ => None,
-        })
-        .ok_or("expected retry SendHttp effect after 202 preparation pending")?;
+    let retry_req_id = find_send_http_effect(pending_status)
+        .ok_or("expected retry SendHttp effect after 202 preparation pending")?
+        .request_id;
 
     // 2. Non-pending 202 without transparencyProof fails closed.
-    let bad_202: SyncDeliverHttpResponseResponse = h.call(
-        "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
-        &SyncDeliverHttpResponseRequest {
-            request_id: retry_req_id,
-            status: 202,
-            headers: vec![SyncHttpHeader {
-                name: "content-type".to_owned(),
-                value: "application/json".to_owned(),
-            }],
-            body: serde_json::to_vec(&json!({ "status": "accepted" })).unwrap(),
-        },
-    )?;
-    let bad_wf = remote_workflow_result(&bad_202)?;
-    assert!(!bad_wf.ok);
-    assert_eq!(
-        bad_wf.error_code.as_deref(),
-        Some("transparency_proof_refused")
-    );
+    let bad_202 =
+        deliver_json_with_status(&mut h, retry_req_id, 202, &json!({ "status": "accepted" }))?;
+    assert_refused(&bad_202, "transparency_proof_refused");
     Ok(())
-}
-
-fn commit_doc_lane_pin(
-    host: &crate::test_host::NativeCallbackHost,
-    fx: &ProtoLogFixture,
-    manifest: &TransparencyTrustManifest,
-    (size, prev, idx): (usize, usize, usize),
-    leaf: &TransparencyLeaf,
-    (now_unix, now_iso): (u64, &str),
-) {
-    let mut storage = HostStoragePort::new(host);
-    let cap = capture_all_manifest_transparency_pins(&mut storage, manifest).unwrap();
-    let env = TransparencyProofEnvelope {
-        logs: vec![fx.bundle(size, prev, now_iso, now_unix - 10, idx)],
-    };
-    let ctx = TransparencyEnforcementContext {
-        manifest,
-        captured: &cap,
-        envelope: &env,
-        required_leaves: std::slice::from_ref(leaf),
-        required_log_ids: &[],
-        policy: TransparencyVerificationPolicy::default(),
-        trust_domain: Some(API_ORIGIN),
-        operation: "test.seed",
-        organization_id: None,
-        now_unix_seconds: now_unix,
-        now_iso,
-    };
-    let _ = enforce_transparency_proof_and_commit(&mut storage, &ctx).unwrap();
 }
 
 #[test]
 fn doc_lane_404_on_transparency_followup_is_not_classified_as_access_loss() {
+    use super::tests_transparency_tape_and_followup::ctr_manifest_leaf;
     use crate::documents::tests_child_projection_fixtures::build_container_fixture_impl;
     use crate::host_bridge::{EngineHostCallbacks as _, HostRng, format_epoch_ms_iso};
     use crate::remote::tests_mutations::ROOT_ID;
@@ -718,28 +668,17 @@ fn doc_lane_404_on_transparency_followup_is_not_classified_as_access_loss() {
     use crate::sync::tests_live_sync_fixtures::{
         deliver_http_json, expect_post, find_http_effect, sync_step_json,
     };
-    use tearleads_core::transparency::{AccessManifestHeadLeaf, TransparencyManifestObjectKind};
 
     let (host, mut state, actor) = setup_authed_engine(true);
     let (now_unix, now_iso) = (host.now_ms() / 1_000, format_epoch_ms_iso(host.now_ms()));
     let mut fx = ProtoLogFixture::new([0x83; 32], [0x84; 32]);
-    let manifest = fx.manifest();
     state
         .sync
         .as_mut()
         .unwrap()
-        .set_transparency_manifest(Some(manifest.clone()));
-    let mk = |id: &str, mh: String| {
-        TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
-            object_kind: TransparencyManifestObjectKind::Container,
-            object_id: id.to_owned(),
-            organization_id: ORG_ID.to_owned(),
-            epoch: 1,
-            prev_hash: None,
-            manifest_hash: mh,
-        })
-    };
-    let (l0, l1) = (mk("seed-0", "1".repeat(64)), mk("seed-1", "2".repeat(64)));
+        .set_transparency_manifest(Some(fx.manifest()));
+    let l0 = ctr_manifest_leaf("seed-0", &"1".repeat(64));
+    let l1 = ctr_manifest_leaf("seed-1", &"2".repeat(64));
     let root_ctr = build_container_fixture_impl(
         &mut HostRng::new(&host),
         ORG_ID,
@@ -749,14 +688,18 @@ fn doc_lane_404_on_transparency_followup_is_not_classified_as_access_loss() {
         &actor,
         None,
     );
-    let l_root = mk(ROOT_ID, root_ctr.manifest_hash.clone());
+    let l_root = ctr_manifest_leaf(ROOT_ID, &root_ctr.manifest_hash);
     let (i0, i1, i_root) = (fx.append(&l0), fx.append(&l1), fx.append(&l_root));
-    commit_doc_lane_pin(&host, &fx, &manifest, (1, 0, i0), &l0, (now_unix, &now_iso));
+    let pin = |fx: &ProtoLogFixture, size: usize, idx: usize, leaf: &TransparencyLeaf| {
+        let proof = fx.bundle(size, size - 1, &now_iso, now_unix - 10, idx);
+        advance_pin(&host, fx, proof, leaf, (now_unix, &now_iso));
+    };
+    pin(&fx, 1, i0, &l0);
 
     crate::test_host::queue_doc_sync_proto(&host, &mut state, "local-404", "doc-404");
     let step = sync_step_json(&host, &mut state);
     let proj_req_id = expect_post(&step, "/documents/writer-projections/query");
-    commit_doc_lane_pin(&host, &fx, &manifest, (2, 1, i1), &l1, (now_unix, &now_iso));
+    pin(&fx, 2, i1, &l1);
 
     let mut proj_resp = json!({
         "bundles": { root_ctr.manifest_hash.clone(): root_ctr.bundle },

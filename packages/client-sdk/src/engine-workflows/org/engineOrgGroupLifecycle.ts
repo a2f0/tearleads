@@ -8,8 +8,8 @@ import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import {
   isPlainRecord,
-  readNonEmptyString,
   readRecordField,
+  readTextField,
 } from "../engineRemoteWorkflow";
 import { changeEngineGroup } from "./engineOrgGroupCommit";
 import {
@@ -22,7 +22,7 @@ function readGroupCreatedAt(
 ): string {
   const rawGroup = readRecordField(response, "group");
   const createdAt = isPlainRecord(rawGroup)
-    ? readNonEmptyString(readRecordField(rawGroup, "createdAt"))
+    ? readTextField(rawGroup, "createdAt")
     : null;
   return createdAt ?? new Date().toISOString();
 }

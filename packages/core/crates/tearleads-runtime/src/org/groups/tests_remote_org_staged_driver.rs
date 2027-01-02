@@ -16,8 +16,8 @@ use tearleads_engine::admin::policy_journal::{
     AuthoredPrincipalMutation, JournalSubmitOutcome, PrincipalMutationJournalScope,
 };
 use tearleads_engine::admin::policy_mutations::{
-    InitialGroupPolicyInput, InitialOrgPolicyInput, PrincipalHeadRef, PrincipalSigner,
-    build_initial_group_policy, build_initial_organization_policy, compute_authored_policy_head,
+    InitialGroupPolicyInput, InitialOrgPolicyInput, PrincipalHeadRef, build_initial_group_policy,
+    build_initial_organization_policy, compute_authored_policy_head,
 };
 use tearleads_engine::sync::WriterKeyMap;
 use tearleads_engine::sync::executor::SignedAccessSideEffects;
@@ -25,7 +25,6 @@ use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
 use tearleads_engine::sync::mutations::{CallerUnwrapKeys, ContainerMutationAuthor};
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
-use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 
 use super::dummy_head;
 use crate::host_bridge::{FixedClock, HostRng, HostStoragePort};
@@ -164,14 +163,7 @@ fn make_group_driver_spec(
             .unwrap();
     }
     alice.verify_as(host, STAGE_USER_ID);
-    let mut storage = HostStoragePort::new(host);
-    let signer = PrincipalSigner {
-        user_id: STAGE_USER_ID,
-        device_id: "root",
-        signing_public_key: &alice.verify_key,
-        signing_secret_key: &alice.sign_key,
-        checkpoints: RecipientCheckpoints::load_with_identities(&mut storage).unwrap(),
-    };
+    let signer = alice.signer(host, STAGE_USER_ID);
     let (proj_entry, member_target) = alice.group_member(STAGE_USER_ID, "admin");
     let make_grp = |rng: &mut HostRng<'_, NativeCallbackHost>, gid: &str| {
         build_initial_group_policy(

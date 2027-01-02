@@ -7,7 +7,11 @@ import {
   buildSyncCredentialsPayload,
   resolveLiveSyncCallerKeys,
 } from "../engineLiveSyncCredentials";
-import { readNonEmptyString, readRecordField } from "../engineRemoteWorkflow";
+import {
+  readNonEmptyString,
+  readRecordField,
+  readTextField,
+} from "../engineRemoteWorkflow";
 import { resolveEngineOrgSigner } from "./engineOrgSigner";
 
 export async function resolveShareAuthorContext(input: {
@@ -59,7 +63,7 @@ export function throwUnlessVouchedFor(
   const status = readRecordField(answer, "status");
   if (status === "refused") {
     throw new Error(
-      readNonEmptyString(readRecordField(answer, "error")) ??
+      readTextField(answer, "error") ??
         "Recipient identity verification failed",
     );
   }

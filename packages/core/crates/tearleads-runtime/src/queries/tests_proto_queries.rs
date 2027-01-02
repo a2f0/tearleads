@@ -24,6 +24,7 @@ use tearleads_viewmodels::slice::SliceId;
 use crate::containers::tests_proto_containers::{TestRes, boot_root, create_child};
 use crate::host_bridge::HostStoragePort;
 use crate::sync::sync_download_history::CompletedDownloadItem;
+use crate::test_host::nullable_fields;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 #[path = "tests_proto_pending_writes.rs"]
@@ -54,6 +55,18 @@ pub(crate) fn save_doc(
     h.save_document(&req)
 }
 
+/// Saves a note that only has a text.
+pub(crate) fn save_note(
+    h: &mut ProtoHarness,
+    local_id: &str,
+    container_id: &str,
+    text: &str,
+) -> TestRes<()> {
+    let (fields, rows) = (HashMap::new(), Vec::new());
+    let _ = save_doc(h, local_id, container_id, "note", Some(text), fields, rows)?;
+    Ok(())
+}
+
 fn seed_query_fixture() -> TestRes<(ProtoHarness, String, String)> {
     let mut h = ProtoHarness::open_migrated()?;
     let root = boot_root(&mut h, "root-q", "org-q")?.container_id;
@@ -61,24 +74,8 @@ fn seed_query_fixture() -> TestRes<(ProtoHarness, String, String)> {
         .container
         .ok_or("missing child container")?
         .id;
-    let _ = save_doc(
-        &mut h,
-        "note-a",
-        &root,
-        "note",
-        Some("Alpha Roadmap\nBody searchable"),
-        HashMap::new(),
-        Vec::new(),
-    )?;
-    let _ = save_doc(
-        &mut h,
-        "note-b",
-        &sub,
-        "note",
-        Some("Beta Subnote\nBody searchable"),
-        HashMap::new(),
-        Vec::new(),
-    )?;
+    save_note(&mut h, "note-a", &root, "Alpha Roadmap\nBody searchable")?;
+    save_note(&mut h, "note-b", &sub, "Beta Subnote\nBody searchable")?;
     Ok((h, root, sub))
 }
 
@@ -218,19 +215,7 @@ fn query_service_search_scope_and_validation() -> TestRes<()> {
 fn query_service_calendar_and_sources() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
     let root = boot_root(&mut h, "root-cal", "org-q")?.container_id;
-    let mut cal_fields = HashMap::new();
-    cal_fields.insert(
-        "name".to_owned(),
-        NullableStringValue {
-            value: Some("Team Calendar".to_owned()),
-        },
-    );
-    cal_fields.insert(
-        "color".to_owned(),
-        NullableStringValue {
-            value: Some("#336699".to_owned()),
-        },
-    );
+    let cal_fields = nullable_fields(&[("name", "Team Calendar"), ("color", "#336699")]);
     let mut row_fields = HashMap::new();
     row_fields.insert("title".to_owned(), "Launch Review".to_owned());
     row_fields.insert("startDate".to_owned(), "2026-07-10".to_owned());
@@ -289,25 +274,11 @@ fn query_service_calendar_and_sources() -> TestRes<()> {
 fn query_service_contacts_and_identity_candidates() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
     let root = boot_root(&mut h, "root-ct", "org-q")?.container_id;
-    let mut contact_fields = HashMap::new();
-    contact_fields.insert(
-        "firstName".to_owned(),
-        NullableStringValue {
-            value: Some("Ada".to_owned()),
-        },
-    );
-    contact_fields.insert(
-        "lastName".to_owned(),
-        NullableStringValue {
-            value: Some("Lovelace".to_owned()),
-        },
-    );
-    contact_fields.insert(
-        "userId".to_owned(),
-        NullableStringValue {
-            value: Some("user-ada".to_owned()),
-        },
-    );
+    let contact_fields = nullable_fields(&[
+        ("firstName", "Ada"),
+        ("lastName", "Lovelace"),
+        ("userId", "user-ada"),
+    ]);
     let _ = save_doc(
         &mut h,
         "contact-1",
@@ -359,15 +330,7 @@ fn query_service_contacts_and_identity_candidates() -> TestRes<()> {
 fn query_service_pending_writes_downloads_history_and_notice_dismissal() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
     let root = boot_root(&mut h, "root-pw", "org-pw")?.container_id;
-    let _ = save_doc(
-        &mut h,
-        "doc-pw",
-        &root,
-        "note",
-        Some("Queued Note"),
-        HashMap::new(),
-        Vec::new(),
-    )?;
+    save_note(&mut h, "doc-pw", &root, "Queued Note")?;
 
     let pending: ListPendingWritesResponse = h.call(
         &query_rpc("ListPendingWrites"),

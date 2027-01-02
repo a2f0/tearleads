@@ -19,16 +19,9 @@ fn policy_founded_by(groups: &Groups, founder: &LiveActor, keys: &TestKeys) -> V
     let (projection, target) = keys.group_member(&founder.author.signer_user_id, "admin");
     let (elsewhere, _) = setup_sync(true);
     keys.verify_as(&elsewhere, &founder.author.signer_user_id);
-    let mut storage = HostStoragePort::new(&elsewhere);
     let policy = build_initial_organization_policy(
         &mut HostRng::new(&elsewhere),
-        &PrincipalSigner {
-            user_id: &founder.author.signer_user_id,
-            device_id: "root",
-            signing_public_key: &keys.verify_key,
-            signing_secret_key: &keys.sign_key,
-            checkpoints: RecipientCheckpoints::load_with_identities(&mut storage).unwrap(),
-        },
+        &keys.signer(&elsewhere, &founder.author.signer_user_id),
         &InitialOrgPolicyInput {
             organization_id: OTHER_ORG,
             admin_group_id: ADMIN_GRP,
