@@ -6,7 +6,7 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::documents::document_link_set_parse::wrap_target_ref_json;
 use crate::sync::folders::folder_key_currency::FolderPublicKey;
 use crate::sync::keys::content_key_signer_fixture::{ORG, SIGNED_AT};
-use crate::sync::keys::crypto_dek::open_document_dek_keyring;
+use crate::sync::keys::crypto_dek::{open_document_dek_keyring, unwrap_document_dek_from_targets};
 use crate::sync::keys::crypto_kek::compute_container_kek_material_id;
 use crate::sync::tests::sync_container_test_helpers::UserActor;
 use crate::test_support::TestRng;
@@ -36,6 +36,12 @@ fn a_new_key_follows_the_last_one_and_goes_to_the_named_folders() {
     }];
     let named = Value::Array(targets.iter().map(wrap_target_ref_json).collect());
     let target_hash = compute_document_content_key_target_hash(&named).unwrap();
+    let keks_with = |kek| {
+        let mut keks = StringMap::new();
+        let _ = keks.insert(targets[0].key_epoch_id.clone(), Zeroizing::new(kek));
+        keks
+    };
+    let (held, other) = (keks_with(*kek), keks_with([8; 32]));
     let link_set_hash = "b".repeat(64);
     let author = UserActor::new(&mut TestRng(3), ORG, "alice", "root").author;
     let entries = [entry(1), entry(2)];
@@ -48,7 +54,7 @@ fn a_new_key_follows_the_last_one_and_goes_to_the_named_folders() {
         prior_entries: &entries,
         targets: &targets,
         target_hash: &target_hash,
-        collected_keks: &StringMap::new(),
+        collected_keks: &held,
         auth_hashes: &[targets[0].manifest_hash.clone()],
         author: &author,
         signed_at: SIGNED_AT,
@@ -78,7 +84,23 @@ fn a_new_key_follows_the_last_one_and_goes_to_the_named_folders() {
     };
     assert_eq!(keys(&opened), keys(&entries));
 
+    let opened = unwrap_document_dek_from_targets(
+        DOC,
+        3,
+        &rotated.content_key_commitment,
+        rotated.request_bundle["targets"].as_array(),
+        &held,
+    );
+    assert_eq!(opened.unwrap().unwrap(), rotated.new_dek);
+
     let refusals = [
+        (
+            DekRotation {
+                collected_keks: &other,
+                ..rotation
+            },
+            "public key disagrees with held KEK",
+        ),
         (
             DekRotation {
                 prior_entries: &entries[..1],

@@ -126,7 +126,7 @@ fn wrap_dek_for_targets<R: RngPort + ?Sized>(
         != rotation.target_hash
     {
         return Err(SyncError::crypto(
-            "document stale-heal targetHash disagrees with documentKekTargets",
+            "document targetHash disagrees with documentKekTargets",
         ));
     }
     let envelopes = envelopes
