@@ -1,28 +1,63 @@
-import { expect, spyOn, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { render } from "@testing-library/react";
-import { undoAfterEach } from "../../test/helpers/undoAfterEach";
+import { undoAfterEach, undoAll } from "../../test/helpers/undoAfterEach";
 
-const undone: string[] = [];
-const target = { read: () => "real" };
-const undo = undoAfterEach();
-
-test("a test leaves a spy, a function and a rendered page behind", () => {
-  render(<p>left behind</p>);
-  undo.push(
+test("spies and functions are undone, the newest first", async () => {
+  const target = { read: () => "real" };
+  const seen: string[] = [];
+  const undo = undoAll([
     spyOn(target, "read").mockReturnValue("first"),
     spyOn(target, "read").mockReturnValue("second"),
     () => {
-      undone.push(`older, page: ${document.body.textContent}`);
+      seen.push(`older: ${target.read()}`);
     },
     async () => {
       await Promise.resolve();
-      undone.push("newer");
+      seen.push(`newer: ${target.read()}`);
     },
-  );
-  expect(target.read()).toBe("second");
+  ]);
+  await undo;
+  expect(seen).toEqual(["newer: second", "older: second"]);
+  expect(target.read()).toBe("real");
 });
 
-test("the next test finds them undone, the newest first and after the page", () => {
-  expect(target.read()).toBe("real");
-  expect(undone).toEqual(["newer", "older, page: "]);
+test("a step that fails is reported after the others have run", async () => {
+  const seen: string[] = [];
+  const failure = new Error("stuck");
+  const undo = undoAll([
+    () => {
+      seen.push("oldest");
+    },
+    () => Promise.reject(failure),
+    () => {
+      throw failure;
+    },
+    () => {
+      seen.push("newest");
+    },
+  ]);
+  const error = await undo.then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+  expect(error).toBeInstanceOf(AggregateError);
+  expect(error).toHaveProperty("errors", [failure, failure]);
+  expect(seen).toEqual(["newest", "oldest"]);
+});
+
+describe("after a test", () => {
+  const seen: string[] = [];
+  const undo = undoAfterEach();
+
+  afterAll(() => {
+    expect(seen).toEqual(["page: "]);
+  });
+
+  test("the page is unmounted before the rest is undone", () => {
+    render(<p>left behind</p>);
+    undo.push(() => {
+      seen.push(`page: ${document.body.textContent}`);
+    });
+    expect(document.body.textContent).toBe("left behind");
+  });
 });

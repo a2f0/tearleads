@@ -1,6 +1,6 @@
-import { afterEach, beforeEach } from "bun:test";
-import { cleanup } from "@testing-library/react";
+import { beforeEach } from "bun:test";
 import { createTestAppHostConfig } from "./appTestHostConfig";
+import { undoAfterEach } from "./undoAfterEach";
 
 /** A WebSocket that never connects, so a whole App stays off the network. */
 class SilentWebSocket extends EventTarget {
@@ -18,15 +18,15 @@ class SilentWebSocket extends EventTarget {
 export function isolateAppShell(): void {
   const { innerWidth, matchMedia } = window;
   const { WebSocket } = globalThis;
+  const restores = undoAfterEach();
   beforeEach(() => {
+    restores.push(() => {
+      globalThis.localStorage.clear();
+      Reflect.set(globalThis, "WebSocket", WebSocket);
+      Reflect.set(window, "innerWidth", innerWidth);
+      window.matchMedia = matchMedia;
+    });
     Reflect.set(globalThis, "WebSocket", SilentWebSocket);
-  });
-  afterEach(() => {
-    cleanup();
-    globalThis.localStorage.clear();
-    Reflect.set(globalThis, "WebSocket", WebSocket);
-    Reflect.set(window, "innerWidth", innerWidth);
-    window.matchMedia = matchMedia;
   });
 }
 
