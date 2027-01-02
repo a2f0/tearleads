@@ -9,6 +9,7 @@
 #![allow(clippy::unwrap_used)]
 
 use loro::LoroDoc;
+use tearleads_client::ports::RngPort;
 use tearleads_client::repos::documents::{delete_document_local_records, get_document};
 use tearleads_client::repos::history::{DocumentHistoryUpdate, list_queued_history_updates};
 use tearleads_client::repos::watermarks::ContainerSyncLane;
@@ -16,10 +17,9 @@ use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::{resolve_document_peer_id_with_seed, resolve_record_writer};
-use crate::backup::pipeline::{export_local_backup, restore_local_backup};
-use crate::backup::{
-    BackupSourceMetadata, EngineBackupError, ExportLocalBackupOptions, RestoreLocalBackupOptions,
-};
+use crate::backup::pipeline::restore_local_backup;
+use crate::backup::tests::backup_file_fixture::{self, RESTORE, RESTORE_CLOCK};
+use crate::backup::{EngineBackupError, RestoreLocalBackupResult};
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::crdt::document_shape::read_document_text;
 use crate::crdt::{create_document_with_peer_id, decode_base64, import_update_slice};
@@ -32,7 +32,7 @@ use crate::sync::crawl::containers_docs::{DocumentLanePageApplyInput, apply_docu
 use crate::sync::crawl::containers_types::DocumentLaneCrawlOutcome;
 use crate::sync::executor_trust::NoopRng;
 use crate::sync::ids::ContainerId;
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
+use crate::test_support::{TempTestDir, TestRng, open_chacha_db, seed_container};
 
 const NOTE: &str = "d-note";
 const SEED: &str = "the seed that the browser kept";
@@ -125,44 +125,28 @@ fn receive(doc: &LoroDoc, updates: &[DocumentHistoryUpdate]) -> Result<(), Strin
 }
 
 fn back_up(conn: &mut NativeSqliteConnection) -> Vec<u8> {
-    export_local_backup(
-        conn,
-        &mut MemoryBlobStore::new(),
-        &PureRustBulkCrypto,
-        &mut TestRng(14),
-        &ExportLocalBackupOptions {
-            password: None,
-            kdf_iterations: None,
-            include_blobs: false,
-            created_at: NOW,
-            source: BackupSourceMetadata {
-                database_id: None,
-                signing_fingerprint: None,
-                user_agent: None,
-            },
-        },
-    )
-    .unwrap()
-    .bytes
+    backup_file_fixture::back_up(conn, &mut MemoryBlobStore::new())
 }
 
-const RESTORE: RestoreLocalBackupOptions<'static> = RestoreLocalBackupOptions {
-    password: None,
-    trust_domain: None,
-    now_iso: NOW,
-};
-
-fn restore(conn: &mut NativeSqliteConnection, random: u8, backup: &[u8]) {
-    let _ = restore_local_backup(
+fn restore_with(
+    conn: &mut NativeSqliteConnection,
+    rng: &mut dyn RngPort,
+    backup: &[u8],
+) -> Result<RestoreLocalBackupResult, EngineBackupError> {
+    let (mut files, crypto) = (MemoryBlobStore::new(), PureRustBulkCrypto);
+    restore_local_backup(
         conn,
-        &mut MemoryBlobStore::new(),
-        &PureRustBulkCrypto,
-        &mut TestRng(random),
-        &FixedClock(1_781_518_830_000),
+        &mut files,
+        &crypto,
+        rng,
+        &RESTORE_CLOCK,
         backup,
         &RESTORE,
     )
-    .unwrap();
+}
+
+fn restore(conn: &mut NativeSqliteConnection, random: u8, backup: &[u8]) {
+    let _ = restore_with(conn, &mut TestRng(random), backup).unwrap();
 }
 
 #[test]
@@ -268,15 +252,7 @@ fn a_restore_without_random_bytes_changes_nothing() {
     write(&mut conn, 2, "written after the backup");
     let before = waiting(&mut conn);
 
-    let refused = restore_local_backup(
-        &mut conn,
-        &mut MemoryBlobStore::new(),
-        &PureRustBulkCrypto,
-        &mut NoopRng,
-        &FixedClock(1_781_518_830_000),
-        &backup,
-        &RESTORE,
-    );
+    let refused = restore_with(&mut conn, &mut NoopRng, &backup);
 
     assert!(matches!(refused, Err(EngineBackupError::Port(_))));
     assert_eq!(waiting(&mut conn), before);

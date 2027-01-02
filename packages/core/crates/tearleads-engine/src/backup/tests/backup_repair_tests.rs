@@ -8,11 +8,13 @@ use tearleads_client::repos::watermarks::list_owed_document_lane_containers;
 use tearleads_client::schema::run_local_repairs;
 use tearleads_sqlite::NativeSqliteConnection;
 
+use super::backup_file_fixture::{
+    BACKUP_TIME, EXPORT, RESTORE, RESTORE_CLOCK, back_up, export, restore,
+};
 use crate::backup::decoder::decode_backup_archive;
-use crate::backup::pipeline::{export_local_backup, restore_local_backup};
-use crate::backup::{BackupSourceMetadata, ExportLocalBackupOptions, RestoreLocalBackupOptions};
+use crate::backup::{ExportLocalBackupOptions, RestoreLocalBackupOptions};
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{TempTestDir, open_chacha_db};
 
 #[test]
 fn a_restored_backup_is_repaired_whatever_was_repaired_before() {
@@ -50,26 +52,9 @@ fn a_restored_backup_is_repaired_whatever_was_repaired_before() {
         let _ = src.exec(&query(sql)).unwrap();
     }
     let mut blobs = MemoryBlobStore::new();
-    let exported = export_local_backup(
-        &mut src,
-        &mut blobs,
-        &PureRustBulkCrypto,
-        &mut TestRng(13),
-        &ExportLocalBackupOptions {
-            password: None,
-            kdf_iterations: None,
-            include_blobs: false,
-            created_at: "2026-06-15T10:00:00.000Z",
-            source: BackupSourceMetadata {
-                database_id: None,
-                signing_fingerprint: None,
-                user_agent: None,
-            },
-        },
-    )
-    .unwrap();
+    let file = back_up(&mut src, &mut blobs);
 
-    let archive = decode_backup_archive(&PureRustBulkCrypto, &exported.bytes, None).unwrap();
+    let archive = decode_backup_archive(&PureRustBulkCrypto, &file, None).unwrap();
     assert!(
         archive
             .tables
@@ -79,20 +64,7 @@ fn a_restored_backup_is_repaired_whatever_was_repaired_before() {
 
     let mut dst = open_chacha_db(&dir, "dst.db", 0x65);
     run_local_repairs(&mut dst, 1_000);
-    let _ = restore_local_backup(
-        &mut dst,
-        &mut blobs,
-        &PureRustBulkCrypto,
-        &mut TestRng(31),
-        &FixedClock(1_781_518_830_000),
-        &exported.bytes,
-        &RestoreLocalBackupOptions {
-            password: None,
-            trust_domain: None,
-            now_iso: "2026-06-15T10:00:00.000Z",
-        },
-    )
-    .unwrap();
+    let _ = restore(&mut dst, &mut blobs, &file, &RESTORE).unwrap();
     let note = get_document(&mut dst, "documents", "note")
         .unwrap()
         .unwrap();
@@ -124,26 +96,9 @@ fn restoring_backup_drops_container_signed_places() {
     save_signed_place(&mut src, "folder", None, r#"["user:alice","user:revoked"]"#).unwrap();
     let _ = compare_listed_place(&mut src, "folder", Some("elsewhere")).unwrap();
     let mut blobs = MemoryBlobStore::new();
-    let exported = export_local_backup(
-        &mut src,
-        &mut blobs,
-        &PureRustBulkCrypto,
-        &mut TestRng(19),
-        &ExportLocalBackupOptions {
-            password: None,
-            kdf_iterations: None,
-            include_blobs: false,
-            created_at: "2026-06-15T10:00:00.000Z",
-            source: BackupSourceMetadata {
-                database_id: None,
-                signing_fingerprint: None,
-                user_agent: None,
-            },
-        },
-    )
-    .unwrap();
+    let file = back_up(&mut src, &mut blobs);
 
-    let archive = decode_backup_archive(&PureRustBulkCrypto, &exported.bytes, None).unwrap();
+    let archive = decode_backup_archive(&PureRustBulkCrypto, &file, None).unwrap();
     assert!(
         archive.tables.iter().all(
             |table| !["container_signed_places", "container_listed_places"]
@@ -155,20 +110,7 @@ fn restoring_backup_drops_container_signed_places() {
     let mut dst = open_chacha_db(&dir, "dst.db", 0x67);
     save_signed_place(&mut dst, "folder", None, r#"["user:alice","user:revoked"]"#).unwrap();
     let _ = compare_listed_place(&mut dst, "folder", Some("elsewhere")).unwrap();
-    let _ = restore_local_backup(
-        &mut dst,
-        &mut blobs,
-        &PureRustBulkCrypto,
-        &mut TestRng(37),
-        &FixedClock(1_781_518_830_000),
-        &exported.bytes,
-        &RestoreLocalBackupOptions {
-            password: None,
-            trust_domain: None,
-            now_iso: "2026-06-15T10:00:00.000Z",
-        },
-    )
-    .unwrap();
+    let _ = restore(&mut dst, &mut blobs, &file, &RESTORE).unwrap();
     assert_no_places(&mut dst, "after a restore");
 
     // Even an archive that contains them must not restore them.
@@ -202,8 +144,8 @@ fn restoring_backup_drops_container_signed_places() {
         &archive.indexes,
         &[],
         "peer-salt",
-        1_781_518_830_000,
-        "2026-06-15T10:00:00.000Z",
+        RESTORE_CLOCK.0,
+        BACKUP_TIME,
     )
     .unwrap();
     assert_no_places(&mut dst, "after the restore of an archive that holds them");
@@ -245,8 +187,8 @@ fn a_restore_leaves_no_file_to_be_deleted() {
         &saved.indexes,
         &[],
         "peer-salt",
-        1_781_518_830_000,
-        "2026-06-15T10:00:00.000Z",
+        RESTORE_CLOCK.0,
+        BACKUP_TIME,
     )
     .unwrap();
 
@@ -268,9 +210,6 @@ fn a_restore_clears_thumbnail_rows_and_files_only_on_commit() {
     let mut dst = open_chacha_db(&dir, "dst.db", 0x6b);
     let mut src_blobs = MemoryBlobStore::new();
     let mut dst_blobs = MemoryBlobStore::new();
-    let crypto = PureRustBulkCrypto;
-    let mut rng = TestRng(0x11);
-    let clock = FixedClock(1_781_518_830_000);
 
     let key = "blob-thumb-restore";
     let [small, large] = blob_thumbnail_storage_keys(key);
@@ -289,61 +228,28 @@ fn a_restore_clears_thumbnail_rows_and_files_only_on_commit() {
     )
     .unwrap();
 
-    let exported = export_local_backup(
-        &mut src,
-        &mut src_blobs,
-        &crypto,
-        &mut rng,
-        &ExportLocalBackupOptions {
-            password: Some("pw"),
-            kdf_iterations: Some(1_000),
-            include_blobs: true,
-            created_at: "2026-06-15T10:00:00.000Z",
-            source: BackupSourceMetadata {
-                database_id: None,
-                signing_fingerprint: None,
-                user_agent: None,
-            },
-        },
-    )
-    .unwrap();
+    let options = ExportLocalBackupOptions {
+        password: Some("pw"),
+        kdf_iterations: Some(1_000),
+        ..EXPORT
+    };
+    let file = export(&mut src, &mut src_blobs, &options).bytes;
+    let restore_with = |dst: &mut NativeSqliteConnection, blobs: &mut MemoryBlobStore, password| {
+        let options = RestoreLocalBackupOptions {
+            password: Some(password),
+            ..RESTORE
+        };
+        restore(dst, blobs, &file, &options)
+    };
 
     // A failed restore (wrong password) leaves existing thumbnails untouched.
-    assert!(
-        restore_local_backup(
-            &mut dst,
-            &mut dst_blobs,
-            &crypto,
-            &mut rng,
-            &clock,
-            &exported.bytes,
-            &RestoreLocalBackupOptions {
-                password: Some("wrong"),
-                trust_domain: None,
-                now_iso: "2026-06-15T10:01:00.000Z",
-            },
-        )
-        .is_err()
-    );
+    assert!(restore_with(&mut dst, &mut dst_blobs, "wrong").is_err());
     assert!(get_blob_thumbnail(&mut dst, key).unwrap().is_some());
     assert!(dst_blobs.read_blob(&small).unwrap().is_some());
     assert!(dst_blobs.read_blob(&large).unwrap().is_some());
 
     // A committed restore clears both the SQLite rows and the thumbnail blobs.
-    let _ = restore_local_backup(
-        &mut dst,
-        &mut dst_blobs,
-        &crypto,
-        &mut rng,
-        &clock,
-        &exported.bytes,
-        &RestoreLocalBackupOptions {
-            password: Some("pw"),
-            trust_domain: None,
-            now_iso: "2026-06-15T10:02:00.000Z",
-        },
-    )
-    .unwrap();
+    let _ = restore_with(&mut dst, &mut dst_blobs, "pw").unwrap();
     assert_eq!(get_blob_thumbnail(&mut dst, key).unwrap(), None);
     assert_eq!(dst_blobs.read_blob(&small).unwrap(), None);
     assert_eq!(dst_blobs.read_blob(&large).unwrap(), None);
