@@ -1,6 +1,9 @@
-import { spyOn } from "bun:test";
+import { expect, spyOn } from "bun:test";
+import type { Event } from "@sentry/core";
 import type { SentryPrivacyConfig } from "../core/privacyCore";
+import { sanitizeServerSentryEvent } from "../server/serverPrivacy";
 import { createBrowserDiagnostics, type WebDiagnostics } from "./browser";
+import { sanitizeBrowserSentryEvent } from "./browserPrivacy";
 
 /** A production web config whose one admitted script is `/chunk-abc123.js`. */
 export const testPrivacyConfig: SentryPrivacyConfig = {
@@ -10,6 +13,53 @@ export const testPrivacyConfig: SentryPrivacyConfig = {
   release: `tearleads-web@${"a".repeat(40)}`,
   dist: "production-app",
 };
+
+export const TEST_EVENT_ID = "b".repeat(32);
+
+/** What the boundary gives every reviewed event of `testPrivacyConfig`. */
+export const sentEventFields = {
+  type: undefined,
+  event_id: TEST_EVENT_ID,
+  timestamp: expect.any(Number),
+  platform: "javascript",
+  level: "warning" as const,
+  environment: "production",
+  release: testPrivacyConfig.release,
+  dist: "production-app",
+  user: { ip_address: "0.0.0.0" },
+};
+
+/** The boundary drops `event` with any one of the tags changed, or without one. */
+export function expectDroppedWithTags(
+  event: Event,
+  changed: ReadonlyArray<readonly [name: string, value: string]>,
+  missing: string,
+  config: SentryPrivacyConfig,
+): void {
+  const { [missing]: removed, ...others } = event.tags ?? {};
+  expect(removed).toBeString();
+  for (const tags of [
+    others,
+    ...changed.map(([name, value]) => ({ ...event.tags, [name]: value })),
+  ]) {
+    expect(sanitizeBrowserSentryEvent({ ...event, tags }, config)).toBeNull();
+  }
+}
+
+/** A server never sends `event`, which only a browser reports. */
+export function expectRefusedByServer(
+  event: Event,
+  config: SentryPrivacyConfig,
+): void {
+  expect(
+    sanitizeServerSentryEvent(event, {
+      ...config,
+      dist: "production",
+      runtime: "api",
+      serverSourceRoot: "/srv",
+    }),
+  ).toBeNull();
+}
 
 /** The event in each envelope a client sent. */
 export function sentEvents(bodies: ReadonlyArray<string>) {
