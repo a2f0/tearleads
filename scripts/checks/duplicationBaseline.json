@@ -44,7 +44,6 @@
     "packages/app/src/stores": 124,
     "packages/app/src/stores/document-history": 200,
     "packages/app/test/helpers": 105,
-    "packages/app/test/helpers/dual-pane": 177,
     "packages/bob-and-alice/src/harness": 190,
     "packages/client-sdk/src/data/blobs": 118,
     "packages/client-sdk/src/engine": 110,

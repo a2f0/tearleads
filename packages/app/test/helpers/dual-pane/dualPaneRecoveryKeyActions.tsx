@@ -1,7 +1,29 @@
 import { expect } from "bun:test";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
+import { RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE } from "../../../src/components/identity/recovery-key/recoveryKeyDisclosure";
 import { flattenPaneStatusText } from "../pane/paneTestUtils";
 import { waitForCondition } from "../waitForCondition";
+
+/** Starts to disclose the recovery key, which asks for a typed acknowledgement. */
+export async function acknowledgeRecoveryKeyDisclosure(
+  identityManager: HTMLElement,
+  action: "Download Recovery Key" | "View Recovery Key",
+) {
+  const manager = within(identityManager);
+  fireEvent.click(manager.getByRole("button", { name: "Recovery Key" }));
+  await act(async () => {
+    fireEvent.click(manager.getByRole("button", { name: action }));
+  });
+  const acknowledgement = await manager.findByLabelText(
+    `Type ${RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE} to continue`,
+    { exact: false },
+  );
+  await act(async () => {
+    fireEvent.change(acknowledgement, {
+      target: { value: RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE },
+    });
+  });
+}
 
 /** Wait for the restore action itself, not a transient identity/session pair. */
 export async function restorePaneRecoveryKey(input: {

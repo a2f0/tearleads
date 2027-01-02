@@ -1,31 +1,14 @@
-import { expect } from "bun:test";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import invariant from "invariant";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { waitForCondition } from "../waitForCondition";
+import { clickControl, clickWhenEnabled, getButton } from "./dualPaneControls";
 import { interact } from "./dualPaneCore";
 
 export async function createAdditionalOrganization(
   pane: HTMLElement,
   name: string,
 ) {
-  const organizationSelect = within(pane).getByRole("combobox", {
-    name: "Organizations",
-  });
-  invariant(
-    organizationSelect instanceof HTMLButtonElement,
-    "Expected organization selector.",
-  );
-  await waitFor(() => {
-    expect(organizationSelect.disabled).toBe(false);
-  });
-  await interact(() => {
-    fireEvent.click(organizationSelect);
-  });
-  await interact(() => {
-    fireEvent.click(
-      within(pane).getByRole("button", { name: "New Organization" }),
-    );
-  });
+  await clickWhenEnabled(getButton(pane, "Organizations", "combobox"));
+  await clickControl(getButton(pane, "New Organization"));
 
   const dialog = await screen.findByRole("dialog", {
     name: "New Organization",
@@ -35,9 +18,7 @@ export async function createAdditionalOrganization(
       target: { value: name },
     });
   });
-  await interact(() => {
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
-  });
+  await clickControl(getButton(dialog, "Create"));
   await waitForCondition(
     () => screen.queryByRole("dialog", { name: "New Organization" }) === null,
     () =>
