@@ -1,19 +1,8 @@
-//! Sans-I/O reconciliation state machines for shared refresh, unacknowledged
-//! periodic catch-up, and owed discovery resumption.
+//! Sans-I/O reconciliation state machines for unacknowledged periodic catch-up and
+//! owed discovery resumption.
 //!
 //! Aligned with `formal/tla/document-sync/DiscoveryLaneResumption.tla` and
 //! `formal/tla/local-trust/UnacknowledgedInput.tla`.
-//!
-//! ### `SharedRefreshState` transition table
-//! | state    | event    | next                                   |
-//! | -------- | -------- | -------------------------------------- |
-//! | queued   | joined   | queued(waiters + 1)                    |
-//! | running  | joined   | running(waiters + 1)                   |
-//! | queued   | withdrew | queued(waiters - 1), or stopping at 0  |
-//! | running  | withdrew | running(waiters - 1), or stopping at 0 |
-//! | queued   | started  | running(waiters)                       |
-//! | stopping | started  | stopping (never runs)                  |
-//! | any      | settled  | settled                                |
 //!
 //! ### `UnacknowledgedCatchUpState` transition table
 //! | state     | event                        | next          | effect   |
@@ -40,83 +29,6 @@
 //! | awaiting-ack(a)          | runtime(settled, ack)              | done                     | false  |
 //! | awaiting-ack(a)          | runtime(ended/replaced, !ack)      | done                     | true   |
 //! | any                      | reset                              | awaiting-hydration       | false  |
-
-/// Lifecycle state of a shared reconciliation refresh.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SharedRefreshState {
-    /// Queued behind an earlier refresh with `waiters` callers waiting.
-    Queued {
-        /// Number of active callers.
-        waiters: u32,
-    },
-    /// Actively running with `waiters` callers waiting.
-    Running {
-        /// Number of active callers.
-        waiters: u32,
-    },
-    /// Every caller withdrew; stops at the next safe boundary.
-    Stopping,
-    /// Completed and settled.
-    Settled,
-}
-
-/// Event driving [`transition_shared_refresh`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SharedRefreshEvent {
-    /// Another caller joined this refresh.
-    Joined,
-    /// One caller withdrew via its abort signal.
-    Withdrew,
-    /// Queued refresh began executing.
-    Started,
-    /// Refresh finished.
-    Settled,
-}
-
-/// Pure transition for [`SharedRefreshState`].
-#[must_use]
-pub const fn transition_shared_refresh(
-    state: SharedRefreshState,
-    event: SharedRefreshEvent,
-) -> SharedRefreshState {
-    match event {
-        SharedRefreshEvent::Joined => match state {
-            SharedRefreshState::Queued { waiters } => SharedRefreshState::Queued {
-                waiters: waiters.saturating_add(1),
-            },
-            SharedRefreshState::Running { waiters } => SharedRefreshState::Running {
-                waiters: waiters.saturating_add(1),
-            },
-            SharedRefreshState::Stopping | SharedRefreshState::Settled => state,
-        },
-        SharedRefreshEvent::Withdrew => match state {
-            SharedRefreshState::Queued { waiters } => {
-                if waiters <= 1 {
-                    SharedRefreshState::Stopping
-                } else {
-                    SharedRefreshState::Queued {
-                        waiters: waiters - 1,
-                    }
-                }
-            }
-            SharedRefreshState::Running { waiters } => {
-                if waiters <= 1 {
-                    SharedRefreshState::Stopping
-                } else {
-                    SharedRefreshState::Running {
-                        waiters: waiters - 1,
-                    }
-                }
-            }
-            SharedRefreshState::Stopping | SharedRefreshState::Settled => state,
-        },
-        SharedRefreshEvent::Started => match state {
-            SharedRefreshState::Queued { waiters } => SharedRefreshState::Running { waiters },
-            _ => state,
-        },
-        SharedRefreshEvent::Settled => SharedRefreshState::Settled,
-    }
-}
 
 /// Periodic catch-up scheduler state while realtime is unacknowledged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -357,18 +269,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shared_refresh_unacknowledged_and_owed_discovery_follow_tables() {
-        let q1 = transition_shared_refresh(
-            SharedRefreshState::Queued { waiters: 0 },
-            SharedRefreshEvent::Joined,
-        );
-        let r1 = transition_shared_refresh(q1, SharedRefreshEvent::Started);
-        assert_eq!(r1, SharedRefreshState::Running { waiters: 1 });
-        assert_eq!(
-            transition_shared_refresh(r1, SharedRefreshEvent::Withdrew),
-            SharedRefreshState::Stopping
-        );
-
+    fn unacknowledged_and_owed_discovery_follow_tables() {
         let (u1, e1) = transition_unacknowledged_catch_up(
             UnacknowledgedCatchUpState::Stopped,
             UnacknowledgedCatchUpEvent::Start { eligible: true },

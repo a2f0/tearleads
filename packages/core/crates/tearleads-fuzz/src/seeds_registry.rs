@@ -18,7 +18,7 @@ use tearleads_proto::v1::RpcRequest;
 
 use crate::{
     attachments, backup, canonical, client_and_viewmodels, crypto, engine, keying, native_sync_abi,
-    phase4_intents, rpc_dispatch, schema, sql_codec, storage_session, transparency,
+    phase4_intents, rpc_dispatch, schema, sql_codec, transparency,
 };
 
 pub(crate) struct SeedTargetSpec {
@@ -90,12 +90,12 @@ pub(crate) const SEED_TARGETS: &[SeedTargetSpec] = &[
     },
     SeedTargetSpec {
         file_name: "fts5-hybrid-search.hex",
-        target_path: "client_and_viewmodels::fuzz_fts5_hybrid_search_and_snippets",
+        target_path: "client_and_viewmodels::fuzz_fts5_hybrid_search",
         replay: |bytes| {
-            replay_typed::<(String, String, String, String)>(
+            replay_typed::<String>(
                 bytes,
-                client_and_viewmodels::check_fts5_hybrid_search_and_snippets,
-                |(q, _title, body, _fb)| q == "alpha beta" && body.contains("alpha"),
+                |query| client_and_viewmodels::check_fts5_hybrid_search(query),
+                |query| query == "alpha beta",
             )
         },
     },
@@ -212,17 +212,6 @@ pub(crate) const SEED_TARGETS: &[SeedTargetSpec] = &[
                         *ver == 1 && name == "v1_initial_schema" && *kind == 0
                     })
                 },
-            )
-        },
-    },
-    SeedTargetSpec {
-        file_name: "storage-session-recovery.hex",
-        target_path: "storage_session::fuzz_storage_session_monotonic_revisions_and_recovery",
-        replay: |bytes| {
-            replay_typed::<Vec<(u8, bool, String, String, i64)>>(
-                bytes,
-                |ops| storage_session::check_storage_session_monotonic_revisions(ops),
-                |ops| ops.len() >= 3 && ops.iter().any(|op| !op.1) && ops.iter().any(|op| op.1),
             )
         },
     },

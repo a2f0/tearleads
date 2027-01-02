@@ -18,7 +18,7 @@ pub mod placement_evidence;
 pub mod purge_ids;
 /// Pure fail-closed placement precondition predicates for permanent deletion.
 pub mod purge_placement_decisions;
-/// Reconciliation catch-up, shared refresh, unacknowledged polling, and owed discovery.
+/// Unacknowledged polling and owed discovery.
 pub mod reconciliation;
 /// Outgoing update settlement and re-arm decision guard.
 pub mod settlement;

@@ -13,11 +13,10 @@ use tearleads_client::ports::{
 };
 use tearleads_proto::Message as _;
 use tearleads_proto::client::v1::{
-    EncodeBackupFileHeaderRequest, EncodeBackupFileHeaderResponse, GetEngineInfoRequest,
-    GetEngineInfoResponse, HeldHeadEventKind, HeldHeadStatus, ParseHybridSearchQueryRequest,
-    ParseHybridSearchQueryResponse, SyncLaneRunEventKind, SyncLaneRunStatus,
-    TransitionHeldHeadRequest, TransitionHeldHeadResponse, TransitionSyncLaneRunRequest,
-    TransitionSyncLaneRunResponse,
+    ClassifyDatabaseErrorChainRequest, ClassifyDatabaseErrorChainResponse, DatabaseFailureKind,
+    GetEngineInfoRequest, GetEngineInfoResponse, ParseBackupFileHeaderRequest,
+    ParseBackupFileHeaderResponse, SyncLaneRunEventKind, SyncLaneRunStatus,
+    TransitionSyncLaneRunRequest, TransitionSyncLaneRunResponse,
 };
 use tearleads_proto::v1::{PingRequest, PingResponse, RpcRequest, RpcResponse, rpc_response};
 use tearleads_viewmodels::slice::{SliceId, SliceRevision};
@@ -395,49 +394,34 @@ fn native_runtime_dispatches_all_core_and_client_services_in_process() {
         i32::from(SyncLaneRunStatus::Running)
     );
 
-    let header = EncodeBackupFileHeaderResponse::decode(
+    let header = encode_backup_file_header(false, None, &[], &[]).unwrap();
+    let parsed = ParseBackupFileHeaderResponse::decode(
         call(
-            "tearleads.client.v1.ClientBackupService/EncodeBackupFileHeader",
-            EncodeBackupFileHeaderRequest {
-                encrypted: false,
-                has_kdf_iterations: false,
-                kdf_iterations: 0.0,
-                salt: Vec::new(),
-                base_iv: Vec::new(),
+            "tearleads.client.v1.ClientBackupService/ParseBackupFileHeader",
+            ParseBackupFileHeaderRequest {
+                bytes: header.to_vec(),
             }
             .encode_to_vec(),
         )
         .as_slice(),
     )
     .unwrap();
-    assert_eq!(header.header_bytes.len(), 56);
+    assert!(!parsed.encrypted);
 
-    let fts = ParseHybridSearchQueryResponse::decode(
+    let failure = ClassifyDatabaseErrorChainResponse::decode(
         call(
-            "tearleads.client.v1.ClientPersistenceService/ParseHybridSearchQuery",
-            ParseHybridSearchQueryRequest {
-                raw_query: "café backup".to_owned(),
+            "tearleads.client.v1.ClientPersistenceService/ClassifyDatabaseErrorChain",
+            ClassifyDatabaseErrorChainRequest {
+                messages: vec!["locked".to_owned()],
+                has_unavailable_error_instance: false,
+                busy_message: "locked".to_owned(),
             }
             .encode_to_vec(),
         )
         .as_slice(),
     )
     .unwrap();
-    assert!(!fts.is_empty);
-
-    let head = TransitionHeldHeadResponse::decode(
-        call(
-            "tearleads.client.v1.ClientSubsystemsService/TransitionHeldHead",
-            TransitionHeldHeadRequest {
-                status: HeldHeadStatus::Eligible.into(),
-                event_kind: HeldHeadEventKind::HeldLoaded.into(),
-            }
-            .encode_to_vec(),
-        )
-        .as_slice(),
-    )
-    .unwrap();
-    assert_eq!(head.status, i32::from(HeldHeadStatus::HeldSent));
+    assert_eq!(failure.kind, i32::from(DatabaseFailureKind::Busy));
 }
 
 #[test]
