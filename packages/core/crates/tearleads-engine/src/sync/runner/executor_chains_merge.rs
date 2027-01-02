@@ -1,4 +1,4 @@
-//! Device-chain snapshot merge, validation, and signer-map rebuilding helpers
+//! Decodes devices of a chain, holds a history to its chain, and rebuilds its signers
 //! for [`crate::sync::runner::executor_chains`].
 
 use tearleads_core::canonical::device_signer_name;

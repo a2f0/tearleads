@@ -84,7 +84,7 @@ mod workflows_delete;
 #[cfg(test)]
 mod workflows_delete_tests;
 mod workflows_move;
-/// Imperative HTTP + SQLite container move, replay-move, and recite workflows.
+/// Re-citation of folders below and above a change.
 pub mod workflows_move_recite;
 mod workflows_recite_pinned;
 /// Recipient KEK wrapping, KEK path unwrapping, and author path access verification.
@@ -168,7 +168,6 @@ pub(crate) use self::workflows_context::query_single_container_projection;
 pub use crate::sync::transport::lane_ports::{PortTypes, Ports, SyncLanePorts};
 // Checks signatures only. Callers outside `sync` get
 // `step_projection_checkpoints::accept_container_projection` instead.
-#[cfg(test)]
 #[cfg(test)]
 pub(crate) use self::projection_verify::verify_container_writer_projection;
 pub use self::projection_verify::{

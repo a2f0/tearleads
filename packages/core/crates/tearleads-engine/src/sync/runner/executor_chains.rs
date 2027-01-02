@@ -46,7 +46,7 @@ fn get_version_hash(entries: &[(u64, String)], ver: u64) -> Option<&str> {
         .map(|(_, h)| h.as_str())
 }
 
-pub(in crate::sync) fn put_version_hash(entries: &mut Vec<(u64, String)>, ver: u64, hash: String) {
+fn put_version_hash(entries: &mut Vec<(u64, String)>, ver: u64, hash: String) {
     if let Some((_, slot)) = entries.iter_mut().find(|(v, _)| *v == ver) {
         *slot = hash;
     } else {

@@ -68,8 +68,6 @@ pub struct ContainerLaneFailure {
     pub error: String,
 }
 
-impl ContainerLaneFailure {}
-
 /// Container summary item returned by `POST /containers/parent-lanes/query`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContainerSummaryWire {
