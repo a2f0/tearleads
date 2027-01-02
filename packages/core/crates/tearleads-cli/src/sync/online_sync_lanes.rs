@@ -11,7 +11,7 @@ use tearleads_client::repos::containers::{ContainerRecord, get_container};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::false_deletions::DeletionCheckOutcome;
 use tearleads_engine::sync::http::SyncHttpClient;
-use tearleads_engine::sync::mutations::{PortTypes, Ports};
+use tearleads_engine::sync::mutations::{PortTypes, Ports, SyncLanePorts};
 use tearleads_engine::sync::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions, SyncError};
 
 use crate::error::CliError;
@@ -354,7 +354,7 @@ impl CliSyncSession {
         }
         self.executor
             .sync_document_with_prefetch(
-                &mut tearleads_engine::sync::coordinator::SyncLanePorts::new(
+                &mut SyncLanePorts::new(
                     ports.storage,
                     ports.client,
                     ports.crypto,
@@ -386,7 +386,7 @@ impl CliSyncSession {
     ) -> Result<DocumentSyncPassOutcome, CliError> {
         self.executor
             .sync_document_with_prefetch(
-                &mut tearleads_engine::sync::coordinator::SyncLanePorts::new(
+                &mut SyncLanePorts::new(
                     ports.storage,
                     ports.client,
                     ports.crypto,
