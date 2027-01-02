@@ -61,20 +61,6 @@ export function memberOrganizationRow(pane: HTMLElement): HTMLElement | null {
   );
 }
 
-/** Waits until the founder's organization shows `status` to a peer. */
-export function waitForMemberOrganizationStatus(
-  pane: HTMLElement,
-  status: string,
-  errorMessage: string,
-  timeoutMs: number,
-) {
-  return waitForCondition(
-    () => rowShowsStatus(memberOrganizationRow(pane), status),
-    errorMessage,
-    timeoutMs,
-  );
-}
-
 export function sharedWithMeShowsFolder(
   pane: HTMLElement,
   folderName: string,
@@ -103,7 +89,7 @@ export async function openRowMenu(row: HTMLElement | null) {
   });
 }
 
-export async function clickRowMenuItem(
+async function clickRowMenuItem(
   row: HTMLElement | null,
   action: (organizationName: string) => string,
 ) {
@@ -112,6 +98,24 @@ export async function clickRowMenuItem(
   await interact(() => {
     fireEvent.click(item);
   });
+}
+
+/**
+ * Chooses `action` in the open menu of the founder's organization, which then
+ * has to show `status` to the peer.
+ */
+export async function changeMemberOrganization(
+  pane: HTMLElement,
+  action: (organizationName: string) => string,
+  status: string,
+  timeoutMs: number,
+) {
+  await clickRowMenuItem(memberOrganizationRow(pane), action);
+  await waitForCondition(
+    () => rowShowsStatus(memberOrganizationRow(pane), status),
+    `The founder's organization did not show "${status}".`,
+    timeoutMs,
+  );
 }
 
 /** Opens the row's menu and chooses `action` for its organization. */

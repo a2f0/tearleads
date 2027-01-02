@@ -2,7 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { waitFor } from "@testing-library/react";
 import { AppTestRuntimeScopeProbe } from "../../test/helpers/appRuntimeIdle";
 import { waitForPaneKey } from "../../test/helpers/identity/accountNamePrompt";
-import { destroyKeyPairFromIdentityManager } from "../../test/helpers/identity/identityPaneTestUtils";
+import {
+  destroyKeyPairFromIdentityManager,
+  renderReloadedPane,
+} from "../../test/helpers/identity/identityPaneTestUtils";
 import { waitForPersistedPaneSession } from "../../test/helpers/identity/localIdentityPersistenceTestUtils";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
@@ -149,15 +152,10 @@ test(
     // the restored session means it must NOT register a second time. The mock
     // register endpoint mints a fresh userId per call, so an identical userId
     // proves the session was restored rather than re-registered.
-    const reloadedView = renderPane({ hostConfig });
-    await waitFor(
-      () => {
-        const statusText = getPaneStatusText(reloadedView);
-        expect(statusText).toMatch(/sqlite worker:\s*ready/);
-        expect(statusText).toContain(`publicKey: ${persistedPublicKey}`);
-        expect(statusText).not.toMatch(/userId:\s*none/);
-      },
-      { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
+    const reloadedView = await renderReloadedPane(
+      hostConfig,
+      `publicKey: ${persistedPublicKey}`,
+      (statusText) => expect(statusText).not.toMatch(/userId:\s*none/),
     );
 
     await waitForPaneRuntimeToSettle(PANE_ASYNC_TEST_TIMEOUT_MS);
