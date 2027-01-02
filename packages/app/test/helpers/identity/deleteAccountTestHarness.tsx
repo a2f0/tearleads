@@ -2,7 +2,6 @@ import { expect, spyOn } from "bun:test";
 import type {
   AccountDeletionStatus,
   DeleteAccountResult,
-  PurchasesCapability,
   Tearleads,
   UserSession,
   WrappingKeyKeystore,
@@ -18,26 +17,21 @@ import {
   act,
   fireEvent,
   type RenderResult,
-  render,
   waitFor,
   within,
 } from "@testing-library/react";
 import { useEffect, useState } from "react";
-import type {
-  AppHostConfig,
-  BackgroundSyncController,
-  OpenSubscriptionManagementFn,
-} from "../../../src/host/AppHostConfig";
+import type { AppHostConfig } from "../../../src/host/AppHostConfig";
 import { DELETE_ACCOUNT_CONFIRMATION_PHRASE } from "../../../src/mini-apps/identity-manager/delete-account/DeleteAccountConfirmationDialog";
 import { IdentityManager } from "../../../src/mini-apps/identity-manager/IdentityManager";
 import { useIdentity } from "../../../src/providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../../../src/providers/local-keyring/LocalKeyringLockProvider";
+import type { RestoreList } from "../undoAfterEach";
 import {
   createIdentityManagerHostConfig,
-  IdentityManagerTestRuntime,
   seedAuthenticatedIdentity,
-  TestWebSocket,
 } from "./identityManagerTestRuntime";
+import { renderInIdentityRuntime } from "./renderInIdentityRuntime";
 
 export const BASE_ACCOUNT_DELETION_STATUS: AccountDeletionStatus = {
   blockingSharedOrganizations: [],
@@ -63,6 +57,24 @@ export const BASE_DELETE_ACCOUNT_RESULT: DeleteAccountResult = {
   personalOrganizationPurged: true,
   stripeSubscriptionCancelled: false,
 };
+
+/** What a personal organization with a store subscription reports. */
+export const NATIVE_SUBSCRIPTION_BILLING: AccountDeletionStatus["personalBilling"] =
+  {
+    canCancelDirectly: true,
+    currentPeriodEndsAt: "2027-02-01T00:00:00.000Z",
+    hasActiveNativeSubscription: true,
+    status: "active",
+    subscriptionSource: "native",
+  };
+
+/** The server deletes the account, which ends its session. */
+export async function completeAccountDeletion(
+  tearleads: Pick<Tearleads, "session">,
+): Promise<DeleteAccountResult> {
+  tearleads.session.setContext({ authToken: null, isAuthenticated: false });
+  return BASE_DELETE_ACCOUNT_RESULT;
+}
 
 function IdentityStateProbe({
   onUpdate,
@@ -108,11 +120,7 @@ export interface DeleteAccountWorkflowMocks {
 
 export interface DeleteAccountHarnessOptions {
   readonly authenticated?: boolean;
-  readonly backgroundSyncController?: BackgroundSyncController;
-  readonly clearNativeCache?: () => Promise<void>;
-  readonly createPurchases?: () => PurchasesCapability;
-  readonly localIdentityNamespace?: string;
-  readonly openSubscriptionManagement?: OpenSubscriptionManagementFn;
+  readonly host?: Partial<AppHostConfig>;
   readonly persistIdentity?: boolean;
   readonly renderChrome?: boolean;
   readonly sessions?: readonly UserSession[];
@@ -124,27 +132,24 @@ export interface DeleteAccountHarnessResult {
     identityDestroyed: boolean;
     signingFingerprint: string | null;
   };
-  readonly restore: () => void;
   readonly tearleads: Tearleads;
   readonly view: RenderResult;
 }
 
 export function stubNativeManagementUrl(
+  restores: RestoreList,
   tearleads: Tearleads,
-  managementUrl = "https://apps.apple.com/account/subscriptions",
-): () => void {
-  const spy = spyOn(
-    engineWorkflows,
-    "loadEngineBillingManagementUrl",
-  ).mockResolvedValue({ managementUrl });
-  const original = tearleads.organizations.loadBillingManagementUrl;
-  tearleads.organizations.loadBillingManagementUrl = async () => ({
-    managementUrl,
-  });
-  return () => {
-    tearleads.organizations.loadBillingManagementUrl = original;
-    spy.mockRestore();
-  };
+): void {
+  const managementUrl = "https://apps.apple.com/account/subscriptions";
+  restores.push(
+    spyOn(engineWorkflows, "loadEngineBillingManagementUrl").mockResolvedValue({
+      managementUrl,
+    }),
+    spyOn(
+      tearleads.organizations,
+      "loadBillingManagementUrl",
+    ).mockResolvedValue({ managementUrl }),
+  );
 }
 
 function DeleteAccountRuntimeProbes({
@@ -198,83 +203,72 @@ function ToggleableIdentityManager({
   );
 }
 
-function installWorkflowSpies(
-  workflows: DeleteAccountWorkflowMocks | undefined,
-): Array<{ mockRestore(): void }> {
-  const spies: Array<{ mockRestore(): void }> = [];
-  if (workflows?.getAccountDeletionStatus) {
-    spies.push(
+/** Answers the requests of these tests in place of the server. */
+function stubWorkflows(
+  restores: RestoreList,
+  {
+    deleteAccount,
+    getAccountDeletionStatus,
+    loginViaEngine,
+  }: DeleteAccountWorkflowMocks = {},
+  sessions: readonly UserSession[] = [],
+): void {
+  restores.push(
+    spyOn(engineWorkflows, "listEngineSessions").mockResolvedValue([
+      ...sessions,
+    ]),
+  );
+  if (getAccountDeletionStatus) {
+    restores.push(
       spyOn(engineWorkflows, "getAccountDeletionStatus").mockImplementation(
-        workflows.getAccountDeletionStatus,
+        getAccountDeletionStatus,
       ),
     );
   }
-  if (workflows?.deleteAccount) {
-    spies.push(
-      spyOn(engineWorkflows, "deleteAccount").mockImplementation(
-        workflows.deleteAccount,
-      ),
+  if (deleteAccount) {
+    restores.push(
+      spyOn(engineWorkflows, "deleteAccount").mockImplementation(deleteAccount),
     );
   }
-  if (workflows?.loginViaEngine) {
-    spies.push(
+  if (loginViaEngine) {
+    restores.push(
       spyOn(engineWorkflows, "loginViaEngine").mockImplementation(
-        workflows.loginViaEngine,
+        loginViaEngine,
       ),
     );
   }
-  return spies;
 }
 
 export interface ToggleableDeleteAccountRuntimeResult {
   readonly identityRef: { current: ReturnType<typeof useIdentity> | null };
   readonly lockRef: { current: ReturnType<typeof useLocalKeyringLock> | null };
-  readonly restore: () => void;
   readonly tearleads: Tearleads;
   readonly view: RenderResult;
 }
 
-export async function renderToggleableDeleteAccountRuntime(options: {
-  readonly browserManagedKeyring?: boolean;
-  readonly clearNativeCache?: () => Promise<void>;
-  readonly extraWindow?: boolean;
-  readonly hostOverrides?: Partial<AppHostConfig>;
-  readonly localIdentityNamespace?: string;
-  readonly waitOptions?: { readonly timeout?: number };
-  readonly workflows?: DeleteAccountWorkflowMocks;
-}): Promise<ToggleableDeleteAccountRuntimeResult> {
-  const originalWebSocket = globalThis.WebSocket;
-  Reflect.set(globalThis, "WebSocket", TestWebSocket);
+export async function renderToggleableDeleteAccountRuntime(
+  restores: RestoreList,
+  options: {
+    readonly browserManagedKeyring?: boolean;
+    readonly extraWindow?: boolean;
+    readonly host?: Partial<AppHostConfig>;
+    readonly waitOptions?: { readonly timeout?: number };
+    readonly workflows?: DeleteAccountWorkflowMocks;
+  },
+): Promise<ToggleableDeleteAccountRuntimeResult> {
   const hostConfig = createIdentityManagerHostConfig({
-    ...(options.browserManagedKeyring ? { browserManagedKeyring: true } : {}),
-  }).withOverrides({
-    ...(options.clearNativeCache
-      ? { clearNativeCache: options.clearNativeCache }
-      : {}),
-    ...(options.localIdentityNamespace
-      ? { localIdentityNamespace: options.localIdentityNamespace }
-      : {}),
-    ...options.hostOverrides,
-  });
-  const tearleadsRef: { current: Tearleads | null } = { current: null };
+    browserManagedKeyring: options.browserManagedKeyring ?? false,
+  }).withOverrides(options.host ?? {});
   const identityRef: { current: ReturnType<typeof useIdentity> | null } = {
     current: null,
   };
   const lockRef: { current: ReturnType<typeof useLocalKeyringLock> | null } = {
     current: null,
   };
-  const spies: Array<{ mockRestore(): void }> = [
-    spyOn(engineWorkflows, "listEngineSessions").mockResolvedValue([]),
-    ...installWorkflowSpies(options.workflows),
-  ];
+  stubWorkflows(restores, options.workflows);
 
-  const view = render(
-    <IdentityManagerTestRuntime
-      hostConfig={hostConfig}
-      onTearleadsReady={(sdk) => {
-        tearleadsRef.current = sdk;
-      }}
-    >
+  const { tearleads, view } = await renderInIdentityRuntime(
+    <>
       <DeleteAccountRuntimeProbes
         onIdentity={(next) => {
           identityRef.current = next;
@@ -284,27 +278,20 @@ export async function renderToggleableDeleteAccountRuntime(options: {
         }}
       />
       <ToggleableIdentityManager extraWindow={options.extraWindow ?? false} />
-    </IdentityManagerTestRuntime>,
+    </>,
+    { hostConfig },
   );
-
-  await waitFor(() => {
-    expect(tearleadsRef.current).toBeTruthy();
-    if (options.browserManagedKeyring) {
+  if (options.browserManagedKeyring) {
+    await waitFor(() => {
       expect(lockRef.current?.canManagePinCode).toBe(true);
-    }
-  }, options.waitOptions);
-  const tearleads = tearleadsRef.current;
-  if (!tearleads) throw new Error("Expected Tearleads SDK to be ready.");
-  spies.push(
+    }, options.waitOptions);
+  }
+  restores.push(
     spyOn(tearleads, "requestWebSocketTicket").mockResolvedValue(null),
   );
   return {
     identityRef,
     lockRef,
-    restore: () => {
-      for (const spy of spies) spy.mockRestore();
-      Reflect.set(globalThis, "WebSocket", originalWebSocket);
-    },
     tearleads,
     view,
   };
@@ -377,31 +364,13 @@ export async function openAndSubmitAccountDeletion(
 }
 
 export async function renderDeleteAccountHarness(
+  restores: RestoreList,
   options: DeleteAccountHarnessOptions = {},
 ): Promise<DeleteAccountHarnessResult> {
-  const originalWebSocket = globalThis.WebSocket;
-  Reflect.set(globalThis, "WebSocket", TestWebSocket);
+  const hostConfig = createIdentityManagerHostConfig().withOverrides(
+    options.host ?? {},
+  );
 
-  const hostConfig: AppHostConfig =
-    createIdentityManagerHostConfig().withOverrides({
-      ...(options.backgroundSyncController
-        ? { backgroundSyncController: options.backgroundSyncController }
-        : {}),
-      ...(options.clearNativeCache
-        ? { clearNativeCache: options.clearNativeCache }
-        : {}),
-      ...(options.createPurchases
-        ? { createPurchases: options.createPurchases }
-        : {}),
-      ...(options.localIdentityNamespace
-        ? { localIdentityNamespace: options.localIdentityNamespace }
-        : {}),
-      ...(options.openSubscriptionManagement
-        ? { openSubscriptionManagement: options.openSubscriptionManagement }
-        : {}),
-    });
-
-  const tearleadsRef: { current: Tearleads | null } = { current: null };
   const generateKeyRef: { current: (() => Promise<boolean>) | null } = {
     current: null,
   };
@@ -417,13 +386,8 @@ export async function renderDeleteAccountHarness(
     </WindowMenuProvider>
   );
 
-  const view = render(
-    <IdentityManagerTestRuntime
-      hostConfig={hostConfig}
-      onTearleadsReady={(sdk) => {
-        tearleadsRef.current = sdk;
-      }}
-    >
+  const { tearleads, view } = await renderInIdentityRuntime(
+    <>
       <IdentityStateProbe
         onUpdate={(next) => {
           generateKeyRef.current = next.generateKey;
@@ -436,41 +400,21 @@ export async function renderDeleteAccountHarness(
       ) : (
         inner
       )}
-    </IdentityManagerTestRuntime>,
+    </>,
+    { hostConfig },
   );
 
-  await waitFor(() => {
-    expect(tearleadsRef.current).toBeTruthy();
-  });
-
-  const tearleads = tearleadsRef.current;
-  if (!tearleads) {
-    throw new Error("Expected Tearleads SDK to be ready.");
-  }
-
-  const listSessionsSpy = spyOn(
-    engineWorkflows,
-    "listEngineSessions",
-  ).mockResolvedValue([...(options.sessions ?? [])]);
-  const wsTicketSpy = spyOn(
-    tearleads,
-    "requestWebSocketTicket",
-  ).mockResolvedValue(null);
-  const workflowSpies = installWorkflowSpies(options.workflows);
+  restores.push(
+    spyOn(tearleads, "requestWebSocketTicket").mockResolvedValue(null),
+  );
+  stubWorkflows(restores, options.workflows, options.sessions);
 
   if (options.authenticated !== false) {
     if (options.persistIdentity) {
       await act(async () => {
-        const created = await generateKeyRef.current?.();
-        expect(created).toBe(true);
-        tearleads.session.setContext({
-          authToken: "test-auth-token",
-          containerId: "container-1",
-          isAuthenticated: true,
-          organizationId: "org-personal-1",
-          userId: "user-1",
-        });
+        expect(await generateKeyRef.current?.()).toBe(true);
       });
+      authenticateDeleteAccountSession(tearleads);
     } else {
       await seedAuthenticatedIdentity(tearleads);
     }
@@ -485,14 +429,6 @@ export async function renderDeleteAccountHarness(
 
   return {
     identityState,
-    restore: () => {
-      for (const spy of workflowSpies) {
-        spy.mockRestore();
-      }
-      listSessionsSpy.mockRestore();
-      wsTicketSpy.mockRestore();
-      Reflect.set(globalThis, "WebSocket", originalWebSocket);
-    },
     tearleads,
     view,
   };

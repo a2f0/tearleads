@@ -20,8 +20,8 @@ import {
 import {
   EngineRemoteWorkflowError,
   isPlainRecord,
-  readNonEmptyString,
   readRecordField,
+  readTextField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
 import { throwUnlessVouchedFor } from "./engineContainerShareHelpers";
@@ -105,7 +105,7 @@ function throwIfRefused(
   }
   const answer = readRecordField(outcome, "outcome");
   if (answer === "earlier_change_open") {
-    const reason = readNonEmptyString(readRecordField(outcome, "error"));
+    const reason = readTextField(outcome, "error");
     throw new PendingPrincipalMutationError({
       cause: new Error(reason ?? "The server gave no answer"),
     });

@@ -275,7 +275,8 @@ fn a_head_in_memory_is_not_used_once_a_newer_one_is_listed() {
         .prime_verified_doc_projection(note.id.clone(), known.clone());
     let in_memory = |device: &mut Device| {
         let db = &mut device.world.db;
-        device.lane.snapshot_fresh_doc_projection(db, "doc-1")
+        device.lane.forget_stale_document_head(db, "doc-1");
+        device.lane.cached_verified_doc_projection("doc-1").cloned()
     };
     assert_eq!(in_memory(&mut device), Some(known));
     device.relinked(&mut note, Link, OTHER);

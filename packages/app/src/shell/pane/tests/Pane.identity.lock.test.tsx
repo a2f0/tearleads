@@ -5,8 +5,8 @@ import {
   type LocalKeyringManifest,
   WRAPPED_LOCAL_SECRET_FORMAT,
 } from "@tearleads/client-sdk";
+import { createFakeIndexedDb } from "@tearleads/test-utils";
 import { fireEvent, waitFor, within } from "@testing-library/react";
-import { createFakeIndexedDb } from "../../../../test/helpers/fakeIndexedDb";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,

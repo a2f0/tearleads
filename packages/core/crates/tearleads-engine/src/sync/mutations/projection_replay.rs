@@ -19,9 +19,11 @@ use super::projection_citations::{
     resolve_cited_ancestor_nodes,
 };
 use super::projection_verify::parse::{
-    AccessEventBodyWire, BundleMapWire, ManifestBundleWire, ProjectionVerifyTrust, RawManifestWire,
+    AccessEventBodyWire, BundleMapWire, ManifestBundleWire, RawManifestWire,
 };
-use super::projection_verify::{MAX_HISTORY_CHAIN_STEPS, verify_signed_access_bundle_event};
+use super::projection_verify::{
+    MAX_HISTORY_CHAIN_STEPS, ProjectionVerifyTrust, verify_signed_access_bundle_event,
+};
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use crate::sync::transport::fields_parse::req_str;
 

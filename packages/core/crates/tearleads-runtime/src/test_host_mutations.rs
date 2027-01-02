@@ -3,6 +3,9 @@
 use std::collections::HashMap;
 
 use serde_json::Value;
+use tearleads_client::repos::intents::{
+    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
+};
 use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::v1::ErrorResponse;
 
@@ -257,6 +260,36 @@ pub(crate) fn expect_local_empty_trash(
         pb::empty_trash_response::Outcome::Local,
         "local EmptyTrash result"
     )
+}
+
+/// A change of a folder or note, queued at `at` and not tried yet.
+pub(crate) fn pending_intent(
+    id: &str,
+    (lane, intent_type): (LocalIntentLane, &str),
+    subject_id: &str,
+    target_container_id: &str,
+    at: &str,
+) -> LocalIntentRecord {
+    LocalIntentRecord {
+        id: id.to_owned(),
+        lane,
+        intent_type: intent_type.to_owned(),
+        subject_id: subject_id.to_owned(),
+        local_id: None,
+        target_container_id: target_container_id.to_owned(),
+        source_container_id: None,
+        replace_linked_containers: false,
+        remote_container_id: None,
+        remote_metadata_document_id: None,
+        remote_metadata_access_state_hash: None,
+        sync_status: LocalIntentSyncStatus::Pending,
+        hold: LocalIntentHold::None,
+        failure_code: None,
+        last_error: None,
+        last_attempted_at: None,
+        created_at: at.to_owned(),
+        updated_at: at.to_owned(),
+    }
 }
 
 pub(crate) fn migrate_schema_proto(host: &dyn EngineHostCallbacks, state: &mut WasmEngineState) {

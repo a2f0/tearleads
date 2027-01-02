@@ -28,11 +28,10 @@ use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 use crate::sync::SyncError;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::folder_key_currency::new_document::extract_target_container;
-use crate::sync::mutations::ContainerShareRecipient;
-use crate::sync::root_founders::{Founders, check_organization};
-use crate::sync::runner::executor_doc_ops::{
-    SignedDocumentCreatePlan, build_document_create_plan_with_id,
+use crate::sync::mutations::{
+    ContainerShareRecipient, DocumentCreatePlan, build_new_document_plan,
 };
+use crate::sync::root_founders::{Founders, check_organization};
 use crate::sync::step_recipient_refresh_fixtures::{Repaired, read_folders, share_from_the_page};
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
 use crate::sync::trust::organization_admins_directory_tests::OTHER_ORG;
@@ -315,11 +314,10 @@ fn a_folder_below_a_made_up_root_is_refused() {
 }
 
 /// A document that Alice made in [`WORK`].
-fn document_in(device: &Device, work: &Value) -> SignedDocumentCreatePlan {
-    build_document_create_plan_with_id(
+fn document_in(device: &Device, work: &Value) -> DocumentCreatePlan {
+    build_new_document_plan(
         &mut SplitMixRng(97),
         &device.alice.author,
-        WORK,
         &extract_target_container(work).unwrap(),
         None,
         SIGNED_AT,

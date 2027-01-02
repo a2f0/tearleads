@@ -8,7 +8,7 @@ use zeroize::Zeroizing;
 
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
-    ContainerMutationContext, SyncLanePorts, UserEncryptionTarget, move_container,
+    ContainerMutationContext, MoveMode, SyncLanePorts, UserEncryptionTarget, move_container,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 
@@ -208,7 +208,7 @@ where
             lane,
             crate::sync::mutations::ContainerProjectionWire::from_wire(&trashed_folder_proj),
             crate::sync::mutations::ContainerProjectionWire::from_wire(&input.trash_projection),
-            false,
+            MoveMode::Direct,
             &input.mutation_ctx,
             &mut input.known_keks,
         )?;

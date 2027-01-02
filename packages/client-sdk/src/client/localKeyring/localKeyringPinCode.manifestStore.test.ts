@@ -1,8 +1,6 @@
 import { expect, test } from "bun:test";
-import {
-  createFakeIndexedDb,
-  createTestManifestStorage,
-} from "../../../test/helpers/data/localKeyringFakes";
+import { createFakeIndexedDb } from "@tearleads/test-utils";
+import { createTestManifestStorage } from "../../../test/helpers/data/localKeyringFakes";
 import {
   createBrowserLocalKeyringManifestStore,
   createLocalStorageLocalKeyringManifestStore,

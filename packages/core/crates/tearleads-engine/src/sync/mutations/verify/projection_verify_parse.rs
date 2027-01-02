@@ -4,9 +4,8 @@
 use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet, canonicalize_json};
 
-use crate::sync::mutations::author::GroupPrincipalPolicyRef;
+use crate::sync::SyncError;
 use crate::sync::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
-use crate::sync::{SyncError, WriterKeyMap};
 
 macro_rules! wire_value_newtype {
     ($vis:vis struct $name:ident; as_raw: $raw_vis:vis) => {
@@ -63,13 +62,6 @@ use crate::sync::transport::fields_parse::req_str;
 #[cfg(test)]
 #[path = "projection_verify_parse_tests.rs"]
 mod tests;
-
-/// Shared cryptographic trust context for container and document projection verification.
-#[derive(Clone, Copy)]
-pub(in crate::sync::mutations) struct ProjectionVerifyTrust<'a> {
-    pub(in crate::sync::mutations) signer_public_keys: &'a WriterKeyMap,
-    pub(in crate::sync::mutations) group_policies: &'a StringMap<GroupPrincipalPolicyRef>,
-}
 
 /// Borrowed wire JSON view over an unverified `ContainerWriterProjection`.
 #[derive(Clone, Copy)]

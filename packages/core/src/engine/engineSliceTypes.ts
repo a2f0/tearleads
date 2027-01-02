@@ -135,7 +135,6 @@ export interface EngineOrgManagerSliceParams {
 
 export interface EngineOrgManagerSliceState {
   readonly pausedOrganizationIds: ReadonlyArray<string>;
-  readonly resumeResets: Readonly<Record<string, string>>;
   readonly readModel: EngineOrgReadModelResult | null;
 }
 

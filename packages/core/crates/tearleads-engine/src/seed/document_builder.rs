@@ -27,7 +27,7 @@ use crate::sync::attachments::seed_file_key;
 use super::SeedError;
 use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid, derive_stable_document_id};
 pub use super::document_create_plan::{
-    SeededDocumentCreatePlan, build_document_create_plan, build_seeded_document_create_plan,
+    build_document_create_plan, build_seeded_document_create_plan,
 };
 pub use super::document_local_helpers::{
     FileAdditionApplyOptions, LocalSeedContainersContext, LocalSeedContainersReport,

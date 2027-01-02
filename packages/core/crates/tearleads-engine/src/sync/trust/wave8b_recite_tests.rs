@@ -28,7 +28,9 @@ use crate::test_support::{FixedClock, TestRng};
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
-use crate::sync::mutations::{ContainerMutationContext, recite_held_pinned_descendants};
+use crate::sync::mutations::{
+    ContainerMutationContext, PinnedReciteScope, recite_held_pinned_descendants,
+};
 use crate::sync::proj::projections_citations::{
     complete_served_access_manifest_bundle, compute_access_manifest_bundle_digest,
 };
@@ -147,7 +149,9 @@ fn run_wave8b_recite<F: FnMut(&tearleads_client::ports::HttpRequest) -> HttpResp
         signed_access_sink: None,
         now_iso: SEC_ENV.now_iso,
     };
-    recite_held_pinned_descendants(db, &mut client, rng, ORG_ID, &["ctr-root".to_owned()], &ctx)
+    let below = ["ctr-root".to_owned()];
+    let scope = PinnedReciteScope::below(ORG_ID, &below);
+    recite_held_pinned_descendants(db, &mut client, rng, &scope, &ctx)
 }
 
 #[test]

@@ -6,7 +6,6 @@ use tearleads_client::ports::HttpRequest;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::containers::{get_container_tombstone, list_all_containers};
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
-use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::containers::{
     ParentLaneBatchEntry, ParentLaneCrawlOutcome, ParentLaneMode, ROOT_MEMBERSHIP_LANE_ID,
@@ -393,10 +392,7 @@ impl WasmSyncRuntime {
         parent_id: Option<&str>,
         effects: &mut Vec<HostEffect>,
     ) -> Result<LaneStartOutcome, (&'static str, String)> {
-        if !matches!(
-            self.engine.pause_read_state(),
-            OrganizationSyncPauseRead::Read
-        ) {
+        if !self.engine.has_read_organization_pauses() {
             self.engine
                 .park_lane(admitted.key.clone(), admitted.kind.clone());
             self.engine.settle_lane(&admitted.key, admitted.token);

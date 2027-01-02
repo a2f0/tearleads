@@ -219,11 +219,6 @@ impl<'a> ProjectionLeaf<'a> {
     pub(in crate::sync::mutations) fn kek_ref(&self) -> Result<Value, SyncError> {
         parent_kek_ref_from_level(self.kek)
     }
-
-    #[inline(never)]
-    pub(in crate::sync::mutations) fn key_epoch_hash(&self) -> Result<&'a str, SyncError> {
-        req_str(self.kek, "keyEpochHash", "parent KEK")
-    }
 }
 
 /// Reads the leaf folder and path metadata from a verified `ContainerWriterProjection`.

@@ -5,7 +5,7 @@ import type {
 } from "../../client";
 import type { EngineClient, EngineWasmSyncStatus } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
-import { readNonEmptyString, readRecordField } from "../engineRemoteWorkflow";
+import { readRecordField, readTextField } from "../engineRemoteWorkflow";
 import { readSettledStatus } from "../engineSettledRenewal";
 import { readEngineSyncStatus } from "../engineStatusWait";
 import {
@@ -20,20 +20,16 @@ export function buildRenewedSessionContext(
   previous: SessionSnapshot,
   data: Readonly<Record<string, unknown>>,
 ): SessionContext | null {
-  const token = readNonEmptyString(readRecordField(data, "token"));
-  const userId = readNonEmptyString(readRecordField(data, "userId"));
+  const token = readTextField(data, "token");
+  const userId = readTextField(data, "userId");
   if (!token || !userId) {
     return null;
   }
   if (previous.userId !== null && userId !== previous.userId) {
     return null;
   }
-  const serverDefault = readNonEmptyString(
-    readRecordField(data, "organizationId"),
-  );
-  const twoFactorDeviceToken = readNonEmptyString(
-    readRecordField(data, "twoFactorDeviceToken"),
-  );
+  const serverDefault = readTextField(data, "organizationId");
+  const twoFactorDeviceToken = readTextField(data, "twoFactorDeviceToken");
   return {
     authToken: token,
     defaultOrganizationId: previous.defaultOrganizationId ?? serverDefault,

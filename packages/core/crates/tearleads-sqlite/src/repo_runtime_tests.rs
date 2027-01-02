@@ -14,11 +14,11 @@ use tearleads_client::repos::document_runtime::{
     set_loro_isolation, write_loro_window,
 };
 use tearleads_client::repos::documents::{
-    DocumentProjectionRecord, DocumentRecord, DocumentSyncFailure, upsert_document,
-    upsert_document_projection,
+    DocumentProjectionRecord, DocumentRecord, upsert_document, upsert_document_projection,
 };
 use tearleads_client::schema::all_tables;
 
+use crate::repo_docs_tests::sample_document;
 use crate::test_support::{open_db, query};
 
 #[test]
@@ -106,23 +106,13 @@ fn intent_link_targets_and_recorded_attachment_slots() {
     let _ = upsert_document(
         &mut db,
         &DocumentRecord {
-            app_kind: "documents".to_owned(),
-            local_id: "loc-1".to_owned(),
             document_id: Some("doc-1".to_owned()),
-            access_epoch: 1,
             access_state_hash: None,
-            effective_access_level: "write".to_owned(),
-            last_commit_lsn: None,
             pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
             snapshot_end_version: String::new(),
             restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
             updated_at: "t1".to_owned(),
+            ..sample_document()
         },
     )
     .unwrap();
@@ -292,7 +282,6 @@ const EXPECTED_COVERED_TABLES: &[&str] = &[
     "organization_data_usage_snapshots",
     "organization_provisioning_attempts",
     "organization_sync_pauses",
-    "organization_sync_resume_resets",
     // repos/org/org_read_model*.rs (7)
     "organization_presentation_denials",
     "organization_read_model_container_grants",
@@ -373,7 +362,7 @@ fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<String>) {
 fn all_canonical_sqlite_tables_have_rust_repository_coverage() {
     let covered: BTreeSet<&str> = EXPECTED_COVERED_TABLES.iter().copied().collect();
     let canonical: BTreeSet<&str> = all_tables().into_iter().map(|t| t.name).collect();
-    assert_eq!(canonical.len(), 91);
+    assert_eq!(canonical.len(), 90);
     assert_eq!(
         covered, canonical,
         "every canonical SQLite table must be owned by a Rust repository"

@@ -20,7 +20,7 @@ use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::document_push::DocumentPushOutcome;
 use crate::sync::mutations::{
-    ChildContainerCreateInput, ContainerCreatePlan, MetadataDocumentCreatePlan,
+    ChildContainerCreateInput, ContainerCreatePlan, DocumentCreatePlan,
     build_child_container_create_plan, build_metadata_document_create_plan,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
@@ -28,7 +28,7 @@ use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_founder};
 
 struct FrontierFixture {
-    doc_plan: MetadataDocumentCreatePlan,
+    doc_plan: DocumentCreatePlan,
     proj_v2: Value,
     proj_v3: Value,
     v2_target_hash: String,
@@ -312,7 +312,7 @@ fn handle_repaired_elsewhere_request(
 }
 
 fn build_repaired_elsewhere_doc_projections(
-    doc_plan: &MetadataDocumentCreatePlan,
+    doc_plan: &DocumentCreatePlan,
     stale_mid_proj: &Value,
     fresh_mid_v2: &crate::sync::mutations::ContainerRotationPlan,
 ) -> (Value, Value, String) {

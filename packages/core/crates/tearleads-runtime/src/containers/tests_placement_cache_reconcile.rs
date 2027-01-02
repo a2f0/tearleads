@@ -10,6 +10,7 @@ use tearleads_client::repos::watermarks::{
     request_document_lane_revalidations, save_container_sync_watermark,
 };
 use tearleads_engine::auth::derive_stable_document_id;
+use tearleads_engine::sync::projections_wire::complete_served_access_manifest_bundle;
 
 use crate::WasmEngineState;
 use crate::host_bridge::HostStoragePort;
@@ -179,6 +180,56 @@ fn assert_mid_flight_document_link_eviction_skips_reconcile(
     let exec = state.sync.as_ref().unwrap().executor.as_ref().unwrap();
     assert_eq!(exec.cached_verified_doc_projection(MOVE_DOC_ID), None);
     assert!(!exec.has_prefetched_doc_projection(MOVE_DOC_ID));
+}
+
+/// The folder of `fixture` as a device holds it after reading it.
+fn held_folder(fixture: &DocProjectionFixture) -> Value {
+    let answer = &fixture.projection;
+    let mut folder = answer["results"][0]["projection"]["authorizingContainerPaths"][0].clone();
+    for level in folder["path"].as_array_mut().unwrap() {
+        let served = &answer["bundles"][level.as_str().unwrap()];
+        *level = complete_served_access_manifest_bundle(served).unwrap();
+    }
+    folder["policyEvidence"] = json!({ "organizationPayloads": [] });
+    folder
+}
+
+#[test]
+fn a_move_goes_on_when_the_folder_it_goes_to_changes_while_the_server_answers() {
+    let (host, mut state, doc_fix, f2_fix) =
+        setup_warm_cache_move_f1_to_f2("30000000-0000-4000-8000-00000000007e");
+    let exec = state.sync.as_mut().unwrap().executor.as_mut().unwrap();
+    exec.prime_verified_container_projection(MOVE_F2.to_owned(), held_folder(&f2_fix));
+
+    // The device holds the note and the folder, so it asks for neither.
+    let s1 = sync_step_json(&host, &mut state);
+    let r1 = expect_post(&s1, "/link");
+    let _ = crate::test_host::sync_on_ws_frame_proto(
+        &host,
+        &mut state,
+        &serde_json::to_string(&json!({
+            "type": "container_mutation_created",
+            "containerId": MOVE_F2,
+            "eventType": "container.rekey",
+            "parentId": ROOT_ID,
+            "updatedAt": "2026-06-01T00:00:02.000Z",
+        }))
+        .unwrap(),
+    );
+    let held = |state: &WasmEngineState| {
+        let exec = state.sync.as_ref().unwrap().executor.as_ref().unwrap();
+        exec.cached_verified_container_projection(MOVE_F2).cloned()
+    };
+    assert_eq!(held(&state), None);
+
+    let s2 = deliver_http_json(&host, &mut state, r1, 200, &json!({ "ok": true }));
+    let r2 = expect_post(&s2, "/containers/writer-projections/query");
+    let s3 = deliver_container_batch(&host, &mut state, r2, &doc_fix, MOVE_F1);
+    let r3 = expect_post(&s3, "/unlink");
+    let _ = deliver_http_json(&host, &mut state, r3, 200, &json!({ "ok": true }));
+    assert_no_placement_intent(&host, MOVE_DOC_ID);
+    // The next change reads the folder that the server has announced.
+    assert_eq!(held(&state), None);
 }
 
 #[test]

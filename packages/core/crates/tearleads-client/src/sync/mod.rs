@@ -10,8 +10,6 @@ mod catchup_phase;
 pub mod http_slots;
 /// Sync lane run/request state machines and coordinator pump admission.
 pub mod lane;
-/// Organization sync pause read and map state machines.
-pub mod pauses;
 /// Pure state machine for held document-folder placement evidence and backoff.
 pub mod placement_evidence;
 /// Deterministic HKDF-SHA256 purge replacement identifier derivation.

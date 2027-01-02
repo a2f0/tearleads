@@ -4,7 +4,6 @@
 
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
-use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_core::canonical::StringSet;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
@@ -35,12 +34,7 @@ impl WasmSyncRuntime {
         admitted: &AdmittedLane,
         effects: &mut Vec<HostEffect>,
     ) -> Result<LaneStartOutcome, (&'static str, String)> {
-        if self.executor.is_none()
-            || !matches!(
-                self.engine.pause_read_state(),
-                OrganizationSyncPauseRead::Read
-            )
-        {
+        if self.executor.is_none() || !self.engine.has_read_organization_pauses() {
             self.engine
                 .park_lane(admitted.key.clone(), admitted.kind.clone());
             self.engine.settle_lane(&admitted.key, admitted.token);

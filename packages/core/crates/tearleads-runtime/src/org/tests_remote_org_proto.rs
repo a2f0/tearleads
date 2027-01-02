@@ -55,25 +55,33 @@ pub(crate) fn sample_signer() -> RemotePrincipalSigner {
     }
 }
 
+/// Asks for a page of something that "org-1" lists.
+fn page_req(op: RemoteOrgWorkflowOperation, cursor: &str, limit: u32) -> RemoteOrgWorkflowRequest {
+    org_req(op, |r| {
+        r.organization_id = Some("org-1".to_owned());
+        r.cursor = Some(cursor.to_owned());
+        r.limit = Some(limit);
+    })
+}
+
 #[test]
 fn org_decoder_preserves_accessible_pending_blob_deletions() {
     let OrgWorkflowSpec::ListAccessiblePendingBlobDeletions {
         organization_id,
         query,
-    } = decode_spec(&org_req(
+    } = decode_spec(&page_req(
         RemoteOrgWorkflowOperation::ListAccessiblePendingBlobDeletions,
-        |r| {
-            r.organization_id = Some("org-1".to_owned());
-            r.cursor = Some("m1-cursor".to_owned());
-            r.limit = Some(15);
-        },
+        "m1-cursor",
+        15,
     ))
     else {
         panic!("expected ListAccessiblePendingBlobDeletions");
     };
     assert_eq!(organization_id, "org-1");
-    assert_eq!(query.cursor.as_deref(), Some("m1-cursor"));
-    assert_eq!(query.limit, Some(15));
+    assert_eq!(
+        (query.cursor.as_deref(), query.limit),
+        (Some("m1-cursor"), Some(15))
+    );
 }
 
 #[test]
@@ -111,20 +119,19 @@ fn org_decoder_preserves_sync_usage_deletions_journal_and_membership_fields() {
     let OrgWorkflowSpec::ListPendingBlobDeletions {
         organization_id,
         query,
-    } = decode_spec(&org_req(
+    } = decode_spec(&page_req(
         RemoteOrgWorkflowOperation::ListPendingBlobDeletions,
-        |r| {
-            r.organization_id = Some("org-1".to_owned());
-            r.cursor = Some("c-1".to_owned());
-            r.limit = Some(25);
-        },
+        "c-1",
+        25,
     ))
     else {
         panic!("expected ListPendingBlobDeletions");
     };
     assert_eq!(organization_id, "org-1");
-    assert_eq!(query.cursor.as_deref(), Some("c-1"));
-    assert_eq!(query.limit, Some(25));
+    assert_eq!(
+        (query.cursor.as_deref(), query.limit),
+        (Some("c-1"), Some(25))
+    );
 
     let OrgWorkflowSpec::PolicyJournalRecover(recover) = decode_spec(&org_req(
         RemoteOrgWorkflowOperation::PolicyJournalRecover,

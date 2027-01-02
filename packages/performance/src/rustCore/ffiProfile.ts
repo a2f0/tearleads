@@ -12,6 +12,7 @@ import {
   StorageBackend,
   TargetPlatform,
 } from "@tearleads/core";
+import { tableRow } from "./reportFormat";
 import { measureMedianOpMs } from "./stats";
 import { patternBytes } from "./suite";
 
@@ -42,6 +43,17 @@ interface FfiProfileOp {
   readonly iterationsPerSample: number;
   readonly hasResponseBytesFields: boolean;
   readonly bind: (transport: CoreWasmTransport) => () => void;
+}
+
+/** Runs `call` on a client that `create` makes once for the transport. */
+function onClient<Client>(
+  create: (transport: CoreWasmTransport) => Client,
+  call: (client: Client) => void,
+): FfiProfileOp["bind"] {
+  return (transport) => {
+    const client = create(transport);
+    return () => call(client);
+  };
 }
 
 const CANONICAL_SAMPLE_JSON = JSON.stringify({
@@ -86,68 +98,53 @@ function buildCoreProfileOps(
       label: "SHA-256 (32 B)",
       iterationsPerSample: 2000,
       hasResponseBytesFields: true,
-      bind: (t) => {
-        const hash = createHashServiceClient(t);
-        return () => {
-          hash.sha256({ data: smallBytes });
-        };
-      },
+      bind: onClient(createHashServiceClient, (hash) => {
+        hash.sha256({ data: smallBytes });
+      }),
     },
     {
       id: "canonical.serialize",
       label: "Canonical JSON (~700 B)",
       iterationsPerSample: 1000,
       hasResponseBytesFields: false,
-      bind: (t) => {
-        const canonical = createCanonicalServiceClient(t);
-        return () => {
-          canonical.canonicalizeJson({ json: CANONICAL_SAMPLE_JSON });
-        };
-      },
+      bind: onClient(createCanonicalServiceClient, (canonical) => {
+        canonical.canonicalizeJson({ json: CANONICAL_SAMPLE_JSON });
+      }),
     },
     {
       id: "envelope.aes-gcm-seal-4kb",
       label: "AES-256-GCM seal (4 KB)",
       iterationsPerSample: 400,
       hasResponseBytesFields: true,
-      bind: (t) => {
-        const envelope = createEnvelopeClient(t);
-        return () => {
-          envelope.aesGcmSeal({ key, iv, plaintext: plain4k });
-        };
-      },
+      bind: onClient(createEnvelopeClient, (envelope) => {
+        envelope.aesGcmSeal({ key, iv, plaintext: plain4k });
+      }),
     },
     {
       id: "pqc.ml-dsa-87.verify",
       label: "ML-DSA-87 verify (1 KB)",
       iterationsPerSample: 15,
       hasResponseBytesFields: false,
-      bind: (t) => {
-        const pqc = createPqcClient(t);
-        return () => {
-          pqc.mlDsa87Verify({
-            signature,
-            message: pqcMessage,
-            publicKey: dsaPair.publicKey,
-          });
-        };
-      },
+      bind: onClient(createPqcClient, (pqc) => {
+        pqc.mlDsa87Verify({
+          signature,
+          message: pqcMessage,
+          publicKey: dsaPair.publicKey,
+        });
+      }),
     },
     {
       id: "pqc.ml-dsa-87.sign",
       label: "ML-DSA-87 sign (1 KB)",
       iterationsPerSample: 10,
       hasResponseBytesFields: true,
-      bind: (t) => {
-        const pqc = createPqcClient(t);
-        return () => {
-          pqc.mlDsa87Sign({
-            message: pqcMessage,
-            secretKey: dsaPair.secretKey,
-            deterministic: true,
-          });
-        };
-      },
+      bind: onClient(createPqcClient, (pqc) => {
+        pqc.mlDsa87Sign({
+          message: pqcMessage,
+          secretKey: dsaPair.secretKey,
+          deterministic: true,
+        });
+      }),
     },
   ];
 }
@@ -180,24 +177,18 @@ function buildEngineProfileOps(
       label: "Evaluate capabilities",
       iterationsPerSample: 2000,
       hasResponseBytesFields: false,
-      bind: (t) => {
-        const engine = createClientEngineServiceClient(t);
-        return () => {
-          engine.evaluateCapabilities(capInput);
-        };
-      },
+      bind: onClient(createClientEngineServiceClient, (engine) => {
+        engine.evaluateCapabilities(capInput);
+      }),
     },
     {
       id: "viewmodel.touch-slices",
       label: "ViewModel touchSlices",
       iterationsPerSample: 2000,
       hasResponseBytesFields: false,
-      bind: (t) => {
-        const viewmodels = createViewModelServiceClient(t);
-        return () => {
-          viewmodels.touchSlices(touchInput);
-        };
-      },
+      bind: onClient(createViewModelServiceClient, (viewmodels) => {
+        viewmodels.touchSlices(touchInput);
+      }),
     },
   ];
 }
@@ -321,9 +312,17 @@ export function formatFfiProfileReport(report: FfiProfileReport): string {
     `FFI Overhead Decomposition (${report.transport}, samples=${report.samples})`,
     "| Operation | Req B | Resp B | Bytes out | Total (us) | Dispatch+Rust (us) | JS Wrapper (us) | JS % |",
     "| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |",
-    ...report.entries.map(
-      (entry) =>
-        `| ${entry.label} | ${entry.requestBytes} | ${entry.responseBytes} | ${entry.hasResponseBytesFields ? "yes" : "no"} | ${formatUs(entry.totalMs)} | ${formatUs(entry.dispatchMs)} | ${formatUs(entry.jsWrapperMs)} | ${entry.jsOverheadPct.toFixed(1)}% |`,
+    ...report.entries.map((entry) =>
+      tableRow(
+        entry.label,
+        entry.requestBytes,
+        entry.responseBytes,
+        entry.hasResponseBytesFields ? "yes" : "no",
+        formatUs(entry.totalMs),
+        formatUs(entry.dispatchMs),
+        formatUs(entry.jsWrapperMs),
+        `${entry.jsOverheadPct.toFixed(1)}%`,
+      ),
     ),
   ];
   return lines.join("\n");

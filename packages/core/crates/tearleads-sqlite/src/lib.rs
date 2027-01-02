@@ -1,113 +1,105 @@
 //! Native `SQLite3MultipleCiphers` connection and [`tearleads_client::ports::StoragePort`]
 //! adapter for non-`wasm32` Tearleads hosts (CLI, desktop, mobile).
+//! On `wasm32` the crate is empty.
+#![cfg(not(target_arch = "wasm32"))]
 
-#[cfg(not(target_arch = "wasm32"))]
 mod error;
-#[cfg(not(target_arch = "wasm32"))]
 mod ffi;
-#[cfg(not(target_arch = "wasm32"))]
 mod guard;
-#[cfg(not(target_arch = "wasm32"))]
 mod json_exec;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod migration_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repair_hidden_folder_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repair_manifest_epoch_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_attribution_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_calendar_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_container_access_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_containers_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_create_adoption_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_device_chain_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_directory_key_epoch_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_discovery_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_display_identities_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_docs_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_enrollment_precommit_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_folders_left_out_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_manifest_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_org_identity_pins_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_org_read_model_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_org_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_peer_claim_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_principal_cache_clear_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_principal_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_provenance_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_quarantine_moves_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_restored_checkpoints_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_runtime_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_search_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_security_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_thumbnails_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_tombstone_holds_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_transparency_pins_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_typed_places_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_unchanged_writes_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_unused_files_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_verdicts_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod repo_waiting_moves_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod row_layout_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod schema_tests;
-#[cfg(not(target_arch = "wasm32"))]
 mod stmt_cache;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod stmt_cache_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod storage_full_tests;
-#[cfg(not(target_arch = "wasm32"))]
 mod storage_port;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod test_support;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod wasm_compat_tests;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub use error::NativeSqliteError;
-#[cfg(not(target_arch = "wasm32"))]
 pub use guard::WriteGuard;
-#[cfg(not(target_arch = "wasm32"))]
 pub use json_exec::RowMode;
 
-#[cfg(not(target_arch = "wasm32"))]
 mod connection {
     use std::ffi::CString;
     use std::fmt;
@@ -381,7 +373,5 @@ mod connection {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub use connection::NativeSqliteConnection;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use connection::RawStmt;

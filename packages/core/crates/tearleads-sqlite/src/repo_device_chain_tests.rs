@@ -11,12 +11,9 @@ use crate::test_support::{
     assert_schema_current, assert_upgrades_from, migrate_through, open_db, query,
 };
 
-/// A stored chain is the chain of the checkpoint beside it. This writer stores
-/// none, so its advance clears the one the row held.
-#[test]
-fn advancing_a_device_chain_checkpoint_clears_its_stored_chain() {
-    let mut conn = open_db();
-    let checkpoint = UserDeviceChainCheckpoint {
+/// Alice's device chain at its second version.
+pub(crate) fn sample_device_chain_checkpoint() -> UserDeviceChainCheckpoint {
+    UserDeviceChainCheckpoint {
         identity_trust_domain: "https://api.tearleads.test".to_owned(),
         user_id: "alice".to_owned(),
         root_signing_key_fingerprint: "fp-s".to_owned(),
@@ -24,7 +21,15 @@ fn advancing_a_device_chain_checkpoint_clears_its_stored_chain() {
         version: 2,
         state_hash: "dc-h2".to_owned(),
         updated_at: "2026-01-01".to_owned(),
-    };
+    }
+}
+
+/// A stored chain is the chain of the checkpoint beside it. This writer stores
+/// none, so its advance clears the one the row held.
+#[test]
+fn advancing_a_device_chain_checkpoint_clears_its_stored_chain() {
+    let mut conn = open_db();
+    let checkpoint = sample_device_chain_checkpoint();
     advance_user_device_chain_checkpoint(&mut conn, &checkpoint).unwrap();
     query(
         &mut conn,

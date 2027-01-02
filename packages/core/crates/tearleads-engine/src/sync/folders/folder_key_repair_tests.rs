@@ -27,7 +27,7 @@ use super::new_document::extract_target_container;
 use super::server_fixture::{Lane, Sent, Server};
 use crate::sync::SyncError;
 use crate::sync::hex_lower;
-use crate::sync::runner::executor_doc_ops::build_document_create_plan_with_id;
+use crate::sync::mutations::build_new_document_plan;
 use crate::sync::runner::executor_workflows::DocumentSyncPrefetchOptions;
 use crate::sync::steps::policy::step_projection_checkpoints::accept_container_projection;
 use crate::sync::transport::coordinator::SyncEngine;
@@ -380,7 +380,7 @@ fn no_plan_encrypts_for_an_outdated_folder() {
     let alice = &case.world.alice;
     let target = extract_target_container(&case.stale).unwrap();
     let rng = &mut SplitMixRng(0x11);
-    let note = build_document_create_plan_with_id(rng, &alice.author, SUB, &target, None, NOW);
+    let note = build_new_document_plan(rng, &alice.author, &target, None, NOW);
     assert_outdated("new note", note.map(drop), SUB);
 
     let deep = folder_in(&mut TestRng(96), &case.made_in, DEEP, alice);

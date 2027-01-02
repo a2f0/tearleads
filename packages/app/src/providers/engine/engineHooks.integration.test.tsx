@@ -295,7 +295,7 @@ test("useRecoverySummary clears engine summary on org switch and useOrganization
       if (command.method === "listOrgSyncPauses") {
         return {
           kind: "orgSyncPauses",
-          pauses: { pausedOrganizationIds: [], resumeResets: {} },
+          pauses: { pausedOrganizationIds: [] },
         };
       }
       return { kind: "closed" };

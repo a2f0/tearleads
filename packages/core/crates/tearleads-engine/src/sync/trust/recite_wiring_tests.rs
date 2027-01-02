@@ -322,9 +322,16 @@ enum SyncRepairMode {
 }
 
 fn run_sync_ancestor_repair(mode: SyncRepairMode) -> Vec<String> {
+    run_ancestor_repair_within(mode, usize::MAX)
+}
+
+fn run_ancestor_repair_within(mode: SyncRepairMode, max_steps: usize) -> Vec<String> {
     let mut fx = StaleTreeFixture::new();
     let state = fx.state_cell();
-    let mut http = DynamicMockHttp::new(|req| handle_tree_http(&state, false, req));
+    let mut http = BudgetedHttp {
+        max_steps,
+        inner: DynamicMockHttp::new(|req| handle_tree_http(&state, false, req)),
+    };
     let clock = FixedClock(4_000);
     let mut client = authed_mock_client(&mut http, &clock);
     let mut rng = TestRng(88);
@@ -441,6 +448,22 @@ fn ancestor_repair_recites_descendants_respecting_purpose_subtree_scope() {
     assert_eq!(
         run_sync_ancestor_repair(SyncRepairMode::Rekey),
         ["rekey:ctr-child", "recite:ctr-sib", "rekey:ctr-leaf"]
+    );
+}
+
+#[test]
+fn ancestor_repair_leaves_the_steps_of_the_change_it_is_for() {
+    // Two folders are read and get a new key, and the lower one is read again. The change
+    // then needs its own steps, and one more read.
+    let needed = 5 + RESERVED_WORKFLOW_STEPS_AFTER_REPAIR + 1;
+    let keys = ["rekey:ctr-child", "rekey:ctr-leaf"];
+    assert_eq!(
+        run_ancestor_repair_within(SyncRepairMode::Wrap, needed),
+        keys
+    );
+    assert_eq!(
+        run_ancestor_repair_within(SyncRepairMode::Wrap, needed + 1),
+        [keys[0], keys[1], "recite:ctr-sib"]
     );
 }
 

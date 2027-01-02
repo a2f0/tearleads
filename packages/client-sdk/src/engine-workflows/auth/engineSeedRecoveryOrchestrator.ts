@@ -12,6 +12,20 @@ export interface SeedPhraseAccount {
   readonly seedPhrase: string;
 }
 
+/** An account to recover, and what its engine and database are opened with. */
+export interface SeedPhraseRecoveryInput extends SeedPhraseAccount {
+  readonly apiBaseUrl: string | undefined;
+  readonly clearDatabase?: (() => void) | undefined;
+  readonly ensureIdentityDatabaseReady: (
+    signingFingerprint: string,
+  ) => Promise<void>;
+  readonly getEngineClient?:
+    | ((expectedSigningFingerprint?: string) => EngineClient | null)
+    | undefined;
+  readonly options?: RecoverWithSeedPhraseOptions | undefined;
+  readonly tearleads: Tearleads;
+}
+
 /**
  * Orchestrates seed-phrase recovery via the Rust engine: installs the derived
  * device-backed public identity so `AppRuntimeLifecycleProvider` opens the
@@ -27,20 +41,7 @@ export async function runRustEngineSeedPhraseRecoveryWith(
     account: SeedPhraseAccount,
     options?: RecoverWithSeedPhraseOptions,
   ) => Promise<RecoverWithSeedPhraseOutcome>,
-  input: {
-    readonly apiBaseUrl: string | undefined;
-    readonly clearDatabase?: (() => void) | undefined;
-    readonly ensureIdentityDatabaseReady: (
-      signingFingerprint: string,
-    ) => Promise<void>;
-    readonly getEngineClient?:
-      | ((expectedSigningFingerprint?: string) => EngineClient | null)
-      | undefined;
-    readonly options?: RecoverWithSeedPhraseOptions | undefined;
-    readonly rootIdentity: RootPublicIdentity;
-    readonly seedPhrase: string;
-    readonly tearleads: Tearleads;
-  },
+  input: SeedPhraseRecoveryInput,
 ): Promise<RecoverWithSeedPhraseOutcome> {
   const {
     clearDatabase,

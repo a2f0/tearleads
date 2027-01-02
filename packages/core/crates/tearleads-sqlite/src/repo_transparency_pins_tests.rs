@@ -123,6 +123,21 @@ fn seed_pin_db() -> (
     (conn, initial, seen15, wit10)
 }
 
+/// The stored pin of [`LOG_ID`].
+#[track_caller]
+fn stored_pin(conn: &mut NativeSqliteConnection) -> TransparencyLogPin {
+    get_transparency_log_pin(conn, LOG_ID).unwrap().unwrap()
+}
+
+/// Checks how long, at 1,200 seconds, a checkpoint of `pin` has gone unwitnessed.
+#[track_caller]
+fn assert_unwitnessed_for(pin: &TransparencyLogPin, seconds: u64) {
+    assert_eq!(
+        pin.unwitnessed_checkpoints.oldest_age_seconds(1_200),
+        Some(seconds)
+    );
+}
+
 fn candidate_pin(
     seen: SignedTransparencyCheckpoint,
     wit: SignedTransparencyCheckpoint,
@@ -149,12 +164,7 @@ fn candidate_pin(
 #[test]
 fn transparency_log_pins_repo_roundtrips_cas_advance_and_listing() {
     let (mut conn, initial, _, _) = seed_pin_db();
-    assert_eq!(
-        get_transparency_log_pin(&mut conn, LOG_ID)
-            .unwrap()
-            .as_ref(),
-        Some(&initial)
-    );
+    assert_eq!(stored_pin(&mut conn), initial);
     assert_eq!(initial.unwitnessed_checkpoints.entries().len(), 1);
 
     let shard5 = build_cp(SHARD_LOG_ID, 5, 0x05, None, Some(1_060));
@@ -213,12 +223,7 @@ fn transparency_log_pins_repo_refuses_conflict_equivocation_rollback_and_corrupt
         try_advance(&mut conn, &expected, &seen15, Some(&wit9), 1_100),
         Err(RepoError::RollbackDetected(_))
     ));
-    assert_eq!(
-        get_transparency_log_pin(&mut conn, LOG_ID)
-            .unwrap()
-            .as_ref(),
-        Some(&initial)
-    );
+    assert_eq!(stored_pin(&mut conn), initial);
 
     let _ = query_with(
         &mut conn,
@@ -235,10 +240,7 @@ fn transparency_log_pins_repo_refuses_conflict_equivocation_rollback_and_corrupt
 fn merge_verified_transparency_log_pin_monotonic_preserves_newer_live_pin_and_first_seen() {
     let (mut conn, live, _, _) = seed_pin_db();
     assert_eq!(live.latest_seen_checkpoint.unsigned.tree_size, 15);
-    assert_eq!(
-        live.unwitnessed_checkpoints.oldest_age_seconds(1_200),
-        Some(150)
-    );
+    assert_unwitnessed_for(&live, 150);
 
     // Merging an older seen/witnessed pin with a relaxed later firstSeen must
     // neither downgrade live seen/witnessed checkpoints nor relax firstSeen.
@@ -248,9 +250,7 @@ fn merge_verified_transparency_log_pin_monotonic_preserves_newer_live_pin_and_fi
         &[(12, 9_999)],
     );
     merge_verified_transparency_log_pin_monotonic(&mut conn, &older).unwrap();
-    let after_older = get_transparency_log_pin(&mut conn, LOG_ID)
-        .unwrap()
-        .unwrap();
+    let after_older = stored_pin(&mut conn);
     assert_eq!(after_older.latest_seen_checkpoint.unsigned.tree_size, 15);
     assert_eq!(
         after_older
@@ -261,12 +261,7 @@ fn merge_verified_transparency_log_pin_monotonic_preserves_newer_live_pin_and_fi
             .tree_size,
         10
     );
-    assert_eq!(
-        after_older
-            .unwitnessed_checkpoints
-            .oldest_age_seconds(1_200),
-        Some(150)
-    );
+    assert_unwitnessed_for(&after_older, 150);
 
     // Merging a fresher witness cosignature at equal witnessed size 10 and a
     // newer seen checkpoint 18 with an earlier firstSeen for 15 advances seen,
@@ -277,9 +272,7 @@ fn merge_verified_transparency_log_pin_monotonic_preserves_newer_live_pin_and_fi
         &[(15, 1_020), (18, 1_180)],
     );
     merge_verified_transparency_log_pin_monotonic(&mut conn, &newer).unwrap();
-    let after_newer = get_transparency_log_pin(&mut conn, LOG_ID)
-        .unwrap()
-        .unwrap();
+    let after_newer = stored_pin(&mut conn);
     assert_eq!(after_newer.latest_seen_checkpoint.unsigned.tree_size, 18);
     assert_eq!(
         after_newer
@@ -290,10 +283,5 @@ fn merge_verified_transparency_log_pin_monotonic_preserves_newer_live_pin_and_fi
             .timestamp_unix_seconds,
         2_500
     );
-    assert_eq!(
-        after_newer
-            .unwitnessed_checkpoints
-            .oldest_age_seconds(1_200),
-        Some(180)
-    );
+    assert_unwitnessed_for(&after_newer, 180);
 }

@@ -20,6 +20,7 @@ import {
   isPlainRecord,
   readNonEmptyString,
   readRecordField,
+  readTextField,
 } from "./engineRemoteWorkflowMatch";
 import {
   dispatchWorkflow,
@@ -33,6 +34,7 @@ export {
   isPlainRecord,
   readNonEmptyString,
   readRecordField,
+  readTextField,
 };
 
 const enqueueExclusiveWorkflow = createClientQueue();

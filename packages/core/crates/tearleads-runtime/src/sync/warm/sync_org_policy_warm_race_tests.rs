@@ -9,7 +9,7 @@ use tearleads_client::ports::{HttpResponse, RngPort, SqlQuery, SqlValue, Storage
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
 };
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::StringSet;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
@@ -364,7 +364,7 @@ fn inflight_warm_response_dropped_after_pause_with_no_followup_or_settlement() {
     // Pause organization while warm GET #1 is in flight.
     let mut paused = StringSet::new();
     paused.insert(RACE_ORG_ID.to_owned());
-    rt.engine.load_organization_pauses(paused, StringMap::new());
+    rt.engine.load_organization_pauses(paused);
 
     let mut sessions = DocumentSessionManager::default();
     let mut deps = SyncHostDeps {

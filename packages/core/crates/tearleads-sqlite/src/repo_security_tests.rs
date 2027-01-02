@@ -22,6 +22,7 @@ use tearleads_client::repos::org_anchors::{
     record_principal_grant_retirement,
 };
 
+use crate::repo_device_chain_tests::sample_device_chain_checkpoint;
 use crate::test_support::{open_db, query, query_with};
 
 #[test]
@@ -262,15 +263,7 @@ fn identity_pins_device_chains_founders_retirements_and_incidents_enforce_anchor
         Err(RepoError::EquivocationDetected(_))
     ));
 
-    let dc = UserDeviceChainCheckpoint {
-        identity_trust_domain: "https://api.tearleads.test".to_owned(),
-        user_id: "alice".to_owned(),
-        root_signing_key_fingerprint: "fp-s".to_owned(),
-        root_recovery_key_fingerprint: "fp-e".to_owned(),
-        version: 2,
-        state_hash: "dc-h2".to_owned(),
-        updated_at: "2026-01-01".to_owned(),
-    };
+    let dc = sample_device_chain_checkpoint();
     advance_user_device_chain_checkpoint(&mut conn, &dc).unwrap();
     assert!(matches!(
         advance_user_device_chain_checkpoint(

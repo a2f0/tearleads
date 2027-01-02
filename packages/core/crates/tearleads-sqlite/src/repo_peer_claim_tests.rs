@@ -90,38 +90,37 @@ fn migration_v37_to_v38_adds_author_columns_and_own_device_labels_table() {
 fn attribution_repo_roundtrips_authored_and_relayed_spans_and_updates_own_device_labels() {
     let mut db = open_db_at(1000);
 
+    let bob_device = "device:22222222-2222-4222-8222-222222222222:bb";
+    let span = |peer_id: &str, end_counter, user_id: &str, device_id: &str, authority_kind| {
+        IncomingAttributionSpan {
+            peer_id: peer_id.to_owned(),
+            start_counter: 0,
+            end_counter,
+            peer_author: Some(VerifiedPeerAuthor {
+                author_user_id: user_id.to_owned(),
+                author_device_id: device_id.to_owned(),
+                author_key_fingerprint: format!("fp-{user_id}"),
+                authority_kind,
+            }),
+        }
+    };
+    let alice_device = "device:11111111-1111-4111-8111-111111111111:aa";
+    let (relayed, authored) = (
+        AttributionAuthorityKind::Relayed,
+        AttributionAuthorityKind::Authored,
+    );
     let update = IncomingAttributionUpdate {
         update_id: "u-mix".to_owned(),
         writer_user_id: "bob".to_owned(),
-        writer_device_id: "device:22222222-2222-4222-8222-222222222222:bb".to_owned(),
+        writer_device_id: bob_device.to_owned(),
         writer_key_fingerprint: "fp-bob".to_owned(),
         authority_kind: AttributionAuthorityKind::Direct,
         signed_at: "2026-04-12T10:00:00Z".to_owned(),
         server_created_at: "2026-04-12T10:00:01Z".to_owned(),
         transparency: TransparencyProofCoords::default(),
         spans: vec![
-            IncomingAttributionSpan {
-                peer_id: "101".to_owned(),
-                start_counter: 0,
-                end_counter: 4,
-                peer_author: Some(VerifiedPeerAuthor {
-                    author_user_id: "alice".to_owned(),
-                    author_device_id: "device:11111111-1111-4111-8111-111111111111:aa".to_owned(),
-                    author_key_fingerprint: "fp-alice".to_owned(),
-                    authority_kind: AttributionAuthorityKind::Relayed,
-                }),
-            },
-            IncomingAttributionSpan {
-                peer_id: "202".to_owned(),
-                start_counter: 0,
-                end_counter: 3,
-                peer_author: Some(VerifiedPeerAuthor {
-                    author_user_id: "bob".to_owned(),
-                    author_device_id: "device:22222222-2222-4222-8222-222222222222:bb".to_owned(),
-                    author_key_fingerprint: "fp-bob".to_owned(),
-                    authority_kind: AttributionAuthorityKind::Authored,
-                }),
-            },
+            span("101", 4, "alice", alice_device, relayed),
+            span("202", 3, "bob", bob_device, authored),
         ],
     };
     let written =
@@ -141,34 +140,20 @@ fn attribution_repo_roundtrips_authored_and_relayed_spans_and_updates_own_device
 
     // Replacing own_device_labels from an authoritative chain head clears
     // removed/cleared labels instead of keeping stale cached values.
-    replace_own_device_labels(
-        &mut db,
-        "d1",
-        "alice",
-        &[OwnDeviceLabelRecord {
+    for (label, updated_at) in [
+        (Some("Alice iPhone"), "2026-04-12T10:00:00Z"),
+        (None, "2026-04-12T10:01:00Z"),
+    ] {
+        let record = OwnDeviceLabelRecord {
             identity_trust_domain: "d1".to_owned(),
             user_id: "alice".to_owned(),
             device_id: "dev-1".to_owned(),
-            label: Some("Alice iPhone".to_owned()),
+            label: label.map(str::to_owned),
             descriptor_json: Some("{\"platform\":\"ios\"}".to_owned()),
-            updated_at: "2026-04-12T10:00:00Z".to_owned(),
-        }],
-    )
-    .unwrap();
-    replace_own_device_labels(
-        &mut db,
-        "d1",
-        "alice",
-        &[OwnDeviceLabelRecord {
-            identity_trust_domain: "d1".to_owned(),
-            user_id: "alice".to_owned(),
-            device_id: "dev-1".to_owned(),
-            label: None,
-            descriptor_json: Some("{\"platform\":\"ios\"}".to_owned()),
-            updated_at: "2026-04-12T10:01:00Z".to_owned(),
-        }],
-    )
-    .unwrap();
+            updated_at: updated_at.to_owned(),
+        };
+        replace_own_device_labels(&mut db, "d1", "alice", &[record]).unwrap();
+    }
     let labels = list_own_device_labels(&mut db, "d1", "alice").unwrap();
     assert_eq!(labels.len(), 1);
     let d1 = labels.get("dev-1").unwrap();

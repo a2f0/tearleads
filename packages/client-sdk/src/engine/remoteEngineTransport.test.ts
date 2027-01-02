@@ -157,7 +157,7 @@ describe("createRemoteEngineTransport (mock channel, dylib-free)", () => {
       );
       expect(await client.dispatch({ method: "listOrgSyncPauses" })).toEqual({
         kind: "orgSyncPauses",
-        pauses: { pausedOrganizationIds: [], resumeResets: {} },
+        pauses: { pausedOrganizationIds: [] },
       });
       await expect(
         client.dispatch({ containerId: "missing", method: "getContainer" }),

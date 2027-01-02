@@ -1,12 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::fs;
-
 use serde_json::json;
 use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, SqlValue, StoragePort};
 
 use crate::stmt_cache::{MAX_CACHED_SQL_BYTES, STATEMENT_CACHE_CAPACITY};
-use crate::test_support::{query, temp_dir};
+use crate::test_support::{TempDb, query};
 use crate::{NativeSqliteConnection, NativeSqliteError, RowMode, ffi};
 
 pub(crate) fn run(
@@ -360,12 +358,10 @@ fn failed_statement_is_finalized_instead_of_cached() {
 
 #[test]
 fn close_finalizes_cached_statements_and_releases_the_database() {
-    let dir = temp_dir("stmt-cache-close");
-    let path = dir.join("store.sqlite3");
-    let path_str = path.to_str().unwrap();
+    let db = TempDb::new("stmt-cache-close");
     let key = [7_u8; 32];
 
-    let mut conn = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
+    let mut conn = db.open(&key);
     query(&mut conn, "CREATE TABLE t (a INTEGER PRIMARY KEY, b TEXT)");
     run(
         &mut conn,
@@ -388,19 +384,17 @@ fn close_finalizes_cached_statements_and_releases_the_database() {
 
     // A wrong key fails inside `open_persistent`, after its header read was
     // prepared; that connection is closed on the error path.
-    let wrong = NativeSqliteConnection::open_persistent(path_str, &[8_u8; 32]).unwrap_err();
+    let wrong = db.open_refused(&[8_u8; 32]);
     assert_eq!(wrong.kind(), "notadb");
 
     // Drop: the same, with statements still cached.
     {
-        let mut reopened = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
+        let mut reopened = db.open(&key);
         assert_eq!(count(&mut reopened, "t"), SqlValue::Integer(1));
         assert!(reopened.stmt_cache.len() >= 1);
     }
-    let mut last = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
+    let mut last = db.open(&key);
     assert_eq!(count(&mut last, "t"), SqlValue::Integer(1));
-    drop(last);
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 /// How often SQLite compiled the cached statement for `sql` again.

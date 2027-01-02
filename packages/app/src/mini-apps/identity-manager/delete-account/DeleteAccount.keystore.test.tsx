@@ -1,30 +1,28 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   createIdentityKeyPackage,
   createLocalKeyring,
   createMemoryLocalKeyringManifestStore,
   createMemoryWrappingKeyKeystore,
 } from "@tearleads/client-sdk";
-import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, waitFor } from "@testing-library/react";
 import { createDeferred } from "../../../../test/helpers/deferred";
-import { createFakeIndexedDb } from "../../../../test/helpers/fakeIndexedDb";
+import { testEngineIdentityKeys } from "../../../../test/helpers/engine/testEngineIdentityKeys";
+import { installIndexedDb } from "../../../../test/helpers/fakeIndexedDb";
 import {
   authenticateDeleteAccountSession,
   BASE_ACCOUNT_DELETION_STATUS,
   BASE_DELETE_ACCOUNT_RESULT,
+  completeAccountDeletion,
   createLiveKeystoreProxy,
   openAndSubmitAccountDeletion,
   renderToggleableDeleteAccountRuntime,
 } from "../../../../test/helpers/identity/deleteAccountTestHarness";
+import { createIdentityManagerHostConfig } from "../../../../test/helpers/identity/identityManagerTestRuntime";
 import {
-  cleanupIdentityManagerTestEnvironment,
-  createIdentityManagerHostConfig,
-  IdentityManagerTestRuntime,
-  TestWebSocket,
-} from "../../../../test/helpers/identity/identityManagerTestRuntime";
-import "../../../../test/helpers/msw/server";
-import { testEngineIdentityKeys } from "../../../../test/helpers/engine/testEngineIdentityKeys";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
+  isolateIdentityRuntime,
+  renderInIdentityRuntime,
+} from "../../../../test/helpers/identity/renderInIdentityRuntime";
 import { PANE_LONG_ASYNC_TEST_TIMEOUT_MS } from "../../../../test/helpers/pane/paneTestUtils";
 import * as deviceReset from "../../../providers/device-reset/deviceReset";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
@@ -39,54 +37,52 @@ import { getOrCreateDeleteAccountStore } from "./deleteAccountRuntime";
 const KEYSTORE_WAIT_OPTIONS = { timeout: 10_000 } as const;
 const KEYSTORE_TEST_TIMEOUT_MS = PANE_LONG_ASYNC_TEST_TIMEOUT_MS;
 
-afterEach(async () => {
-  await cleanupIdentityManagerTestEnvironment();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+const restores = isolateIdentityRuntime();
 
 test(
   "Locking the keyring mid-delete while Identity Manager unmounts preserves other identities and skips clearNativeCache on retry",
   async () => {
-    const originalIndexedDB = globalThis.indexedDB;
-    const hadIndexedDB = "indexedDB" in globalThis;
-    Reflect.set(globalThis, "indexedDB", createFakeIndexedDb());
+    installIndexedDb(restores);
     let clearNativeCacheCalls = 0;
     const deleteGate = createDeferred<typeof BASE_DELETE_ACCOUNT_RESULT>();
-    const { identityRef, lockRef, restore, tearleads, view } =
-      await renderToggleableDeleteAccountRuntime({
+    const { identityRef, lockRef, tearleads, view } =
+      await renderToggleableDeleteAccountRuntime(restores, {
         browserManagedKeyring: true,
-        clearNativeCache: async () => {
-          clearNativeCacheCalls += 1;
+        host: {
+          clearNativeCache: async () => {
+            clearNativeCacheCalls += 1;
+          },
+          localIdentityNamespace: "delete-account-mid-lock-test",
         },
-        localIdentityNamespace: "delete-account-mid-lock-test",
         waitOptions: KEYSTORE_WAIT_OPTIONS,
         workflows: {
           deleteAccount: async (sdk) => {
             const result = await deleteGate.promise;
-            sdk.session.setContext({ authToken: null, isAuthenticated: false });
+            await completeAccountDeletion(sdk);
             return result;
           },
           getAccountDeletionStatus: async () => BASE_ACCOUNT_DELETION_STATUS,
         },
       });
+    await act(async () => {
+      expect(await identityRef.current?.generateKey()).toBe(true);
+    });
+    const fingerprintB = tearleads.identity.signingFingerprint;
+    if (!fingerprintB) throw new Error("Expected fingerprintB.");
+    await act(async () => {
+      expect(await identityRef.current?.createIdentity()).toBe(true);
+    });
+    expect(tearleads.identity.signingFingerprint).not.toBe(fingerprintB);
+    await waitFor(
+      () => expect(identityRef.current?.localIdentities).toHaveLength(2),
+      KEYSTORE_WAIT_OPTIONS,
+    );
+    await act(async () => {
+      expect(await lockRef.current?.setPinCode("824913")).toBe(true);
+    });
+    authenticateDeleteAccountSession(tearleads);
+    fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
     try {
-      await act(async () => {
-        expect(await identityRef.current?.generateKey()).toBe(true);
-      });
-      const fingerprintB = tearleads.identity.signingFingerprint;
-      if (!fingerprintB) throw new Error("Expected fingerprintB.");
-      await act(async () => {
-        expect(await identityRef.current?.createIdentity()).toBe(true);
-      });
-      expect(tearleads.identity.signingFingerprint).not.toBe(fingerprintB);
-      await waitFor(
-        () => expect(identityRef.current?.localIdentities).toHaveLength(2),
-        KEYSTORE_WAIT_OPTIONS,
-      );
-      await act(async () => {
-        expect(await lockRef.current?.setPinCode("824913")).toBe(true);
-      });
-      authenticateDeleteAccountSession(tearleads);
-      fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
       await openAndSubmitAccountDeletion(view, KEYSTORE_WAIT_OPTIONS);
 
       // Lock pane and unmount Identity Manager while DELETE /auth/account is in flight.
@@ -98,53 +94,48 @@ test(
         () => expect(lockRef.current?.isLocked).toBe(true),
         KEYSTORE_WAIT_OPTIONS,
       );
-
-      deleteGate.resolve(BASE_DELETE_ACCOUNT_RESULT);
-      await waitFor(
-        () =>
-          expect(getOrCreateDeleteAccountStore(tearleads).snapshot.status).toBe(
-            "local-cleanup-failed",
-          ),
-        KEYSTORE_WAIT_OPTIONS,
-      );
-      expect(clearNativeCacheCalls).toBe(0);
-
-      await act(async () => {
-        expect(await lockRef.current?.unlock("824913")).toBe(true);
-      });
-      await waitFor(() => {
-        expect(identityRef.current?.localIdentityRestoreSettled).toBe(true);
-        expect(identityRef.current?.localIdentities).toHaveLength(2);
-      }, KEYSTORE_WAIT_OPTIONS);
-      fireEvent.click(view.getByRole("button", { name: "Toggle Manager" }));
-      fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
-      expect(
-        await view.findByText(
-          "Account deleted — finish local cleanup",
-          undefined,
-          KEYSTORE_WAIT_OPTIONS,
-        ),
-      ).toBeTruthy();
-
-      fireEvent.click(
-        view.getByRole("button", { name: "Retry local cleanup" }),
-      );
-      await waitFor(
-        () =>
-          expect(view.getByText("Account permanently deleted")).toBeTruthy(),
-        KEYSTORE_WAIT_OPTIONS,
-      );
-      expect(clearNativeCacheCalls).toBe(0);
-      expect(view.queryByRole("button", { name: "Start fresh" })).toBeNull();
-      expect(
-        identityRef.current?.localIdentities.map((i) => i.signingFingerprint),
-      ).toEqual([fingerprintB]);
     } finally {
+      // Before anything is taken down, or the deletion would go on without the
+      // page's storage.
       deleteGate.resolve(BASE_DELETE_ACCOUNT_RESULT);
-      restore();
-      if (hadIndexedDB) Reflect.set(globalThis, "indexedDB", originalIndexedDB);
-      else Reflect.deleteProperty(globalThis, "indexedDB");
     }
+    await waitFor(
+      () =>
+        expect(getOrCreateDeleteAccountStore(tearleads).snapshot.status).toBe(
+          "local-cleanup-failed",
+        ),
+      KEYSTORE_WAIT_OPTIONS,
+    );
+    expect(clearNativeCacheCalls).toBe(0);
+
+    await act(async () => {
+      expect(await lockRef.current?.unlock("824913")).toBe(true);
+    });
+    await waitFor(() => {
+      expect(identityRef.current?.localIdentityRestoreSettled).toBe(true);
+      expect(identityRef.current?.localIdentities).toHaveLength(2);
+    }, KEYSTORE_WAIT_OPTIONS);
+    fireEvent.click(view.getByRole("button", { name: "Toggle Manager" }));
+    fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
+    expect(
+      await view.findByText(
+        "Account deleted — finish local cleanup",
+        undefined,
+        KEYSTORE_WAIT_OPTIONS,
+      ),
+    ).toBeTruthy();
+
+    fireEvent.click(view.getByRole("button", { name: "Retry local cleanup" }));
+    await view.findByText(
+      "Account permanently deleted",
+      undefined,
+      KEYSTORE_WAIT_OPTIONS,
+    );
+    expect(clearNativeCacheCalls).toBe(0);
+    expect(view.queryByRole("button", { name: "Start fresh" })).toBeNull();
+    expect(
+      identityRef.current?.localIdentities.map((i) => i.signingFingerprint),
+    ).toEqual([fingerprintB]);
   },
   KEYSTORE_TEST_TIMEOUT_MS,
 );
@@ -182,24 +173,23 @@ async function startNativeKeystoreDeletion(options: {
   let wipeCalls = 0;
   await options.beforeRender?.({ keystore, manifestStore });
 
-  const runtime = await renderToggleableDeleteAccountRuntime({
-    clearNativeCache: async () => {
-      wipeCalls += 1;
-      // Mirrors Electrobun wipeStorage(): wipes OS wrapping keys while
-      // leaving WebView manifest storage untouched.
-      backingKeystore = createMemoryWrappingKeyKeystore();
-    },
-    hostOverrides: {
+  const runtime = await renderToggleableDeleteAccountRuntime(restores, {
+    host: {
+      clearNativeCache: async () => {
+        wipeCalls += 1;
+        // Mirrors Electrobun wipeStorage(): wipes OS wrapping keys while
+        // leaving WebView manifest storage untouched.
+        backingKeystore = createMemoryWrappingKeyKeystore();
+      },
       createLocalKeyring: undefined,
       createLocalKeyringManifestStore: () => manifestStore,
       createWrappingKeyKeystore: () => keystore,
+      localIdentityNamespace: options.localIdentityNamespace,
     },
-    localIdentityNamespace: options.localIdentityNamespace,
     waitOptions: KEYSTORE_WAIT_OPTIONS,
     workflows: {
       deleteAccount: async (sdk) => {
-        sdk.session.setContext({ authToken: null, isAuthenticated: false });
-        return BASE_DELETE_ACCOUNT_RESULT;
+        return completeAccountDeletion(sdk);
       },
       getAccountDeletionStatus: async () => BASE_ACCOUNT_DELETION_STATUS,
     },
@@ -233,40 +223,34 @@ test(
     const ctx = await startNativeKeystoreDeletion({
       localIdentityNamespace: "delete-account-native-keystore-test",
     });
-    try {
-      expect(await ctx.manifestStore.loadManifest(SQLITE_SCOPE)).not.toBeNull();
-      await ctx.submitDelete();
-      await waitFor(
-        () =>
-          expect(
-            ctx.view.getByText("Account permanently deleted"),
-          ).toBeTruthy(),
-        KEYSTORE_WAIT_OPTIONS,
-      );
-      expect(ctx.getWipeCalls()).toBe(1);
-      expect(await ctx.manifestStore.loadManifest(SQLITE_SCOPE)).toBeNull();
+    expect(await ctx.manifestStore.loadManifest(SQLITE_SCOPE)).not.toBeNull();
+    await ctx.submitDelete();
+    await ctx.view.findByText(
+      "Account permanently deleted",
+      undefined,
+      KEYSTORE_WAIT_OPTIONS,
+    );
+    expect(ctx.getWipeCalls()).toBe(1);
+    expect(await ctx.manifestStore.loadManifest(SQLITE_SCOPE)).toBeNull();
 
-      const postSession = await ctx.lockRef.current
-        ?.createLocalKeyring?.()
-        .getOrCreateSession(SQLITE_SCOPE);
-      expect(postSession).toBeTruthy();
-      postSession?.dispose();
+    const postSession = await ctx.lockRef.current
+      ?.createLocalKeyring?.()
+      .getOrCreateSession(SQLITE_SCOPE);
+    expect(postSession).toBeTruthy();
+    postSession?.dispose();
 
-      // Generating a new signed-out identity immediately clears the stale receipt
-      // so "Start fresh" cannot wipe the newly created identity.
-      await act(async () => {
-        expect(await ctx.identityRef.current?.generateKey()).toBe(true);
-      });
-      expect(ctx.tearleads.identity.signingFingerprint).toBeTruthy();
-      await waitFor(() => {
-        expect(ctx.view.queryByText("Account permanently deleted")).toBeNull();
-        expect(
-          ctx.view.queryByRole("button", { name: "Start fresh" }),
-        ).toBeNull();
-      }, KEYSTORE_WAIT_OPTIONS);
-    } finally {
-      ctx.restore();
-    }
+    // Generating a new signed-out identity immediately clears the stale receipt
+    // so "Start fresh" cannot wipe the newly created identity.
+    await act(async () => {
+      expect(await ctx.identityRef.current?.generateKey()).toBe(true);
+    });
+    expect(ctx.tearleads.identity.signingFingerprint).toBeTruthy();
+    await waitFor(() => {
+      expect(ctx.view.queryByText("Account permanently deleted")).toBeNull();
+      expect(
+        ctx.view.queryByRole("button", { name: "Start fresh" }),
+      ).toBeNull();
+    }, KEYSTORE_WAIT_OPTIONS);
   },
   KEYSTORE_TEST_TIMEOUT_MS,
 );
@@ -279,6 +263,8 @@ test(
       keyring: ReturnType<typeof createLocalKeyring> | null;
       repo: LocalIdentityRepository | null;
     } = { fingerprint: "", keyring: null, repo: null };
+
+    restores.push(() => sibling.keyring?.close?.());
 
     const ctx = await startNativeKeystoreDeletion({
       beforeRender: async ({ keystore, manifestStore }) => {
@@ -301,31 +287,22 @@ test(
       },
       localIdentityNamespace: "delete-account-sibling-left",
     });
-    try {
-      await ctx.submitDelete();
-      await waitFor(
-        () =>
-          expect(
-            ctx.view.getByText("Account permanently deleted"),
-          ).toBeTruthy(),
-        KEYSTORE_WAIT_OPTIONS,
-      );
-      expect(ctx.getWipeCalls()).toBe(0);
-      expect(
-        ctx.view.queryByRole("button", { name: "Start fresh" }),
-      ).toBeNull();
-      expect(await ctx.manifestStore.loadManifest(SQLITE_SCOPE)).not.toBeNull();
-      expect(await ctx.manifestStore.loadManifest(BLOB_SCOPE)).not.toBeNull();
-      expect((await sibling.repo?.load())?.activeSigningFingerprint).toBe(
-        sibling.fingerprint,
-      );
-      const postSqlite = await sibling.keyring?.loadSession(SQLITE_SCOPE);
-      expect(postSqlite).not.toBeNull();
-      postSqlite?.dispose();
-    } finally {
-      sibling.keyring?.close?.();
-      ctx.restore();
-    }
+    await ctx.submitDelete();
+    await ctx.view.findByText(
+      "Account permanently deleted",
+      undefined,
+      KEYSTORE_WAIT_OPTIONS,
+    );
+    expect(ctx.getWipeCalls()).toBe(0);
+    expect(ctx.view.queryByRole("button", { name: "Start fresh" })).toBeNull();
+    expect(await ctx.manifestStore.loadManifest(SQLITE_SCOPE)).not.toBeNull();
+    expect(await ctx.manifestStore.loadManifest(BLOB_SCOPE)).not.toBeNull();
+    expect((await sibling.repo?.load())?.activeSigningFingerprint).toBe(
+      sibling.fingerprint,
+    );
+    const postSqlite = await sibling.keyring?.loadSession(SQLITE_SCOPE);
+    expect(postSqlite).not.toBeNull();
+    postSqlite?.dispose();
   },
   KEYSTORE_TEST_TIMEOUT_MS,
 );
@@ -337,37 +314,27 @@ test(
       failSqliteDeleteOnce: true,
       localIdentityNamespace: "delete-account-keyring-retry-test",
     });
-    try {
-      await ctx.submitDelete();
-      await waitFor(
-        () =>
-          expect(
-            ctx.view.getByText("Account deleted — finish local cleanup"),
-          ).toBeTruthy(),
-        KEYSTORE_WAIT_OPTIONS,
-      );
-      // Raw internal error must not leak; fallback copy is shown and clearNativeCache did not run yet.
-      expect(ctx.view.queryByText(/OS keychain temporarily busy/u)).toBeNull();
-      expect(ctx.getWipeCalls()).toBe(0);
+    await ctx.submitDelete();
+    await ctx.view.findByText(
+      "Account deleted — finish local cleanup",
+      undefined,
+      KEYSTORE_WAIT_OPTIONS,
+    );
+    // Raw internal error must not leak; fallback copy is shown and clearNativeCache did not run yet.
+    expect(ctx.view.queryByText(/OS keychain temporarily busy/u)).toBeNull();
+    expect(ctx.getWipeCalls()).toBe(0);
 
-      fireEvent.click(
-        ctx.view.getByRole("button", { name: "Retry local cleanup" }),
-      );
-      await waitFor(
-        () =>
-          expect(
-            ctx.view.getByText("Account permanently deleted"),
-          ).toBeTruthy(),
-        KEYSTORE_WAIT_OPTIONS,
-      );
-      expect(ctx.getWipeCalls()).toBe(1);
-      expect(await ctx.manifestStore.loadManifest(SQLITE_SCOPE)).toBeNull();
-      expect(
-        ctx.view.getByRole("button", { name: "Start fresh" }),
-      ).toBeTruthy();
-    } finally {
-      ctx.restore();
-    }
+    fireEvent.click(
+      ctx.view.getByRole("button", { name: "Retry local cleanup" }),
+    );
+    await ctx.view.findByText(
+      "Account permanently deleted",
+      undefined,
+      KEYSTORE_WAIT_OPTIONS,
+    );
+    expect(ctx.getWipeCalls()).toBe(1);
+    expect(await ctx.manifestStore.loadManifest(SQLITE_SCOPE)).toBeNull();
+    expect(ctx.view.getByRole("button", { name: "Start fresh" })).toBeTruthy();
   },
   KEYSTORE_TEST_TIMEOUT_MS,
 );
@@ -383,27 +350,23 @@ test(
       deviceReset,
       "requestDeviceReset",
     ).mockImplementation(() => {});
-    try {
-      await ctx.submitDelete();
-      await waitFor(
-        () =>
-          expect(
-            ctx.view.getByRole("button", { name: "Start fresh" }),
-          ).toBeTruthy(),
-        KEYSTORE_WAIT_OPTIONS,
-      );
-      // Simulate another tab persisting a newly created identity in the same namespace.
-      localStorage.setItem(
-        `tearleads.local-identity-registry:${ns}`,
-        "other-tab-envelope",
-      );
-      fireEvent.click(ctx.view.getByRole("button", { name: "Start fresh" }));
-      expect(resetSpy).not.toHaveBeenCalled();
-      expect(ctx.view.queryByText("Account permanently deleted")).toBeNull();
-    } finally {
-      resetSpy.mockRestore();
-      ctx.restore();
-    }
+    restores.push(resetSpy);
+    await ctx.submitDelete();
+    await waitFor(
+      () =>
+        expect(
+          ctx.view.getByRole("button", { name: "Start fresh" }),
+        ).toBeTruthy(),
+      KEYSTORE_WAIT_OPTIONS,
+    );
+    // Simulate another tab persisting a newly created identity in the same namespace.
+    localStorage.setItem(
+      `tearleads.local-identity-registry:${ns}`,
+      "other-tab-envelope",
+    );
+    fireEvent.click(ctx.view.getByRole("button", { name: "Start fresh" }));
+    expect(resetSpy).not.toHaveBeenCalled();
+    expect(ctx.view.queryByText("Account permanently deleted")).toBeNull();
   },
   KEYSTORE_TEST_TIMEOUT_MS,
 );
@@ -411,11 +374,7 @@ test(
 test(
   "PIN Lock disables set/clear during account deletion lock while keeping unlock available",
   async () => {
-    const originalIndexedDB = globalThis.indexedDB;
-    const hadIndexedDB = "indexedDB" in globalThis;
-    const originalWebSocket = globalThis.WebSocket;
-    Reflect.set(globalThis, "indexedDB", createFakeIndexedDb());
-    Reflect.set(globalThis, "WebSocket", TestWebSocket);
+    installIndexedDb(restores);
     const handles: {
       identity: ReturnType<typeof useIdentity> | null;
       lock: ReturnType<typeof useLocalKeyringLock> | null;
@@ -425,60 +384,52 @@ test(
       handles.lock = useLocalKeyringLock();
       return null;
     }
-    try {
-      const hostConfig = createIdentityManagerHostConfig({
-        browserManagedKeyring: true,
-      }).withOverrides({
-        localIdentityNamespace: "delete-account-pin-lock-test",
-      });
-      const view = render(
-        <IdentityManagerTestRuntime
-          hostConfig={hostConfig}
-          onTearleadsReady={() => {}}
-        >
-          <PinProbe />
-          <IdentityManagerPinCodeSection locked />
-        </IdentityManagerTestRuntime>,
-      );
-      await waitFor(
-        () => expect(handles.lock?.canManagePinCode).toBe(true),
-        KEYSTORE_WAIT_OPTIONS,
-      );
-      await act(async () => {
-        expect(await handles.identity?.generateKey()).toBe(true);
-      });
-      await act(async () => {
-        expect(await handles.lock?.setPinCode("824913")).toBe(true);
-      });
-      expect(
-        view.getByText(/Finish account deletion cleanup before changing PIN/u),
-      ).toBeTruthy();
-      expect(
-        (view.getByRole("button", { name: "Change PIN" }) as HTMLButtonElement)
-          .disabled,
-      ).toBe(true);
-      expect(
-        (view.getByRole("button", { name: "Clear PIN" }) as HTMLButtonElement)
-          .disabled,
-      ).toBe(true);
+    const hostConfig = createIdentityManagerHostConfig({
+      browserManagedKeyring: true,
+    }).withOverrides({
+      localIdentityNamespace: "delete-account-pin-lock-test",
+    });
+    const { view } = await renderInIdentityRuntime(
+      <>
+        <PinProbe />
+        <IdentityManagerPinCodeSection locked />
+      </>,
+      { hostConfig },
+    );
+    await waitFor(
+      () => expect(handles.lock?.canManagePinCode).toBe(true),
+      KEYSTORE_WAIT_OPTIONS,
+    );
+    await act(async () => {
+      expect(await handles.identity?.generateKey()).toBe(true);
+    });
+    await act(async () => {
+      expect(await handles.lock?.setPinCode("824913")).toBe(true);
+    });
+    expect(
+      view.getByText(/Finish account deletion cleanup before changing PIN/u),
+    ).toBeTruthy();
+    expect(
+      (view.getByRole("button", { name: "Change PIN" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (view.getByRole("button", { name: "Clear PIN" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
 
-      act(() => {
-        expect(handles.lock?.lock()).toBe(true);
-      });
-      expect(
-        (
-          (await view.findByRole(
-            "button",
-            { name: "Unlock" },
-            KEYSTORE_WAIT_OPTIONS,
-          )) as HTMLButtonElement
-        ).disabled,
-      ).toBe(false);
-    } finally {
-      Reflect.set(globalThis, "WebSocket", originalWebSocket);
-      if (hadIndexedDB) Reflect.set(globalThis, "indexedDB", originalIndexedDB);
-      else Reflect.deleteProperty(globalThis, "indexedDB");
-    }
+    act(() => {
+      expect(handles.lock?.lock()).toBe(true);
+    });
+    expect(
+      (
+        (await view.findByRole(
+          "button",
+          { name: "Unlock" },
+          KEYSTORE_WAIT_OPTIONS,
+        )) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
   },
   KEYSTORE_TEST_TIMEOUT_MS,
 );

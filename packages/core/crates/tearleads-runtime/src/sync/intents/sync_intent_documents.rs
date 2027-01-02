@@ -2,7 +2,6 @@
 
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::waiting_moves::container_takes_nothing_yet;
-use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::SyncEngine;
@@ -262,7 +261,7 @@ pub(crate) fn select_local_document_create<S: StoragePort + ?Sized>(
     failed_tries: &FailedTries,
     later: &mut RefusedBefore,
 ) -> Result<Option<ReplayWorkItem>, SyncError> {
-    if !matches!(engine.pause_read_state(), OrganizationSyncPauseRead::Read) {
+    if !engine.has_read_organization_pauses() {
         return Ok(None);
     }
     let app_kind = &engine.config().app_kind;

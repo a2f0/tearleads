@@ -290,7 +290,6 @@ export function mapOrgSyncPausesResponse(
 ): EngineOrgSyncPausesResult {
   return {
     pausedOrganizationIds: [...res.pausedOrganizationIds],
-    resumeResets: Object.fromEntries(Object.entries(res.resumeResets)),
   };
 }
 
