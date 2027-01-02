@@ -10,6 +10,7 @@ use tearleads_client::ports::{HttpHeader, HttpMethod, HttpPort as _, HttpRequest
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_engine::sync::crypto::sign_auth_challenge;
 
+use crate::app_metadata_root_fixture::MetadataRootFixture;
 use crate::device_crypto::DeviceIdentityKeys;
 use crate::rng::{SimClock, SimRng};
 use crate::server_http::{SIM_API_ORIGIN, SimHttpPort};
@@ -319,7 +320,7 @@ fn document_sync_returns_403_for_revoked_writer_key_or_container_grant() -> Resu
 fn relink_versus_concurrent_container_share_retries_on_document_sync_state_stale()
 -> Result<(), SimError> {
     use crate::app_atomicity_tests::setup_alpha_beta_with_bob;
-    use crate::app_mutation_tests::{enrolled_mutation_author, send_post_json};
+    use crate::app_mutation_tests::{enrolled_mutation_author, probe_http, send_post_json};
     use crate::app_scenario_fixture::{LAPTOP, PHONE};
 
     let (mut world, bob_uid, alpha, beta) =
@@ -358,11 +359,7 @@ fn relink_versus_concurrent_container_share_retries_on_document_sync_state_stale
     // return 409 `container_unavailable` (NOT 404 wipe signal, `documents/mutations/errors.ts:129-143`).
     let alice_tok = world.device(LAPTOP)?.initial_session_token().to_owned();
     let org_id = world.device(LAPTOP)?.user.organization_id.clone();
-    let mut http = SimHttpPort::new(
-        "probe".to_owned(),
-        Arc::clone(&world.server),
-        SimClock::new_root(700),
-    );
+    let mut http = probe_http(&world, 700);
     let (st_stale, resp_stale) = send_post_json(
         &mut http,
         &format!("/documents/{doc_id}/link"),
@@ -420,57 +417,41 @@ fn relink_versus_concurrent_container_share_retries_on_document_sync_state_stale
 }
 
 pub(crate) fn assert_duplicate_slot_and_non_rotation_rekeys(
-    world: &mut crate::AppWorld,
-    http: &mut SimHttpPort,
-    author: &tearleads_engine::sync::mutations::ContainerMutationAuthor,
-    tokens: (&str, &str),
-    ids: (&str, &str),
-    grants_and_heads: (&Value, &Value),
+    f: &mut MetadataRootFixture,
+    cid: &str,
+    derived_slot: &str,
 ) -> Result<(), SimError> {
-    use crate::app_mutation_tests::{BOB_LAPTOP, enrolled_mutation_author, send_post_json};
-    use crate::app_org_read_model_tests::signed_metadata_root_create_body;
-
-    let (alice_tok, bob_tok) = tokens;
-    let (cid, derived_slot) = ids;
-    let (reserved_grants, principal_heads) = grants_and_heads;
-    let create_path = "/containers/with-metadata-document";
+    use crate::app_mutation_tests::send_post_json;
 
     // Duplicate (organizationId, systemSlot) for admin -> uncoded 409 { systemSlotTaken: true }.
-    let req_dup = signed_metadata_root_create_body(
-        world,
-        author,
-        "00000000-0000-4000-8000-000000000119",
-        "00000000-0000-4000-8000-000000000118",
+    let (st_dup, resp_dup) = f.create_root(
+        (
+            "00000000-0000-4000-8000-000000000119",
+            "00000000-0000-4000-8000-000000000118",
+        ),
         derived_slot,
-        reserved_grants,
-        principal_heads,
     );
-    let (st_dup, resp_dup) = send_post_json(http, create_path, alice_tok, &req_dup);
     assert_eq!(st_dup, 409);
     assert_eq!(resp_dup["systemSlotTaken"], true);
     assert!(resp_dup.get("code").is_none());
 
     // Non-admin Bob targeting the same taken slot gets 403 (auth runs BEFORE slot conflict).
-    let bob_author = enrolled_mutation_author(world, BOB_LAPTOP, &author.organization_id)?;
-    let req_bob_dup = signed_metadata_root_create_body(
-        world,
-        &bob_author,
-        "00000000-0000-4000-8000-000000000125",
-        "00000000-0000-4000-8000-000000000126",
+    let (st_bd, resp_bd) = f.create_root_as_bob(
+        (
+            "00000000-0000-4000-8000-000000000125",
+            "00000000-0000-4000-8000-000000000126",
+        ),
         derived_slot,
-        reserved_grants,
-        principal_heads,
-    );
-    let (st_bd, resp_bd) = send_post_json(http, create_path, bob_tok, &req_bob_dup);
+    )?;
     assert_eq!(st_bd, 403);
     assert!(resp_bd.get("systemSlotTaken").is_none());
 
     // Non-rotation (/share) carrying non-empty containerRekeys -> 400 (`mutations/index.ts:146-148`).
     assert_eq!(
         send_post_json(
-            http,
+            &mut f.http,
             &format!("/containers/{cid}/share"),
-            alice_tok,
+            &f.alice_tok,
             &json!({ "containerRekeys": [{}] }),
         )
         .0,

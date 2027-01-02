@@ -20,8 +20,8 @@ use crate::sync::mutations::carried_rekey_stages_submit::{
 };
 use crate::sync::mutations::{
     CODE_CARRIED_REKEY_STAGE_EXPIRED, CODE_CARRIED_REKEY_STAGE_INCOMPLETE,
-    CODE_CARRIED_REKEY_STAGE_STALE, CarriedRekeyPorts, ContainerMutationContext,
-    ContainerRotationPlan, VerifiedWriterProjection, plan_carried_descendant_rekeys,
+    CODE_CARRIED_REKEY_STAGE_STALE, ContainerMutationContext, ContainerRotationPlan, SyncLanePorts,
+    VerifiedWriterProjection, plan_carried_descendant_rekeys,
 };
 use crate::test_support::TestRng;
 
@@ -222,7 +222,7 @@ impl StagedMidLeafHarness {
         });
         let mut query_client = authed_mock_client(&mut query_http, &env.clock);
         let initial_plans = plan_carried_descendant_rekeys(
-            &mut CarriedRekeyPorts::new(
+            &mut SyncLanePorts::new(
                 &mut env.db,
                 &mut query_client,
                 &crypto,
@@ -265,7 +265,7 @@ impl StagedMidLeafHarness {
         };
         let mut client = authed_mock_client(http, &self.env.clock);
         submit_staged_rotation_carrying_descendants(
-            &mut CarriedRekeyPorts::new(
+            &mut SyncLanePorts::new(
                 &mut self.env.db,
                 &mut client,
                 &crypto,

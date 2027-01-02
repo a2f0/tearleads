@@ -21,7 +21,7 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::mutations::stale_levels::StaleLevels;
 use crate::sync::mutations::{
-    ContainerShareRecipient, build_metadata_document_create_plan,
+    ContainerShareRecipient, SyncLanePorts, build_metadata_document_create_plan,
     derive_container_manifest_from_state, projection_with_current_ancestors,
     rebase_container_writer_projection, share_container, verify_document_writer_projection,
 };
@@ -44,13 +44,8 @@ fn multi_level_parent_first_ancestor_repair_and_inaccessible_refusal() {
     let mut http = DynamicMockHttp::new(|req| handle_repair_http(&state, req));
     let share_ack = {
         let mut client = authed_mock_client(&mut http, &env.clock);
-        let mut lane = crate::sync::mutations::SyncLanePorts::new(
-            &mut env.db,
-            &mut client,
-            &crypto,
-            &mut rng,
-            &mut env.held,
-        );
+        let mut lane =
+            SyncLanePorts::new(&mut env.db, &mut client, &crypto, &mut rng, &mut env.held);
         share_container(
             &mut lane,
             "ctr-leaf",
@@ -183,8 +178,7 @@ fn verify_inaccessible_ancestor_refusal_and_fallback(
         )
     });
     let mut c403 = authed_mock_client(&mut http_403, clock);
-    let mut lane_ports =
-        crate::sync::mutations::SyncLanePorts::new(db, &mut c403, crypto, rng, held);
+    let mut lane_ports = SyncLanePorts::new(db, &mut c403, crypto, rng, held);
     let err = projection_with_current_ancestors(
         &mut lane_ports,
         "ctr-leaf",

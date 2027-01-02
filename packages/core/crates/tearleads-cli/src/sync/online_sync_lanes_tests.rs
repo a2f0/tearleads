@@ -31,9 +31,7 @@ use tearleads_engine::sync::mutations::{
 use tearleads_engine::sync::projections_wire::{
     HeldProjectionCitations, to_served_access_manifest_bundle,
 };
-use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
-use tearleads_host::targets::TargetName;
 use zeroize::Zeroizing;
 
 use crate::error::CliError;
@@ -43,6 +41,7 @@ use crate::online_sync_mock_answers::empty_policy_evidence;
 use crate::online_sync_mock_crypto::{
     CTR_ROOT, CryptoFixture, NOW, ORG_PERSONAL, USER_ID, build_container,
 };
+use crate::test_support::memory_store;
 use crate::trace::Tracer;
 
 pub(crate) struct QueueHttp {
@@ -192,12 +191,7 @@ fn sync_containers_and_metadata_handles_missing_metadata_and_refuses_document_id
     let ctr_rec = test_container_record(CTR_ROOT, &root.meta_doc_id);
 
     // Case A: genuinely missing metadataDocument -> falls back to verify_container_fallback, ready=false.
-    let mut store_a = NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        &fx.root_sign_fp,
-        1_775_044_800_000,
-    )
-    .unwrap();
+    let mut store_a = memory_store(&fx.root_sign_fp, 1_775_044_800_000).unwrap();
     let mut session_a = make_session_for_fixture(0x61, &fx);
     let mut http_a = QueueHttp::new(vec![
         (200, container_batch_response(&root, None)),
@@ -219,12 +213,7 @@ fn sync_containers_and_metadata_handles_missing_metadata_and_refuses_document_id
     assert!(!ready.contains(CTR_ROOT));
 
     // Case B: mismatched metadataDocument.documentId -> hard SyncError::Crypto refusal!
-    let mut store_b = NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        &fx.root_sign_fp,
-        1_775_044_800_000,
-    )
-    .unwrap();
+    let mut store_b = memory_store(&fx.root_sign_fp, 1_775_044_800_000).unwrap();
     let mut session_b = make_session_for_fixture(0x61, &fx);
     let mut http_b = QueueHttp::new(vec![(
         200,
@@ -344,12 +333,7 @@ fn sync_documents_batch_skips_purged_documents_and_respects_ignore_missing() {
     });
 
     // Case A: coded 404 + valid purge proof with include_blobs=true skips without counting or hydrating.
-    let mut store = NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        &fx.root_sign_fp,
-        1_775_044_800_000,
-    )
-    .unwrap();
+    let mut store = memory_store(&fx.root_sign_fp, 1_775_044_800_000).unwrap();
     let mut session = make_session_for_fixture(0x65, &fx);
     let mut http = QueueHttp::new(vec![
         (200, container_batch_response(&root, None)),
@@ -416,12 +400,7 @@ fn sync_documents_batch_skips_purged_documents_and_respects_ignore_missing() {
     assert_eq!(empty_http.seen.len(), 0);
 
     // Case B: missing purge proof skips when ignore_missing=true, fails when ignore_missing=false.
-    let mut store_missing = NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        &fx.root_sign_fp,
-        1_775_044_800_000,
-    )
-    .unwrap();
+    let mut store_missing = memory_store(&fx.root_sign_fp, 1_775_044_800_000).unwrap();
     let mut session_missing = make_session_for_fixture(0x65, &fx);
     let mut http_missing = QueueHttp::new(vec![
         (200, coded_404_batch.clone()),

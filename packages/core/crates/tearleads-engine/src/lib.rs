@@ -19,8 +19,6 @@ pub mod crdt;
 pub mod editing;
 /// Compact, infallible `serde_json::Value` object/array builders for WASM size.
 pub mod json_build;
-/// Local keyring persistence, HKDF purpose derivation, and PIN double-wrapping.
-pub mod keyring;
 /// Transactional SQLite projection materializer over `StoragePort`.
 pub mod materializer;
 /// All 26 Tearleads document projectors (titles, validation, search, calendar,

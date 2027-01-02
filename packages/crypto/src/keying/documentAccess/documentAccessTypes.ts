@@ -64,8 +64,6 @@ export interface VerifiedDocumentLinkSetManifest
   readonly event: VerifiedAccessEvent;
   readonly [verifiedDocumentLinkSetManifestBrand]: true;
 }
-export type VerifiedDocumentLinkSetSnapshot =
-  VerifiedDocumentLinkSetStateEvidence;
 
 export function makeVerifiedDocumentLinkSetManifest(
   value: Omit<
@@ -77,18 +75,6 @@ export function makeVerifiedDocumentLinkSetManifest(
   return {
     ...value,
     [verifiedDocumentLinkSetManifestBrand]: verifiedBrandValue,
-    [verifiedDocumentLinkSetStateEvidenceBrand]: verifiedBrandValue,
-  };
-}
-
-export function makeVerifiedDocumentLinkSetSnapshot(
-  value: Omit<
-    VerifiedDocumentLinkSetSnapshot,
-    typeof verifiedDocumentLinkSetStateEvidenceBrand
-  >,
-): VerifiedDocumentLinkSetSnapshot {
-  return {
-    ...value,
     [verifiedDocumentLinkSetStateEvidenceBrand]: verifiedBrandValue,
   };
 }

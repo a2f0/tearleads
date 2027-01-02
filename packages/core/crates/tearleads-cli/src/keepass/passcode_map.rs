@@ -4,18 +4,19 @@
 
 use std::collections::BTreeMap;
 
+use tearleads_core::dates::{days_in_month, unix_days_to_ymd};
 use tearleads_core::keying::base64::encode_canonical_base64;
 
+use crate::error::CliError;
 use crate::keepass::crypto::hex_nibble;
-use crate::keepass::kdbx_time::{
-    civil_from_days, days_from_civil, is_valid_non_empty_keepass_uuid, parse_iso_to_unix_secs,
-};
+use crate::keepass::kdbx_time::{is_valid_non_empty_keepass_uuid, parse_iso_to_unix_secs};
 use crate::keepass::{KeepassCustomField, KeepassEntry, KeepassOutputEntry, KeepassOutputGroup};
 use crate::secrets::documents::{
     PASSCODE_ATTRIBUTE_NAME_FIELD, PASSCODE_ATTRIBUTE_PROTECTED,
     PASSCODE_ATTRIBUTE_PROTECTED_FIELD, PASSCODE_ATTRIBUTE_VALUE_FIELD, PASSCODE_DOCUMENT_KIND,
     RestoreDocumentSpec,
 };
+use crate::sync_transfer_doc_read::{ExportedFolder, PulledDocumentSnapshot, path_below};
 
 /// Custom field name `KeePassXC` uses for TOTP URIs.
 pub(crate) const KEEPASS_OTP_FIELD: &str = "otp";
@@ -25,9 +26,8 @@ pub(crate) const KEEPASS_SOURCE_PREFIX: &str = "keepass:";
 /// Converts a Tearleads UUID string (`8-4-4-4-12` hex) to a canonical base64
 /// 16-byte `KeePass` UUID.
 #[must_use]
-pub(crate) fn keepass_uuid_from_tearleads_id(id: Option<&str>) -> Option<String> {
-    let raw = id?;
-    let bytes = raw.as_bytes();
+pub(crate) fn keepass_uuid_from_tearleads_id(id: &str) -> Option<String> {
+    let bytes = id.as_bytes();
     if bytes.len() != 36
         || bytes.get(8) != Some(&b'-')
         || bytes.get(13) != Some(&b'-')
@@ -36,7 +36,7 @@ pub(crate) fn keepass_uuid_from_tearleads_id(id: Option<&str>) -> Option<String>
     {
         return None;
     }
-    let hex: String = raw.chars().filter(|&c| c != '-').collect();
+    let hex: String = id.chars().filter(|&c| c != '-').collect();
     if hex.len() != 32 {
         return None;
     }
@@ -75,7 +75,7 @@ fn is_valid_date_only(value: &str) -> bool {
     else {
         return false;
     };
-    days_from_civil(year, month, day).is_some()
+    (1..=days_in_month(year, month)).contains(&day)
 }
 
 /// Converts a UTC ISO-8601 expiry timestamp into a `YYYY-MM-DD` date string
@@ -89,7 +89,7 @@ pub(crate) fn expiration_date_from_iso(expires_at: Option<&str>) -> String {
         return String::new();
     };
     let days = secs.div_euclid(86_400);
-    let (year, month, day) = civil_from_days(days);
+    let (year, month, day) = unix_days_to_ymd(days);
     if !(1..=9999).contains(&year) {
         return String::new();
     }
@@ -169,28 +169,6 @@ pub(crate) fn passcode_from_entry(folder_id: &str, entry: &KeepassEntry) -> Rest
     }
 }
 
-/// Pulled document snapshot used to export a folder subtree to `KeePass`.
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct ExportPasscodeDocument {
-    /// Server document UUID.
-    pub(crate) document_id: Option<String>,
-    /// Stored document kind.
-    pub(crate) kind: String,
-    /// Projected display title (for error messages).
-    pub(crate) title: String,
-    /// Projected structured fields.
-    pub(crate) fields: BTreeMap<String, String>,
-    /// Ordered attribute rows.
-    pub(crate) rows: Vec<BTreeMap<String, String>>,
-    /// Number of attachments on this document.
-    pub(crate) attachment_count: usize,
-}
-
-tearleads_core::debug_fields! { |it| ExportPasscodeDocument {
-    document_id, kind, title, fields_count = it.fields.len(), rows_count = it.rows.len(),
-    attachment_count
-} }
-
 /// Result of mapping one passcode document to a [`KeepassOutputEntry`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PasscodeEntryResult {
@@ -203,7 +181,7 @@ pub(crate) enum PasscodeEntryResult {
 /// Maps a Tearleads `passcode` document onto a [`KeepassOutputEntry`], the
 /// inverse of [`passcode_from_entry`].
 #[must_use]
-pub(crate) fn entry_from_passcode(doc: &ExportPasscodeDocument) -> PasscodeEntryResult {
+pub(crate) fn entry_from_passcode(doc: &PulledDocumentSnapshot) -> PasscodeEntryResult {
     let field = |k: &str| doc.fields.get(k).map_or("", String::as_str);
     let exp_date = field("expirationDate");
     let expires_at = if exp_date.is_empty() {
@@ -262,7 +240,7 @@ pub(crate) fn entry_from_passcode(doc: &ExportPasscodeDocument) -> PasscodeEntry
 
     let source_id = field("sourceId");
     let id = restored_keepass_uuid(source_id)
-        .or_else(|| keepass_uuid_from_tearleads_id(doc.document_id.as_deref()));
+        .or_else(|| keepass_uuid_from_tearleads_id(&doc.document_id));
     let created_at = {
         let s = field("sourceCreatedAt");
         (!s.is_empty()).then(|| s.to_owned())
@@ -312,97 +290,57 @@ pub(crate) struct BuiltKeepassExport {
     pub(crate) problems: Vec<String>,
 }
 
-/// Node descriptor for building a `KeePass` export tree from synced containers.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ExportFolderNode {
-    /// Container ID.
-    pub(crate) id: String,
-    /// Parent container ID.
-    pub(crate) parent_id: Option<String>,
-    /// Container display name.
-    pub(crate) name: String,
-}
-
-/// Converts a parent-first container subtree and per-folder documents into a
-/// [`BuiltKeepassExport`].
+/// Converts an exported folder into the `KeePass` groups to write.
+///
+/// # Errors
+/// Returns [`CliError::Runtime`] if there is no folder to export.
 pub(crate) fn build_keepass_export_tree(
-    subtree: &[ExportFolderNode],
-    documents_by_folder: &BTreeMap<String, Vec<ExportPasscodeDocument>>,
-) -> Option<BuiltKeepassExport> {
-    let top = subtree.first()?;
+    folder: &ExportedFolder,
+) -> Result<BuiltKeepassExport, CliError> {
     let mut counts = KeepassExportCounts::default();
     let mut problems = Vec::new();
-    let root = build_group_node(
-        top,
-        "",
-        subtree,
-        documents_by_folder,
-        &mut counts,
-        &mut problems,
-    );
-    Some(BuiltKeepassExport {
+    let root = folder.convert(
+        |node, path, documents| {
+            counts.folders = counts.folders.saturating_add(1);
+            KeepassOutputGroup {
+                id: keepass_uuid_from_tearleads_id(&node.id),
+                name: node.display_name.clone().unwrap_or_default(),
+                groups: Vec::new(),
+                entries: output_entries(documents, path, &mut counts, &mut problems),
+            }
+        },
+        |group| &mut group.groups,
+    )?;
+    Ok(BuiltKeepassExport {
         root,
         counts,
         problems,
     })
 }
 
-fn build_group_node(
-    node: &ExportFolderNode,
-    rel_path: &str,
-    subtree: &[ExportFolderNode],
-    documents_by_folder: &BTreeMap<String, Vec<ExportPasscodeDocument>>,
+/// The entries that the passcodes of the folder at `path` are written to.
+fn output_entries(
+    documents: &[PulledDocumentSnapshot],
+    path: &str,
     counts: &mut KeepassExportCounts,
     problems: &mut Vec<String>,
-) -> KeepassOutputGroup {
-    counts.folders = counts.folders.saturating_add(1);
+) -> Vec<KeepassOutputEntry> {
     let mut entries = Vec::new();
-    if let Some(docs) = documents_by_folder.get(&node.id) {
-        for doc in docs {
-            if doc.kind != PASSCODE_DOCUMENT_KIND {
-                counts.not_passcodes = counts.not_passcodes.saturating_add(1);
-                continue;
+    for doc in documents {
+        if doc.kind != PASSCODE_DOCUMENT_KIND {
+            counts.not_passcodes = counts.not_passcodes.saturating_add(1);
+            continue;
+        }
+        match entry_from_passcode(doc) {
+            PasscodeEntryResult::Entry(entry) => {
+                counts.passcodes = counts.passcodes.saturating_add(1);
+                counts.attachments = counts.attachments.saturating_add(doc.attachment_count);
+                entries.push(*entry);
             }
-            match entry_from_passcode(doc) {
-                PasscodeEntryResult::Entry(entry) => {
-                    counts.passcodes = counts.passcodes.saturating_add(1);
-                    counts.attachments = counts.attachments.saturating_add(doc.attachment_count);
-                    entries.push(*entry);
-                }
-                PasscodeEntryResult::Unwritable(problem) => {
-                    let at = if rel_path.is_empty() {
-                        doc.title.clone()
-                    } else {
-                        format!("{rel_path}/{}", doc.title)
-                    };
-                    problems.push(format!("{at}: {problem}."));
-                }
+            PasscodeEntryResult::Unwritable(problem) => {
+                problems.push(format!("{}: {problem}.", path_below(path, &doc.title)));
             }
         }
     }
-    let groups = subtree
-        .iter()
-        .filter(|child| child.parent_id.as_deref() == Some(node.id.as_str()))
-        .map(|child| {
-            let next_path = if rel_path.is_empty() {
-                child.name.clone()
-            } else {
-                format!("{rel_path}/{}", child.name)
-            };
-            build_group_node(
-                child,
-                &next_path,
-                subtree,
-                documents_by_folder,
-                counts,
-                problems,
-            )
-        })
-        .collect();
-    KeepassOutputGroup {
-        id: keepass_uuid_from_tearleads_id(Some(&node.id)),
-        name: node.name.clone(),
-        groups,
-        entries,
-    }
+    entries
 }

@@ -13,7 +13,6 @@ import "tearleads/core/v1/rpc.proto";
 // on as `SignatureObligation`s; the core never checks a signature. A secret
 // crosses as `bytes` in a message that is wiped when it is dropped.
 service UserDeviceStateService {
-  rpc CheckUserDeviceStateSignature(CheckUserDeviceStateSignatureRequest) returns (CheckUserDeviceStateSignatureResponse);
   rpc DevicePairingApprovalTag(DevicePairingApprovalTagRequest) returns (DevicePairingApprovalTagResponse);
   rpc DevicePairingCommitment(DevicePairingCommitmentRequest) returns (DevicePairingCommitmentResponse);
   rpc FormatDevicePairingSasCode(FormatDevicePairingSasCodeRequest) returns (FormatDevicePairingSasCodeResponse);
@@ -23,7 +22,6 @@ service UserDeviceStateService {
   rpc NormalizeUserDeviceStateBundle(NormalizeUserDeviceStateBundleRequest) returns (NormalizeUserDeviceStateBundleResponse);
   rpc NormalizeUserKeyEnvelopes(NormalizeUserKeyEnvelopesRequest) returns (NormalizeUserKeyEnvelopesResponse);
   rpc ParseDevicePairingToken(ParseDevicePairingTokenRequest) returns (ParseDevicePairingTokenResponse);
-  rpc UserDeviceStateTransition(UserDeviceStateTransitionRequest) returns (UserDeviceStateTransitionResponse);
   rpc VerifyDevicePairingRequest(VerifyDevicePairingRequestRequest) returns (VerifyDevicePairingRequestResponse);
   rpc VerifyUserDeviceChain(VerifyUserDeviceChainRequest) returns (VerifyUserDeviceChainResponse);
   rpc VerifyUserDeviceHeadArtifacts(VerifyUserDeviceHeadArtifactsRequest) returns (VerifyUserDeviceHeadArtifactsResponse);
@@ -137,35 +135,6 @@ message NormalizeUserDeviceStateResponse {
     UserDeviceStateNormalized value = 1;
     KeyingRefusal refusal = 2;
   }
-}
-
-// `state` is a signed user device state, and `signer_public_key` the key its
-// signature is to verify under. Whether that key may sign is not asked.
-message CheckUserDeviceStateSignatureRequest {
-  ArtifactJson state = 1;
-  bytes signer_public_key = 2;
-}
-
-// `value` is true when the signature's key and encoding hold: the signature
-// is then the one obligation.
-message CheckUserDeviceStateSignatureResponse {
-  repeated SignatureObligation obligations = 1;
-  oneof outcome {
-    bool value = 2;
-    KeyingRefusal refusal = 3;
-  }
-}
-
-// Whether `next` may follow `previous`, which is absent to ask of genesis.
-message UserDeviceStateTransitionRequest {
-  optional UserDeviceChainView previous = 1;
-  UserDeviceStateValue next = 2;
-}
-
-// `mismatch` names why the state may not follow, as `@tearleads/crypto`
-// spells it (`key_reuse`), and is empty if it may.
-message UserDeviceStateTransitionResponse {
-  string mismatch = 1;
 }
 
 // Links to read, in order, against `progress`, the chain verified so far

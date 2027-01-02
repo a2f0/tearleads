@@ -7,7 +7,8 @@ use tearleads_core::canonical::StringMap;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::mutations::{
-    MoveMode, MovedContainerOutcome, move_container, rebase_container_writer_projection,
+    MoveMode, MovedContainerOutcome, SyncLanePorts, move_container,
+    rebase_container_writer_projection,
 };
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, folder_in};
 use crate::sync::tests::sync_container_test_helpers::signer_keys_for;
@@ -51,7 +52,7 @@ fn replay(case: &mut Removed, server: &Server, held: &Value, target: &Value) -> 
         let author = l.exec.author_for_organization("org-1");
         let (ctx, keks) = l.exec.split_mutation_context_with_author_mut(&author, NOW);
         let outcome = move_container(
-            &mut crate::sync::mutations::SyncLanePorts::new(l.db, l.client, aes, l.rng, l.held),
+            &mut SyncLanePorts::new(l.db, l.client, aes, l.rng, l.held),
             crate::sync::mutations::ContainerProjectionWire::from_wire(held),
             crate::sync::mutations::ContainerProjectionWire::from_wire(target),
             MoveMode::Replay,
@@ -197,13 +198,7 @@ fn move_replay_rechecks_place_when_accept_held_refreshes_destination() {
         let author = l.exec.author_for_organization("org-1");
         let (ctx, keks) = l.exec.split_mutation_context_with_author_mut(&author, NOW);
         let _ = move_container(
-            &mut crate::sync::mutations::SyncLanePorts::new(
-                l.db,
-                l.client,
-                &PureRustBulkCrypto,
-                l.rng,
-                l.held,
-            ),
+            &mut SyncLanePorts::new(l.db, l.client, &PureRustBulkCrypto, l.rng, l.held),
             crate::sync::mutations::ContainerProjectionWire::from_wire(&before),
             crate::sync::mutations::ContainerProjectionWire::from_wire(&target_old),
             MoveMode::Replay,

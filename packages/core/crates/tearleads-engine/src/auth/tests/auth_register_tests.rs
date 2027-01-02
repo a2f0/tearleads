@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use super::auth_device_enrollment_tests::new_install;
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::{
@@ -25,7 +26,6 @@ use tearleads_core::keying::device::keyring::SealedUserKeyring;
 use tearleads_core::keying::principal::verify_signed_principal_state;
 use tearleads_core::keying::{Obligations, read_artifact};
 
-use super::auth_device_enrollment_tests::gen_root_keys;
 use crate::admin::policy_types::PrincipalHeadRef;
 use crate::auth::device_keys::{UserDeviceDescriptor, UserDevicePlatform};
 use crate::auth::register::{
@@ -89,14 +89,10 @@ impl HttpPort for RegisterCaptureHttp {
 
 #[test]
 fn register_user_verifies_every_artifact_decrypts_loro_seeds_and_persists_sqlite() {
-    let dir = TempTestDir::new("auth-register");
-    let mut db = open_chacha_db(&dir, "reg.db", 0x61);
-    let mut rng = TestRng(23);
+    let (_dir, mut db, mut rng, clock, root) = new_install("auth-register", 23);
     let crypto = PureRustBulkCrypto;
-    let clock = FixedClock(1_765_000_000_000);
     let origin = "https://api.tearleads.test";
     let now = "2026-06-01T00:00:00.000Z";
-    let root = gen_root_keys(&mut rng);
     let mut http = RegisterCaptureHttp {
         captured_body: None,
     };
@@ -454,13 +450,9 @@ fn assert_registration_sqlite_state(
 
 #[test]
 fn register_user_handles_legal_terms_outdated_duplicate_key_and_invalid_lsn_without_persisting() {
-    let dir = TempTestDir::new("auth-reg-errors");
-    let mut db = open_chacha_db(&dir, "reg-err.db", 0x62);
-    let mut rng = TestRng(31);
+    let (_dir, mut db, mut rng, clock, root) = new_install("auth-reg-errors", 31);
     let crypto = PureRustBulkCrypto;
-    let clock = FixedClock(1_765_000_000_000);
     let origin = "https://api.tearleads.test";
-    let root = gen_root_keys(&mut rng);
     let uid = "44444444-4444-4444-8444-444444444444";
 
     let mut http = ScriptedHttp::new(vec![

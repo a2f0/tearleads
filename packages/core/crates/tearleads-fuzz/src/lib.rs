@@ -2,9 +2,9 @@
 //!
 //! Kani proof predicates and `#[cfg(kani)] #[kani::proof]` harnesses live in
 //! the library target (`kani_proofs*`) depending strictly on the pure Sans-I/O
-//! crates (`tearleads-core`, `tearleads-client`, `tearleads-viewmodels`) so
-//! `cargo kani -p tearleads-fuzz` verifies cleanly without building `bolero`,
-//! `loro`, or native SQLite C bindings.
+//! crates (`tearleads-core`, `tearleads-client`) so `cargo kani -p tearleads-fuzz`
+//! verifies cleanly without building `bolero`, `loro`, or native SQLite C
+//! bindings.
 //!
 //! Bolero property/fuzz harnesses and deterministic seed-corpus replay tests
 //! live under `#[cfg(test)]` modules so `[workspace.lints.rust]`'s

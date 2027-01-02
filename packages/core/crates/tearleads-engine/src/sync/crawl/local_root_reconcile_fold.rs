@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use tearleads_core::canonical::{StringMap, StringSet};
 
+use crate::sync::transport::remote_reset::run_sync_savepoint;
 use tearleads_client::ports::{ClockPort, HttpPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{
     ContainerRecord, PersonalRootProof, VerifiedSessionRoot, list_all_containers,
@@ -15,7 +16,6 @@ use tearleads_client::repos::documents::{
 use tearleads_client::repos::merged_places::follow_merged_folder;
 use tearleads_client::repos::search::delete_container_search_entry;
 use tearleads_client::repos::watermarks::{ContainerSyncLane, delete_container_sync_watermark};
-use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::auth::derive_stable_document_id;
 use crate::editing::{CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND};
@@ -344,38 +344,25 @@ pub(crate) fn fold_local_container<S: StoragePort + ?Sized>(
     into: &FoldTarget<'_>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    let mut inner_err: Option<SyncError> = None;
-    let sp = run_in_savepoint(storage, "reconcile_local_container", |tx| {
+    run_sync_savepoint(storage, "reconcile_local_container", |tx| {
         if let Some(verified) = into.verified {
             upsert_verified_session_root(tx, verified)?;
         }
         if let Some(proof) = into.root_proof {
             upsert_personal_root_proof(tx, proof)?;
         }
-        let merged = reconcile_local_container_in_tx(
+        reconcile_local_container_in_tx(
             tx,
             local_container_id,
             into.container_id,
             into.organization_id,
             now_iso,
-        )
-        .and_then(|()| {
-            if let Some(place) = into.place {
-                follow_merged_folder(tx, local_container_id, into.container_id, place)?;
-            }
-            Ok(())
-        });
-        if let Err(err) = merged {
-            let msg = err.to_string();
-            inner_err = Some(err);
-            return Err(RepoError::InvalidInput(msg));
+        )?;
+        if let Some(place) = into.place {
+            follow_merged_folder(tx, local_container_id, into.container_id, place)?;
         }
         Ok(())
-    });
-    match sp {
-        Ok(()) => Ok(()),
-        Err(repo_err) => Err(inner_err.unwrap_or_else(|| SyncError::from(repo_err))),
-    }
+    })
 }
 
 /// Verifies the remote personal root (or a direct system-slot child under it)

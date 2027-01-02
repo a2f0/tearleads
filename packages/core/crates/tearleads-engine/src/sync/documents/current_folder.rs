@@ -1,14 +1,13 @@
 //! Changes a folder that is read for the change, not one that somebody has read before.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::StringSet;
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_access_parse::folder_direct_grant_access;
 use crate::sync::mutations::{
     CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, CODE_CONTAINER_MANIFEST_ALREADY_EXISTS,
-    CODE_CONTAINER_MUTATION_STATE_STALE, UserEncryptionTarget,
+    CODE_CONTAINER_MUTATION_STATE_STALE, PortTypes, UserEncryptionTarget,
 };
 use crate::sync::runner::executor::projection_org_id;
 use crate::sync::runner::executor_trust::fetch_and_verify_container_projection;
@@ -67,14 +66,7 @@ impl CurrentFolderProjection {
     }
 }
 
-impl<S, H, K, C, R> MutationPorts<'_, '_, S, H, K, C, R>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+impl<P: PortTypes> MutationPorts<'_, '_, P> {
     /// The folder `container_id` as the server has it now, verified with its signers and
     /// groups. This asks the server each time.
     ///
@@ -178,23 +170,10 @@ where
     }
 
     /// The key of a person as the server has it now, checked against what this device knows of
-    /// their devices. A refusal says whose devices it is about.
+    /// their devices in `organization_id`. A refusal says whose devices it is about.
     ///
     /// # Errors
     /// Returns the error of the read, or [`SyncError::Protocol`] if they have no key.
-    pub fn newest_key_of(
-        &mut self,
-        user_id: &str,
-        now_iso: &str,
-    ) -> Result<UserEncryptionTarget, SyncError> {
-        let org = self.exec.author().organization_id.clone();
-        self.newest_key_of_in(Some(&org), user_id, now_iso)
-    }
-
-    /// Like [`Self::newest_key_of`], scoped to `organization_id`.
-    ///
-    /// # Errors
-    /// As for [`Self::newest_key_of`].
     pub fn newest_key_of_in(
         &mut self,
         organization_id: Option<&str>,

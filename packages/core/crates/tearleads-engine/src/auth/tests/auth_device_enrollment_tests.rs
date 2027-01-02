@@ -10,6 +10,7 @@ use tearleads_client::repos::device_enrollments::{
 use tearleads_client::repos::identity_pins::get_user_device_chain_checkpoint;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
+use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
 use crate::auth::device_enrollment::{
@@ -18,8 +19,7 @@ use crate::auth::device_enrollment::{
 };
 use crate::auth::device_keys::{UserDeviceDescriptor, UserDevicePlatform};
 use crate::auth::device_management::{
-    DeviceFieldUpdate, DeviceMutationActor, ListUserDevicesInput, RemoveUserDeviceInput,
-    RotateUserDeviceKeyEpochInput, UpdateUserDeviceFieldInput, list_user_devices,
+    DeviceFieldUpdate, DeviceMutationActor, ListUserDevicesInput, list_user_devices,
     remove_user_device, rotate_user_device_key_epoch, update_user_device_field,
 };
 use crate::blobs::PureRustBulkCrypto;
@@ -27,6 +27,7 @@ use crate::sync::SyncError;
 use crate::sync::hex_lower;
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::tests::sync_transport_tests::json_resp;
+use crate::test_support::device_list_change;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 pub(crate) fn gen_root_keys<R: RngPort>(rng: &mut R) -> RootKeyMaterial {
@@ -130,7 +131,26 @@ impl HttpPort for StatefulDeviceChainHttp {
     }
 }
 
-fn make_session(user_id: &str) -> SessionContext {
+/// An install without an account, the source of its random bytes, its clock, and the root keys
+/// of a user.
+pub(super) fn new_install(
+    name: &str,
+    seed: u8,
+) -> (
+    TempTestDir,
+    NativeSqliteConnection,
+    TestRng,
+    FixedClock,
+    RootKeyMaterial,
+) {
+    let dir = TempTestDir::new(name);
+    let db = open_chacha_db(&dir, "install.db", 0x41);
+    let mut rng = TestRng(seed);
+    let root = gen_root_keys(&mut rng);
+    (dir, db, rng, FixedClock(1_765_000_000_000), root)
+}
+
+pub(super) fn make_session(user_id: &str) -> SessionContext {
     SessionContext {
         user_id: user_id.to_owned(),
         token: "tok-dev-test".to_owned(),
@@ -349,15 +369,9 @@ fn exercise_rename_and_rotate(
         &mut client,
         &crypto,
         ctx.rng,
-        UpdateUserDeviceFieldInput {
-            user_id: ctx.user_id,
-            root_signing_public_key: &ctx.root.signing_public_key,
-            root_recovery_public_key: &ctx.root.recovery_public_key,
-            actor: actor_a,
-            target_device_id: second_device_id,
-            update: &DeviceFieldUpdate::Label(Some(" Work iPhone ".to_owned())),
-            now_iso: "2026-06-01T00:03:00.000Z",
-        },
+        &device_list_change(ctx.user_id, ctx.root, actor_a, "2026-06-01T00:03:00.000Z"),
+        second_device_id,
+        &DeviceFieldUpdate::Label(Some(" Work iPhone ".to_owned())),
     )
     .unwrap();
     assert_eq!(
@@ -369,21 +383,11 @@ fn exercise_rename_and_rotate(
         &mut client,
         &crypto,
         ctx.rng,
-        &RotateUserDeviceKeyEpochInput {
-            user_id: ctx.user_id,
-            root_signing_public_key: &ctx.root.signing_public_key,
-            root_recovery_public_key: &ctx.root.recovery_public_key,
-            actor: actor_a,
-            now_iso: "2026-06-01T00:04:00.000Z",
-        },
+        &device_list_change(ctx.user_id, ctx.root, actor_a, "2026-06-01T00:04:00.000Z"),
     )
     .unwrap();
     assert_eq!(
-        (
-            rotated.version,
-            rotated.key_epoch,
-            rotated.key_epoch_secrets.len()
-        ),
+        (rotated.version, rotated.key_epoch, rotated.secrets.len()),
         (4, 2, 2)
     );
     assert_eq!(
@@ -408,14 +412,8 @@ fn exercise_remove_and_scrub(
         &mut client,
         &crypto,
         ctx.rng,
-        &RemoveUserDeviceInput {
-            user_id: ctx.user_id,
-            root_signing_public_key: &ctx.root.signing_public_key,
-            root_recovery_public_key: &ctx.root.recovery_public_key,
-            actor: actor_a,
-            target_device_id: second_device_id,
-            now_iso: "2026-06-01T00:05:00.000Z",
-        },
+        &device_list_change(ctx.user_id, ctx.root, actor_a, "2026-06-01T00:05:00.000Z"),
+        second_device_id,
     )
     .unwrap();
     assert_eq!(
@@ -474,13 +472,7 @@ fn exercise_remove_and_scrub(
 
 #[test]
 fn device_enrollment_fails_after_three_409_conflicts() {
-    let dir = TempTestDir::new("auth-dev-409");
-    let (mut db, mut rng, clock) = (
-        open_chacha_db(&dir, "dev.db", 0x41),
-        TestRng(9),
-        FixedClock(1_765_000_000_000),
-    );
-    let root = gen_root_keys(&mut rng);
+    let (_dir, mut db, mut rng, clock, root) = new_install("auth-dev-409", 9);
     let uid = "22222222-2222-4222-8222-222222222222";
     let mut http = StatefulDeviceChainHttp::new();
     let _ = http.seed_genesis(uid, &root, &mut rng, None, None, "2026-06-01T00:00:00.000Z");

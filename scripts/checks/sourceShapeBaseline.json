@@ -5,11 +5,9 @@
     "packages/crypto/src/keying/index.ts": [
       "./access/accessEvent",
       "./access/accessEventTypes",
-      "./access/accessManifestSnapshot",
       "./access/accessManifestTypes",
       "./access/accessManifestVerificationTypes",
       "./access/checkpoints",
-      "./access/checkpointTypes",
       "./containerAccess/containerAccess",
       "./containerAccess/containerAccessTypes",
       "./containerKek/containerKek",
@@ -73,8 +71,8 @@
       "bytes": 16324
     },
     "packages/crypto/src/index.ts": {
-      "lines": 586,
-      "bytes": 19056
+      "lines": 543,
+      "bytes": 17533
     }
   },
   "rustNonWireValueParams": {},

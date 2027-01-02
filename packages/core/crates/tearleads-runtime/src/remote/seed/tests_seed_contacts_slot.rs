@@ -17,6 +17,7 @@ use tearleads_engine::seed::deterministic::{
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_proto::engine::v1::{SeedLocalContinuityRequest, SeedVerifyLocalRequest};
 use tearleads_proto::v1::ErrorCode;
+use zeroize::Zeroizing;
 
 use crate::host_bridge::HostStoragePort;
 use crate::remote::seed::tests_seed_local::{
@@ -64,7 +65,14 @@ impl SeedSlotHarness {
             USER_ID,
             status,
             "dev-seed-slot-1",
-            encode_key_epoch_secrets(secrets).unwrap(),
+            encode_key_epoch_secrets(
+                &secrets
+                    .iter()
+                    .copied()
+                    .map(Zeroizing::new)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap(),
             chain_version,
         );
     }

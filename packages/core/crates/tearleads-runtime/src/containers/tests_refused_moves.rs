@@ -233,6 +233,15 @@ impl Device {
             .collect()
     }
 
+    /// How the last try of the move of `folder_id` ended, if it is simply repeated.
+    fn last_try_error(&mut self, folder_id: &str) -> Option<String> {
+        list_pending_writes_proto(&self.host, &mut self.state, None)
+            .items
+            .iter()
+            .find(|item| item.local_id == folder_id)
+            .and_then(|item| item.operations.first()?.last_try_error.clone())
+    }
+
     fn note_update_refusal(&mut self) -> Option<String> {
         list_pending_writes_proto(&self.host, &mut self.state, None)
             .items
@@ -402,13 +411,28 @@ fn a_move_that_is_still_prepared_names_a_reason_only_if_that_lasts() {
     device.move_folder(STUCK, ARCHIVE);
     device.move_folder(OTHER, ARCHIVE);
     let others = path("containers", OTHER, "move");
+    let _ = device.answers.insert(others.clone(), 200);
     assert_eq!(device.sync(), [prepared.clone(), others]);
-    for reason in [None, Some("server_rejected")] {
-        let shown = move_entry(STUCK, reason);
-        assert!(device.moves().contains(&shown), "{:?}", device.moves());
-        device.host.advance_ms(4_000);
+    // The move is asked for again as soon as the server wants it, and the queue says why it
+    // waits.
+    for pause_ms in [250, 500, 1_000] {
+        assert_eq!(device.moves(), [move_entry(STUCK, None)]);
+        let error = device.last_try_error(STUCK).unwrap();
+        assert!(error.contains("preparation did not settle"), "{error}");
+        assert!(device.invalidated.contains(&"sync-queues".to_owned()));
+        device.host.advance_ms(pause_ms - 1);
+        assert_eq!(device.sync(), [""; 0]);
+        device.host.advance_ms(1);
         assert_eq!(device.sync(), [prepared.as_str()]);
     }
+    // By now it waits as long as after any other failure.
+    let lasting = move_entry(STUCK, Some("server_rejected"));
+    assert_eq!(device.moves(), [lasting]);
+
+    let _ = device.answers.insert(prepared.clone(), 200);
+    device.host.advance_ms(2_000);
+    assert_eq!(device.sync(), [prepared.as_str()]);
+    assert_eq!(device.moves(), []);
 }
 
 #[test]

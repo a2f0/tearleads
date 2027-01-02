@@ -249,66 +249,6 @@ pub enum DocumentSyncConflictKind {
     },
 }
 
-/// Per-item failure inside `POST /documents/pulls/query`.
-#[derive(Debug, Clone)]
-pub enum DocumentPullItemFailure {
-    /// `400` bad request (including `document_sync_content_key_epoch_ahead`).
-    BadRequest {
-        /// Optional server error code.
-        code: Option<String>,
-        /// Error message.
-        error: String,
-    },
-    /// `402` organization payment required.
-    #[cfg(feature = "billing")]
-    PaymentRequired {
-        /// Optional organization ID.
-        organization_id: Option<String>,
-        /// Error message.
-        error: String,
-    },
-    /// `403` access or org 2FA refusal (and `402` in builds without the `billing` feature).
-    Forbidden {
-        /// Optional error code.
-        code: Option<String>,
-        /// Error message.
-        error: String,
-    },
-    /// `404` (only `code == Some("document_not_found")` authorizes teardown).
-    NotFound {
-        /// Optional error code.
-        code: Option<String>,
-        /// Error message.
-        error: String,
-    },
-    /// `409` structured sync conflict.
-    Conflict(DocumentSyncConflictKind),
-}
-
-/// One outcome from `POST /documents/pulls/query`.
-#[derive(Debug, Clone)]
-pub enum DocumentPullBatchResult {
-    /// Pulled sync page ready for verification & application.
-    Sync {
-        /// Server document ID.
-        document_id: String,
-        /// Validated sync response.
-        response: DocumentSyncResponseWire,
-    },
-    /// Server deferred this document to keep batch latency bounded.
-    Deferred {
-        /// Server document ID.
-        document_id: String,
-    },
-    /// Per-document failure (`400`, `402`, `403`, `404`, `409`).
-    Failure {
-        /// Server document ID.
-        document_id: String,
-        /// Typed failure.
-        failure: DocumentPullItemFailure,
-    },
-}
-
 /// Summary returned by [`crate::sync::documents::document_pull::judge_and_apply_pulled_document_page`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AppliedPullPageOutcome {

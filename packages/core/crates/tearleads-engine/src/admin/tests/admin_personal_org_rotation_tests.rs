@@ -13,7 +13,7 @@ use super::admin_personal_org_rotation_fixtures::{
 };
 use crate::admin::personal_org_rotation::{
     OrgRotationContext, PendingPersonalOrgRotationFlushOutcome, PersonalOrgRotationActor,
-    RotationPorts, flush_pending_personal_org_rotation, rotate_personal_org_after_device_removal,
+    flush_pending_personal_org_rotation, rotate_personal_org_after_device_removal,
 };
 use crate::admin::policy_mutations_ops::{
     InitialGroupPolicyInput, InitialOrgPolicyInput, build_initial_group_policy,
@@ -26,17 +26,17 @@ use crate::auth::device_enrollment::{
     DeviceEnrollmentOutcome, EnrollUserDeviceInput, RootKeyMaterial, decode_enrollment_keys,
     decode_key_epoch_secrets, enroll_user_device,
 };
-use crate::auth::device_management::{
-    DeviceMutationActor, RemoveUserDeviceInput, remove_user_device,
-};
+use crate::auth::device_management::{DeviceMutationActor, remove_user_device};
 use crate::auth::tests::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::crypto::derive_user_encryption_key_pair;
 use crate::sync::hex_lower;
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::ids::OrganizationId;
+use crate::sync::mutations::SyncLanePorts;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
+use crate::test_support::device_list_change;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 type TwoDevices = (
@@ -212,14 +212,13 @@ pub(crate) fn remove_device(
         &mut client,
         &PureRustBulkCrypto,
         rng,
-        &RemoveUserDeviceInput {
-            user_id: ALICE,
-            root_signing_public_key: &root.signing_public_key,
-            root_recovery_public_key: &root.recovery_public_key,
-            actor: DeviceMutationActor::device(&keys, None),
-            target_device_id: device_id,
-            now_iso: NOW_ISO,
-        },
+        &device_list_change(
+            ALICE,
+            root,
+            DeviceMutationActor::device(&keys, None),
+            NOW_ISO,
+        ),
+        device_id,
     )
     .unwrap()
     .key_epoch
@@ -288,13 +287,7 @@ pub(crate) fn run_flush(
 ) -> Result<PendingPersonalOrgRotationFlushOutcome, crate::sync::SyncError> {
     let clock = FixedClock(NOW_MS);
     let mut client = super::test_admin_client(http, &clock, ALICE, "tok");
-    let mut ports = RotationPorts {
-        storage: db,
-        client: &mut client,
-        crypto: &PureRustBulkCrypto,
-        rng,
-        held,
-    };
+    let mut ports = SyncLanePorts::new(db, &mut client, &PureRustBulkCrypto, rng, held);
     flush_pending_personal_org_rotation(
         &mut ports,
         &OrgRotationContext {
@@ -457,13 +450,13 @@ fn admins_commits_then_members_409_skips_re_rotating_admins_even_with_unconditio
     // 1st commit (Admins) succeeds, 2nd commit (Members) hits 409, 3rd commit (Members retry) succeeds.
     http.refusals = vec![200, 409];
     let mut client = super::test_admin_client(&mut http, &clock, ALICE, "tok");
-    let mut ports = RotationPorts {
-        storage: &mut db1,
-        client: &mut client,
-        crypto: &PureRustBulkCrypto,
-        rng: &mut rng,
-        held: &mut held,
-    };
+    let mut ports = SyncLanePorts::new(
+        &mut db1,
+        &mut client,
+        &PureRustBulkCrypto,
+        &mut rng,
+        &mut held,
+    );
     let outcome = rotate_personal_org_after_device_removal(
         &mut ports,
         &OrgRotationContext {

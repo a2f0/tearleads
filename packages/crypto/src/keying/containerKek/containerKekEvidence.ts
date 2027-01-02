@@ -13,7 +13,6 @@ import {
 } from "./containerKekLineageEvidence";
 import type {
   ContainerKekParentBinding,
-  DeriveContainerKekRecipientTargetsInput,
   VerifiedContainerKekState,
   VerifyContainerKekStateInput,
 } from "./containerKekTypes";
@@ -113,32 +112,6 @@ function parentEvidence(
     containerKeyEpochId: parent.containerKeyEpochId,
     keyEpochHash: parent.keyEpochHash,
     anchored: "accessManifestHash" in parent,
-  };
-}
-
-/**
- * The verified values `deriveContainerKekRecipientTargets` is handed, as the
- * core reads them.
- */
-export function containerKekRecipientEvidence(
-  {
-    containerManifest,
-    parentKekState,
-    principalPolicies = [],
-  }: DeriveContainerKekRecipientTargetsInput,
-  { resolvedMatches }: { readonly resolvedMatches?: ResolvedMatches } = {},
-): unknown {
-  const policies =
-    resolvedMatches === undefined
-      ? principalPolicyHeadsEvidence(principalPolicies)
-      : undefined;
-  return {
-    containerManifest: {
-      parentContainerId: containerManifest?.state?.parentContainerId,
-      recipients: recipientEvidence(containerManifest, resolvedMatches),
-    },
-    parentKekState: parentEvidence(parentKekState),
-    ...(policies === undefined ? {} : { principalPolicies: policies }),
   };
 }
 

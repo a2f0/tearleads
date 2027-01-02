@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use super::auth_device_enrollment_tests::new_install;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::device_enrollments::{
     get_user_device_enrollment, save_user_device_enrollment,
@@ -14,14 +15,14 @@ use crate::auth::device_enrollment::{
 };
 use crate::auth::device_keys::{DeviceStateSigner, UserDeviceDescriptor, UserDevicePlatform};
 use crate::auth::device_management::{
-    DeviceFieldUpdate, DeviceMutationActor, ListUserDevicesInput, RotateUserDeviceKeyEpochInput,
-    UpdateUserDeviceFieldInput, UserDeviceSummary, list_user_devices, rotate_user_device_key_epoch,
-    update_user_device_field,
+    DeviceFieldUpdate, DeviceMutationActor, ListUserDevicesInput, UserDeviceSummary,
+    list_user_devices, rotate_user_device_key_epoch, update_user_device_field,
 };
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::{OwnDeviceFault, SyncError};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::device_list_change;
+use crate::test_support::{FixedClock, TestRng};
 
 const ORIGIN: &str = "https://api.tearleads.test";
 const USER_ID: &str = "22222222-2222-4222-8222-222222222222";
@@ -141,42 +142,26 @@ fn update(
         &mut client(http, &clock),
         &PureRustBulkCrypto,
         rng,
-        UpdateUserDeviceFieldInput {
-            user_id: USER_ID,
-            root_signing_public_key: &root.signing_public_key,
-            root_recovery_public_key: &root.recovery_public_key,
-            actor: install.actor(),
-            target_device_id: target,
-            update: field,
-            now_iso: NOW,
-        },
+        &device_list_change(USER_ID, root, install.actor(), NOW),
+        target,
+        field,
     )
     .map(|outcome| (outcome.version, outcome.update))
 }
 
 #[test]
 fn a_descriptor_update_seals_under_the_current_epoch_and_keeps_the_label() {
-    let dir = TempTestDir::new("auth-dev-field-update");
-    let mut db = open_chacha_db(&dir, "dev.db", 0x41);
-    let mut rng = TestRng(9);
-    let root = gen_root_keys(&mut rng);
+    let (_dir, mut db, mut rng, clock, root) = new_install("auth-dev-field-update", 9);
     let mut http = StatefulDeviceChainHttp::new();
     let install = enroll(&mut db, &mut http, &mut rng, &root);
 
     // Rotate first, so the update must seal under epoch 2 for the list to open it.
-    let clock = FixedClock(1_765_000_000_000);
     let rotated = rotate_user_device_key_epoch(
         &mut db,
         &mut client(&mut http, &clock),
         &PureRustBulkCrypto,
         &mut rng,
-        &RotateUserDeviceKeyEpochInput {
-            user_id: USER_ID,
-            root_signing_public_key: &root.signing_public_key,
-            root_recovery_public_key: &root.recovery_public_key,
-            actor: install.actor(),
-            now_iso: NOW,
-        },
+        &device_list_change(USER_ID, &root, install.actor(), NOW),
     )
     .unwrap();
     assert_eq!((rotated.version, rotated.key_epoch), (2, 2));
@@ -248,10 +233,7 @@ fn a_descriptor_update_seals_under_the_current_epoch_and_keeps_the_label() {
 
 #[test]
 fn a_descriptor_update_refuses_before_committing() {
-    let dir = TempTestDir::new("auth-dev-field-refuse");
-    let mut db = open_chacha_db(&dir, "dev.db", 0x42);
-    let mut rng = TestRng(11);
-    let root = gen_root_keys(&mut rng);
+    let (_dir, mut db, mut rng, _, root) = new_install("auth-dev-field-refuse", 11);
     let mut http = StatefulDeviceChainHttp::new();
     let install = enroll(&mut db, &mut http, &mut rng, &root);
     let puts = http.put_count;
@@ -398,10 +380,7 @@ fn a_device_signs_up_to_each_limit_and_the_root_key_after_it() {
 /// so. Here the list still has that device as active.
 #[test]
 fn the_root_key_does_not_sign_past_a_removal_that_is_stored() {
-    let dir = TempTestDir::new("auth-dev-stored-removal");
-    let mut db = open_chacha_db(&dir, "dev.db", 0x42);
-    let mut rng = TestRng(9);
-    let root = gen_root_keys(&mut rng);
+    let (_dir, mut db, mut rng, clock, root) = new_install("auth-dev-stored-removal", 9);
     let mut http = StatefulDeviceChainHttp::new();
     let install = enroll(&mut db, &mut http, &mut rng, &root);
     for (label, is_removed) in [("Phone", false), ("Laptop", true)] {
@@ -412,21 +391,14 @@ fn the_root_key_does_not_sign_past_a_removal_that_is_stored() {
             let _ = save_user_device_enrollment(&mut db, &row, false).unwrap();
         }
         let puts = http.put_count;
-        let clock = FixedClock(1_765_000_000_000);
         let renamed = update_user_device_field(
             &mut db,
             &mut client(&mut http, &clock),
             &PureRustBulkCrypto,
             &mut rng,
-            UpdateUserDeviceFieldInput {
-                user_id: USER_ID,
-                root_signing_public_key: &root.signing_public_key,
-                root_recovery_public_key: &root.recovery_public_key,
-                actor: DeviceMutationActor::Root(&root),
-                target_device_id: &install.device_id,
-                update: &DeviceFieldUpdate::Label(Some(label.to_owned())),
-                now_iso: NOW,
-            },
+            &device_list_change(USER_ID, &root, DeviceMutationActor::Root(&root), NOW),
+            &install.device_id,
+            &DeviceFieldUpdate::Label(Some(label.to_owned())),
         );
         assert_eq!(http.put_count, puts + usize::from(!is_removed));
         if is_removed {

@@ -3,7 +3,6 @@
 
 use serde_json::Value;
 
-use crate::sync::SyncError;
 use crate::sync::mutations::projection_verify::ContainerProjectionWire;
 
 fn direct_grants_json(projection: &Value) -> Option<&Value> {
@@ -14,37 +13,12 @@ fn direct_grants_json(projection: &Value) -> Option<&Value> {
         .pointer("/state/directGrants")
 }
 
-impl<'a> ContainerProjectionWire<'a> {
+impl ContainerProjectionWire<'_> {
     /// Returns `true` when the leaf state's raw `directGrants` field matches
     /// `other`'s leaf state identically.
     #[must_use]
     pub(in crate::sync::mutations) fn same_direct_grants(self, other: Self) -> bool {
         direct_grants_json(self.as_raw()) == direct_grants_json(other.as_raw())
-    }
-
-    /// Parses `(path.len(), containerId)` from a recite candidate projection.
-    #[inline(never)]
-    pub(in crate::sync::mutations) fn path_depth_and_id(
-        self,
-    ) -> Result<(usize, &'a str), SyncError> {
-        let depth = self
-            .as_raw()
-            .get("path")
-            .and_then(Value::as_array)
-            .filter(|a| !a.is_empty())
-            .ok_or_else(|| {
-                SyncError::protocol("recite candidate projection missing non-empty path")
-            })?
-            .len();
-        let cid = self
-            .as_raw()
-            .get("containerId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                SyncError::protocol("recite candidate projection missing containerId")
-            })?;
-        Ok((depth, cid))
     }
 
     /// Returns `true` when any container on this projection's `path` matches `pred`.

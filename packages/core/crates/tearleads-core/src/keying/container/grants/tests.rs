@@ -167,20 +167,6 @@ fn level(level: Option<JsValue<'_>>) -> Draft<'_> {
 }
 
 fn path_answer<'t>(operation: &str, args: Arguments<'t>) -> KeyingResult<Draft<'t>> {
-    if operation == "verifyContainerParentEdge" {
-        let crossing = args.record("crossing");
-        assert_eq!(
-            verify_container_parent_edge(args.value("crossing"), ParentHistoryPart::WHOLE)?,
-            ParentEdgeStanding::Held
-        );
-        let child = crossing.get("child").as_record().unwrap();
-        return Ok(Draft::object([
-            ("childContainerId", child.get("containerId").into()),
-            ("childManifestHash", child.get("manifestHash").into()),
-            ("parentContainerId", child.get("parentContainerId").into()),
-            ("parentManifestHash", child.get("parentManifestHash").into()),
-        ]));
-    }
     let path = ContainerPath::read(args.value("crossing"))?;
     let path = path.entries();
     if operation == "assertContainerPathIntegrity" {

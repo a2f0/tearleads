@@ -7,11 +7,11 @@ use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_engine::auth::device_management::DeviceListChange;
 use tearleads_engine::auth::device_pairing::{
-    ApproveDevicePairingInput, DevicePairingPollOutcome, InitiatorPairingSession,
-    InitiatorPairingState, approve_device_pairing, cancel_device_pairing, finish_device_pairing,
-    inspect_device_pairing, poll_device_pairing, require_stored_device_unknown,
-    start_device_pairing,
+    DevicePairingPollOutcome, InitiatorPairingSession, InitiatorPairingState,
+    approve_device_pairing, cancel_device_pairing, finish_device_pairing, inspect_device_pairing,
+    poll_device_pairing, require_stored_device_unknown, start_device_pairing,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::{SyncError, hex_lower};
@@ -334,15 +334,15 @@ fn exec_approve_pairing<H: EngineHostCallbacks>(
         ctx.client,
         &PureRustBulkCrypto,
         ctx.rng,
-        &ApproveDevicePairingInput {
+        &DeviceListChange {
             user_id: &approve.user_id,
             root_signing_public_key: &approve.root_signing_public_key,
             root_recovery_public_key: &approve.root_recovery_public_key,
             actor: signer.actor(),
-            candidate: &candidate,
-            label: approve.label.as_deref(),
             now_iso: ctx.now_iso,
         },
+        &candidate,
+        approve.label.as_deref(),
     )?;
     scratch.inspected_pairings.remove(&approve.pairing_id);
     Ok((

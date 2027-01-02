@@ -25,7 +25,9 @@ pub use error_types::{
 
 #[path = "http_error.rs"]
 mod http_error;
-pub(crate) use http_error::{classify_http_error, parse_json_response_body, parse_retry_after_ms};
+pub(crate) use http_error::{
+    HttpErrorParts, classify_http_error, parse_json_response_body, parse_retry_after_ms,
+};
 pub use http_error::{find_header, is_captive_portal_http_response};
 
 #[path = "own_device_fault.rs"]
@@ -213,6 +215,12 @@ pub enum SyncError {
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<SyncError>() <= 24);
 
+impl tearleads_client::repos::SavepointError for SyncError {
+    fn is_storage_full(&self) -> bool {
+        Self::is_storage_full(self)
+    }
+}
+
 impl From<KeyingRefusal> for SyncError {
     fn from(refusal: KeyingRefusal) -> Self {
         Self::Keying(refusal)
@@ -277,6 +285,16 @@ impl SyncError {
     #[must_use]
     pub const fn is_transport_failure(&self) -> bool {
         matches!(self, Self::Port(PortError::Network(_)))
+    }
+
+    /// How long the server asked to wait, because it is still preparing what the request
+    /// needs. It has committed nothing, and the same request can go out again.
+    #[must_use]
+    pub fn asked_pause_ms(&self) -> Option<u64> {
+        match self {
+            Self::PreparationExhausted(wait) => wait.retry_after_ms,
+            _ => None,
+        }
     }
 
     /// Returns `true` when the failure is temporary (no answer, rate limit, `5xx`,

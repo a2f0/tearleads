@@ -171,8 +171,7 @@ pub(crate) fn queue_local_delta<R: RngPort + ?Sized>(
     delta_bytes: &[u8],
     now_iso: &str,
 ) -> Result<(), CliError> {
-    let meta =
-        get_import_blob_metadata(delta_bytes).map_err(|e| CliError::Runtime(e.to_string()))?;
+    let meta = get_import_blob_metadata(delta_bytes).map_err(CliError::runtime)?;
     let update_id = random_uuid_v4(rng)?;
     append_history_updates(
         store.db_mut(),
@@ -204,8 +203,7 @@ fn queue_and_push_member_delta<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: R
     now_iso: &str,
 ) -> Result<(), CliError> {
     let crypto = PureRustBulkCrypto;
-    let delta_bytes =
-        export_updates_since(doc, Some(before_vv)).map_err(|e| CliError::Runtime(e.to_string()))?;
+    let delta_bytes = export_updates_since(doc, Some(before_vv)).map_err(CliError::runtime)?;
     queue_local_delta(member.store, member.rng, local_id, &delta_bytes, now_iso)?;
     let _ = member.session.sync_single_document(
         &mut crate::online_sync_lanes::CliSyncPorts::new(

@@ -286,7 +286,7 @@ fn rename_folder(conn: &mut NativeSqliteConnection, random: u8) {
     let mut rng = TestRng(random);
     let kind = CONTAINER_METADATA_APP_KIND;
     let writer = resolve_record_writer(conn, &mut rng, kind, "folder", SEED, None).unwrap();
-    let _ = rename_container(conn, &mut rng, "folder", "Renamed", &writer, NOW).unwrap();
+    let _ = rename_container(conn, &mut rng, "folder", "Renamed", &writer, None, NOW).unwrap();
 }
 
 fn folder_salt(conn: &mut NativeSqliteConnection) -> Option<String> {

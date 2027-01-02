@@ -17,22 +17,20 @@ use tearleads_client::repos::transparency_pins::{
     ExpectedTransparencyPin, TransparencyLogPin, TransparencyLogPinAdvance,
     VerifiedCandidateWitnessed, advance_transparency_log_pin_cas, get_transparency_log_pin,
 };
+use tearleads_core::dates::format_epoch_ms_iso;
 use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_core::transparency::{
     SignedTransparencyCheckpoint, TransparencyFreshnessStatus, TransparencyTrustManifest,
     TrustedTransparencyLog, UnwitnessedCheckpointQueue, VerifiedWitnessQuorum,
     evaluate_transparency_freshness,
 };
-use tearleads_engine::keyring::format_unix_ms_iso8601;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_host::keychain::KeychainBackend;
 
 use crate::args::GlobalOptions;
 use crate::error::CliError;
-use crate::io_ctx::{
-    CliEnv, CliIo, HttpPortFactory, open_sync_account_store, resolve_api_origin,
-    resolve_credential, with_authenticated_session,
-};
+use crate::io_ctx::{CliEnv, CliIo, HttpPortFactory, open_sync_account_store, resolve_credential};
+use crate::store_session::with_store_session;
 use crate::trace::Tracer;
 
 use super::consistency::{
@@ -90,26 +88,17 @@ pub(super) fn run_transparency_audit<K: KeychainBackend, F: HttpPortFactory, I: 
     io: &mut I,
 ) -> Result<(), CliError> {
     let cred = resolve_credential(env, global, io)?;
-    let api_origin = resolve_api_origin(env, global).to_owned();
-    let mut store = open_sync_account_store(env, global, &cred)?;
     let clock = env.clock;
-
-    let report = with_authenticated_session(
+    let report = with_store_session(
         env,
-        &api_origin,
-        &cred.derived,
-        cred.user_id(),
+        global,
+        &cred,
+        open_sync_account_store,
         tracer,
         io,
-        |client, _auth, _rng| {
-            audit_manifest_logs(
-                client,
-                manifest,
-                store.db_mut(),
-                &api_origin,
-                &clock,
-                tracer,
-            )
+        |store, client, _rng, session| {
+            let api_origin = session.api_origin;
+            audit_manifest_logs(client, manifest, store.db_mut(), api_origin, &clock, tracer)
         },
     )?;
 
@@ -252,7 +241,7 @@ fn audit_single_log<H: HttpPort + ?Sized, K: ClockPort + ?Sized, S: StoragePort 
     })?;
     let now_ms = ctx.clock.now_ms();
     let now_unix_seconds = now_ms / 1_000;
-    let updated_at = format_unix_ms_iso8601(now_ms);
+    let updated_at = format_epoch_ms_iso(now_ms);
     let probe_ctx = ProbeContext {
         api_origin: ctx.api_origin,
         now_iso: &updated_at,

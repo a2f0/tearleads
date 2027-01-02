@@ -204,7 +204,7 @@ fn drive_live_consistency_bridge(
         api_origin: provision.api_origin.clone(),
         bearer_token: Some(args.token),
         now_unix_seconds: now_ms / 1_000,
-        now_iso: tearleads_engine::keyring::format_unix_ms_iso8601(now_ms),
+        now_iso: tearleads_core::dates::format_epoch_ms_iso(now_ms),
     };
     let mut step = tearleads_engine::transparency::start_transparency_response_verify_dyn(
         alice1.store.db_mut(),

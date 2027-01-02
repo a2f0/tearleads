@@ -9,7 +9,6 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::seed::calendar_resolve::format_utc_iso_date;
 use tearleads_engine::seed::documents::{SELF_CONTACT_LOCAL_ID_PREFIX, continuity_folders};
 use tearleads_engine::seed::runner::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
-use tearleads_engine::seed::spec::load_continuity_assets;
 use tearleads_host::clock_rng::NativeClock;
 use tearleads_host::keychain::KeychainBackend;
 
@@ -50,10 +49,7 @@ pub(crate) fn run_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     tracer: &Tracer,
     io: &mut I,
 ) -> Result<(), CliError> {
-    let mut asset_source = FsSeedAssetSource::discover(dataset_dir)?;
-    let assets = tracer.span("load Continuity dataset", || {
-        load_continuity_assets(&mut asset_source).map_err(CliError::from)
-    })?;
+    let (mut asset_source, assets) = FsSeedAssetSource::load(dataset_dir, tracer)?;
     if global.key_stdin && !io.stdin_is_terminal() {
         tracer.event("waiting for recovery key on stdin");
     } else if !global.key_stdin {

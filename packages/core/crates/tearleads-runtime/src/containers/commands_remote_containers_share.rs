@@ -10,8 +10,8 @@ use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::folder_key_currency::{FolderForShare, FolderShareProjection};
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::{
-    ContainerMutationContext, ContainerShareRecipient, PinnedReciteScope, path_container_ids,
-    recite_pinned_descendants_best_effort, share_container,
+    ContainerMutationContext, ContainerShareRecipient, PinnedReciteScope, SyncLanePorts,
+    path_container_ids, recite_pinned_descendants_best_effort, share_container,
 };
 
 use crate::containers::commands_remote_containers::{
@@ -192,7 +192,7 @@ pub(crate) fn execute_share<H: EngineHostCallbacks>(
 ) -> Result<(Value, Vec<&'static str>, MutationCacheUpdate), SyncError> {
     let ctx = env.ctx;
     let (container_id, recipient, read_model_cursor) = recipient_of(op, ctx)?;
-    let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
+    let mut lane = SyncLanePorts::new(
         env.storage,
         env.client,
         &PureRustBulkCrypto,

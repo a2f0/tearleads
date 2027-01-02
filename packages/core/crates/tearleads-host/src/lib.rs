@@ -29,8 +29,6 @@ pub mod identity_index;
 pub mod identity_store;
 /// Safe pure-Rust OS Keychain / Linux Secret Service / in-memory credential backends.
 pub mod keychain;
-/// OS Keychain [`tearleads_client::ports::WrappingKeyPort`] adapter.
-pub mod keychain_wrapping;
 /// Cross-process exclusive store lock compatible with `storageLock.ts`.
 pub mod store_lock;
 mod store_lock_sys;
@@ -53,6 +51,8 @@ mod disk_blobs_stream_tests;
 mod host_tests;
 #[cfg(test)]
 mod store_lock_tests;
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod transport_tests;
 #[cfg(test)]

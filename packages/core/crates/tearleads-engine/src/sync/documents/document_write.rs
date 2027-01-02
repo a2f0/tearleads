@@ -16,6 +16,7 @@ use zeroize::Zeroizing;
 use crate::sync::crawl::cited_paths::{
     build_authorization_json_for_dependencies, read_dependency_hash_strs,
 };
+use crate::sync::documents::document_pull::document_authorization_key;
 use crate::sync::documents::document_pull_settle::VerifiedWriteHeaderMeta;
 use crate::sync::documents::document_sync_wire::{
     DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence, WriterKeyIdentity,
@@ -234,7 +235,7 @@ pub(in crate::sync) fn verify_update_write_header(
     let manifest_hash = req_str(&update.write_header, "accessManifestHash", "writeHeader")?;
     let target_hash = req_str(&update.write_header, "targetHash", "writeHeader")?;
     let doc_auth = document_authorizations
-        .get(&format!("{manifest_hash}\0{target_hash}"))
+        .get(&document_authorization_key(manifest_hash, target_hash))
         .ok_or_else(|| {
             SyncError::Crypto(format!(
                 "missing verified documentAuthorization for writeHeader ({manifest_hash}, {target_hash})"

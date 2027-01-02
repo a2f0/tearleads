@@ -21,6 +21,7 @@ use super::wire_types::{is_already_deleted_container_error, is_forbidden_error, 
 use super::workflows_delete::{DeleteContainerTarget, delete_container_signed};
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
+use crate::sync::transport::lane_ports::PortTypes;
 
 /// Deletes a container on the server with a signed event and tears down local
 /// projections + records `TombstoneReason::Deleted`.
@@ -73,21 +74,14 @@ pub(super) struct FolderDeletions {
 /// Deletes the folders of a confirmed deletion that are still in their place and
 /// hold nothing. `signed_places` tells whether the selected one is in its place, if
 /// that is known.
-pub(super) fn delete_folders_in_their_place<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+pub(super) fn delete_folders_in_their_place<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     run: &PurgeRun,
     place_now: &ExpectedPurgePlacement,
     signed_places: &mut StringMap<bool>,
     max_requests: usize,
     now_iso: &str,
-) -> Result<FolderDeletions, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<FolderDeletions, SyncError> {
     let mut done = FolderDeletions::default();
     let is_out_of_place = signed_places.get(&run.selection().root_id) == Some(&false);
     let mut were_read = !is_out_of_place
@@ -169,21 +163,14 @@ pub(super) fn false_if_out_of_reach(held: Result<bool, SyncError>) -> Result<boo
 
 /// Deletes a folder of a confirmed deletion if it is still in its place and holds
 /// nothing. Returns whether it is gone, or `None` if its row was gone before.
-fn delete_folder_in_its_place<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+fn delete_folder_in_its_place<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     run: &PurgeRun,
     place_now: &ExpectedPurgePlacement,
     folder: &str,
     signed_places: &mut StringMap<bool>,
     now_iso: &str,
-) -> Result<Option<bool>, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<Option<bool>, SyncError> {
     let PurgeSelection {
         root_id, expected, ..
     } = run.selection();

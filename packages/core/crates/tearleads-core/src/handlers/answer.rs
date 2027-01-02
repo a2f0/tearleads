@@ -95,20 +95,12 @@ answers! {
         check_container_kek_sealed_artifact_response::ByteLength(u32),
     CheckSignedNameResponse:
         check_signed_name_response::Accepted(proto::SignedNameAccepted),
-    CheckUserDeviceStateSignatureResponse { obligations }:
-        check_user_device_state_signature_response::Value(bool),
-    ContainerAccessPartHashResponse:
-        container_access_part_hash_response::Digest([u8; 32]),
-    ContainerAccessStructuralHashResponse:
-        container_access_structural_hash_response::Digest([u8; 32]),
     ContainerKekPartHashResponse:
         container_kek_part_hash_response::Digest([u8; 32]),
     ContentRecordNonceDomainHashResponse:
         content_record_nonce_domain_hash_response::Digest([u8; 32]),
     DeriveContainerAccessManifestResponse:
         derive_container_access_manifest_response::Value(proto::ContainerAccessManifestDerived),
-    DeriveContainerKekRecipientTargetsResponse:
-        derive_container_kek_recipient_targets_response::Value(String),
     DeriveContentKeyKekTargetsResponse:
         derive_content_key_kek_targets_response::Value(String),
     DeriveDocumentLinkSetManifestResponse:
@@ -145,8 +137,6 @@ answers! {
         normalize_document_content_key_keyring_response::Value(proto::DocumentContentKeyKeyring),
     NormalizeDocumentContentKeyPredecessorBridgeResponse:
         normalize_document_content_key_predecessor_bridge_response::Value(proto::DocumentContentKeyPredecessorBridge),
-    NormalizeIdentityStateHeadResponse:
-        normalize_identity_state_head_response::Value(proto::IdentityStateHeadValue),
     NormalizePrincipalStateResponse:
         normalize_principal_state_response::Frame(Vec<u8>),
     NormalizeReferencedPrincipalHeadResponse:

@@ -42,6 +42,11 @@ pub(crate) enum CliError {
 }
 
 impl CliError {
+    /// A [`Runtime`](Self::Runtime) error with the text of `err`.
+    pub(crate) fn runtime(err: impl std::fmt::Display) -> Self {
+        Self::Runtime(err.to_string())
+    }
+
     /// Standard POSIX exit code (`2` for CLI usage mistakes, `1` otherwise).
     #[must_use]
     pub(crate) const fn exit_code(&self) -> u8 {

@@ -11,7 +11,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 
 use super::member_key_look::{UnfinishedKeyLook, WrappedMember};
 use super::personal_org_rotation::{
-    OrgRotationContext, PersonalOrgRotationActor, PersonalOrgRotationEffects, RotationPorts,
+    OrgRotationContext, PersonalOrgRotationActor, PersonalOrgRotationEffects,
 };
 use super::personal_org_rotation_rekey::{
     GroupRotationTarget, PersonalRotationRun, rotate_one_personal_group,
@@ -27,6 +27,7 @@ use super::shared_org_rotation_refusals::{
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::ids::OrganizationId;
+use crate::sync::mutations::{PortTypes, SyncLanePorts};
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 /// Names a rotation in the security incidents it causes.
@@ -149,13 +150,8 @@ where
         )?;
         let is_admins = group_id == descriptor.admin_group_id;
         let committed_before = self.effects.committed_requests.len();
-        let mut ports = RotationPorts {
-            storage: self.storage,
-            client: self.client,
-            crypto: self.crypto,
-            rng: self.rng,
-            held: self.held,
-        };
+        let mut ports =
+            SyncLanePorts::new(self.storage, self.client, self.crypto, self.rng, self.held);
         let mut rot_run = PersonalRotationRun {
             actor: self.actor,
             trust: self.trust,
@@ -267,18 +263,11 @@ where
 /// Returns [`SyncError`] if a read failed, so that nobody takes it for a look
 /// that found nothing, or if the rotation failed.
 #[inline(never)]
-pub fn rotate_stale_shared_org_groups<S, H, K, R, C>(
-    ports: &mut RotationPorts<'_, '_, S, H, K, R, C>,
+pub fn rotate_stale_shared_org_groups<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     look: &mut UnfinishedKeyLook,
     params: &OrgRotationContext<'_>,
-) -> Result<SharedOrgRotationOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-{
+) -> Result<SharedOrgRotationOutcome, SyncError> {
     let org_id = params.organization_id.as_str();
     let now_epoch_ms = i64::try_from(params.now_ms).unwrap_or(i64::MAX);
     let mut effects = PersonalOrgRotationEffects::default();
@@ -360,22 +349,15 @@ where
     )
 }
 
-fn run_shared_org_look<S, H, K, R, C>(
-    ports: &mut RotationPorts<'_, '_, S, H, K, R, C>,
+fn run_shared_org_look<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     trust: &mut ResolvedRotationTrust,
     look: &mut UnfinishedKeyLook,
     params: &OrgRotationContext<'_>,
     organization: &LoadedOrganization,
     mut rotated_group_ids: Vec<String>,
     mut effects: PersonalOrgRotationEffects,
-) -> Result<SharedOrgRotationOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-{
+) -> Result<SharedOrgRotationOutcome, SyncError> {
     let now_epoch_ms = i64::try_from(params.now_ms).unwrap_or(i64::MAX);
     let stop_at = REQUESTS_PER_RUN
         .max(ports.client.requests_sent() + REQUESTS_AFTER_HISTORIES)
@@ -393,7 +375,7 @@ where
         client: ports.client,
         crypto: ports.crypto,
         rng: ports.rng,
-        held: ports.held,
+        held: ports.held_citations,
         trust,
         look: &mut *look,
         actor: params.actor,

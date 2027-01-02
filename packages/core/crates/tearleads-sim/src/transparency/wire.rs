@@ -4,6 +4,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse};
+use tearleads_core::dates::format_epoch_ms_iso;
 use tearleads_core::transparency::{
     LogProofBundle, TransparencyProofEnvelope, parse_known_checkpoints_json,
 };
@@ -11,7 +12,6 @@ use tearleads_engine::transparency::{
     KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER, classify_transparency_route,
 };
 
-use crate::rng::format_utc_iso_ms;
 use crate::server_http::json_response;
 use crate::server_types::SimServer;
 use crate::transparency::faults::{TransparencyFault, take_matching_fault};
@@ -31,7 +31,7 @@ pub(crate) fn dispatch_api_with_transparency(
     if let Some(resp) = handle_transparency_query_route(srv, device_id, req, path) {
         return resp;
     }
-    let now_iso = format_utc_iso_ms(cluster_ms);
+    let now_iso = format_epoch_ms_iso(cluster_ms);
     let resp = crate::server_http::route_api_request(srv, device_id, req, path, &now_iso);
     maybe_attach_transparency_proof(
         srv,

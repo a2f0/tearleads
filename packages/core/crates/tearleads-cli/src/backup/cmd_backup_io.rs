@@ -5,15 +5,30 @@ use std::io::{BufWriter, ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 
 use tearleads_client::ports::RngPort;
-use tearleads_engine::backup::{BackupByteSink, EngineBackupError};
+use tearleads_engine::backup::{BackupByteSink, EngineBackupError, ExportLocalBackupStreamResult};
 use tearleads_engine::blobs::BlobError;
 use tearleads_engine::sync::hex_lower;
 use tearleads_host::clock_rng::NativeRng;
 use tearleads_host::disk_blobs::FileBlobSource;
+use tearleads_host::disk_paths::create_private_file;
 
 use crate::error::CliError;
+use crate::io_ctx::format_bytes;
 
 const FILE_SINK_BUFFER_BYTES: usize = 64 * 1024;
+
+/// Where a written archive is, how big it is and what it holds.
+pub(crate) fn archive_counts(dest: &Path, exported: &ExportLocalBackupStreamResult) -> String {
+    let summary = &exported.manifest.summary;
+    format!(
+        "{} ({}, {} tables, {} rows, {} blobs)",
+        dest.display(),
+        format_bytes(exported.bytes_written),
+        summary.table_count,
+        summary.row_count,
+        summary.blob_count,
+    )
+}
 
 pub(crate) struct FileBackupSink {
     writer: BufWriter<File>,
@@ -153,17 +168,6 @@ pub(crate) fn resolve_backup_destination(
     Ok(dest)
 }
 
-fn create_private_new_file(path: &Path) -> Result<File, std::io::Error> {
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        opts.mode(0o600);
-    }
-    opts.open(path)
-}
-
 pub(crate) fn create_private_temp_file(dest: &Path) -> Result<(PathBuf, File), CliError> {
     let parent = dest
         .parent()
@@ -171,14 +175,13 @@ pub(crate) fn create_private_temp_file(dest: &Path) -> Result<(PathBuf, File), C
         .unwrap_or_else(|| Path::new("."));
     let mut rand = [0_u8; 12];
     let mut rng = NativeRng;
-    rng.fill_bytes(&mut rand)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
+    rng.fill_bytes(&mut rand).map_err(CliError::runtime)?;
     let file_name = dest
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or_else(|| CliError::Runtime("invalid backup destination filename".to_owned()))?;
     let temp = parent.join(format!("{file_name}.tmp.{}", hex_lower(&rand)));
-    let file = create_private_new_file(&temp)?;
+    let file = create_private_file(&temp)?;
     Ok((temp, file))
 }
 
@@ -220,7 +223,7 @@ pub(crate) fn commit_temp_archive(temp: &Path, dest: &Path, force: bool) -> Resu
             {
                 (|| -> Result<(), std::io::Error> {
                     let mut src_file = open_temp_readonly_nofollow(temp)?;
-                    let mut dest_file = create_private_new_file(dest)?;
+                    let mut dest_file = create_private_file(dest)?;
                     let copy_res = std::io::copy(&mut src_file, &mut dest_file)
                         .and_then(|_| dest_file.sync_all());
                     if let Err(copy_err) = copy_res {

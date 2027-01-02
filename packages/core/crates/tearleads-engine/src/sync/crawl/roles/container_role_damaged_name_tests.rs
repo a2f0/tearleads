@@ -201,15 +201,23 @@ impl Device {
 
     pub(super) fn rename(&mut self, name: &str) -> Result<(), String> {
         let writer = self.writer();
-        rename_container(&mut self.db, &mut self.rng, FOLDER, name, &writer, NOW)
-            .map(|_| ())
-            .map_err(|err| err.to_string())
+        rename_container(
+            &mut self.db,
+            &mut self.rng,
+            FOLDER,
+            name,
+            &writer,
+            None,
+            NOW,
+        )
+        .map(|_| ())
+        .map_err(|err| err.to_string())
     }
 
     pub(super) fn set_icon(&mut self, icon: Option<&str>) {
         let writer = self.writer();
         let (db, rng) = (&mut self.db, &mut self.rng);
-        let _ = set_container_icon(db, rng, FOLDER, icon, &writer, NOW).unwrap();
+        let _ = set_container_icon(db, rng, FOLDER, icon, &writer, None, NOW).unwrap();
     }
 
     pub(super) fn sync_name(&mut self, server: &mut Server) -> Result<(), String> {

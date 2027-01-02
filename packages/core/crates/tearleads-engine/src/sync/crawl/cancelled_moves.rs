@@ -1,7 +1,7 @@
 //! What is left to do for a cancelled move: one read that shows where its item is.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::containers::get_container;
@@ -30,6 +30,7 @@ use crate::sync::runner::executor_trust::{
 };
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
 use crate::sync::transport::http::SyncHttpClient;
+use crate::sync::transport::lane_ports::PortTypes;
 use crate::sync::transport::manifest_epoch::ManifestEpoch;
 
 /// Whether a placement replay must evict any cached document head first: what
@@ -242,18 +243,11 @@ pub(in crate::sync) fn drop_superseded_move<S: StoragePort + ?Sized>(
 /// folder under the parent that it has there. If the local tree cannot accept
 /// that parent yet (missing parent or local hierarchy conflict), keeps the
 /// cancelled move parked so writes stay held and schedules ancestor crawls.
-pub(in crate::sync) fn settle_cancelled_container_move<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+pub(in crate::sync) fn settle_cancelled_container_move<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     intent: &LocalIntentRecord,
     now_iso: &str,
-) -> Result<ContainerMoveReplayOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<ContainerMoveReplayOutcome, SyncError> {
     ports
         .exec
         .remove_verified_container_projection(&intent.subject_id);

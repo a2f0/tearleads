@@ -14,17 +14,16 @@ use super::sync_container_test_helpers::{
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
+use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::crypto_kek_wrap::unwrap_container_kek_from_wrap;
-use crate::sync::ids::OrganizationId;
-use crate::sync::mutations::{
-    ContainerShareRecipient, build_container_share_plan, create_container, revoke_container,
-    share_container,
+use crate::sync::mutations::projection_verify::parse::ManifestBundleSliceWire;
+use crate::sync::mutations::projection_verify::{
+    ContainerProjectionWire, DocumentProjectionWire, verify_container_writer_projection,
+    verify_document_writer_projection,
 };
-use crate::sync::proj::projections_bundle_parse::parse_document_content_key_bundle_wire;
-use crate::sync::projections::{
-    ContainerBundleVerificationContext, DocumentBundleVerificationContext,
-    verify_container_manifest_bundle, verify_document_link_set_bundle,
-    verify_signed_document_content_key_bundle,
+use crate::sync::mutations::{
+    ContainerMutationContext, ContainerShareRecipient, SyncLanePorts, build_container_share_plan,
+    create_container, revoke_container, share_container,
 };
 use crate::sync::projections_wire::{
     complete_served_access_manifest_bundle, compute_access_manifest_bundle_digest,
@@ -32,17 +31,6 @@ use crate::sync::projections_wire::{
 };
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::test_support::TestRng;
-
-fn path_evidence_for_verify(proj: &Value) -> Value {
-    Value::Array(
-        proj["path"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|b| json!({ "manifestHash": b["manifestHash"], "state": b["state"] }))
-            .collect(),
-    )
-}
 
 #[test]
 fn create_container_with_metadata_document_verifies_and_persists_atomically() {
@@ -57,13 +45,8 @@ fn create_container_with_metadata_document_verifies_and_persists_atomically() {
     let mut http = DynamicMockHttp::new(respond_create_with_metadata);
     let created = {
         let mut client = authed_mock_client(&mut http, &env.clock);
-        let mut lane = crate::sync::mutations::SyncLanePorts::new(
-            &mut env.db,
-            &mut client,
-            &crypto,
-            &mut rng,
-            &mut env.held,
-        );
+        let mut lane =
+            SyncLanePorts::new(&mut env.db, &mut client, &crypto, &mut rng, &mut env.held);
         let spec = crate::sync::mutations::CreateContainerSpec {
             container_id: Some("ctr-child"),
             metadata_document_id: Some("doc-meta-child"),
@@ -83,11 +66,9 @@ fn create_container_with_metadata_document_verifies_and_persists_atomically() {
     assert_eq!(created.ack.metadata_document.id, "doc-meta-child");
     verify_created_container_and_persistence(
         &mut env.db,
-        &bundle.alice,
-        &root.writer_projection,
+        &ctx,
         &created,
         &http.requests[0].body.clone().unwrap(),
-        ctx.now_iso,
     );
 }
 
@@ -122,70 +103,58 @@ fn respond_create_with_metadata(
 
 fn verify_created_container_and_persistence(
     db: &mut tearleads_sqlite::NativeSqliteConnection,
-    alice: &UserActor,
-    root_proj: &Value,
+    ctx: &ContainerMutationContext<'_>,
     created: &crate::sync::mutations::CreatedContainerResult,
     sent: &Value,
-    now_iso: &str,
 ) {
-    let child_bundle = created.writer_projection["path"]
+    verify_container_writer_projection(
+        ContainerProjectionWire::from_wire(&created.writer_projection),
+        ManifestBundleSliceWire::empty(),
+        ctx.signer_public_keys,
+        ctx.group_policies,
+    )
+    .unwrap();
+
+    let mut content_key_bundle = sent["metadataDocument"]["contentKeyBundle"].clone();
+    content_key_bundle["documentId"] = json!("doc-meta-child");
+    assert_eq!(content_key_bundle["contentKeyEpoch"], 1);
+    let meta_rows =
+        list_object_manifest_bundles(db, "org-1", "document", "doc-meta-child", 16).unwrap();
+    let document_manifest = complete_served_access_manifest_bundle(
+        &serde_json::from_str(&meta_rows[0].bundle_json).unwrap(),
+    )
+    .unwrap();
+    let child = created.writer_projection["path"]
         .as_array()
         .unwrap()
         .last()
         .unwrap();
-    let parent_path_ev = path_evidence_for_verify(root_proj);
-    let verified_ctr = verify_container_manifest_bundle(
-        db,
-        &ContainerBundleVerificationContext {
-            bundle: child_bundle,
-            signer_public_key: &alice.author.signer_public_key,
-            previous_manifest: None,
-            previous_container_path: None,
-            parent_container_path: Some(&parent_path_ev),
-            destination_parent_container_path: None,
-            principal_policies: None,
-            persist_checkpoint: false,
-            now_iso,
+    assert_eq!(child["state"]["containerId"], "ctr-child");
+    let targets = json!([{
+        "containerId": "ctr-child",
+        "containerManifestHash": child["manifestHash"],
+        "containerKeyEpochId": child["state"]["containerKeyEpochId"],
+        "containerKeyEpoch": 1,
+    }]);
+    let document = json!({
+        "documentId": "doc-meta-child",
+        "documentManifest": document_manifest,
+        "authorizingContainerPaths": [created.writer_projection],
+        "linkedContainerPublicPaths": [],
+        "contentKeyBundle": content_key_bundle,
+        "documentKekTargets": {
+            "linkSetManifestHash": document_manifest["manifestHash"],
+            "documentKeyTargetHash": compute_document_content_key_target_hash(&targets).unwrap(),
+            "targets": targets,
         },
+    });
+    verify_document_writer_projection(
+        DocumentProjectionWire::from_wire(&document),
+        ctx.signer_public_keys,
+        ctx.group_policies,
     )
     .unwrap();
-    assert_eq!(verified_ctr.container_id, "ctr-child");
 
-    let mut ckb_resp = sent["metadataDocument"]["contentKeyBundle"].clone();
-    ckb_resp["documentId"] = Value::String("doc-meta-child".to_owned());
-    let ckb_wire = parse_document_content_key_bundle_wire(&ckb_resp).unwrap();
-    let verified_ckb = verify_signed_document_content_key_bundle(
-        &ckb_wire,
-        &alice.author.signer_public_key,
-        OrganizationId::new("org-1"),
-        false,
-    )
-    .unwrap();
-    assert_eq!(verified_ckb.content_key_epoch, 1);
-
-    let child_path_ev = path_evidence_for_verify(&created.writer_projection);
-    let meta_rows =
-        list_object_manifest_bundles(db, "org-1", "document", "doc-meta-child", 16).unwrap();
-    let meta_completed = complete_served_access_manifest_bundle(
-        &serde_json::from_str(&meta_rows[0].bundle_json).unwrap(),
-    )
-    .unwrap();
-    let verified_doc = verify_document_link_set_bundle(
-        db,
-        &DocumentBundleVerificationContext {
-            bundle: &meta_completed,
-            signer_public_key: &alice.author.signer_public_key,
-            target_container_path: &child_path_ev,
-            previous_manifest: None,
-            authorizing_paths: None,
-            principal_policies: None,
-            historical: false,
-            persist_checkpoint: false,
-            now_iso,
-        },
-    )
-    .unwrap();
-    assert_eq!(verified_doc.document_id, "doc-meta-child");
     let cp_ctr = get_access_manifest_checkpoint(db, "container", "org-1", "ctr-child")
         .unwrap()
         .unwrap();
@@ -227,7 +196,7 @@ fn create_container_refuses_an_answer_about_another_metadata_document() {
             json_resp(201, &answer)
         });
         let mut client = authed_mock_client(&mut http, &env.clock);
-        let mut lane = crate::sync::mutations::SyncLanePorts::new(
+        let mut lane = SyncLanePorts::new(
             &mut env.db,
             &mut client,
             &PureRustBulkCrypto,
@@ -296,13 +265,7 @@ fn share_user_and_group_revoke_and_tampered_ack_refusal() {
     let share_ack = {
         let mut client = authed_mock_client(&mut http, &env.clock);
         share_container(
-            &mut crate::sync::mutations::SyncLanePorts::new(
-                &mut env.db,
-                &mut client,
-                &crypto,
-                &mut rng,
-                &mut env.held,
-            ),
+            &mut SyncLanePorts::new(&mut env.db, &mut client, &crypto, &mut rng, &mut env.held),
             "ctr-root",
             root.writer_projection.clone(),
             &ContainerShareRecipient::User {
@@ -370,7 +333,7 @@ fn assert_tampered_share_ack_refused(
         json_resp(200, &ack)
     });
     let mut client = authed_mock_client(&mut http_bad, clock);
-    let mut lane = crate::sync::mutations::SyncLanePorts::new(db, &mut client, &crypto, rng, held);
+    let mut lane = SyncLanePorts::new(db, &mut client, &crypto, rng, held);
     let bad_err = share_container(
         &mut lane,
         "ctr-root",
@@ -462,8 +425,7 @@ fn verify_group_share_and_bob_revoke(
     });
     let revoked = {
         let mut client_rev = authed_mock_client(&mut http_rev, clock);
-        let mut lane =
-            crate::sync::mutations::SyncLanePorts::new(db, &mut client_rev, crypto, rng, held);
+        let mut lane = SyncLanePorts::new(db, &mut client_rev, crypto, rng, held);
         revoke_container(
             &mut lane,
             crate::sync::mutations::ContainerProjectionWire::from_wire(&shared_proj),

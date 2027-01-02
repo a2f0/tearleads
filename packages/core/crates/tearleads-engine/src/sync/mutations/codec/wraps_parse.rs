@@ -2,8 +2,6 @@
 //! stale-level/folder inspection, ancestor repair, and create adoption
 //! (`sync/mutations/{wraps,wraps_access,stale_levels,stale_document_folders,ancestor_repair,create_adoption*}.rs`).
 
-use std::fmt;
-
 use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet};
 
@@ -19,47 +17,6 @@ use crate::sync::mutations::projection_verify::{ContainerProjectionWire, Documen
 use crate::sync::steps::repair::step_repair_parse::parse_group_head;
 use crate::sync::transport::fields_parse::{req_epoch, req_str};
 use crate::sync::trust::principal_sync::ExpectedPrincipalHead;
-
-/// Borrowed wire view over a slice of verified container projections.
-#[derive(Clone, Copy)]
-#[repr(transparent)]
-pub struct ContainerProjectionSliceWire<'a>(&'a [Value]);
-
-impl fmt::Debug for ContainerProjectionSliceWire<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("ContainerProjectionSliceWire")
-            .field(&self.0.len())
-            .finish()
-    }
-}
-
-impl<'a> ContainerProjectionSliceWire<'a> {
-    /// Wraps a borrowed slice of container projection JSON values.
-    #[must_use]
-    pub const fn from_slice(raw: &'a [Value]) -> Self {
-        Self(raw)
-    }
-
-    /// Number of projections in this slice.
-    #[must_use]
-    pub const fn len(self) -> usize {
-        self.0.len()
-    }
-
-    /// Returns `true` when this slice contains no projections.
-    #[must_use]
-    pub const fn is_empty(self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// Iterates every container projection in this slice as a [`ContainerProjectionWire`].
-    pub fn iter(
-        self,
-    ) -> std::iter::Map<std::slice::Iter<'a, Value>, fn(&'a Value) -> ContainerProjectionWire<'a>>
-    {
-        self.0.iter().map(ContainerProjectionWire::from_wire)
-    }
-}
 
 /// Borrowed `(path, containerKeks)` arrays of matching non-empty length.
 #[derive(Clone, Copy)]
@@ -397,11 +354,11 @@ impl<'a> ContainerProjectionWire<'a> {
 }
 
 impl<'a> DocumentProjectionWire<'a> {
-    /// Returns the `authorizingContainerPaths` array as a typed slice view.
+    /// Iterates the paths in `authorizingContainerPaths`.
     #[inline(never)]
     pub(in crate::sync) fn authorizing_container_paths(
         self,
-    ) -> Result<ContainerProjectionSliceWire<'a>, SyncError> {
+    ) -> Result<impl Iterator<Item = ContainerProjectionWire<'a>>, SyncError> {
         let paths = self
             .as_raw()
             .get("authorizingContainerPaths")
@@ -409,7 +366,7 @@ impl<'a> DocumentProjectionWire<'a> {
             .ok_or_else(|| {
                 SyncError::protocol("doc projection missing authorizingContainerPaths")
             })?;
-        Ok(ContainerProjectionSliceWire(paths.as_slice()))
+        Ok(paths.iter().map(ContainerProjectionWire::from_wire))
     }
 
     /// Iterates every container path across `authorizingContainerPaths` and

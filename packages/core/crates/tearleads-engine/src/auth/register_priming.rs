@@ -9,7 +9,7 @@ use serde_json::Value;
 use zeroize::Zeroizing;
 
 use super::register::FoundingOrgBundle;
-use super::register_containers::BuiltContainerPlan;
+use super::register_containers::{BuiltContainerPlan, first_container_state};
 use super::register_documents::BuiltSeededDocument;
 use super::register_policies::BuiltPrincipalPolicy;
 use crate::sync::SyncError;
@@ -133,57 +133,37 @@ fn empty_policy_evidence() -> Value {
     }
 }
 
+/// The field `name` of a request that this install has just built.
+fn part<'a>(request: &'a Value, name: &str) -> Result<&'a Value, SyncError> {
+    request
+        .get(name)
+        .ok_or_else(|| SyncError::Protocol(format!("built create request has no {name}")))
+}
+
+fn text_part<'a>(request: &'a Value, name: &str) -> Result<&'a str, SyncError> {
+    part(request, name)?
+        .as_str()
+        .ok_or_else(|| SyncError::Protocol(format!("built create request has no text {name}")))
+}
+
 #[inline(never)]
 fn build_container_bundle_and_kek(
     organization_id: &str,
     plan: &BuiltContainerPlan,
     parent_key_epoch_id: Option<&str>,
 ) -> Result<(Value, Value), SyncError> {
-    let body = plan
-        .request_json
-        .get("body")
-        .ok_or_else(|| SyncError::protocol("built container plan missing request_json.body"))?;
-    let event = plan
-        .request_json
-        .get("event")
-        .ok_or_else(|| SyncError::protocol("built container plan missing request_json.event"))?;
-    let key_epoch = plan
-        .request_json
-        .get("keyEpoch")
-        .ok_or_else(|| SyncError::protocol("built container plan missing request_json.keyEpoch"))?;
-    let wraps = plan
-        .request_json
-        .get("wraps")
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::protocol("built container plan missing request_json.wraps"))?;
-    let event_hash = key_epoch
-        .get("createdByEventHash")
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            SyncError::protocol("built container plan missing keyEpoch.createdByEventHash")
-        })?;
-    let state_input = json_obj! {
-        "version": 1,
-        "containerId": &plan.container_id,
-        "organizationId": organization_id,
-        "epoch": 1,
-        "previousManifestHash": Value::Null,
-        "eventHash": event_hash,
-        "parentContainerId": body.get("parentContainerId").cloned().unwrap_or(Value::Null),
-        "parentManifestHash": body.get("parentManifestHash").cloned().unwrap_or(Value::Null),
-        "containerKeyEpochId": &plan.container_key_epoch_id,
-        "containerKeyPublicKey": body.get("containerKeyPublicKey").cloned().unwrap_or(Value::Null),
-        "systemSlot": &plan.system_slot,
-        "metadataDocumentId": body.get("metadataDocumentId").cloned().unwrap_or(Value::Null),
-        "directGrants": body.get("directGrants").cloned().unwrap_or_else(|| json_arr![]),
-        "referencedPrincipalHeads": body.get("referencedPrincipalHeads").cloned().unwrap_or_else(|| json_arr![]),
-        "referencedUserDeviceHeads": body.get("referencedUserDeviceHeads").cloned().unwrap_or_else(|| json_arr![]),
-    };
-    let derived = derive_container_manifest_from_state(&state_input)?;
+    let request = &plan.request_json;
+    let (body, key_epoch) = (part(request, "body")?, part(request, "keyEpoch")?);
+    let wraps = part(request, "wraps")?
+        .as_array()
+        .ok_or_else(|| SyncError::protocol("built create request has no list of wraps"))?;
+    let event_hash = text_part(key_epoch, "createdByEventHash")?;
+    let first_state = first_container_state(organization_id, &plan.container_id, event_hash, body);
+    let derived = derive_container_manifest_from_state(&first_state)?;
     let manifest_bundle = json_obj! {
         "event": json_obj! {
             "body": body,
-            "event": event,
+            "event": part(request, "event")?,
             "eventHash": event_hash,
         },
         "manifest": derived.manifest,
@@ -235,31 +215,16 @@ fn build_document_projection(
     target_plan: &BuiltContainerPlan,
     target_container_projection: &Value,
 ) -> Result<Value, SyncError> {
-    let body = doc
-        .base_create_json
-        .get("body")
-        .ok_or_else(|| SyncError::protocol("built seeded document missing body"))?;
-    let event = doc
-        .base_create_json
-        .get("event")
-        .ok_or_else(|| SyncError::protocol("built seeded document missing event"))?;
-    let mut bundle_obj = doc
-        .base_create_json
-        .get("contentKeyBundle")
-        .and_then(Value::as_object)
-        .cloned()
-        .ok_or_else(|| SyncError::protocol("built seeded document missing contentKeyBundle"))?;
-    bundle_obj.insert(
-        "documentId".to_owned(),
-        Value::String(doc.document_id.clone()),
-    );
-    let target_hash = bundle_obj
-        .get("targetHash")
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            SyncError::protocol("built seeded document contentKeyBundle missing targetHash")
-        })?
-        .to_owned();
+    let request = &doc.base_create_json;
+    let (body, event) = (part(request, "body")?, part(request, "event")?);
+    let mut key_bundle = part(request, "contentKeyBundle")?.clone();
+    let target_hash = text_part(&key_bundle, "targetHash")?.to_owned();
+    if let Some(fields) = key_bundle.as_object_mut() {
+        let _ = fields.insert(
+            "documentId".to_owned(),
+            Value::String(doc.document_id.clone()),
+        );
+    }
     let link_state = json_obj! {
         "version": 1,
         "documentId": &doc.document_id,
@@ -305,7 +270,7 @@ fn build_document_projection(
         "documentManifestContainerPaths": json_arr![target_path],
         "authorizingContainerPaths": json_arr![target_container_projection],
         "linkedContainerPublicPaths": json_arr![],
-        "contentKeyBundle": Value::Object(bundle_obj),
+        "contentKeyBundle": key_bundle,
         "documentKekTargets": document_kek_targets,
         "policyEvidence": empty_policy_evidence(),
     })
@@ -345,44 +310,40 @@ pub(super) fn build_primed_bootstrap_projections(
     push_primed_group_policy(&mut out, &bundle.admin_policy)?;
     push_primed_group_policy(&mut out, &bundle.member_policy)?;
 
-    let (root_bundle, root_kek) =
-        build_container_bundle_and_kek(organization_id, &bundle.root_container, None)?;
-    prime_container_with_docs(
-        &mut out,
-        organization_id,
-        &bundle.root_container,
+    let root = &bundle.root_container;
+    let (root_bundle, root_kek) = build_container_bundle_and_kek(organization_id, root, None)?;
+    let system = [
+        (
+            &bundle.org_meta_container,
+            [&bundle.org_meta_doc, &bundle.org_profile_doc],
+        ),
+        (
+            &bundle.roster_container,
+            [&bundle.roster_meta_doc, &bundle.roster_profile_doc],
+        ),
+    ];
+    let (path, keks) = (
         std::slice::from_ref(&root_bundle),
         std::slice::from_ref(&root_kek),
+    );
+    prime_container_with_docs(
+        &mut out,
+        organization_id,
+        root,
+        path,
+        keks,
         &[&bundle.root_meta_doc],
     )?;
-
-    let (org_meta_bundle, org_meta_kek) =
-        build_container_bundle_and_kek(organization_id, &bundle.org_meta_container, None)?;
-    prime_container_with_docs(
-        &mut out,
-        organization_id,
-        &bundle.org_meta_container,
-        &[org_meta_bundle],
-        &[org_meta_kek],
-        &[&bundle.org_meta_doc, &bundle.org_profile_doc],
-    )?;
-
-    let (roster_bundle, roster_kek) =
-        build_container_bundle_and_kek(organization_id, &bundle.roster_container, None)?;
-    prime_container_with_docs(
-        &mut out,
-        organization_id,
-        &bundle.roster_container,
-        &[roster_bundle],
-        &[roster_kek],
-        &[&bundle.roster_meta_doc, &bundle.roster_profile_doc],
-    )?;
+    for (plan, docs) in system {
+        let (manifest, kek) = build_container_bundle_and_kek(organization_id, plan, None)?;
+        prime_container_with_docs(&mut out, organization_id, plan, &[manifest], &[kek], &docs)?;
+    }
 
     for (plan, meta_doc, _) in &bundle.custom_containers {
         let (child_bundle, child_kek) = build_container_bundle_and_kek(
             organization_id,
             plan,
-            Some(&bundle.root_container.container_key_epoch_id),
+            Some(&root.container_key_epoch_id),
         )?;
         prime_container_with_docs(
             &mut out,

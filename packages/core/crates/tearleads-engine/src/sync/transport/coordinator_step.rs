@@ -3,8 +3,7 @@
 
 use crate::blobs::BlobStorePort;
 use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort, WebSocketFrame,
-    WebSocketPort,
+    ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort, WebSocketFrame, WebSocketPort,
 };
 use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::documents::{
@@ -22,6 +21,7 @@ use super::http::{SessionContext, SyncHttpClient};
 use super::realtime::RealtimeEffects;
 use crate::sync::SyncError;
 use crate::sync::documents::document_write::random_uuid_v4;
+use crate::sync::transport::lane_ports::PortTypes;
 
 /// The documents `d` whose edits may be sent. Those that were refused wait until a
 /// listing gives their user "write" again. It is unsigned, but this only asks.
@@ -50,7 +50,6 @@ impl SyncEngine {
         self.session = None;
         self.pause_gate.clear_parked();
         self.lane_failures.clear();
-        self.purge_hint_document_ids.clear();
         self.attachment_repair_document_ids.clear();
         self.restored_document_lane_ids.clear();
         self.held_citations.bundles.clear();
@@ -103,7 +102,10 @@ impl SyncEngine {
     /// Settles a lane whose run failed with `err`, backing it off for a retry. If the lane was
     /// woken in the meantime, neither `err` nor an earlier failure is true any more.
     pub fn settle_failed_lane(&mut self, key: &str, token: u64, now_ms: u64, err: &SyncError) {
-        if !self.scheduler.settle_failure(key, token, now_ms, true) {
+        if !self
+            .scheduler
+            .settle_failure(key, token, now_ms, err.asked_pause_ms())
+        {
             return self.clear_lane_failure(key);
         }
         self.record_lane_failure(key, err);
@@ -295,19 +297,14 @@ impl SyncEngine {
     ///
     /// # Errors
     /// Returns [`SyncError`] if logged out, or on SQLite or WebSocket send failure.
-    pub fn on_ws_frame<S, H, W, B, C, K, R>(
+    pub fn on_ws_frame<P: PortTypes, W, B>(
         &mut self,
-        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        deps: &mut SyncEngineDeps<'_, P, W, B>,
         frame: &WebSocketFrame,
     ) -> Result<RealtimeEffects, SyncError>
     where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
         W: WebSocketPort + ?Sized,
         B: BlobStorePort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
     {
         self.ensure_active()?;
         let ready = self.is_tree_ready();

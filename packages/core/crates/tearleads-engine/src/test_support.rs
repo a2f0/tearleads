@@ -50,12 +50,15 @@ mod attachments;
 #[path = "test_support_identity.rs"]
 mod identity;
 
+pub(crate) use self::identity::device_list_change;
+
 pub(crate) use self::attachments::{
     AttachmentBindingIds, AttachmentPlace, DirectContainerAuthFixture, blob_kek_targets_json,
     build_signed_attachment_summary_json,
 };
 pub(crate) use self::identity::{
-    test_signed_root_identity_json, test_signed_root_identity_pop, test_signed_user_identity_json,
+    peer_claim_signer, read_from_the_start, test_signed_root_identity_json,
+    test_signed_root_identity_pop, test_signed_user_identity_json,
 };
 
 pub(crate) struct FixedClock(pub(crate) u64);

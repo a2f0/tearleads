@@ -136,7 +136,7 @@ async function applyLiveSyncCredentials(
   origin: string,
 ): Promise<void> {
   const session = shell.session.snapshot;
-  const online = shell.network.online && shell.session.syncEnabled;
+  const online = isSyncOnline(shell);
   if (!session.isAuthenticated || !session.userId || !session.authToken) {
     installedSyncStateByClient.delete(engine);
     await engine
@@ -229,63 +229,68 @@ function isSyncStatusQuiet(status: EngineWasmSyncStatus): boolean {
   );
 }
 
-export async function waitForDiscoveryQuiet(
+function isSyncOnline({ network, session }: Tearleads): boolean {
+  return network.online && session.syncEnabled;
+}
+
+/**
+ * Waits for two polls in a row that find the engine quiet. False means the
+ * time ran out; an engine that no longer reports has nothing to wait for. One
+ * without a network only has to end its requests: what it has queued waits until
+ * the device is back.
+ */
+async function waitForQuietPolls(
   engine: EngineClient,
-  timeoutMs = 15_000,
+  timeoutMs: number,
+  isQuiet: (status: EngineWasmSyncStatus) => boolean,
+  beforePoll?: () => Promise<void>,
 ): Promise<boolean> {
   await flushEngineSyncControl(engine);
   const deadline = Date.now() + timeoutMs;
   let consecutiveQuiet = 0;
   while (Date.now() < deadline) {
+    await beforePoll?.();
     const res = await engine
       .dispatch({ method: "syncStatus" })
       .catch(() => null);
     if (res?.kind !== "syncStatus") {
       return true;
     }
-    const quiet =
-      res.status.pendingDocumentSyncs.length === 0 &&
-      res.status.discoveryHttpInFlight !== true &&
-      res.status.rootRefreshInProgress !== true;
-    if (quiet) {
-      consecutiveQuiet += 1;
-      if (consecutiveQuiet >= 2) {
-        return true;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    } else {
-      consecutiveQuiet = 0;
-      await new Promise((resolve) => setTimeout(resolve, 25));
+    const { status } = res;
+    const shell = shellByClient.get(engine);
+    const hasEnded =
+      shell && !isSyncOnline(shell)
+        ? status.pendingHttpRequestId === null &&
+          !status.activeHttpRequestIds?.length
+        : isQuiet(status);
+    consecutiveQuiet = hasEnded ? consecutiveQuiet + 1 : 0;
+    if (consecutiveQuiet >= 2) {
+      return true;
     }
+    await new Promise((resolve) => setTimeout(resolve, 25));
   }
   return false;
 }
 
-export async function waitForEngineIdle(
+export function waitForDiscoveryQuiet(
+  engine: EngineClient,
+  timeoutMs = 15_000,
+): Promise<boolean> {
+  return waitForQuietPolls(
+    engine,
+    timeoutMs,
+    (status) =>
+      status.pendingDocumentSyncs.length === 0 &&
+      status.discoveryHttpInFlight !== true &&
+      status.rootRefreshInProgress !== true,
+  );
+}
+
+export function waitForEngineIdle(
   engine: EngineClient,
   timeoutMs = 20_000,
 ): Promise<boolean> {
-  await flushEngineSyncControl(engine);
-  const deadline = Date.now() + timeoutMs;
-  let consecutiveQuiet = 0;
-  while (Date.now() < deadline) {
-    await flushEngineSyncControl(engine);
-    const res = await engine
-      .dispatch({ method: "syncStatus" })
-      .catch(() => null);
-    if (res?.kind !== "syncStatus") {
-      return true;
-    }
-    if (isSyncStatusQuiet(res.status)) {
-      consecutiveQuiet += 1;
-      if (consecutiveQuiet >= 2) {
-        return true;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    } else {
-      consecutiveQuiet = 0;
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-  }
-  return false;
+  return waitForQuietPolls(engine, timeoutMs, isSyncStatusQuiet, () =>
+    flushEngineSyncControl(engine),
+  );
 }

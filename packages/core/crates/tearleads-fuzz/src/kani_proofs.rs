@@ -16,8 +16,8 @@ use tearleads_client::backup::header::{
     encode_backup_file_header, parse_backup_chunk_header, parse_backup_file_header,
 };
 use tearleads_core::canonical::compare_canonical_strings;
+use tearleads_core::dates::{unix_days_to_ymd, ymd_to_unix_days};
 use tearleads_core::transparency::largest_power_of_two_less_than;
-use tearleads_viewmodels::documents::iso_date::{unix_days_to_ymd, ymd_to_unix_days};
 
 /// Proves Merkle split power-of-two bounds for every `u64` tree size.
 ///
@@ -173,10 +173,10 @@ pub fn prove_backup_chunk_header_and_iv_injectivity(
 }
 
 /// Proves `unix_days_to_ymd` does not overflow on the supplied input and emits
-/// a valid Gregorian month/day. Under Kani, `kani_unix_days_to_ymd_clamping_and_span`
-/// checks both clamping tails (`i64::MIN..=-784_352_000_000` and
-/// `784_350_000_000..=i64::MAX`) plus the civil span `-1_000_000..=3_000_000`,
-/// while Bolero samples arbitrary `i64` values across the full 64-bit domain.
+/// a valid Gregorian month/day. Under Kani, `kani_unix_days_to_ymd_saturation_and_span`
+/// checks the days that are too late to shift (`i64::MAX - 719_468..=i64::MAX`), the
+/// first one, and the civil span `-1_000_000..=3_000_000`, while Bolero samples
+/// arbitrary `i64` values across the full 64-bit domain.
 ///
 /// # Panics
 /// Panics if month/day bounds are violated.
@@ -191,7 +191,7 @@ pub fn prove_unix_days_to_ymd_valid_output(days: i64) {
 ///
 /// # Panics
 /// Panics if the Gregorian roundtrip bijection fails.
-pub fn prove_gregorian_ymd_bijection(year: i32, month: u32, day: u32) {
+pub fn prove_gregorian_ymd_bijection(year: i64, month: u32, day: u32) {
     let unix = ymd_to_unix_days(year, month, day);
     assert_eq!(unix_days_to_ymd(unix), (year, month, day));
 }
@@ -240,22 +240,18 @@ mod kani_harnesses {
 
     #[kani::proof]
     #[kani::unwind(4)]
-    fn kani_unix_days_to_ymd_clamping_and_span() {
-        const MIN_SAFE_UNIX_DAYS: i64 = -784_352_000_000;
-        const MAX_SAFE_UNIX_DAYS: i64 = 784_350_000_000;
+    fn kani_unix_days_to_ymd_saturation_and_span() {
+        const FIRST_SATURATED: i64 = i64::MAX - 719_468;
         let days: i64 = kani::any();
-        // Symbolically verify both clamping tails (`i64::MIN..=MIN_SAFE` and
-        // `MAX_SAFE..=i64::MAX`) plus a 10,900+ year civil span spanning BCE
-        // negative eras through 9999-12-31 while keeping CBMC 64-bit signed
-        // division tractable. Full arbitrary `i64` values (including the
-        // intermediate astronomical tails) are sampled by Bolero.
+        // Symbolically verify the saturated tail and the first day, plus a 10,900+
+        // year civil span spanning BCE negative eras through 9999-12-31, while
+        // keeping CBMC 64-bit signed division tractable. Bolero samples every other
+        // `i64`.
         kani::assume(
-            days <= MIN_SAFE_UNIX_DAYS
-                || days >= MAX_SAFE_UNIX_DAYS
-                || (-1_000_000..=3_000_000).contains(&days),
+            days == i64::MIN || days >= FIRST_SATURATED || (-1_000_000..=3_000_000).contains(&days),
         );
-        kani::cover!(days <= MIN_SAFE_UNIX_DAYS, "reaches lower clamping tail");
-        kani::cover!(days >= MAX_SAFE_UNIX_DAYS, "reaches upper clamping tail");
+        kani::cover!(days == i64::MIN, "reaches the first day");
+        kani::cover!(days >= FIRST_SATURATED, "reaches the saturated tail");
         kani::cover!(
             (-1_000_000..=3_000_000).contains(&days),
             "reaches civil calendar span"
@@ -266,7 +262,7 @@ mod kani_harnesses {
     #[kani::proof]
     #[kani::unwind(4)]
     fn kani_gregorian_ymd_bijection() {
-        let year: i32 = kani::any();
+        let year: i64 = kani::any();
         let month: u32 = kani::any();
         let day: u32 = kani::any();
         kani::assume((1..=9999).contains(&year));
@@ -278,7 +274,7 @@ mod kani_harnesses {
 
 #[cfg(test)]
 mod tests {
-    use tearleads_viewmodels::documents::iso_date::{format_ymd_iso, parse_iso_ymd};
+    use tearleads_core::dates::{format_ymd_iso, parse_iso_ymd};
 
     use super::*;
 
@@ -382,7 +378,7 @@ mod tests {
             .with_type::<(i64, u16, u8, u8)>()
             .for_each(|(days, y, m, d)| {
                 prove_unix_days_to_ymd_valid_output(*days);
-                let year = i32::from((*y % 9999) + 1);
+                let year = i64::from((*y % 9999) + 1);
                 let month = u32::from((*m % 12) + 1);
                 let day = u32::from((*d % 28) + 1);
                 prove_gregorian_ymd_bijection(year, month, day);

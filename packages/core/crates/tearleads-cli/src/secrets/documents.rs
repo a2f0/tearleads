@@ -10,6 +10,7 @@ use crate::secrets::{
     MatrixSecretsFile, MatrixSecretsFileContent, MatrixSecretsOutputContent,
     MatrixSecretsOutputFile,
 };
+use crate::sync_transfer_doc_read::PulledDocumentSnapshot;
 
 /// Document kind for `.env` files.
 pub(crate) const ENV_FILE_DOCUMENT_KIND: &str = "env_file";
@@ -53,21 +54,6 @@ pub(crate) struct RestoreDocumentSpec {
 
 tearleads_core::debug_fields! { |it| RestoreDocumentSpec {
     folder_id, kind, fields_count = it.fields.len(), rows_count = it.rows.len(), source_id
-} }
-
-/// Snapshot of a pulled document needed by matrix-secrets export.
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct ExportSecretDocument {
-    /// Document kind (`env_file`, `passcode`, etc.).
-    pub(crate) kind: String,
-    /// Projected structured fields.
-    pub(crate) fields: BTreeMap<String, String>,
-    /// Ordered row maps.
-    pub(crate) rows: Vec<BTreeMap<String, String>>,
-}
-
-tearleads_core::debug_fields! { |it| ExportSecretDocument {
-    kind, fields_count = it.fields.len(), rows_count = it.rows.len()
 } }
 
 /// Result of converting a synced Tearleads document into an exported secret file.
@@ -163,7 +149,7 @@ fn build_file_passcode(
 
 /// Converts a synced document back into an output file (or skipped/problem).
 #[must_use]
-pub(crate) fn secret_file_from_document(doc: &ExportSecretDocument) -> SecretFileResult {
+pub(crate) fn secret_file_from_document(doc: &PulledDocumentSnapshot) -> SecretFileResult {
     if doc.kind == ENV_FILE_DOCUMENT_KIND {
         return env_file_from_document(doc);
     }
@@ -173,7 +159,7 @@ pub(crate) fn secret_file_from_document(doc: &ExportSecretDocument) -> SecretFil
     SecretFileResult::NotAFile
 }
 
-fn env_file_from_document(doc: &ExportSecretDocument) -> SecretFileResult {
+fn env_file_from_document(doc: &PulledDocumentSnapshot) -> SecretFileResult {
     let name = doc
         .fields
         .get(ENV_FILE_NAME_FIELD)
@@ -225,7 +211,7 @@ fn decode_whitespace_tolerant_canonical_base64(text: &str) -> Option<Vec<u8>> {
     decode_canonical_base64(&compact)
 }
 
-fn passcode_file_from_document(doc: &ExportSecretDocument) -> SecretFileResult {
+fn passcode_file_from_document(doc: &PulledDocumentSnapshot) -> SecretFileResult {
     let contents_row = doc.rows.iter().find(|row| {
         matches!(
             row.get(PASSCODE_ATTRIBUTE_NAME_FIELD).map(String::as_str),

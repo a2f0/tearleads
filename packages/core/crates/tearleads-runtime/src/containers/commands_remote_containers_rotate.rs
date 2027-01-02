@@ -4,7 +4,7 @@ use serde_json::Value;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::mutations::{
-    ContainerMutationAck, ContainerRotationAck, PinnedReciteScope,
+    ContainerMutationAck, ContainerRotationAck, PinnedReciteScope, SyncLanePorts,
     recite_pinned_descendants_best_effort, revoke_container, rotation_changed_ids,
 };
 
@@ -51,7 +51,7 @@ pub(crate) fn execute_revoke<H: EngineHostCallbacks>(
     projection: &Value,
     initial_kek_count: usize,
 ) -> Result<(Value, Vec<&'static str>, MutationCacheUpdate), SyncError> {
-    let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
+    let mut lane = SyncLanePorts::new(
         env.storage,
         env.client,
         &PureRustBulkCrypto,

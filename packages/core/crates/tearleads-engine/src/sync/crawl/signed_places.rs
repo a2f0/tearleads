@@ -2,7 +2,7 @@
 //! did not have where the user wrote it. The rule is in `repos::typed_places`.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_client::repos::typed_places::{
@@ -25,6 +25,7 @@ use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
 use crate::sync::transport::http::SyncHttpClient;
+use crate::sync::transport::lane_ports::PortTypes;
 
 /// Appends every parsed reader grant as quoted `"<type>:<id>"` JSON entries into `out`.
 #[inline(never)]
@@ -344,14 +345,7 @@ where
     Ok((!waits).then_some((folder, is_cached)))
 }
 
-impl<S, H, K, C, R> MutationPorts<'_, '_, S, H, K, C, R>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+impl<P: PortTypes> MutationPorts<'_, '_, P> {
     /// Returns the local document id for `document_id` if present locally so
     /// callers skip place parsing when no local note exists.
     pub(in crate::sync) fn moved_note_local_id(

@@ -1,35 +1,39 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use super::auth_device_enrollment_tests::{make_session, new_install};
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::device_enrollments::get_pending_personal_org_rotation;
+use tearleads_client::repos::identity_pins::get_user_device_chain_checkpoint;
 use tearleads_core::canonical::StringMap;
+use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::device::progress::{ChainDevice, HeldSigningKey, UserDeviceChain};
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
+use zeroize::Zeroizing;
 
 use super::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
+use crate::auth::device_chain_read_step::DeviceChainReadStep;
 use crate::auth::device_enrollment::{
     DeviceEnrollmentOutcome, EnrollUserDeviceInput, RootKeyMaterial, enroll_user_device,
     fetch_optional_verified_device_chain, self_pin_root_identity,
 };
 use crate::auth::device_keys::{
-    AuthorDeviceStateInput, AuthoredDeviceSpec, DevicePublicKeys, DeviceStateSigner,
-    PreviousChainContext, author_user_device_state, generate_user_device_keys,
+    AuthorDeviceStateInput, DevicePublicKeys, DeviceStateSigner, PreviousChainContext,
+    author_user_device_state, generate_user_device_keys,
 };
-use crate::auth::device_management::{
-    DeviceMutationActor, RemoveUserDeviceInput, remove_user_device,
-};
+use crate::auth::device_management::{DeviceFieldUpdate, DeviceMutationActor, remove_user_device};
 use crate::auth::device_pairing::{
     DevicePairingPollOutcome, InitiatorPairingState, poll_device_pairing, start_device_pairing,
 };
-use crate::auth::fetch_optional_verified_device_chain_unpersisted;
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::SyncError;
 use crate::sync::device_chain::USER_DEVICE_CHAIN_PAGE_LIMIT;
-use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::http::SyncHttpClient;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
+use crate::sync::verified_read::run_verified_read;
+use crate::sync::{SyncError, hex_lower};
+use crate::test_support::device_list_change;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 const ORIGIN: &str = "https://api.tearleads.test";
@@ -63,15 +67,6 @@ fn fetch_chain<H: HttpPort>(
     )
 }
 
-fn make_session(user_id: &str) -> SessionContext {
-    SessionContext {
-        user_id: user_id.to_owned(),
-        token: "tok-pin-edge".to_owned(),
-        issued_at_ms: 1_765_000_000_000,
-        login_ws_ticket: None,
-    }
-}
-
 fn author_genesis(
     rng: &mut TestRng,
     uid: &str,
@@ -82,31 +77,13 @@ fn author_genesis(
     crate::auth::device_keys::GeneratedDeviceKeys,
 ) {
     let dev = generate_user_device_keys(rng).unwrap();
-    let add = AuthoredDeviceSpec {
-        device_id: &dev.device_id,
-        signing_public_key: &dev.signing_public_key,
-        encapsulation_public_key: &dev.encapsulation_public_key,
-        label: Some("Primary"),
-        descriptor: None,
-    };
-    let empty_labels = StringMap::new();
     let bundle = author_user_device_state(
         &PureRustBulkCrypto,
         rng,
         &AuthorDeviceStateInput {
-            user_id: uid,
-            root_signing_public_key: &root.signing_public_key,
-            root_recovery_public_key: &root.recovery_public_key,
-            previous: None,
-            add_devices: &[add],
-            remove_device_ids: &[],
-            update_device_labels: &empty_labels,
-            update_device_descriptors: &StringMap::new(),
-            key_epoch_secrets: &[*secret],
-            signer: DeviceStateSigner::Root {
-                signing_secret_key: &root.signing_secret_key,
-            },
-            signed_at: NOW,
+            add_devices: &[dev.as_new_device(Some("Primary"), None)],
+            key_epoch_secrets: &[Zeroizing::new(*secret)],
+            ..AuthorDeviceStateInput::signed_by_root(uid, root, NOW)
         },
     )
     .unwrap();
@@ -115,14 +92,8 @@ fn author_genesis(
 
 #[test]
 fn device_chain_fetch_refuses_unpinned_root_identity() {
-    let dir = TempTestDir::new("auth-unpinned-root");
-    let (mut db, mut rng, clock) = (
-        open_chacha_db(&dir, "unpinned.db", 0x81),
-        TestRng(81),
-        FixedClock(1_765_000_000_000),
-    );
+    let (_dir, mut db, mut rng, clock, root) = new_install("auth-unpinned-root", 81);
     let uid = "10101010-1010-4010-8010-101010101010";
-    let root = gen_root_keys(&mut rng);
     let (genesis, _) = author_genesis(&mut rng, uid, &root, &[0x11; 32]);
     let mut http = ScriptedHttp::new(vec![json_resp(
         200,
@@ -190,31 +161,57 @@ fn device_chain_fetch_refuses_mismatched_root_identity_pin() {
         err,
         SyncError::Repo(RepoError::EquivocationDetected(_))
     ));
-    let err_pair = fetch_optional_verified_device_chain_unpersisted(
-        &mut db,
-        &mut client,
+    let mut joining = DeviceChainReadStep::before_joining(
         uid,
         &root_b.signing_public_key,
         &root_b.recovery_public_key,
-        NOW,
-    )
-    .unwrap_err();
+    );
+    let err_pair = run_verified_read(&mut joining, &mut db, &mut client, NOW).unwrap_err();
     assert!(matches!(
         err_pair,
         SyncError::Repo(RepoError::EquivocationDetected(_))
     ));
 }
 
+/// Joining can still fail after the read, and the install must not keep anything then.
+#[test]
+fn a_read_before_joining_stores_nothing() {
+    let (_dir, mut db, mut rng, clock, root) = new_install("auth-read-before-joining", 84);
+    let uid = "21212121-2121-4121-8121-212121212121";
+    let (genesis, _) = author_genesis(&mut rng, uid, &root, &[0x22; 32]);
+    let page = json!({
+        "head": { "userId": uid, "version": 1, "stateHash": genesis.state_hash },
+        "links": [genesis.bundle_json["link"].clone()],
+    });
+    let mut http = ScriptedHttp::new(vec![json_resp(200, &page), json_resp(200, &page)]);
+    let mut client = SyncHttpClient::new(ORIGIN, &mut http, &clock).unwrap();
+    client.set_session(make_session(uid)).unwrap();
+    let signing_fp = hex_lower(&sha256_bytes(&root.signing_public_key));
+    let recovery_fp = hex_lower(&sha256_bytes(&root.recovery_public_key));
+    let stored = |db: &mut _| {
+        get_user_device_chain_checkpoint(db, ORIGIN, uid, &signing_fp, &recovery_fp)
+            .unwrap()
+            .map(|checkpoint| checkpoint.version)
+    };
+
+    let mut joining = DeviceChainReadStep::before_joining(
+        uid,
+        &root.signing_public_key,
+        &root.recovery_public_key,
+    );
+    let read = run_verified_read(&mut joining, &mut db, &mut client, NOW).unwrap();
+    assert_eq!(read.unwrap().checkpoint.version, 1);
+    assert_eq!(stored(&mut db), None);
+
+    pin_root(&mut db, uid, &root);
+    let _ = fetch_chain(&mut db, &mut client, uid, &root).unwrap();
+    assert_eq!(stored(&mut db), Some(1));
+}
+
 #[test]
 fn device_chain_fetch_verifies_signatures_before_structural_error() {
-    let dir = TempTestDir::new("auth-sig-order");
-    let (mut db, mut rng, clock) = (
-        open_chacha_db(&dir, "sig-order.db", 0x83),
-        TestRng(83),
-        FixedClock(1_765_000_000_000),
-    );
+    let (_dir, mut db, mut rng, clock, root) = new_install("auth-sig-order", 83);
     let uid = "30303030-3030-4030-8030-303030303030";
-    let root = gen_root_keys(&mut rng);
     pin_root(&mut db, uid, &root);
     let (genesis, _) = author_genesis(&mut rng, uid, &root, &[0x44; 32]);
     let mut forged_link1 = genesis.bundle_json["link"].clone();
@@ -280,30 +277,23 @@ fn build_multi_link_chain(
         key_epoch_fingerprints: vec![prev.head_state.user_encryption_key_fingerprint.clone()],
     };
     for ver in 2..=total_links {
-        let mut updates = StringMap::new();
-        updates.insert(dev.device_id.clone(), Some(format!("D-{ver}")));
+        let label = DeviceFieldUpdate::Label(Some(format!("D-{ver}")));
         let next = author_user_device_state(
             &PureRustBulkCrypto,
             rng,
             &AuthorDeviceStateInput {
-                user_id: uid,
-                root_signing_public_key: &root.signing_public_key,
-                root_recovery_public_key: &root.recovery_public_key,
                 previous: Some(PreviousChainContext {
                     chain: &chain,
                     head_state: &prev.head_state,
                     device_public_keys: &pub_keys,
                 }),
-                add_devices: &[],
-                remove_device_ids: &[],
-                update_device_labels: &updates,
-                update_device_descriptors: &StringMap::new(),
-                key_epoch_secrets: &[secret],
+                update_field: Some((&dev.device_id, &label)),
+                key_epoch_secrets: &[Zeroizing::new(secret)],
                 signer: DeviceStateSigner::Device {
                     device_id: &dev.device_id,
                     signing_secret_key: &dev.signing_secret_key,
                 },
-                signed_at: NOW,
+                ..AuthorDeviceStateInput::signed_by_root(uid, root, NOW)
             },
         )
         .unwrap();
@@ -317,14 +307,8 @@ fn build_multi_link_chain(
 
 #[test]
 fn device_chain_fetch_paginates_across_multiple_after_version_pages() {
-    let dir = TempTestDir::new("auth-chain-paging");
-    let (mut db, mut rng, clock) = (
-        open_chacha_db(&dir, "paging.db", 0x84),
-        TestRng(84),
-        FixedClock(1_765_000_000_000),
-    );
+    let (_dir, mut db, mut rng, clock, root) = new_install("auth-chain-paging", 84);
     let uid = "40404040-4040-4040-8040-404040404040";
-    let root = gen_root_keys(&mut rng);
     pin_root(&mut db, uid, &root);
     let total_links = USER_DEVICE_CHAIN_PAGE_LIMIT + 2;
     let (links, head_hash) = build_multi_link_chain(&mut rng, uid, &root, total_links);
@@ -432,14 +416,8 @@ fn device_removal_preserves_pending_org_rotation_marker_on_non_conflict_failure(
         &mut c1,
         &PureRustBulkCrypto,
         &mut rng,
-        &RemoveUserDeviceInput {
-            user_id: uid,
-            root_signing_public_key: &root.signing_public_key,
-            root_recovery_public_key: &root.recovery_public_key,
-            actor: DeviceMutationActor::Root(&root),
-            target_device_id: &dev2_id,
-            now_iso: NOW,
-        },
+        &device_list_change(uid, &root, DeviceMutationActor::Root(&root), NOW),
+        &dev2_id,
     )
     .unwrap_err();
     assert!(matches!(err, SyncError::HttpStatus(http) if http.status == 500));

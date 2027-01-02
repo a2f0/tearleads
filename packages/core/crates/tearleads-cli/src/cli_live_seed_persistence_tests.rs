@@ -30,7 +30,8 @@ use tearleads_engine::auth::device_enrollment::{
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::deterministic::{derive_stable_document_id, seed_folder_id};
 use tearleads_engine::sync::mutations::{
-    ContainerMutationAuthor, ContainerMutationContext, MoveMode, create_container, move_container,
+    ContainerMutationAuthor, ContainerMutationContext, MoveMode, SyncLanePorts, create_container,
+    move_container,
 };
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::NativeClock;
@@ -38,9 +39,10 @@ use tearleads_host::targets::TargetName;
 
 use crate::cli_live_keepass_auth_tests::{LiveOriginHttpFactory, TempDir, unique_phrase};
 use crate::io_ctx::{derive_identity_from_phrase, with_authenticated_session};
-use crate::runner::run_cli;
 use crate::sync_transfer::{ResolvePersonalAccountParams, resolve_personal_account};
-use crate::test_support::{MockIo, argv, empty_env, write_seed_dataset};
+use crate::test_support::{
+    MockIo, empty_env, run_on, run_stdout, run_with_secret, write_seed_dataset,
+};
 use crate::trace::Tracer;
 
 fn write_collab_seed_dataset(dir: &std::path::Path, seed_phrase: &str) {
@@ -111,26 +113,24 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
     let ds1 = tmp.0.join("ds1");
     write_collab_seed_dataset(&ds1, &phrase1);
     let ds1_s = ds1.to_string_lossy().into_owned();
-    let mut reg1 = MockIo::with_secret(&phrase1);
-    run_cli(
-        &argv(&["register", "--label", "persist", "--accept-terms"]),
+    let _ = run_with_secret(
         &mut env,
-        &mut reg1,
+        &phrase1,
+        &["register", "--label", "persist", "--accept-terms"],
     )
     .expect("register persist");
 
-    let mut run1 = MockIo::new();
-    run_cli(
-        &argv(&[
+    let run1 = run_on(
+        &mut env,
+        MockIo::new(),
+        &[
             "seed",
             "--roster",
             "--accept-terms",
             "--dataset-dir",
             &ds1_s,
             "--trace",
-        ]),
-        &mut env,
-        &mut run1,
+        ],
     )
     .expect("seed --roster run 1");
     let count_sign_ins = |io: &MockIo| {
@@ -147,18 +147,17 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
         run1.stderr.join("\n")
     );
 
-    let mut run2 = MockIo::new();
-    run_cli(
-        &argv(&[
+    let run2 = run_on(
+        &mut env,
+        MockIo::new(),
+        &[
             "seed",
             "--roster",
             "--accept-terms",
             "--dataset-dir",
             &ds1_s,
             "--trace",
-        ]),
-        &mut env,
-        &mut run2,
+        ],
     )
     .expect("seed --roster run 2");
     assert!(run2.stdout_str().contains("0 new member lines"));
@@ -187,41 +186,29 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
     let ds2 = tmp.0.join("ds2");
     write_collab_seed_dataset(&ds2, &phrase2);
     let ds2_s = ds2.to_string_lossy().into_owned();
-    let mut reg2 = MockIo::with_secret(&phrase2);
-    run_cli(
-        &argv(&["register", "--label", "moved", "--accept-terms"]),
+    let _ = run_with_secret(
         &mut env,
-        &mut reg2,
+        &phrase2,
+        &["register", "--label", "moved", "--accept-terms"],
     )
     .expect("register moved");
-    let mut plain_io = MockIo::new();
-    run_cli(
-        &argv(&["seed", "--dataset-dir", &ds2_s]),
-        &mut env,
-        &mut plain_io,
-    )
-    .expect("plain seed");
+    let _ = run_stdout(&mut env, &["seed", "--dataset-dir", &ds2_s]).expect("plain seed");
     let sec_dir = tmp.0.join("archive-src");
     fs::create_dir_all(&sec_dir).expect("mkdir archive-src");
     fs::write(sec_dir.join("a.env"), "K=V\n").expect("write a.env");
     let sec_s = sec_dir.to_string_lossy().into_owned();
-    let mut arch_io = MockIo::new();
-    run_cli(
-        &argv(&["restore-matrix-secrets", &sec_s, "--name", "Archive"]),
+    let _ = run_stdout(
         &mut env,
-        &mut arch_io,
+        &["restore-matrix-secrets", &sec_s, "--name", "Archive"],
     )
     .expect("create Archive folder");
 
     let derived2 = derive_identity_from_phrase(&phrase2).expect("derive moved");
     let now_ms = i64::try_from(env.clock.now_ms()).unwrap_or(i64::MAX);
     let now_iso = env.clock.now_iso();
-    let mut mv_store = NativeAccountStore::open_ephemeral(
-        TargetName::Production,
-        &derived2.signing_fingerprint,
-        now_ms,
-    )
-    .expect("open ephemeral store");
+    let mut mv_store = derived2
+        .open_memory_store(TargetName::Production, now_ms)
+        .expect("open ephemeral store");
     let mut mv_io = MockIo::new();
     let tracer = Tracer::disabled();
     with_authenticated_session(
@@ -260,7 +247,7 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
             let mut known_keks = acct.sync.executor.known_container_keks().clone();
             let mut held_citations = std::mem::take(&mut acct.sync.held_citations);
             let ctx = acct.sync.executor.mutation_context(&now_iso);
-            let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
+            let mut lane = SyncLanePorts::new(
                 mv_store.db_mut(),
                 client,
                 &PureRustBulkCrypto,
@@ -283,17 +270,16 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
     .expect("move Family into Archive");
     mv_store.close_now();
 
-    let mut roster_after_move = MockIo::new();
-    run_cli(
-        &argv(&[
+    let roster_after_move = run_on(
+        &mut env,
+        MockIo::new(),
+        &[
             "seed",
             "--roster",
             "--accept-terms",
             "--dataset-dir",
             &ds2_s,
-        ]),
-        &mut env,
-        &mut roster_after_move,
+        ],
     )
     .expect("seed --roster after moving folder must succeed");
     assert!(
@@ -307,12 +293,9 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
     // 3. Enroll a real device and create a child container signed with canonical
     //    `device:<deviceId>:<stateHash>` (matching web/desktop/mobile app writes).
     //    `tearleads ls` and `tearleads seed --roster` must verify it cleanly.
-    let mut dev_store = NativeAccountStore::open_ephemeral(
-        TargetName::Production,
-        &derived2.signing_fingerprint,
-        now_ms,
-    )
-    .expect("open ephemeral device store");
+    let mut dev_store = derived2
+        .open_memory_store(TargetName::Production, now_ms)
+        .expect("open ephemeral device store");
     let mut dev_io = MockIo::new();
     let device_folder_id: String = with_authenticated_session(
         &mut env,
@@ -388,7 +371,7 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
                 signed_access_sink: None,
                 now_iso: &now_iso,
             };
-            let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
+            let mut lane = SyncLanePorts::new(
                 dev_store.db_mut(),
                 client,
                 &PureRustBulkCrypto,
@@ -410,26 +393,22 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
     .expect("create enrolled-device-signed container");
     dev_store.close_now();
 
-    let mut ls_after_dev = MockIo::new();
-    run_cli(&argv(&["ls"]), &mut env, &mut ls_after_dev)
-        .expect("ls must verify enrolled-device-signed container");
+    let ls_after_dev =
+        run_stdout(&mut env, &["ls"]).expect("ls must verify enrolled-device-signed container");
     assert!(
-        ls_after_dev.stdout_str().contains(&device_folder_id),
-        "expected device folder {device_folder_id} in ls output:\n{}",
-        ls_after_dev.stdout_str()
+        ls_after_dev.contains(&device_folder_id),
+        "expected device folder {device_folder_id} in ls output:\n{ls_after_dev}"
     );
 
-    let mut seed_after_dev = MockIo::new();
-    run_cli(
-        &argv(&[
+    let _ = run_stdout(
+        &mut env,
+        &[
             "seed",
             "--roster",
             "--accept-terms",
             "--dataset-dir",
             &ds2_s,
-        ]),
-        &mut env,
-        &mut seed_after_dev,
+        ],
     )
     .expect("seed --roster must verify enrolled-device-signed container");
 }

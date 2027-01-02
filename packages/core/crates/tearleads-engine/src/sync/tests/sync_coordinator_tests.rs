@@ -1,9 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::json;
-use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketFrame,
-};
+use tearleads_client::ports::WebSocketFrame;
 use tearleads_client::repos::containers::{get_container, upsert_container};
 use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::history::{HistoryUpdateState, list_history_tail_updates};
@@ -26,6 +24,7 @@ use crate::sync::coordinator::{
 };
 use crate::sync::coordinator_lanes::{SyncLaneKind, SyncLaneScheduler};
 use crate::sync::http::{LoginWsTicket, SessionContext};
+use crate::sync::transport::lane_ports::{PortTypes, Ports};
 use crate::test_support::{
     FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container, seed_document_stub,
 };
@@ -37,18 +36,10 @@ pub(crate) struct RecordingExecutor {
     pub(crate) fail_doc_id: Option<String>,
 }
 
-impl<S, H, B, C, K, R> SyncLaneExecutor<S, H, B, C, K, R> for RecordingExecutor
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    B: BlobStorePort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+impl<P: PortTypes, B: BlobStorePort + ?Sized> SyncLaneExecutor<P, B> for RecordingExecutor {
     fn sync_document(
         &mut self,
-        _ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        _ports: SyncLanePorts<'_, '_, P>,
         target: DocumentSyncTarget<'_>,
     ) -> Result<(), SyncError> {
         if self.fail_doc_id.as_deref() == Some(target.document_id.as_str()) {
@@ -67,7 +58,7 @@ where
 
     fn sync_attachments(
         &mut self,
-        _ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        _ports: SyncLanePorts<'_, '_, P>,
         _blob_store: &mut B,
         target: AttachmentSyncTarget<'_>,
     ) -> Result<(), SyncError> {
@@ -123,7 +114,7 @@ fn a_folder_whose_name_document_was_corrected_is_asked_for_again() {
     engine.request_metadata_document_sync("ctr".to_owned(), "meta-listed".to_owned());
 
     let mut exec = RecordingExecutor::default();
-    let mut deps = SyncEngineDeps {
+    let mut deps: SyncEngineDeps<'_, Ports<_, _, _, _, _>, _, _> = SyncEngineDeps {
         storage: &mut db,
         http: &mut ScriptedHttp::new(Vec::new()),
         ws: &mut MockWs::new(),
@@ -157,7 +148,7 @@ fn a_structural_lane_that_keeps_failing_waits_alone_and_goes_first_when_due() {
         while let Some(lane) = lanes.admit_next(now_ms) {
             if lane.kind == SyncLaneKind::LocalIntents {
                 assert_eq!(started.len(), 0, "{now_ms} ms: it goes first");
-                let _ = lanes.settle_failure(&lane.key, lane.token, now_ms, true);
+                let _ = lanes.settle_failure(&lane.key, lane.token, now_ms, None);
                 tries.push(now_ms);
             } else {
                 lanes.settle_success(&lane.key, lane.token);
@@ -307,15 +298,15 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
         fail_doc_id: Some("doc-a".to_owned()),
     };
 
-    let mut deps = SyncEngineDeps {
-        storage: &mut db,
-        http: &mut http,
-        ws: &mut ws,
-        blob_store: &mut blob_store,
-        crypto: &crypto,
-        clock: &clock,
-        rng: &mut rng,
-    };
+    let mut deps = SyncEngineDeps::new(
+        &mut db,
+        &mut http,
+        &mut ws,
+        &mut blob_store,
+        &crypto,
+        &clock,
+        &mut rng,
+    );
     engine.on_local_tree_hydrated(&mut deps).unwrap();
 
     // Tick 1: StructuralBarrier MUST run ContainerDocuments(ctr-active) before doc-a/doc-b.
@@ -447,7 +438,7 @@ fn queued_document_and_attachment_syncs_filter_to_runnable_idle_lanes() {
     sched.request_immediate(admitted.kind.clone(), None);
     assert!(sched.queued_document_syncs().contains(&active_pair));
 
-    let _ = sched.settle_failure(&admitted.key, admitted.token, 100, true);
+    let _ = sched.settle_failure(&admitted.key, admitted.token, 100, None);
     assert!(!sched.queued_document_syncs().contains(&active_pair));
     sched.clear_backoff(&admitted.key);
     assert!(sched.queued_document_syncs().contains(&active_pair));

@@ -19,7 +19,6 @@ use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::attachments::{decrypt_blob_v2_bytes, prepare_blob_encryption};
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
-use tearleads_host::targets::TargetName;
 
 use crate::error::CliError;
 use crate::online_sync_containers::crawl_target_container_tree_with_refusals;
@@ -31,13 +30,10 @@ use crate::online_sync_refusals::{
     RefusedItemKind, cli_err_is_item_refusal, is_item_verification_refusal,
     prune_unverified_docs_in_container, prune_unverified_refused_containers,
 };
+use crate::test_support::memory_store;
 
 fn open_ephemeral_store(tag: &str) -> Result<NativeAccountStore, CliError> {
-    Ok(NativeAccountStore::open_ephemeral(
-        TargetName::Development,
-        tag.repeat(64),
-        1_775_044_800_000,
-    )?)
+    memory_store(&tag.repeat(64), 1_775_044_800_000)
 }
 
 fn seed_doc_row(

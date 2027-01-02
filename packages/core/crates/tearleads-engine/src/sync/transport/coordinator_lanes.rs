@@ -426,12 +426,19 @@ impl SyncLaneScheduler {
     }
 
     /// Settles a running lane as failed, entering lane-local exponential backoff
-    /// (`BackoffIsLocal`) and optionally re-queuing a follow-up attempt.
+    /// (`BackoffIsLocal`) that starts at `asked_ms`, if the server asked for a pause.
     ///
     /// Returns whether the failure counts. It does not if the lane was woken after the run
     /// had asked: then the lane asks again at once.
-    pub fn settle_failure(&mut self, key: &str, token: u64, now_ms: u64, requeue: bool) -> bool {
-        let (base_ms, max_ms) = self.backoff_bounds();
+    pub fn settle_failure(
+        &mut self,
+        key: &str,
+        token: u64,
+        now_ms: u64,
+        asked_ms: Option<u64>,
+    ) -> bool {
+        let failures = self.lanes.get(key).map(|lane| lane.consecutive_failures);
+        let delay = self.pause_ms(failures.unwrap_or_default(), asked_ms);
         let Some(lane) = self.lanes.get_mut(key) else {
             return true;
         };
@@ -441,9 +448,7 @@ impl SyncLaneScheduler {
                 transition_sync_lane_request(lane.request, SyncLaneRequestEvent::Request);
             return false;
         }
-        let shift = lane.consecutive_failures.min(6);
         lane.consecutive_failures = lane.consecutive_failures.saturating_add(1);
-        let delay = base_ms.saturating_mul(1_u64 << shift).min(max_ms);
         let backoff_token = self.next_token;
         self.next_token = self.next_token.saturating_add(1);
         lane.run = transition_sync_lane_run(
@@ -453,10 +458,7 @@ impl SyncLaneScheduler {
             },
         );
         lane.backoff_until_ms = Some(now_ms.saturating_add(delay));
-        if requeue {
-            lane.request =
-                transition_sync_lane_request(lane.request, SyncLaneRequestEvent::Request);
-        }
+        lane.request = transition_sync_lane_request(lane.request, SyncLaneRequestEvent::Request);
         true
     }
 
@@ -488,11 +490,5 @@ impl SyncLaneScheduler {
                 }
             })
             .min()
-    }
-
-    /// Returns the number of lanes currently occupying an active worker slot.
-    #[must_use]
-    pub fn active_worker_count(&self) -> usize {
-        self.lanes.values().filter(|l| l.is_running()).count()
     }
 }

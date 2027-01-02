@@ -4,7 +4,7 @@ use std::cell::Cell;
 use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, list_attachment_blob_projections, upsert_pending_attachment,
 };
@@ -19,6 +19,7 @@ use crate::sync::attachments::{
     stale_access_exhausted, upload_and_bind_document_attachment,
 };
 use crate::sync::http::SyncHttpClient;
+use crate::sync::mutations::PortTypes;
 
 use super::SeedError;
 use super::documents::PreparedAttachment;
@@ -42,8 +43,8 @@ pub(super) struct SeedAttachmentDocTarget<'a> {
     pub(super) container_id: &'a str,
 }
 
-pub(super) fn resume_existing_doc_vacant_attachments<S, B, H, C, R, K>(
-    exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
+pub(super) fn resume_existing_doc_vacant_attachments<P: PortTypes, B>(
+    exec: &mut OnlineDocExec<'_, '_, '_, P, B>,
     existing: &DocumentRecord,
     existing_doc_id: &str,
     local_id: &str,
@@ -51,12 +52,7 @@ pub(super) fn resume_existing_doc_vacant_attachments<S, B, H, C, R, K>(
     prepared: &[PreparedAttachment],
 ) -> Result<usize, SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
 {
     if prepared.is_empty() {
         return Ok(0);
@@ -86,19 +82,14 @@ where
     )
 }
 
-pub(super) fn upload_vacant_seed_attachments<S, B, H, C, R, K>(
-    exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
+pub(super) fn upload_vacant_seed_attachments<P: PortTypes, B>(
+    exec: &mut OnlineDocExec<'_, '_, '_, P, B>,
     target: &SeedAttachmentDocTarget<'_>,
     prepared: &[PreparedAttachment],
     check_remote_bindings: bool,
 ) -> Result<usize, SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
 {
     let held_slots = collect_held_attachment_slots(
         exec.lane.storage,
@@ -128,18 +119,13 @@ where
     Ok(uploaded)
 }
 
-fn upload_one_seed_attachment<S, B, H, C, R, K>(
-    exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
+fn upload_one_seed_attachment<P: PortTypes, B>(
+    exec: &mut OnlineDocExec<'_, '_, '_, P, B>,
     target: &SeedAttachmentDocTarget<'_>,
     att: &PreparedAttachment,
 ) -> Result<bool, SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
 {
     let (container_projection, access) = current_container_access(
         exec,
@@ -197,19 +183,14 @@ where
     }
 }
 
-fn current_container_access<S, B, H, C, R, K>(
-    exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
+fn current_container_access<P: PortTypes, B>(
+    exec: &mut OnlineDocExec<'_, '_, '_, P, B>,
     document_id: &str,
     document_manifest_hash: &str,
     container_id: &str,
 ) -> Result<(Value, AttachmentAccessMaterial), SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
 {
     let projection = current_container_projection(
         exec.lane.storage,
@@ -245,8 +226,8 @@ enum BindAttempt {
     AccessStale,
 }
 
-fn run_seed_bind_retry_loop<S, B, H, C, R, K>(
-    exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
+fn run_seed_bind_retry_loop<P: PortTypes, B>(
+    exec: &mut OnlineDocExec<'_, '_, '_, P, B>,
     target: &SeedAttachmentDocTarget<'_>,
     initial_pending: &PendingAttachmentRecord,
     mut container_projection: Value,
@@ -254,12 +235,7 @@ fn run_seed_bind_retry_loop<S, B, H, C, R, K>(
     state: &mut BindAttemptState,
 ) -> Result<BindRetryOutcome, SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
 {
     let (mut attempts, mut access_refreshes) = (0, 0);
     while attempts <= MAX_SEED_BIND_DOC_REFRESHES {
@@ -316,19 +292,14 @@ where
 /// Uploads the attachment if that is still to be done, and asks once to bind it.
 /// The uploader keeps the database to itself, so what a refusal calls for is
 /// left to the caller. The next attempt resumes the upload.
-fn run_single_bind_attempt<S, B, H, C, R, K>(
-    exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
+fn run_single_bind_attempt<P: PortTypes, B>(
+    exec: &mut OnlineDocExec<'_, '_, '_, P, B>,
     pending: PendingAttachmentRecord,
     document_id: &str,
     state: &BindAttemptState,
 ) -> Result<BindAttempt, SyncError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
 {
     let refused = Cell::new(None);
     let outcome = upload_and_bind_document_attachment(

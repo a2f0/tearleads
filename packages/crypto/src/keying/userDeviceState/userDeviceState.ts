@@ -3,7 +3,7 @@ import { sign } from "../../signing/sign";
 import { verifyHistorySignature } from "../../signing/verifiedHistorySignature";
 import type { SignatureVerificationInput } from "../../signing/verifyBatch";
 import { encodeArtifactJson } from "../core/artifactJson";
-import { digestHex, settleKeyingOutcome } from "../core/coreKeying";
+import { digestHex } from "../core/coreKeying";
 import { throwCoreRefusal } from "../core/coreRefusal";
 import { userDeviceStateClient } from "../core/userDeviceStateClient";
 import type {
@@ -111,23 +111,4 @@ export function historySignaturePrefix(
       !verifyHistorySignature(signature, message, publicKey),
   );
   return refused < 0 ? signatures.length : refused;
-}
-
-/**
- * Checks one state's signature against the key its signer fields name. Whether
- * that key may sign is the chain's question, not this function's.
- */
-export async function assertUserDeviceStateSignature(
-  state: SignedUserDeviceState,
-  signerPublicKey: Uint8Array,
-): Promise<void> {
-  const response = userDeviceStateClient.checkUserDeviceStateSignature({
-    state: encodeArtifactJson(state, USER_DEVICE_STATE_BOUND),
-    signerPublicKey,
-  });
-  await settleKeyingOutcome(
-    response.obligations,
-    response.outcome,
-    historySignaturePrefix,
-  );
 }

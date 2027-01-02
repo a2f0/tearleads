@@ -17,7 +17,7 @@ use tearleads_core::canonical::device_signer_name;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
-use crate::test_support::{FixedClock, TestRng};
+use crate::test_support::{FixedClock, TestRng, read_from_the_start};
 
 use crate::sync::crawl::container_restorations::containers_batch_entry::LatePages;
 use crate::sync::crawl::containers_apply::{
@@ -37,6 +37,7 @@ use crate::sync::transport::coordinator::{
     AttachmentSyncTarget, DocumentSyncTarget, SyncLaneExecutor, SyncLanePorts,
 };
 use crate::sync::transport::http::SyncHttpClient;
+use crate::sync::transport::lane_ports::Ports;
 
 struct UnusedHttp(VecDeque<HttpResponse>);
 impl HttpPort for UnusedHttp {
@@ -69,7 +70,8 @@ fn register_trusted_signer_rejects_mismatched_fingerprint_and_accepts_chain() {
         chain_device(revoked_uuid, &revoked_pk, "e", false),
     ];
     let chain = user_chain("u2", &root_fp, 2.0, &head_hash, devices);
-    exec.register_trusted_user_chain(&root_pk, chain).unwrap();
+    let chain = read_from_the_start(chain, &["1".repeat(64)]);
+    exec.register_synced_user_chain(&root_pk, &chain).unwrap();
     for root_name in [format!("signing-key:{root_fp}"), "root".to_owned()] {
         assert!(
             exec.signer_public_keys()
@@ -131,21 +133,11 @@ fn executor_refuses_sync_and_attachments_for_terminally_purged_document() {
     let mut held = HeldProjectionCitations::default();
 
     let doc_err = <DefaultSyncLaneExecutor as SyncLaneExecutor<
-        NativeSqliteConnection,
-        UnusedHttp,
+        Ports<NativeSqliteConnection, UnusedHttp, PureRustBulkCrypto, FixedClock, TestRng>,
         MemoryBlobStore,
-        PureRustBulkCrypto,
-        FixedClock,
-        TestRng,
     >>::sync_document(
         &mut exec,
-        SyncLanePorts {
-            storage: &mut storage,
-            client: &mut client,
-            crypto: &crypto,
-            rng: &mut rng,
-            held_citations: &mut held,
-        },
+        SyncLanePorts::new(&mut storage, &mut client, &crypto, &mut rng, &mut held),
         DocumentSyncTarget {
             app_kind: "note",
             local_id: "local-1",
@@ -158,13 +150,7 @@ fn executor_refuses_sync_and_attachments_for_terminally_purged_document() {
 
     let att_err = exec
         .sync_attachments(
-            SyncLanePorts {
-                storage: &mut storage,
-                client: &mut client,
-                crypto: &crypto,
-                rng: &mut rng,
-                held_citations: &mut held,
-            },
+            SyncLanePorts::new(&mut storage, &mut client, &crypto, &mut rng, &mut held),
             &mut blobs,
             AttachmentSyncTarget {
                 local_id: "local-1",

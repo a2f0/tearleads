@@ -25,7 +25,8 @@ import {
  * replays the file through the port (`keying/vectors.rs`), and the test that
  * wrote the file keeps holding this package to it, through the TypeScript
  * while that is what runs and through the adapter once the port has replaced
- * it.
+ * it. An operation that only the core still has stays in its file, and only
+ * `cargo test` replays it.
  *
  * Record a file from the TypeScript before porting it:
  *
@@ -141,6 +142,22 @@ export interface ExpectKeyingVectorFileOptions {
    * args/notes), and `ok`/`refused` answers.
    */
   readonly ignoreCrossing?: boolean;
+  /** The file's operations that only the core still has. */
+  readonly coreOnly?: readonly string[];
+}
+
+/** The lines of a recorded file, without those of the operations in `coreOnly`. */
+function recordedLines(path: string, coreOnly: readonly string[]): string[] {
+  const lines = readFileSync(path, "utf8").split("\n");
+  const skipped = new Set<string>();
+  const kept = lines.filter((line) => {
+    const op = line.startsWith("{") ? JSON.parse(line).op : null;
+    if (!coreOnly.includes(op)) return true;
+    skipped.add(op);
+    return false;
+  });
+  expect([...skipped].sort()).toEqual([...coreOnly].sort());
+  return kept;
 }
 
 function stripIgnoredCrossing(
@@ -223,12 +240,16 @@ export async function expectKeyingVectorFile(
 
   const path = resolve(VECTOR_ROOT, file);
   const { KEYING_VECTORS } = process.env;
+  const coreOnly = options?.coreOnly ?? [];
   if (KEYING_VECTORS === "record") {
+    if (coreOnly.length > 0) {
+      throw new Error(`${file} holds answers that only the core still gives`);
+    }
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, text);
     return;
   }
-  const recorded = readFileSync(path, "utf8").split("\n");
+  const recorded = recordedLines(path, coreOnly);
   const current = text.split("\n");
   const ignoreCrossing = options?.ignoreCrossing ?? false;
   const ignoredFields = options?.ignoredCrossingFields?.length

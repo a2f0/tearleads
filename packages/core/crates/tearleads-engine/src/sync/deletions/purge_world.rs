@@ -43,7 +43,7 @@ use crate::sync::keys::content_key_signer_fixture::{
 };
 use crate::sync::mutations::{
     AccessEventSignInput, ContainerRotationPlanInput, ContainerShareRecipient,
-    GroupPrincipalPolicyRef, MovePlanOutcome, build_container_move_plan,
+    GroupPrincipalPolicyRef, MovePlanOutcome, SyncLanePorts, build_container_move_plan,
     build_container_rekey_plan, build_container_revoke_plan, rebase_container_writer_projection,
     sign_access_event,
 };
@@ -472,7 +472,7 @@ impl World {
         });
         let mut client = authed_mock_client(&mut http, &CLOCK);
         let mut held = HeldProjectionCitations::default();
-        let mut ports = crate::sync::transport::lane_ports::SyncLanePorts::new(
+        let mut ports = SyncLanePorts::new(
             &mut self.db,
             &mut client,
             &PureRustBulkCrypto,

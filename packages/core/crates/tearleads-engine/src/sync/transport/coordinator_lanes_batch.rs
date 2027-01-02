@@ -333,20 +333,4 @@ impl SyncLaneScheduler {
             Some(priority),
         );
     }
-
-    /// Peeks up to `limit` distinct `document_id`s from runnable `DocumentSync`
-    /// and `MetadataDocumentSync` lanes (excluding `exclude_doc_id`) for batched
-    /// writer-projection prefetching without admitting or mutating them.
-    #[must_use]
-    pub fn peek_ready_doc_sync_ids(
-        &self,
-        now_ms: u64,
-        exclude_doc_id: &str,
-        limit: usize,
-    ) -> Vec<String> {
-        self.peek_ready_doc_lanes(now_ms, exclude_doc_id, limit)
-            .into_iter()
-            .map(|(_, _, doc_id)| doc_id)
-            .collect()
-    }
 }

@@ -202,19 +202,14 @@ fn checked_identity_link_replaces_legacy_global_observed_false_bob() {
     // Seed a legacy/restored global `observed` row for Fake Bob in trusted_user_identity_pins.
     {
         let storage = &mut HostStoragePort::new(&installs.device.host);
-        let legacy_pin = TrustedUserIdentityPin {
-            identity_trust_domain: API.to_owned(),
-            user_id: BOB_ID.to_owned(),
-            format_version: 1,
-            signing_suite: "ML-DSA-87".to_owned(),
-            signing_public_key: encode_canonical_base64(&fake.verify_key),
-            signing_key_fingerprint: fake.signing_fp.clone(),
-            encapsulation_suite: "ML-KEM-1024".to_owned(),
-            encapsulation_public_key: encode_canonical_base64(&fake.encap_key),
-            encapsulation_key_fingerprint: hex_lower(&sha256_bytes(&fake.encap_key)),
-            first_seen_at: "2026-04-07T00:01:00.000Z".to_owned(),
-            provenance: IdentityPinProvenance::Observed,
-        };
+        let legacy_pin = TrustedUserIdentityPin::of_root_keys(
+            API,
+            BOB_ID,
+            &fake.verify_key,
+            &fake.encap_key,
+            IdentityPinProvenance::Observed,
+            "2026-04-07T00:01:00.000Z",
+        );
         upsert_trusted_user_identity_pin(storage, &legacy_pin).unwrap();
     }
     assert_eq!(
@@ -249,19 +244,14 @@ fn set_identity_account_binding_link_evicts_live_executor_org_signer() {
     let fake_fp = fake.signing_fp.clone();
     let real = gen_keys(0x73);
 
-    let obs_pin = TrustedUserIdentityPin {
-        identity_trust_domain: API.to_owned(),
-        user_id: PEER_ID.to_owned(),
-        format_version: 1,
-        signing_suite: "ML-DSA-87".to_owned(),
-        signing_public_key: encode_canonical_base64(&fake.verify_key),
-        signing_key_fingerprint: fake_fp.clone(),
-        encapsulation_suite: "ML-KEM-1024".to_owned(),
-        encapsulation_public_key: encode_canonical_base64(&fake.encap_key),
-        encapsulation_key_fingerprint: hex_lower(&sha256_bytes(&fake.encap_key)),
-        first_seen_at: "2026-04-07T00:01:00.000Z".to_owned(),
-        provenance: IdentityPinProvenance::Observed,
-    };
+    let obs_pin = TrustedUserIdentityPin::of_root_keys(
+        API,
+        PEER_ID,
+        &fake.verify_key,
+        &fake.encap_key,
+        IdentityPinProvenance::Observed,
+        "2026-04-07T00:01:00.000Z",
+    );
     upsert_org_observed_identity_pin(&mut HostStoragePort::new(&groups.host), EVES_ORG, &obs_pin)
         .unwrap();
 

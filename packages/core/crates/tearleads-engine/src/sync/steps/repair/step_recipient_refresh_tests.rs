@@ -29,7 +29,8 @@ use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
 use crate::sync::SyncError;
 use crate::sync::mutations::{
-    ContainerShareRecipient, rebase_container_writer_projection, share_container,
+    ContainerShareRecipient, Ports, SyncLanePorts, rebase_container_writer_projection,
+    share_container,
 };
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
@@ -398,7 +399,7 @@ fn sharing_again_with_a_group_reads_the_state_it_has_now() {
         }
         policy_answer(groups, request).unwrap_or_else(|| stop(&Value::Null))
     });
-    let mut ports = MutationPorts {
+    let mut ports: MutationPorts<'_, '_, Ports<_, _, _, _, _>> = MutationPorts {
         exec: &mut team.lane,
         storage: &mut team.here.storage,
         client: &mut authed_mock_client(&mut http, &CLOCK),
@@ -413,7 +414,7 @@ fn sharing_again_with_a_group_reads_the_state_it_has_now() {
             access_level: "admin",
         };
         share_container(
-            &mut crate::sync::mutations::SyncLanePorts::new(
+            &mut SyncLanePorts::new(
                 ports.storage,
                 ports.client,
                 ports.crypto,

@@ -43,6 +43,7 @@ use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, authed_mock_client, status_resp,
 };
 use crate::sync::tests::sync_transport_tests::json_resp;
+use crate::sync::transport::lane_ports::SyncLanePorts;
 use crate::sync::trust::invented_signer_batch_tests::answer_for;
 use crate::sync::trust::served_organization_tests::document_named;
 use crate::test_support::{FixedClock, TestRng, seed_container, seed_document_stub, seed_founder};
@@ -314,7 +315,7 @@ impl Device {
         let mut step = DocumentSyncStepMachine::new(KIND, &*note.local_id, &*note.id);
         run_step_machine_blocking(
             &mut self.lane,
-            &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            &mut SyncLanePorts::new(
                 &mut self.world.db,
                 &mut authed_mock_client(&mut http, &FixedClock(2_000)),
                 &PureRustBulkCrypto,
@@ -353,7 +354,7 @@ impl Device {
         let mut step = HeldPlacementStep::new(paused.clone());
         let result = run_step_machine_blocking(
             &mut self.lane,
-            &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            &mut SyncLanePorts::new(
                 &mut self.world.db,
                 &mut authed_mock_client(&mut http, &FixedClock(2_000)),
                 &PureRustBulkCrypto,

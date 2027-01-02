@@ -151,7 +151,16 @@ fn a_name_that_is_changed_between_two_pages_gets_another_number_in_a_new_databas
         let mut db = name.half_read(random);
         let writer = writer(&mut db);
         assert_eq!(writer.new_row_salt, None, "the first page made the row");
-        let _ = rename_container(&mut db, &mut TestRng(3), FOLDER, "Plans", &writer, NOW).unwrap();
+        let _ = rename_container(
+            &mut db,
+            &mut TestRng(3),
+            FOLDER,
+            "Plans",
+            &writer,
+            None,
+            NOW,
+        )
+        .unwrap();
 
         let waiting = list_queued_history_updates(&mut db, CONTAINER_METADATA_APP_KIND, FOLDER);
         let written = create_document_with_peer_id(9).unwrap();

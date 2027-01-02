@@ -3,18 +3,16 @@
 //! of request gets.
 
 use tearleads_proto::v1::{
-    AccessManifestCheckpointPath, AccessManifestSource, ArtifactJson, CitedText,
-    DeriveDocumentLinkSetManifestRequest, DeriveDocumentLinkSetManifestResponse, ErrorResponse,
-    KeyingVerificationCode, NormalizeDocumentAccessBodyRequest,
-    NormalizeDocumentAccessBodyResponse, VerifyAttachmentEventRequest,
-    VerifyAttachmentEventResponse, VerifyDocumentLinkSetManifestRequest,
-    VerifyDocumentLinkSetManifestResponse, VerifyDocumentLinkSetSnapshotRequest,
-    VerifyDocumentLinkSetSnapshotResponse, VerifyDocumentPurgeEventRequest,
-    VerifyDocumentPurgeEventResponse, cited_text,
+    AccessManifestCheckpointPath, ArtifactJson, CitedText, DeriveDocumentLinkSetManifestRequest,
+    DeriveDocumentLinkSetManifestResponse, ErrorResponse, KeyingVerificationCode,
+    NormalizeDocumentAccessBodyRequest, NormalizeDocumentAccessBodyResponse,
+    VerifyAttachmentEventRequest, VerifyAttachmentEventResponse,
+    VerifyDocumentLinkSetManifestRequest, VerifyDocumentLinkSetManifestResponse,
+    VerifyDocumentPurgeEventRequest, VerifyDocumentPurgeEventResponse, cited_text,
     derive_document_link_set_manifest_request::Source, derive_document_link_set_manifest_response,
     normalize_document_access_body_request::Body, normalize_document_access_body_response,
     verify_attachment_event_response, verify_document_link_set_manifest_response::Outcome,
-    verify_document_link_set_snapshot_response, verify_document_purge_event_response,
+    verify_document_purge_event_response,
 };
 
 use crate::encode_lower_hex;
@@ -264,67 +262,6 @@ fn a_link_set_verification_is_bounded_and_takes_a_whole_checkpoint() {
     let Some(Outcome::Refusal(_)) = verify(&over).unwrap().outcome else {
         panic!("three long artifacts did not cross");
     };
-}
-
-fn snapshot(
-    request: &VerifyDocumentLinkSetSnapshotRequest,
-) -> Result<VerifyDocumentLinkSetSnapshotResponse, ErrorResponse> {
-    rpc_call(&format!("{SERVICE}/VerifyDocumentLinkSetSnapshot"), request)
-}
-
-fn source(manifest: &str) -> AccessManifestSource {
-    AccessManifestSource {
-        manifest: Some(artifact(manifest)),
-        detached_manifest_hash: None,
-    }
-}
-
-#[test]
-fn a_snapshot_is_held_only_with_its_manifest() {
-    use verify_document_link_set_snapshot_response::Outcome;
-    let expected = manifest_hash(&state());
-    let alone = VerifyDocumentLinkSetSnapshotRequest {
-        state: Some(artifact(&state())),
-        expected_manifest_hash: Some(cited(&expected)),
-        ..VerifyDocumentLinkSetSnapshotRequest::default()
-    };
-    let answer = snapshot(&alone).unwrap();
-    assert_eq!(answer.outcome, Some(Outcome::StateHeld(true)));
-    assert_eq!(answer.state, "");
-
-    let mut with_checkpoint = alone.clone();
-    with_checkpoint.checkpoint = Some(whole_checkpoint("null"));
-    assert_malformed(
-        &snapshot(&with_checkpoint).unwrap_err(),
-        "a checkpoint crosses with the manifest it holds",
-    );
-
-    let mut whole = alone.clone();
-    whole.source = Some(source(&manifest(&state())));
-    whole.checkpoint = Some(whole_checkpoint("null"));
-    let answer = snapshot(&whole).unwrap();
-    let Some(Outcome::Value(read)) = answer.outcome else {
-        panic!("the snapshot was refused");
-    };
-    assert_eq!(encode_lower_hex(&read.manifest_hash), expected);
-    assert_eq!(answer.state, state_canonical());
-
-    // The state is judged before the manifest, and a refusal names no state.
-    let mut both_bad = whole.clone();
-    both_bad.state = Some(artifact("null"));
-    both_bad.source = Some(source("null"));
-    let answer = snapshot(&both_bad).unwrap();
-    assert_refused!(
-        answer.outcome,
-        Outcome::Refusal,
-        KeyingVerificationCode::InvalidShape,
-        "document link-set manifest state must be a plain object"
-    );
-    let mut bad_manifest = whole;
-    bad_manifest.source = Some(source("null"));
-    let answer = snapshot(&bad_manifest).unwrap();
-    assert!(matches!(answer.outcome, Some(Outcome::Refusal(_))));
-    assert_eq!(answer.state, "");
 }
 
 // The tests of the event methods, in a file of their own.

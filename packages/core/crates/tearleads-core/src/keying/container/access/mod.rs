@@ -11,9 +11,7 @@
 //!   [`verify_access_manifest`] accept the manifest an event left behind.
 //! - [`check_access_manifest_local_checkpoint`] holds a manifest to the last
 //!   one a device accepted.
-//! - [`normalize_referenced_principal_head`] and
-//!   [`IdentityStateHead::normalize`] read the heads manifests and
-//!   transparency leaves cite.
+//! - [`normalize_referenced_principal_head`] reads the heads manifests cite.
 //!
 //! What another verifier already accepted reaches these functions as a
 //! [`Cited`] value: the TypeScript compares such a value by identity, and so
@@ -22,7 +20,6 @@
 mod checkpoint;
 mod cited;
 mod event;
-mod identity;
 mod manifest;
 mod principal;
 pub(crate) mod wire;
@@ -40,10 +37,6 @@ pub use self::cited::Cited;
 pub use self::event::{
     AccessEvent, AccessEventBody, UnsignedAccessEvent, VerifiedAccessEvent, access_event_body_hash,
     access_event_hash, access_event_signing_bytes, verify_signed_access_event,
-};
-pub use self::identity::{
-    IdentityCheckpointStanding, IdentityStateCheckpoint, IdentityStateHead,
-    identity_checkpoint_standing, verify_identity_state_checkpoint,
 };
 pub use self::manifest::{
     AccessEventEvidence, AccessManifest, AccessManifestExpectations, ExpectedAccessObject,

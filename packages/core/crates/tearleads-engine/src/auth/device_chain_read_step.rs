@@ -37,7 +37,6 @@ pub struct DeviceChainReadStep {
     root_signing_fp: String,
     root_recovery_fp: String,
     pin_policy: RootPinPolicy,
-    persist_checkpoint: bool,
     pages: Option<(Option<UserDeviceChainCheckpoint>, DeviceChainPager)>,
     restarts: u8,
 }
@@ -72,21 +71,38 @@ impl DeviceChainReadStep {
         root_signing_public_key: &[u8],
         root_recovery_public_key: &[u8],
     ) -> Self {
+        let policy = RootPinPolicy::RequirePinned;
         Self::new(
             user_id,
             root_signing_public_key,
             root_recovery_public_key,
-            RootPinPolicy::RequirePinned,
-            true,
+            policy,
         )
     }
 
-    pub(super) fn new(
+    /// Reads the chain that a new device is about to join, and stores nothing. The device
+    /// commits the pin of the root keys, the checkpoint and its enrollment in one step, once
+    /// it has opened the user's keys. If the root keys are pinned already, the given ones
+    /// have to match them.
+    pub(crate) fn before_joining(
+        user_id: &str,
+        root_signing_public_key: &[u8],
+        root_recovery_public_key: &[u8],
+    ) -> Self {
+        let policy = RootPinPolicy::BeforeJoining;
+        Self::new(
+            user_id,
+            root_signing_public_key,
+            root_recovery_public_key,
+            policy,
+        )
+    }
+
+    fn new(
         user_id: &str,
         root_signing_public_key: &[u8],
         root_recovery_public_key: &[u8],
         pin_policy: RootPinPolicy,
-        persist_checkpoint: bool,
     ) -> Self {
         Self {
             user_id: user_id.to_owned(),
@@ -95,7 +111,6 @@ impl DeviceChainReadStep {
             root_signing_fp: hex_lower(&sha256_bytes(root_signing_public_key)),
             root_recovery_fp: hex_lower(&sha256_bytes(root_recovery_public_key)),
             pin_policy,
-            persist_checkpoint,
             pages: None,
             restarts: 0,
         }
@@ -197,7 +212,7 @@ impl DeviceChainReadStep {
             updated_at: now_iso.to_owned(),
         };
         let mut snapshot = build_verified_snapshot(&self.user_id, head_state, &advance, candidate)?;
-        if self.persist_checkpoint {
+        if self.pin_policy == RootPinPolicy::RequirePinned {
             snapshot.checkpoint =
                 advance_user_device_chain_checkpoint(storage, &snapshot.checkpoint)?;
         }

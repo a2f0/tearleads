@@ -29,10 +29,6 @@ import {
 
 const TEXT_ENCODER = new TextEncoder();
 
-export type MlKemContentKeyWrapSuite =
-  | typeof BLOB_CONTENT_KEY_KEM_WRAP_SUITE
-  | typeof DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE;
-
 const ML_KEM_CONTENT_KEY_WRAP_SUITES = {
   Blob: BLOB_CONTENT_KEY_KEM_WRAP_SUITE,
   Document: DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,

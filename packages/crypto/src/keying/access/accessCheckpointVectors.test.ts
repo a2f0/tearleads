@@ -8,17 +8,10 @@ import {
   type KeyingVectorCase,
   recordedFrom,
 } from "../core/keyingVectors.testFixtures";
-import {
-  normalizeIdentityStateHead,
-  verifyAccessManifestLocalCheckpoint,
-  verifyIdentityStateCheckpoint,
-} from "./checkpoints";
+import { verifyAccessManifestLocalCheckpoint } from "./checkpoints";
 
-const HEAD = "normalizeIdentityStateHead";
-const IDENTITY = "verifyIdentityStateCheckpoint";
 const LOCAL = "verifyAccessManifestLocalCheckpoint";
 
-type IdentityInput = Parameters<typeof verifyIdentityStateCheckpoint>[0];
 type LocalInput = Parameters<typeof verifyAccessManifestLocalCheckpoint>[0];
 
 const hash = (byte: string) => byte.repeat(32);
@@ -36,152 +29,6 @@ const FALSY_AND_NOT_OBJECTS: readonly (readonly [string, unknown])[] = [
   ["an empty array", []],
   ["true", true],
   ["a map", new Map()],
-];
-
-const identityHead = (version: number, previous: string | null = null) => ({
-  identityId: "identity-1",
-  version,
-  stateHash: hash(`a${version}`),
-  previousStateHash: previous,
-});
-
-const head = identityHead(1);
-const identityCheckpoint = {
-  identityId: "identity-1",
-  version: 1,
-  stateHash: hash("a1"),
-};
-
-const HEADS: readonly (readonly [string, unknown])[] = [
-  ["a first head", head],
-  ["a later head", identityHead(2, hash("a1"))],
-  [
-    "a head with its keys in another order",
-    Object.fromEntries(Object.entries(head).reverse()),
-  ],
-  ["a version past the safe integers", { ...head, version: 2 ** 53 }],
-  ["an id with a lone surrogate", { ...head, identityId: "i\ud800" }],
-  ["a head with an extra key", { ...head, extra: 1 }],
-  ["nothing", undefined],
-  ["an array", [head]],
-];
-
-const second = identityHead(2, hash("a1"));
-const third = identityHead(3, hash("a2"));
-const fourth = identityHead(4, hash("a3"));
-
-const IDENTITY_INPUTS: readonly (readonly [string, unknown])[] = [
-  ["a head and no checkpoint", { head }],
-  ["a head at its checkpoint", { head, localCheckpoint: identityCheckpoint }],
-  [
-    "a head at its checkpoint with predecessors that are not heads",
-    { head, localCheckpoint: identityCheckpoint, checkpointPredecessors: [1] },
-  ],
-  ["the next head", { head: second, localCheckpoint: identityCheckpoint }],
-  [
-    "a head two ahead without its predecessor",
-    { head: third, localCheckpoint: identityCheckpoint },
-  ],
-  [
-    "a head two ahead with its predecessor",
-    {
-      head: third,
-      localCheckpoint: identityCheckpoint,
-      checkpointPredecessors: [second],
-    },
-  ],
-  [
-    "a head three ahead",
-    {
-      head: fourth,
-      localCheckpoint: identityCheckpoint,
-      checkpointPredecessors: [second, third],
-    },
-  ],
-  [
-    "predecessors out of order",
-    {
-      head: fourth,
-      localCheckpoint: identityCheckpoint,
-      checkpointPredecessors: [third, second],
-    },
-  ],
-  [
-    "a predecessor of another identity",
-    {
-      head: third,
-      localCheckpoint: identityCheckpoint,
-      checkpointPredecessors: [{ ...second, identityId: "identity-2" }],
-    },
-  ],
-  [
-    "a predecessor on another branch",
-    {
-      head: third,
-      localCheckpoint: identityCheckpoint,
-      checkpointPredecessors: [{ ...second, previousStateHash: hash("ff") }],
-    },
-  ],
-  [
-    "a predecessor that is no head, after one of another identity",
-    {
-      head: fourth,
-      localCheckpoint: identityCheckpoint,
-      checkpointPredecessors: [{ ...second, identityId: "identity-2" }, 1],
-    },
-  ],
-  [
-    "a head that does not extend its predecessor",
-    {
-      head: { ...third, previousStateHash: hash("ff") },
-      localCheckpoint: identityCheckpoint,
-      checkpointPredecessors: [second],
-    },
-  ],
-  [
-    "a head of another identity",
-    {
-      head: { ...second, identityId: "identity-2" },
-      localCheckpoint: identityCheckpoint,
-    },
-  ],
-  [
-    "an older head",
-    { head, localCheckpoint: { ...identityCheckpoint, version: 2 } },
-  ],
-  [
-    "another head at the checkpoint's version",
-    { head, localCheckpoint: { ...identityCheckpoint, stateHash: hash("ff") } },
-  ],
-  [
-    "an older head of another identity",
-    {
-      head: { ...head, identityId: "identity-2" },
-      localCheckpoint: { ...identityCheckpoint, version: 2 },
-    },
-  ],
-  [
-    "a bad head and a bad checkpoint",
-    { head: { ...head, version: 0 }, localCheckpoint: { identityId: 1 } },
-  ],
-  [
-    "an identity with a lone surrogate at its checkpoint",
-    {
-      head: { ...head, identityId: "i\ud800" },
-      localCheckpoint: { ...identityCheckpoint, identityId: "i\ud800" },
-    },
-  ],
-  [
-    "identities that differ by a lone surrogate",
-    {
-      head: { ...head, identityId: "i\ud800" },
-      localCheckpoint: { ...identityCheckpoint, identityId: "i\udc00" },
-    },
-  ],
-  ...FALSY_AND_NOT_OBJECTS.map(
-    ([name, localCheckpoint]) =>
-      [`a checkpoint that is ${name}`, { head, localCheckpoint }] as const,
-  ),
 ];
 
 const link = (epoch: number, previousManifestHash: string | null) => ({
@@ -319,12 +166,6 @@ const LOCAL_INPUTS: readonly (readonly [string, unknown])[] = [
 ];
 
 const cases: KeyingVectorCase[] = [
-  ...namedCases(HEAD, HEADS, (value) => ({ value })),
-  ...fieldProbeCases(HEAD, "value", head),
-  ...namedCases(IDENTITY, IDENTITY_INPUTS, (input) => ({ input })),
-  ...fieldProbeCases(IDENTITY, "localCheckpoint", identityCheckpoint).map(
-    (probe) => ({ ...probe, args: { input: { head: second, ...probe.args } } }),
-  ),
   ...namedCases(LOCAL, LOCAL_INPUTS, (input) => ({ input })),
   ...fieldProbeCases(LOCAL, "localCheckpoint", localCheckpoint).map(
     (probe) => ({ ...probe, args: { input: { current, ...probe.args } } }),
@@ -335,26 +176,11 @@ test("checkpoints answer as their recorded vectors say", async () => {
   await expectKeyingVectorFile(
     "container/access_checkpoints.jsonl",
     [
-      "normalizeIdentityStateHead, verifyIdentityStateCheckpoint, and",
       "verifyAccessManifestLocalCheckpoint.",
       ...recordedFrom("access", "30a318fc7"),
     ],
     cases,
     {
-      [HEAD]: (args: { value: unknown }) =>
-        normalizeIdentityStateHead(args.value),
-      [IDENTITY]: async (args: { input: IdentityInput }) => {
-        const result = await verifyIdentityStateCheckpoint(args.input);
-        if (!result.ok) throw result.error;
-        const { identityId, version, stateHash, checkpoint } = result.value;
-        return {
-          identityId,
-          version,
-          stateHash,
-          head: result.value.head,
-          checkpoint,
-        };
-      },
       // The check answers nothing; a vector records that it accepted.
       [LOCAL]: (args: { input: LocalInput }) => {
         verifyAccessManifestLocalCheckpoint(args.input);

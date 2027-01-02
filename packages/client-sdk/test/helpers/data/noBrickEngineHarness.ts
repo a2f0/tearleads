@@ -2,7 +2,6 @@ import { Database } from "bun:sqlite";
 import { resolve } from "node:path";
 import {
   createEngineWasmHost,
-  type EngineWasmSqliteDatabase,
   type EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
 import {
@@ -11,7 +10,11 @@ import {
   type VerifiedContainerAccessManifest,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import { type NoBrickOutcome, readEngineWasm } from "@tearleads/test-utils";
+import {
+  createBunSqliteAdapter,
+  type NoBrickOutcome,
+  readEngineWasm,
+} from "@tearleads/test-utils";
 import {
   buildContainerKekJson,
   bundleJson,
@@ -41,54 +44,6 @@ const ENGINE_WASM_PATH = resolve(
   import.meta.dir,
   "../../../../core/pkg/engine/tearleads_engine_wasm.wasm",
 );
-
-function toSqliteBinding(
-  value: unknown,
-): string | number | bigint | Uint8Array | null {
-  if (
-    value === null ||
-    value === undefined ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "bigint" ||
-    value instanceof Uint8Array
-  ) {
-    return value ?? null;
-  }
-  throw new TypeError(
-    `Unsupported SQLite binding value of type ${typeof value}`,
-  );
-}
-
-export function createBunSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
-  let lastChanges = 0;
-  let totalChanges = 0;
-  return {
-    exec(sql, options) {
-      const stmt = db.query(sql);
-      const rawBindings = (options?.bind ?? []).map(toSqliteBinding);
-      if (stmt.columnNames.length > 0) {
-        if (options?.columnNames) {
-          options.columnNames.push(...stmt.columnNames);
-        }
-        const rows = stmt.values(...rawBindings);
-        if (options?.resultRows) {
-          for (const row of rows) {
-            options.resultRows.push(Array.from(row));
-          }
-        }
-        lastChanges = 0;
-      } else {
-        const res = stmt.run(...rawBindings);
-        lastChanges = Number(res.changes);
-        totalChanges += lastChanges;
-      }
-    },
-    changes(total) {
-      return total ? totalChanges : lastChanges;
-    },
-  };
-}
 
 export interface VerificationResult {
   readonly outcome: NoBrickOutcome;

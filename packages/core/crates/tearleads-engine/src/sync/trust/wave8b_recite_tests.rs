@@ -28,8 +28,14 @@ use crate::test_support::{FixedClock, TestRng};
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
+use crate::sync::mutations::ack_verify::ContainerMutationAckWire;
+use crate::sync::mutations::workflows_move_recite::{
+    build_pinned_descendant_recite_projection, commit_best_effort_recite_ack,
+    plan_best_effort_recite,
+};
 use crate::sync::mutations::{
-    ContainerMutationContext, PinnedReciteScope, recite_held_pinned_descendants,
+    ContainerMutationContext, ContainerProjectionWire, GroupPrincipalPolicyRef, PinnedReciteScope,
+    UserEncryptionTarget, recite_held_pinned_descendants,
 };
 use crate::sync::proj::projections_citations::{
     complete_served_access_manifest_bundle, compute_access_manifest_bundle_digest,
@@ -128,6 +134,25 @@ fn seed_wave8b_recite_tree() -> (
     (actor, rng, db, full_by_cid, signers)
 }
 
+const fn mutation_context<'a>(
+    actor: &'a TestActor,
+    user_targets: &'a StringMap<UserEncryptionTarget>,
+    group_policies: &'a StringMap<GroupPrincipalPolicyRef>,
+    signers: &'a crate::sync::WriterKeyMap,
+) -> ContainerMutationContext<'a> {
+    ContainerMutationContext {
+        author: &actor.author,
+        caller_keys: &actor.caller_keys,
+        user_targets,
+        user_chain_histories: None,
+        group_policies,
+        unread_groups: None,
+        signer_public_keys: signers,
+        signed_access_sink: None,
+        now_iso: SEC_ENV.now_iso,
+    }
+}
+
 fn run_wave8b_recite<F: FnMut(&tearleads_client::ports::HttpRequest) -> HttpResponse>(
     actor: &TestActor,
     rng: &mut TestRng,
@@ -138,17 +163,7 @@ fn run_wave8b_recite<F: FnMut(&tearleads_client::ports::HttpRequest) -> HttpResp
     let clock = FixedClock(1_775_044_800_000);
     let mut client = authed_mock_client(http, &clock);
     let (user_targets, group_policies) = (StringMap::new(), StringMap::new());
-    let ctx = ContainerMutationContext {
-        author: &actor.author,
-        caller_keys: &actor.caller_keys,
-        user_targets: &user_targets,
-        user_chain_histories: None,
-        group_policies: &group_policies,
-        unread_groups: None,
-        signer_public_keys: signers,
-        signed_access_sink: None,
-        now_iso: SEC_ENV.now_iso,
-    };
+    let ctx = mutation_context(actor, &user_targets, &group_policies, signers);
     let below = ["ctr-root".to_owned()];
     let scope = PinnedReciteScope::below(ORG_ID, &below);
     recite_held_pinned_descendants(db, &mut client, rng, &scope, &ctx)
@@ -189,11 +204,13 @@ fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_f
 }
 
 #[test]
-fn recite_held_pinned_descendants_stops_pass_on_402_408_429() {
+fn recite_held_pinned_descendants_stops_pass_on_401_402_408_429_500() {
     for (status, code) in [
+        (401, "session_expired"),
         (402, "payment_required"),
         (408, "request_timeout"),
         (429, "rate_limited"),
+        (500, "internal_error"),
     ] {
         let (actor, mut rng, mut db, _, signers) = seed_wave8b_recite_tree();
         let mut http = DynamicMockHttp::new(|req| {
@@ -217,6 +234,42 @@ fn recite_held_pinned_descendants_stops_pass_on_402_408_429() {
             1,
             "must not send follow-up recite on {status}"
         );
+    }
+}
+
+#[test]
+fn folders_that_the_author_may_not_sign_are_left_alone() {
+    let (_, mut rng, mut db, _, signers) = seed_wave8b_recite_tree();
+    let stranger = TestActor::new(97, ORG_ID, "99999999-5555-4666-8777-888888888888", DID);
+    let in_another_org = TestActor::new(96, "99999999-2222-4333-8444-555555555555", UID, DID);
+    for author in [stranger, in_another_org] {
+        let mut http = DynamicMockHttp::new(|req| panic!("nothing is sent: {}", req.url));
+        let recited = run_wave8b_recite(&author, &mut rng, &mut db, &signers, &mut http).unwrap();
+        assert!(recited.is_empty(), "{recited:?}");
+    }
+}
+
+/// What this device holds of a folder can change while the request is under way.
+#[test]
+fn an_answer_about_a_folder_that_has_changed_since_is_not_stored() {
+    let (actor, mut rng, mut db, full_by_cid, signers) = seed_wave8b_recite_tree();
+    let (targets, groups) = (StringMap::new(), StringMap::new());
+    let ctx = mutation_context(&actor, &targets, &groups, &signers);
+    let path = ["ctr-root".to_owned(), "ctr-mid".to_owned()];
+    let projection =
+        build_pinned_descendant_recite_projection(&mut db, ORG_ID, "ctr-mid", &path, None)
+            .unwrap()
+            .expect("a folder that cites an older state of the one above it");
+    for stored in [true, false] {
+        let wire = ContainerProjectionWire::from_wire(&projection);
+        let (_, plan) = plan_best_effort_recite(&mut rng, wire, &ctx)
+            .unwrap()
+            .unwrap();
+        let held = full_by_cid.get("ctr-mid").unwrap();
+        let ack = recite_ack_for(&plan.request, held, SEC_ENV.now_iso, false);
+        let ack = ContainerMutationAckWire::from_wire(&ack);
+        let result = commit_best_effort_recite_ack(&mut db, &plan, ack, SEC_ENV.now_iso);
+        assert_eq!(result.unwrap(), stored);
     }
 }
 
@@ -343,14 +396,14 @@ fn step_repair_yield_on_people_target_still_recites_both_folders_on_replay() {
         ]);
         step.phase = RepairPhase::NextTarget;
         let step_res: Result<Value, RepoError> = run_in_savepoint(&mut world.db, "tape", |tx| {
-            let mut ports = MutationPorts {
-                exec: &mut exec,
-                storage: tx,
-                client: &mut client,
-                crypto: &PureRustBulkCrypto,
-                rng: &mut rng,
-                held: &mut held,
-            };
+            let mut ports = MutationPorts::new(
+                &mut exec,
+                tx,
+                &mut client,
+                &PureRustBulkCrypto,
+                &mut rng,
+                &mut held,
+            );
             match ports.run_repair(step, NOW) {
                 Ok(val) => Ok(val),
                 Err(err) if err.is_step_http_yield() => Err(RepoError::Storage(PortError::Io(

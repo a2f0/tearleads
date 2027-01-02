@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort};
 use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
@@ -22,14 +22,14 @@ use super::carried_rekey_stages_policy::{
     carried_rekey_stage_stale_error, check_resign_round, require_stale_manifest_head_changed,
 };
 use super::carried_rekeys::{
-    CarriedRekeyPorts, SubmittedContainerRotation, VerifiedWriterProjection,
-    check_served_descendant_placement, check_unread_people_of_folders,
-    fetch_served_descendant_projections, path_container_ids,
+    SubmittedContainerRotation, VerifiedWriterProjection, check_served_descendant_placement,
+    check_unread_people_of_folders, fetch_served_descendant_projections, path_container_ids,
 };
 use super::plan_rekey::{ContainerRotationPlan, build_container_rekey_plan};
 use super::projection_verify::is_missing_projection_signer;
 use super::wire_types::{ContainerMutationPlanHead, classify_container_mutation_http_error};
 use super::workflows::ContainerMutationContext;
+use crate::sync::transport::lane_ports::{PortTypes, SyncLanePorts};
 use crate::sync::trust::served_organization::{ServedProjectionRef, hold_to_known_organization};
 
 /// Shared immutable context for staged carried-rekey rotation submission and stale re-signing.
@@ -72,26 +72,19 @@ fn validate_stale_stage_ids(
     Ok((stale_set, unique_stale))
 }
 
-fn resign_stale_staged_descendants<S, H, K, C, R>(
-    ports: &mut CarriedRekeyPorts<'_, '_, S, H, K, C, R>,
+fn resign_stale_staged_descendants<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     staged: &StagedRotationContext<'_>,
     stale_ids: &[String],
     state: &mut StagedRotationState,
-) -> Result<Vec<(String, Value)>, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<Vec<(String, Value)>, SyncError> {
     let (stale_set, unique_stale) = validate_stale_stage_ids(staged.expected_ids, stale_ids)?;
 
     let mut refreshed = fetch_served_descendant_projections(
         ports.storage,
         ports.client,
         &unique_stale,
-        ports.held,
+        ports.held_citations,
     )?;
     let prev_req = |cid: &str| {
         staged
@@ -259,18 +252,11 @@ where
 /// count-bounded chunks, handles parent-first stale re-signing and missing-chunk
 /// recovery, promotes atomically on `staged.endpoint_path`, and abandons the stage on
 /// any unrecoverable abort.
-pub(crate) fn submit_staged_rotation_carrying_descendants<S, H, K, C, R>(
-    ports: &mut CarriedRekeyPorts<'_, '_, S, H, K, C, R>,
+pub(crate) fn submit_staged_rotation_carrying_descendants<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     staged: &StagedRotationContext<'_>,
     mut state: StagedRotationState,
-) -> Result<SubmittedContainerRotation, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<SubmittedContainerRotation, SyncError> {
     let opened = open_carried_rekey_stage(
         ports.client,
         &staged.primary_plan.head.organization_id,

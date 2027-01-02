@@ -22,7 +22,7 @@ use crate::sync::tests::sync_container_stale_projection_helpers::{
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client, status_resp,
 };
-use crate::test_support::FixedClock;
+use crate::test_support::{FixedClock, read_from_the_start};
 
 use crate::sync::mutations::rebase_container_writer_projection;
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
@@ -30,6 +30,7 @@ use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::policy::step_projection_checkpoints::accept_container_projection;
 use crate::sync::steps::repair::step_repair::RepairDocumentAncestorsStep;
 use crate::sync::steps::step_http::run_step_machine_blocking;
+use crate::sync::transport::lane_ports::SyncLanePorts;
 use crate::sync::{SyncError, hex_lower};
 
 pub(in crate::sync) fn lane_of(user: &UserActor) -> DefaultSyncLaneExecutor {
@@ -83,21 +84,20 @@ fn repair(learned: Learned, served: &[usize]) -> CarriedRekey {
     let mut exec = lane_of(&world.alice);
     exec.register_user_target(world.alice.target.clone());
     exec.register_user_target(world.bob.target.clone());
-    exec.register_trusted_user_chain(
+    let chain_of_bob = UserDeviceChain {
+        user_id: world.bob.target.user_id.clone(),
+        root_signing_key_fingerprint: hex_lower(&sha256_bytes(&world.bob.author.signer_public_key)),
+        root_recovery_key_fingerprint: world.bob.target.key_fingerprint.clone(),
+        head_version: 1.0,
+        head_key_epoch: f64::from(world.bob.target.user_key_epoch),
+        head_user_encryption_key_fingerprint: world.bob.target.key_fingerprint.clone(),
+        head_state_hash: Some(world.bob.target.user_device_state_hash.clone()),
+        devices: Vec::new(),
+        key_epoch_fingerprints: vec![world.bob.target.key_fingerprint.clone()],
+    };
+    exec.register_synced_user_chain(
         &world.bob.author.signer_public_key,
-        UserDeviceChain {
-            user_id: world.bob.target.user_id.clone(),
-            root_signing_key_fingerprint: hex_lower(&sha256_bytes(
-                &world.bob.author.signer_public_key,
-            )),
-            root_recovery_key_fingerprint: world.bob.target.key_fingerprint.clone(),
-            head_version: 1.0,
-            head_key_epoch: f64::from(world.bob.target.user_key_epoch),
-            head_user_encryption_key_fingerprint: world.bob.target.key_fingerprint.clone(),
-            head_state_hash: Some(world.bob.target.user_device_state_hash.clone()),
-            devices: Vec::new(),
-            key_epoch_fingerprints: vec![world.bob.target.key_fingerprint.clone()],
-        },
+        &read_from_the_start(chain_of_bob, &[]),
     )
     .unwrap();
     let queries = Cell::new(0);
@@ -126,7 +126,7 @@ fn repair(learned: Learned, served: &[usize]) -> CarriedRekey {
     let mut announced = false;
     let result = run_step_machine_blocking(
         &mut exec,
-        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+        &mut SyncLanePorts::new(
             &mut world.db,
             &mut authed_mock_client(&mut http, &clock),
             &PureRustBulkCrypto,

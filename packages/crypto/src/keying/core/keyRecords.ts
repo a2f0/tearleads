@@ -11,7 +11,7 @@ import { throwVerification } from "./shared";
  * names the key, then its 32 bytes of material). Record i is key epoch i + 1,
  * so a keyring's sealed length is an equality, never a bound.
  */
-export const KEY_RECORDS_FORMAT_VERSION = 1;
+const KEY_RECORDS_FORMAT_VERSION = 1;
 const HEADER_BYTES = 8;
 const NAME_BYTES = 32;
 const RECORD_BYTES = NAME_BYTES + AES_256_KEY_BYTES;

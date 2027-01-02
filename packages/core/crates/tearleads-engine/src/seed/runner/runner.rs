@@ -4,22 +4,22 @@
 //! founding-seed verification (`foundingSeed.ts`).
 
 use tearleads_core::canonical::StringMap;
+use tearleads_core::dates::format_epoch_ms_iso;
 
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::containers::list_child_containers;
 
 use crate::blobs::BlobStorePort;
-use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::SyncLanePorts;
+use crate::sync::mutations::{PortTypes, SyncLanePorts};
 
 use super::SeedError;
-use super::calendar_resolve::{format_utc_iso_date, format_utc_iso_timestamp};
+use super::calendar_resolve::format_utc_iso_date;
 use super::document_local_helpers::{
     LocalSeedContainersContext, create_seeded_containers_local_with_sync_mode,
 };
 use super::documents::{continuity_documents, continuity_folders, trash_seed_documents};
 pub use super::documents_prepare::founding_seed_matches;
-use super::roster::{MemberRegistrar, RosterProvisioningContext};
+use super::roster::MemberRegistrar;
 use super::runner_local_containers::{
     ensure_contacts_container_local, ensure_trash_container_local,
     reject_offline_only_on_synced_workspace,
@@ -29,7 +29,8 @@ use super::runner_local_links::{apply_local_folder_links_and_primary_docs, encod
 use super::runner_local_owner::seed_owner_self_contact_local;
 use super::runner_local_v9::ensure_local_org_profile_name;
 pub use super::runner_online::{
-    SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online_with_progress,
+    RosterSeeder, SeedContinuityOnlineInput, SeedContinuityOnlineReport,
+    seed_continuity_online_with_progress,
 };
 use super::spec::{LoadedContinuityAssets, SeedAssetSource, load_continuity_assets};
 
@@ -39,26 +40,17 @@ use super::spec::{LoadedContinuityAssets, SeedAssetSource, load_continuity_asset
 ///
 /// # Errors
 /// Returns [`SeedError`] on asset validation, HTTP/protocol, crypto, or storage error.
-pub fn seed_continuity_online<S, B, H, HA, C, R, K, A, M>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub fn seed_continuity_online<P: PortTypes, B, HA, A, M>(
+    lane: &mut SyncLanePorts<'_, '_, P>,
     blob_store: &mut B,
-    clock: &K,
+    clock: &P::Clock,
     asset_source: &mut A,
     input: SeedContinuityOnlineInput<'_>,
-    roster_opt: Option<(
-        &mut SyncHttpClient<'_, HA, K>,
-        &mut M,
-        &mut RosterProvisioningContext<'_>,
-    )>,
+    roster_opt: Option<RosterSeeder<'_, '_, '_, HA, P::Clock, M>>,
 ) -> Result<SeedContinuityOnlineReport, SeedError>
 where
-    S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
     HA: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
     A: SeedAssetSource + ?Sized,
     M: MemberRegistrar + ?Sized,
 {
@@ -198,7 +190,7 @@ where
     }
     let assets = load_continuity_assets(asset_source)?;
     let now_ms = clock.now_ms();
-    let timestamp_iso = format_utc_iso_timestamp(now_ms);
+    let timestamp_iso = format_epoch_ms_iso(now_ms);
     let reference_date = match input.reference_date {
         Some(d) => d.to_owned(),
         None => format_utc_iso_date(now_ms),

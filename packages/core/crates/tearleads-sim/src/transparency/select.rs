@@ -86,6 +86,13 @@ impl<'a> LeafCollector<'a> {
         );
     }
 
+    /// The bundle at `ptr` of the request, if it carries one.
+    fn push_req_dek(&mut self, req_body: Option<&Value>, ptr: &str) {
+        if let Some(sb) = req_body.and_then(|r| r.pointer(ptr)) {
+            self.push_dek(sb);
+        }
+    }
+
     fn push_result_deks(&mut self, resp_body: &Value, ptr: &str) {
         for item in arr(resp_body, "results") {
             if let Some(sb) = item.pointer(ptr) {
@@ -250,11 +257,7 @@ fn collect_containers(
         TransparencyRouteKind::ContainerCreateWithMetadata => {
             c.push_ptr(mh_kind, resp_body, "/container/manifestHead/manifestHash");
             c.push_ptr(mh_kind, resp_body, "/metadataDocument/manifestHash");
-            if let Some(sb) =
-                req_body.and_then(|r| r.pointer("/metadataDocument/contentKeyBundle/signedBundle"))
-            {
-                c.push_dek(sb);
-            }
+            c.push_req_dek(req_body, "/metadataDocument/contentKeyBundle/signedBundle");
         }
         TransparencyRouteKind::ContainerMutation => {
             c.push_ptr(mh_kind, resp_body, "/manifestHead/manifestHash");
@@ -285,15 +288,11 @@ fn collect_documents(
         }
         TransparencyRouteKind::DocumentCreate | TransparencyRouteKind::DocumentLinkSetMutation => {
             c.push(mh_kind, opt_str(resp_body, "manifestHash"));
-            if let Some(sb) = req_body.and_then(|r| r.pointer("/contentKeyBundle/signedBundle")) {
-                c.push_dek(sb);
-            }
+            c.push_req_dek(req_body, "/contentKeyBundle/signedBundle");
             c.push_req_rekeys(req_body);
         }
         TransparencyRouteKind::DocumentSync => {
-            if let Some(sb) = req_body.and_then(|r| r.pointer("/contentKeyBundle/signedBundle")) {
-                c.push_dek(sb);
-            }
+            c.push_req_dek(req_body, "/contentKeyBundle/signedBundle");
             c.push_dek_array(arr(resp_body, "contentKeyBundles"));
             c.push_req_rekeys(req_body);
         }
@@ -331,11 +330,7 @@ fn collect_attachments(
     match route {
         TransparencyRouteKind::BlobAttachmentBind => {
             c.push(att_kind, opt_str(resp_body, "eventHash"));
-            if let Some(sb) =
-                req_body.and_then(|r| r.pointer("/documentSync/contentKeyBundle/signedBundle"))
-            {
-                c.push_dek(sb);
-            }
+            c.push_req_dek(req_body, "/documentSync/contentKeyBundle/signedBundle");
             c.push_req_rekeys(req_body);
         }
         TransparencyRouteKind::BlobAttachmentDetach => {

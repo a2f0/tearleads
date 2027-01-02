@@ -27,7 +27,8 @@ compose the shared Rust lane admission primitives from
     (`blob:{document_id}`).
 - **Exponential lane backoff:** failed lanes back off locally starting at
   `DEFAULT_LANE_BACKOFF_MS = 2,000 ms` up to `MAX_LANE_BACKOFF_MS = 60,000 ms`
-  without stalling unrelated lanes.
+  without stalling unrelated lanes. After a 202 they start at the
+  [shorter pause the server asks for](../principals/principal-history-transport.md#preparation-continuations).
 - **Transport failures are not refusals:** a request that gets no answer
   (`PortError::Network`) backs its lane off without a
   [refusal code](./edge-cases/model-and-statuses.md#typed-sync-refusal-taxonomy),

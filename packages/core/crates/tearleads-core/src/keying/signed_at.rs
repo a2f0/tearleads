@@ -1,6 +1,7 @@
 //! Signed timestamps.
 
 use super::limits::{MAX_SIGNED_AT_YEAR, MIN_SIGNED_AT_YEAR};
+use crate::dates::days_in_month;
 
 /// The number at `range` of `text` if every byte there is a decimal digit.
 fn digits(text: &[u8], range: core::ops::Range<usize>) -> Option<u32> {
@@ -8,16 +9,6 @@ fn digits(text: &[u8], range: core::ops::Range<usize>) -> Option<u32> {
         byte.is_ascii_digit()
             .then(|| value * 10 + u32::from(byte - b'0'))
     })
-}
-
-const fn days_in_month(year: u32, month: u32) -> u32 {
-    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
-    match month {
-        2 if leap => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    }
 }
 
 /// Whether `text` is a signed timestamp: `YYYY-MM-DDTHH:mm:ss.sssZ`, naming a
@@ -57,8 +48,7 @@ pub fn is_canonical_signed_at(text: &str) -> bool {
     layout
         && fields().is_some_and(|(year, month, day, hour, minute, second, _)| {
             (MIN_SIGNED_AT_YEAR..=MAX_SIGNED_AT_YEAR).contains(&year)
-                && (1..=12).contains(&month)
-                && (1..=days_in_month(year, month)).contains(&day)
+                && (1..=days_in_month(i64::from(year), month)).contains(&day)
                 && hour < 24
                 && minute < 60
                 && second < 60

@@ -2,7 +2,7 @@
 //! authorizing paths and next wrap targets.
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::get_container;
 use tearleads_core::canonical::compare_canonical_strings;
 
@@ -32,6 +32,7 @@ use crate::sync::steps::policy::step_projection_checkpoints::{
 };
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
 use crate::sync::steps::repair::step_repair::RepairDocumentAncestorsStep;
+use crate::sync::transport::lane_ports::PortTypes;
 use crate::sync::trust::recipient_checkpoints::Recipient;
 
 /// Borrowed slice of verified folder projections (zero-cost `#[repr(transparent)]`
@@ -144,19 +145,12 @@ impl VerifiedLinkSetContainer {
     }
 
     #[inline]
-    pub(in crate::sync::documents) fn renew_for_moved_note<S, H, K, C, R>(
+    pub(in crate::sync::documents) fn renew_for_moved_note<P: PortTypes>(
         self,
-        ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+        ports: &mut MutationPorts<'_, '_, P>,
         document_id: &str,
         now_iso: &str,
-    ) -> Result<Self, SyncError>
-    where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        R: RngPort + ?Sized,
-    {
+    ) -> Result<Self, SyncError> {
         Ok(Self(ports.folder_for_moved_note(
             document_id,
             self.0,
@@ -266,21 +260,14 @@ pub(in crate::sync) fn resolve_next_link_targets(
     (next_targets, next_linked_ids)
 }
 
-pub(in crate::sync::documents) fn load_target_container_projection<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+pub(in crate::sync::documents) fn load_target_container_projection<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     target_container_id: &str,
     op: DocumentLinkSetOp,
     chosen_role: Option<&str>,
     use_cache: bool,
     now_iso: &str,
-) -> Result<(VerifiedLinkSetContainer, bool), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<(VerifiedLinkSetContainer, bool), SyncError> {
     let (proj, from_cache) = if use_cache
         && let Some(cached) = ports
             .exec
@@ -315,19 +302,12 @@ where
 
 /// The document with the keys of its folders current, rekeying them if needed,
 /// together with whether it came from the in-memory verified projection cache.
-pub(in crate::sync) fn load_current_document<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+pub(in crate::sync) fn load_current_document<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     document_id: &str,
     use_cached: bool,
     now_iso: &str,
-) -> Result<(VerifiedLinkSetDocument, bool), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<(VerifiedLinkSetDocument, bool), SyncError> {
     let cached = if use_cached {
         ports
             .exec

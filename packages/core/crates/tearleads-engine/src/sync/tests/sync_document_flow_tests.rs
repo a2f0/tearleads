@@ -22,8 +22,7 @@ use crate::materializer::DocumentMaterializationInput;
 use crate::sync::crypto_records::compute_content_record_nonce_domain_hash;
 use crate::sync::device_chain::EpochSecretMap;
 use crate::sync::document_pull::{
-    ApplyPulledPageInput, DocumentPullBatchResult, DocumentPullItemFailure,
-    judge_and_apply_pulled_document_page, pull_document_page, query_document_pulls,
+    ApplyPulledPageInput, judge_and_apply_pulled_document_page, pull_document_page,
     read_sendable_processed_cursor,
 };
 use crate::sync::document_push::{
@@ -390,10 +389,10 @@ fn assert_compaction_preserves_queued_row(
 }
 
 #[test]
-fn query_document_pulls_and_pull_document_page_handle_sync_deferred_and_failures() {
+fn a_page_of_one_document_is_read() {
     let clock = FixedClock(1_765_000_000_000);
-    let make_frontier = |id: &str| DocumentPullFrontier {
-        document_id: id.to_owned(),
+    let frontier = DocumentPullFrontier {
+        document_id: "doc-single-4".to_owned(),
         content_key_epoch: 1,
         expected_link_set_manifest_hash: "3".repeat(64),
         expected_target_hash: "5".repeat(64),
@@ -403,84 +402,22 @@ fn query_document_pulls_and_pull_document_page_handle_sync_deferred_and_failures
         processed_through_update_id: None,
         pull_cursor: None,
     };
-    let empty_sync = |id: &str, lsn: &str, mode: &str| {
-        json!({
-            "documentId": id,
-            "acceptedOutgoingUpdateIds": [],
-            "commitLsn": lsn,
-            "commitLsnMode": mode,
-            "contentKeyBundles": [],
-            "pullPage": {
-                "hasMore": false, "nextCursor": Value::Null,
-                "throughUpdateCount": 0, "throughUpdateId": Value::Null,
-            },
-            "updates": [],
-        })
-    };
-    let batch_resp = json!({
-        "results": [
-            { "documentId": "doc-sync-1", "sync": empty_sync("doc-sync-1", "0/1", "tracked") },
-            { "documentId": "doc-defer-2", "deferred": true },
-            {
-                "documentId": "doc-gone-3",
-                "failure": {
-                    "status": 404,
-                    "body": { "code": "document_not_found", "error": "gone" },
-                },
-            },
-        ],
+    let page = json!({
+        "documentId": "doc-single-4",
+        "acceptedOutgoingUpdateIds": [],
+        "commitLsn": "0/0",
+        "commitLsnMode": "untracked",
+        "contentKeyBundles": [],
+        "pullPage": {
+            "hasMore": false, "nextCursor": Value::Null,
+            "throughUpdateCount": 0, "throughUpdateId": Value::Null,
+        },
+        "updates": [],
     });
-    let single_resp = empty_sync("doc-single-4", "0/0", "untracked");
-    let mut http = ScriptedHttp::new(vec![
-        json_resp(200, &batch_resp),
-        json_resp(200, &single_resp),
-    ]);
+    let mut http = ScriptedHttp::new(vec![json_resp(200, &page)]);
     let mut db = tearleads_sqlite::NativeSqliteConnection::open_memory().unwrap();
     let mut client = authed_client(&mut http, &clock);
-    let batch = query_document_pulls(
-        &mut db,
-        &mut client,
-        &[
-            make_frontier("doc-sync-1"),
-            make_frontier("doc-defer-2"),
-            make_frontier("doc-gone-3"),
-        ],
-    )
-    .unwrap();
-    assert_eq!(batch.len(), 3);
-    assert!(matches!(
-        &batch[0],
-        DocumentPullBatchResult::Sync { document_id, .. } if document_id == "doc-sync-1"
-    ));
-    assert!(matches!(
-        &batch[1],
-        DocumentPullBatchResult::Deferred { document_id } if document_id == "doc-defer-2"
-    ));
-    assert!(matches!(
-        &batch[2],
-        DocumentPullBatchResult::Failure {
-            document_id,
-            failure: DocumentPullItemFailure::NotFound { code, .. },
-        } if document_id == "doc-gone-3" && code.as_deref() == Some("document_not_found")
-    ));
-
-    let single = pull_document_page(&mut db, &mut client, &make_frontier("doc-single-4")).unwrap();
+    let single = pull_document_page(&mut db, &mut client, &frontier).unwrap();
     assert_eq!(single.document_id, "doc-single-4");
     assert!(!single.commit_lsn_tracked);
-
-    let item_402 = crate::sync::document_sync_wire::parse_pull_item_failure(&json!({
-        "status": 402,
-        "body": { "code": "org_paused", "organizationId": "org-1", "error": "paused" }
-    }))
-    .unwrap();
-    #[cfg(feature = "billing")]
-    assert!(matches!(
-        item_402,
-        DocumentPullItemFailure::PaymentRequired { organization_id: Some(ref id), .. } if id == "org-1"
-    ));
-    #[cfg(not(feature = "billing"))]
-    assert!(matches!(
-        item_402,
-        DocumentPullItemFailure::Forbidden { code: Some(ref code), .. } if code == "org_paused"
-    ));
 }

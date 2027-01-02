@@ -1,10 +1,7 @@
 //! The two lanes that read the signed state behind a listing: folders that it names
 //! again, and notes that it says have left a folder.
 
-use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpPort, HttpResponse, PortError, RngPort, StoragePort,
-    WebSocketPort,
-};
+use tearleads_client::ports::{ClockPort, HttpResponse, PortError, WebSocketPort};
 
 use crate::blobs::BlobStorePort;
 use crate::sync::SyncError;
@@ -16,6 +13,7 @@ use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress
 use crate::sync::transport::coordinator::SyncEngine;
 use crate::sync::transport::coordinator_lanes::SyncLaneKind;
 use crate::sync::transport::coordinator_types::{SyncEngineDeps, SyncLaneExecutor};
+use crate::sync::transport::lane_ports::{PortTypes, SyncLanePorts};
 
 /// One run of such a lane.
 #[derive(Debug)]
@@ -101,22 +99,17 @@ impl SignedReadOutcome {
 
 impl SyncEngine {
     /// Runs one of the two lanes, and reports whether it need not be parked.
-    pub(in crate::sync) fn execute_signed_read<S, H, W, B, C, K, R, E>(
+    pub(in crate::sync) fn execute_signed_read<P: PortTypes, W, B, E>(
         &mut self,
         lane: &SyncLaneKind,
-        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        deps: &mut SyncEngineDeps<'_, P, W, B>,
         executor: &mut E,
         now_iso: &str,
     ) -> Result<bool, SyncError>
     where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
         W: WebSocketPort + ?Sized,
         B: BlobStorePort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
-        E: SyncLaneExecutor<S, H, B, C, K, R> + ?Sized,
+        E: SyncLaneExecutor<P, B> + ?Sized,
     {
         if !self.has_read_organization_pauses() {
             return Ok(false);
@@ -134,7 +127,7 @@ impl SyncEngine {
         };
         let mut client = self.http_client(deps.http, deps.clock)?;
         let read = executor.read_signed_state(
-            crate::sync::transport::coordinator_types::SyncLanePorts {
+            SyncLanePorts {
                 storage: deps.storage,
                 client: &mut client,
                 crypto: deps.crypto,

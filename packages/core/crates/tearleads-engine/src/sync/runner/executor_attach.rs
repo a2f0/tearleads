@@ -4,8 +4,6 @@
 //! [`crate::sync::transport::http::SyncHttpClient`] so `DefaultSyncLaneExecutor` (native/live-API
 //! parity) and `tearleads-engine-wasm` share the same step-machine path.
 
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-
 use crate::blobs::BlobStorePort;
 
 use crate::sync::SyncError;
@@ -13,22 +11,18 @@ use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::attach::step_attach::AttachmentSyncStepMachine;
 use crate::sync::steps::step_http::run_step_machine_blocking_with_blobs;
 use crate::sync::transport::coordinator_types::{AttachmentSyncTarget, SyncLanePorts};
+use crate::sync::transport::lane_ports::PortTypes;
 
 /// Executes one complete `AttachmentSync` lane pass by driving
 /// [`AttachmentSyncStepMachine`] synchronously over `ports.client`.
-pub(in crate::sync) fn execute_attachment_sync<S, H, B, C, K, R>(
+pub(in crate::sync) fn execute_attachment_sync<P: PortTypes, B>(
     exec: &mut DefaultSyncLaneExecutor,
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    ports: &mut SyncLanePorts<'_, '_, P>,
     blob_store: &mut B,
     target: AttachmentSyncTarget<'_>,
 ) -> Result<(), SyncError>
 where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
     B: BlobStorePort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let document_id = target.document_id.as_str();
     let check_repair = exec.take_repair_check_document(document_id);

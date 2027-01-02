@@ -20,19 +20,14 @@ use super::*;
 const ORG_EVIL: &str = "org-evil";
 
 fn pin_of(person: &Person, provenance: IdentityPinProvenance) -> TrustedUserIdentityPin {
-    TrustedUserIdentityPin {
-        identity_trust_domain: ORIGIN.to_owned(),
-        user_id: person.id().to_owned(),
-        format_version: 1,
-        signing_suite: "ML-DSA-87".to_owned(),
-        signing_public_key: encode_canonical_base64(&person.who.root_sign_pk),
-        signing_key_fingerprint: hex_lower(&sha256_bytes(&person.who.root_sign_pk)),
-        encapsulation_suite: "ML-KEM-1024".to_owned(),
-        encapsulation_public_key: encode_canonical_base64(&person.who.root_rec_pk),
-        encapsulation_key_fingerprint: hex_lower(&sha256_bytes(&person.who.root_rec_pk)),
+    TrustedUserIdentityPin::of_root_keys(
+        ORIGIN,
+        person.id(),
+        &person.who.root_sign_pk,
+        &person.who.root_rec_pk,
         provenance,
-        first_seen_at: SIGNED_AT.to_owned(),
-    }
+        SIGNED_AT,
+    )
 }
 
 fn step_warmup(

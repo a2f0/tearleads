@@ -1,6 +1,5 @@
-//! Principal policy synchronization (`GET /principals/{type}/{id}/policy`,
-//! `GET /principals/{type}/{id}/policy/member-envelopes`), full cryptographic
-//! chain & ML-DSA-87 signature verification via
+//! Principal policy synchronization (`GET /principals/{type}/{id}/policy`), verification of
+//! member envelopes, full cryptographic chain & ML-DSA-87 signature verification via
 //! [`tearleads_core::keying::principal::policy::verify_principal_policy`],
 //! and monotonic anti-rollback checkpointing in `principal_policy_checkpoints`.
 
@@ -20,9 +19,7 @@ pub(crate) use crate::sync::trust::parse::principal_policy_wire::MemberEnvelopes
 pub use crate::sync::trust::principal_sync_fetch::{
     PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_resolver,
 };
-use crate::sync::{
-    SyncError, f64_to_u64, hex_lower, is_sha256_hex, validate_path_segment, verify_obligations,
-};
+use crate::sync::{SyncError, f64_to_u64, hex_lower, verify_obligations};
 
 /// Resolved signer key bound to one principal policy chain signer.
 #[derive(Debug, Clone)]
@@ -144,57 +141,6 @@ where
     sync_principal_policy_with_resolver(storage, client, &resolve_req, |_, _, _| {
         Ok(req.signers.to_vec())
     })
-}
-
-/// Fetches member envelopes for a verified policy head via
-/// `GET /principals/{type}/{id}/policy/member-envelopes?stateHash=...` and
-/// validates `principalType`, `principalId`, `epoch`, `stateHash`, and the
-/// canonical `memberEnvelopesRoot` against the signed policy state before
-/// returning them.
-///
-/// # Errors
-/// Returns [`SyncError`] on invalid parameters, HTTP failure, header/identity
-/// mismatch, malformed response, or `memberEnvelopesRoot` mismatch.
-pub fn fetch_principal_member_envelopes<
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
->(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    principal_type: &str,
-    principal_id: &str,
-    expected_key_epoch: u64,
-    state_hash: &str,
-    expected_member_envelopes_root: &str,
-) -> Result<Value, SyncError> {
-    if principal_type != "organization" && principal_type != "group" {
-        return Err(SyncError::Protocol(format!(
-            "unsupported principal_type: {principal_type}"
-        )));
-    }
-    validate_path_segment(principal_id, "principalId")?;
-    if expected_key_epoch < 1
-        || !is_sha256_hex(state_hash)
-        || !is_sha256_hex(expected_member_envelopes_root)
-    {
-        return Err(SyncError::protocol(
-            "member-envelopes requires epoch >= 1 and 64-char lowercase hex hashes",
-        ));
-    }
-    let path = format!(
-        "/principals/{principal_type}/{principal_id}/policy/member-envelopes?stateHash={state_hash}"
-    );
-    let resp = client.get_json_verified(storage, &path, true)?;
-    verify_principal_member_envelopes_response(
-        MemberEnvelopesResponseWire::from_wire(&resp),
-        principal_type,
-        principal_id,
-        expected_key_epoch,
-        state_hash,
-        expected_member_envelopes_root,
-    )?;
-    Ok(resp)
 }
 
 pub(crate) fn verify_principal_member_envelopes_response(

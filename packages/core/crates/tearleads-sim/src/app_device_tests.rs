@@ -129,9 +129,8 @@ fn stale_epoch_pull_and_invalid_link_set_mutations_are_rejected() -> Result<(), 
     use serde_json::json;
 
     use crate::app_atomicity_tests::setup_alpha_beta_with_bob;
-    use crate::app_mutation_tests::send_post_json;
+    use crate::app_mutation_tests::{probe_http, send_post_json};
     use crate::app_scenario_fixture::LAPTOP;
-    use crate::server_http::SimHttpPort;
 
     let (mut world, _bob, alpha, beta) = setup_alpha_beta_with_bob(0xB100_0011, &[LAPTOP])?;
     let note_local = world.device(LAPTOP)?.create_note(&alpha, "Epoch\nv1")?;
@@ -151,11 +150,7 @@ fn stale_epoch_pull_and_invalid_link_set_mutations_are_rejected() -> Result<(), 
     assert_eq!(world.server()?.documents[&doc_id].content_key_epoch, 2);
 
     let alice_tok = world.device(LAPTOP)?.initial_session_token().to_owned();
-    let mut http = SimHttpPort::new(
-        "probe".to_owned(),
-        Arc::clone(&world.server),
-        SimClock::new_root(800),
-    );
+    let mut http = probe_http(&world, 800);
     // 1. Stale pull at contentKeyEpoch=1 when updates cite epoch 2 -> 409 document_sync_state_stale
     //    on BOTH /documents/:id/sync AND /documents/pulls/query (`syncPullResponse.ts:66-76`).
     let (st_sync, resp_sync) = send_post_json(

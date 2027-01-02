@@ -8,6 +8,7 @@ use super::{
     parse_stale_heal_init, placeholder_projection_fields, read_bundle_commitment,
     read_bundle_epoch_u32, signed_linked_folder_ids,
 };
+use crate::sync::documents::document_sync_types::MAX_DOCUMENT_PULL_BATCH_ITEMS;
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::steps::doc::step_doc_pull_batch::PrimaryBatchOutcome;
 
@@ -98,4 +99,49 @@ fn decode_batch_pull_results_handles_stale_deferred_and_missing_results() {
     });
     let (outcome, _) = decode_batch_pull_results(&deferred, "doc-1", 1, &extras).unwrap();
     assert!(matches!(outcome, PrimaryBatchOutcome::Deferred));
+}
+
+#[test]
+fn only_pages_that_were_asked_for_are_kept_from_a_batch() {
+    let page = |id: &str| {
+        json!({
+            "documentId": id,
+            "sync": {
+                "documentId": id,
+                "acceptedOutgoingUpdateIds": [],
+                "commitLsn": "0/1",
+                "commitLsnMode": "tracked",
+                "contentKeyBundles": [],
+                "pullPage": {
+                    "hasMore": false, "nextCursor": null,
+                    "throughUpdateCount": 0, "throughUpdateId": null,
+                },
+                "updates": [],
+            },
+        })
+    };
+    let mut extras = StringMap::new();
+    let _ = extras.insert("doc-2".to_owned(), (Some("cursor-2".to_owned()), 3));
+    let _ = extras.insert("doc-3".to_owned(), (None, 1));
+    let gone = json!({
+        "documentId": "doc-3",
+        "failure": { "status": 404, "body": { "code": "document_not_found" } },
+    });
+    let batch = json!({ "results": [page("doc-9"), page("doc-2"), gone, page("doc-1")] });
+    let (outcome, cached) = decode_batch_pull_results(&batch, "doc-1", 1, &extras).unwrap();
+    let PrimaryBatchOutcome::Sync(primary) = outcome else {
+        panic!("the page of doc-1 was not read");
+    };
+    assert_eq!(primary.document_id, "doc-1");
+    let [(id, cursor, epoch, second)] = cached.as_slice() else {
+        panic!("kept {} pages instead of one", cached.len());
+    };
+    assert_eq!(
+        (id.as_str(), cursor.as_deref(), *epoch),
+        ("doc-2", Some("cursor-2"), 3)
+    );
+    assert_eq!(second.document_id, "doc-2");
+
+    let too_many = json!({ "results": vec![page("doc-1"); MAX_DOCUMENT_PULL_BATCH_ITEMS + 1] });
+    assert!(decode_batch_pull_results(&too_many, "doc-1", 1, &extras).is_err());
 }

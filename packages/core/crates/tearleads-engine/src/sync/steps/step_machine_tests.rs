@@ -18,7 +18,7 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringSet;
-use tearleads_core::canonical::{StringMap, device_signer_name};
+use tearleads_core::canonical::device_signer_name;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
@@ -102,9 +102,8 @@ fn build_signed_peer_fixture(seed: u8, user_id: &str, device_id: &str) -> PeerFi
                 descriptor: None,
             }],
             remove_device_ids: &[],
-            update_device_labels: &StringMap::new(),
-            update_device_descriptors: &StringMap::new(),
-            key_epoch_secrets: &[epoch_secret],
+            update_field: None,
+            key_epoch_secrets: &[Zeroizing::new(epoch_secret)],
             signer: DeviceStateSigner::Root {
                 signing_secret_key: &root_sign_sk,
             },
@@ -372,7 +371,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
             .map(Vec::as_slice),
         Some(peer.dev_sign_pk.as_slice())
     );
-    assert!(exec.trusted_user_chain(&peer.user_id).is_some());
+    assert!(exec.trusted_user_chains.contains_key(&peer.user_id));
 
     // Second warmup for the same user skips GET /auth/user-identity because the pin exists!
     let mut attempted2 = StringSet::new();
@@ -431,7 +430,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
             .unwrap()
             .is_none()
     );
-    assert!(deps.exec.trusted_user_chain(missing_uid).is_none());
+    assert!(!deps.exec.trusted_user_chains.contains_key(missing_uid));
 
     // Tampered signingKeyFingerprint on /auth/user-identity/{uid} must fail closed
     let bad_uid = "88888888-7777-4666-8555-444444444444";

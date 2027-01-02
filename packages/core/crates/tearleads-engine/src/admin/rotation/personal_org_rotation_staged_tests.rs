@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::http::{SessionContext, SyncHttpClient};
-use crate::sync::mutations::{ContainerMutationPlanHead, MAX_ROTATION_CONTAINER_REKEYS};
+use crate::sync::mutations::{
+    ContainerMutationPlanHead, MAX_ROTATION_CONTAINER_REKEYS, SyncLanePorts,
+};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::tests::sync_container_test_helpers::{
@@ -19,9 +21,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::HttpMethod;
 use tearleads_core::canonical::StringMap;
 
-use super::super::personal_org_rotation::{
-    PersonalOrgRotationActor, PersonalOrgRotationEffects, RotationPorts,
-};
+use super::super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::super::personal_org_rotation_acks::{SignedPolicyRequest, VerifiedRotationProjection};
 use super::super::personal_org_rotation_remat::RekeyPlanState;
 use super::super::policy_mutations::{
@@ -327,13 +327,13 @@ fn run_personal_driver_case(
     let mut held = HeldProjectionCitations::default();
     let mut plan_state = build_257_plan_state();
     let mut effects = PersonalOrgRotationEffects::default();
-    let mut ports = RotationPorts {
-        storage: &mut db,
-        client: &mut client,
-        crypto: &PureRustBulkCrypto,
-        rng: &mut rng,
-        held: &mut held,
-    };
+    let mut ports = SyncLanePorts::new(
+        &mut db,
+        &mut client,
+        &PureRustBulkCrypto,
+        &mut rng,
+        &mut held,
+    );
     let org_policy_req = SignedPolicyRequest::from_test_value(org_req);
     let res = submit_with_carried_rekeys(
         &mut ports,

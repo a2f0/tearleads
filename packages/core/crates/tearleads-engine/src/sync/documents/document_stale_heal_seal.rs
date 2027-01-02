@@ -39,6 +39,7 @@ use crate::sync::projections::{
 use crate::sync::sealing::{EpochKey, SealBridgeInput};
 use crate::sync::transport::coordinator_types::SyncLanePorts;
 use crate::sync::transport::http::SyncHttpClient;
+use crate::sync::transport::lane_ports::PortTypes;
 
 /// Identifies the stale DEK epoch being recovered from a document's DEK log.
 #[derive(Clone, Copy)]
@@ -279,14 +280,8 @@ pub(crate) fn fetch_single_document_projection<
     Ok(projection)
 }
 
-pub(in crate::sync) fn repair_and_refresh_document_projection<
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
->(
-    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+pub(in crate::sync) fn repair_and_refresh_document_projection<P: PortTypes>(
+    ports: &mut SyncLanePorts<'_, '_, P>,
     document_id: DocumentId<'_>,
     mut current_projection: Value,
     ctx: &ContainerMutationContext<'_>,

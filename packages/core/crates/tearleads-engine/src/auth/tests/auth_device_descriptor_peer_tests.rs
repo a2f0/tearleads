@@ -5,6 +5,7 @@
 
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::device::progress::UserDeviceChain;
+use zeroize::Zeroizing;
 
 use super::auth_device_enrollment_tests::gen_root_keys;
 use super::auth_device_security_tests::chain_device_for;
@@ -15,6 +16,7 @@ use crate::auth::device_keys::{
     UserDevicePlatform, author_user_device_state, generate_user_device_keys,
     open_user_device_descriptor, open_user_device_label,
 };
+use crate::auth::device_management::DeviceFieldUpdate;
 use crate::blobs::PureRustBulkCrypto;
 use crate::test_support::TestRng;
 
@@ -66,7 +68,7 @@ impl Pair {
             device_spec(&self.laptop, "Laptop", laptop),
             device_spec(&self.phone, "Phone", phone),
         ];
-        self.author(rng, None, &specs, &StringMap::new())
+        self.author(rng, None, &specs, None)
     }
 
     /// The laptop rewrites (or, with `None`, clears) the phone's descriptor.
@@ -96,8 +98,13 @@ impl Pair {
             head_state: state,
             device_public_keys: &self.keys,
         };
-        let updates = StringMap::from([(self.phone.device_id.clone(), descriptor)]);
-        self.author(rng, Some(previous), &[], &updates)
+        let update = DeviceFieldUpdate::Descriptor(descriptor);
+        self.author(
+            rng,
+            Some(previous),
+            &[],
+            Some((&self.phone.device_id, &update)),
+        )
     }
 
     fn author(
@@ -105,7 +112,7 @@ impl Pair {
         rng: &mut TestRng,
         previous: Option<PreviousChainContext<'_>>,
         add_devices: &[AuthoredDeviceSpec<'_>],
-        update_device_descriptors: &StringMap<Option<UserDeviceDescriptor>>,
+        update_field: Option<(&str, &DeviceFieldUpdate)>,
     ) -> AuthoredDeviceStateBundle {
         let signer = if previous.is_some() {
             DeviceStateSigner::Device {
@@ -127,9 +134,8 @@ impl Pair {
                 previous,
                 add_devices,
                 remove_device_ids: &[],
-                update_device_labels: &StringMap::new(),
-                update_device_descriptors,
-                key_epoch_secrets: &[SECRET],
+                update_field,
+                key_epoch_secrets: &[Zeroizing::new(SECRET)],
                 signer,
                 signed_at: "2026-06-01T00:00:00.000Z",
             },

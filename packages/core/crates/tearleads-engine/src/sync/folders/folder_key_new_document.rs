@@ -77,15 +77,8 @@ where
         )
     };
     access_to(&projection, exec)?;
-    let projection = MutationPorts {
-        exec,
-        storage,
-        client,
-        crypto: &PureRustBulkCrypto,
-        rng,
-        held,
-    }
-    .folder_for_wrapping(projection, now_iso)?;
+    let projection = MutationPorts::new(exec, storage, client, &PureRustBulkCrypto, rng, held)
+        .folder_for_wrapping(projection, now_iso)?;
     let effective_access = access_to(&projection, exec)?;
     FolderForNewDocument::of(projection, effective_access)
 }

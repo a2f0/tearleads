@@ -4,6 +4,7 @@
 
 use serde_json::Value;
 use tearleads_client::repos::containers::TombstoneReason;
+use tearleads_core::dates::{days_in_month, ymd_to_unix_days};
 
 /// Maximum lanes per parent-lane or document-lane batch request.
 pub const MAX_CONTAINER_READ_LANES: usize = 32;
@@ -66,14 +67,6 @@ pub struct ContainerLaneFailure {
     pub code: Option<String>,
     /// Server error message.
     pub error: String,
-}
-
-impl ContainerLaneFailure {
-    /// Returns `true` ONLY for an authoritative `404 container_not_found`.
-    #[must_use]
-    pub fn is_authoritative_not_found(&self) -> bool {
-        self.status == 404 && self.code.as_deref() == Some("container_not_found")
-    }
 }
 
 /// Container summary item returned by `POST /containers/parent-lanes/query`.
@@ -372,13 +365,7 @@ pub(crate) fn parse_iso8601_utc_nanos(raw: &str) -> Option<(i64, u32)> {
     let hour = parse_ascii_digits_i64(raw.get(11..13)?)?;
     let min = parse_ascii_digits_i64(raw.get(14..16)?)?;
     let sec = parse_ascii_digits_i64(raw.get(17..19)?)?;
-    if !(1..=12).contains(&month)
-        || day == 0
-        || day > days_in_gregorian_month(year, month)
-        || hour > 23
-        || min > 59
-        || sec > 60
-    {
+    if !(1..=days_in_month(year, month)).contains(&day) || hour > 23 || min > 59 || sec > 60 {
         return None;
     }
     let rest = raw.get(19..)?;
@@ -414,13 +401,7 @@ pub(crate) fn parse_iso8601_utc_nanos(raw: &str) -> Option<(i64, u32)> {
     } else {
         return None;
     };
-    let y = year - i64::from(month <= 2);
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let m = i64::from(month);
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days_since_epoch = era * 146_097 + doe - 719_468;
+    let days_since_epoch = ymd_to_unix_days(year, month, day);
     let secs = days_since_epoch * 86_400 + hour * 3600 + min * 60 + sec - tz_offset_secs;
     Some((secs, nanos))
 }
@@ -435,21 +416,6 @@ pub(in crate::sync) fn iso_timestamp_is_strictly_newer(candidate: &str, baseline
     ) {
         (Some(a), Some(b)) => a > b,
         _ => candidate > baseline,
-    }
-}
-
-const fn days_in_gregorian_month(year: i64, month: u32) -> u32 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
-                29
-            } else {
-                28
-            }
-        }
-        _ => 0,
     }
 }
 

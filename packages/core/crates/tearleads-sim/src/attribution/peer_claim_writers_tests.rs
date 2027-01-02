@@ -13,8 +13,10 @@ use tearleads_client::repos::documents::get_document;
 use tearleads_core::keying::document::peer_claim::derive_peer_claim_peer_id;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 
-use crate::app_device::APP_KIND;
-use crate::app_mutation_tests::BOB_LAPTOP;
+use super::ledger_test_support::{
+    enrolled_signer, folder_of, ledger_of, relay_delta, span_of_peer,
+};
+use crate::app_mutation_tests::{BOB_LAPTOP, note_text};
 use crate::app_scenario_fixture::{LAPTOP, PHONE};
 use crate::attribution_lost_ack_parity_tests::{SharedNoteWorld, setup_shared_note_world};
 use crate::attribution_parity_tests::device_signer_id;
@@ -27,19 +29,9 @@ fn folder_rename_uses_hkdf_peer_claim_matching_executor_preemption_peer() -> Res
     } = setup_shared_note_world(0xA771_2B05, "FolderClaim", "Genesis")?;
     let alice_uid = world.device(LAPTOP)?.user_id().to_owned();
     let laptop_signer_id = device_signer_id(world.device(LAPTOP)?)?;
-    let laptop_pk = tearleads_engine::auth::enrolled_signer::EnrolledSigner::from_enrollment(
-        &world.device(LAPTOP)?.enrollment()?,
-    )
-    .map_err(|e| SimError::Internal(format!("from_enrollment: {e}")))?
-    .signing_public_key;
+    let laptop_pk = enrolled_signer(world.device(LAPTOP)?)?.signing_public_key;
 
-    let folder_id = {
-        let db = world.device(LAPTOP)?.database()?;
-        tearleads_client::repos::documents::list_document_container_links(db, &doc_id)?
-            .into_iter()
-            .next()
-            .expect("folder_id")
-    };
+    let folder_id = folder_of(world.device(LAPTOP)?, &doc_id)?;
     let meta_doc_id = get_container(world.device(LAPTOP)?.database()?, &folder_id)?
         .and_then(|c| c.metadata_document_id)
         .expect("synced folder must have metadata_document_id");
@@ -144,18 +136,10 @@ fn bogus_claim_authors_do_not_starve_write_header_warmup_on_later_pages() -> Res
     let SharedNoteWorld {
         mut world, doc_id, ..
     } = setup_shared_note_world(0xA771_2B06, "StarveFolder", "Genesis")?;
-    let folder_id = {
-        let db = world.device(LAPTOP)?.database()?;
-        tearleads_client::repos::documents::list_document_container_links(db, &doc_id)?
-            .into_iter()
-            .next()
-            .expect("folder_id")
-    };
+    let folder_id = folder_of(world.device(LAPTOP)?, &doc_id)?;
 
     // Take PHONE offline BEFORE adding Dave so PHONE has never warmed Dave's identity!
-    world
-        .device(crate::app_scenario_fixture::PHONE)?
-        .go_offline()?;
+    world.device(PHONE)?.go_offline()?;
     let dave_uid = world.add_member_user(&[DAVE_LAPTOP])?;
     world.device(DAVE_LAPTOP)?.start_sync()?;
     world.settle()?;
@@ -166,17 +150,13 @@ fn bogus_claim_authors_do_not_starve_write_header_warmup_on_later_pages() -> Res
 
     // Page 1 update: Bob appends 65 distinct bogus `authorUserId` PeerClaim ops under one peer.
     let bogus_bytes = build_bogus_peer_claim_flood_bytes(&doc_id, 888_000_001, 65);
-    super::peer_claim_tests::queue_relayed_delta_on_device(
-        world.device(BOB_LAPTOP)?,
-        &doc_id,
+    relay_delta(
+        &mut world,
+        BOB_LAPTOP,
+        (&doc_id, &doc_id),
         &bogus_bytes,
         |_| {},
     )?;
-    world
-        .device(BOB_LAPTOP)?
-        .request_document_sync(&doc_id, &doc_id)?;
-    world.device(BOB_LAPTOP)?.step()?;
-    world.settle()?;
 
     // Page 2 update: Dave (unknown to PHONE) writes an honest edit with a valid WriteHeader + PeerClaim.
     world
@@ -186,32 +166,20 @@ fn bogus_claim_authors_do_not_starve_write_header_warmup_on_later_pages() -> Res
 
     // Force 1 update per pull page so Bob's bogus page 1 runs BEFORE Dave's page 2!
     world.server()?.faults.force_pull_page_limit = Some(1);
+    world.device(PHONE)?.go_online()?;
     world
-        .device(crate::app_scenario_fixture::PHONE)?
-        .go_online()?;
-    world
-        .device(crate::app_scenario_fixture::PHONE)?
+        .device(PHONE)?
         .request_document_sync(&doc_id, &doc_id)?;
     world.settle()?;
 
     // PHONE must NOT fail with "missing verified writer public key" — it must pull all pages
     // and credit Dave's edit as Authored!
-    let phone_text = crate::app_mutation_tests::note_text(
-        &mut world,
-        crate::app_scenario_fixture::PHONE,
-        &doc_id,
-    );
+    let phone_text = note_text(&mut world, PHONE, &doc_id);
     assert!(
         phone_text.contains("From Dave"),
         "PHONE must complete multi-page pull past 65 bogus claim authors; got {phone_text:?}"
     );
-    let ledger = list_document_verified_attribution(
-        world
-            .device(crate::app_scenario_fixture::PHONE)?
-            .database()?,
-        crate::app_device::APP_KIND,
-        &doc_id,
-    )?;
+    let ledger = ledger_of(&mut world, PHONE, &doc_id)?;
     let dave_span = ledger
         .iter()
         .find(|s| s.writer_user_id == dave_uid)
@@ -250,10 +218,7 @@ fn enrolled_peer_claim_signer(
     dev: &mut crate::app_device::AppDevice,
     uid: &str,
 ) -> Result<tearleads_engine::sync::peer_claim::PeerClaimSigner, SimError> {
-    let enrolled = tearleads_engine::auth::enrolled_signer::EnrolledSigner::from_enrollment(
-        &dev.enrollment()?,
-    )
-    .map_err(|e| SimError::Internal(format!("from_enrollment: {e}")))?;
+    let enrolled = enrolled_signer(dev)?;
     Ok(
         tearleads_engine::sync::peer_claim::PeerClaimSigner::from_enrolled_signer(uid, &enrolled)
             .expect("enrolled peer claim signer"),
@@ -276,13 +241,7 @@ fn transient_503_on_claim_author_warmup_retries_instead_of_committing_direct()
         doc_id,
         ..
     } = setup_shared_note_world(0xA771_2B07, "Transient503", "Genesis")?;
-    let folder_id = {
-        let db = world.device(LAPTOP)?.database()?;
-        tearleads_client::repos::documents::list_document_container_links(db, &doc_id)?
-            .into_iter()
-            .next()
-            .expect("folder_id")
-    };
+    let folder_id = folder_of(world.device(LAPTOP)?, &doc_id)?;
 
     world.device(PHONE)?.go_offline()?;
     let eve_uid = world.add_member_user(&[EVE_LAPTOP])?;
@@ -315,19 +274,15 @@ fn transient_503_on_claim_author_warmup_retries_instead_of_committing_direct()
         "2026-04-12T12:05:01.000Z",
     )?;
 
-    super::peer_claim_tests::queue_relayed_delta_on_device(
-        world.device(LAPTOP)?,
-        &note_local,
+    relay_delta(
+        &mut world,
+        LAPTOP,
+        (&note_local, &doc_id),
         &eve_bytes,
         |doc| {
             let _ = doc.import(&unvouched_bytes).unwrap();
         },
     )?;
-    world
-        .device(LAPTOP)?
-        .request_document_sync(&note_local, &doc_id)?;
-    world.device(LAPTOP)?.step()?;
-    world.settle()?;
 
     world
         .server()?
@@ -351,22 +306,14 @@ fn transient_503_on_claim_author_warmup_retries_instead_of_committing_direct()
     );
     // Let the engine's automatic backoff retry timer fire after the transient 503!
     world.wait_until(30_000, |w| {
-        let rows =
-            list_document_verified_attribution(w.device(PHONE)?.database()?, APP_KIND, &doc_id)?;
+        let rows = ledger_of(w, PHONE, &doc_id)?;
         Ok(rows.iter().any(|s| s.peer_id == eve_peer.to_string()))
     })?;
-    let ledger =
-        list_document_verified_attribution(world.device(PHONE)?.database()?, APP_KIND, &doc_id)?;
-    let eve_span = ledger
-        .iter()
-        .find(|s| s.peer_id == eve_peer.to_string())
-        .expect("Eve's relayed peer span must settle on PHONE after retry");
+    let ledger = ledger_of(&mut world, PHONE, &doc_id)?;
+    let eve_span = span_of_peer(&ledger, eve_peer);
     assert_eq!(eve_span.authority_kind, AttributionAuthorityKind::Relayed);
     assert_eq!(eve_span.author_user_id, eve_uid);
-    let outsider_span = ledger
-        .iter()
-        .find(|s| s.peer_id == unvouched_peer.to_string())
-        .expect("unvouched outsider span must commit without HashMismatch");
+    let outsider_span = span_of_peer(&ledger, unvouched_peer);
     assert_eq!(
         outsider_span.authority_kind,
         AttributionAuthorityKind::Direct
@@ -388,18 +335,11 @@ fn post_removal_device_state_hash_peer_claim_is_refused() -> Result<(), SimError
         ..
     } = setup_shared_note_world(0xA771_2B08, "PostRemovalClaim", "Genesis")?;
     let alice_uid = world.device(LAPTOP)?.user_id().to_owned();
-    let phone_enrolled = tearleads_engine::auth::enrolled_signer::EnrolledSigner::from_enrollment(
-        &world
-            .device(crate::app_scenario_fixture::PHONE)?
-            .enrollment()?,
-    )
-    .map_err(|e| SimError::Internal(format!("from_enrollment: {e}")))?;
+    let phone_enrolled = enrolled_signer(world.device(PHONE)?)?;
     let phone_uuid = phone_enrolled.device_id.clone();
 
     // Remove Alice's PHONE from Alice's device chain and capture the post-removal head hash.
-    world
-        .device(crate::app_scenario_fixture::PHONE)?
-        .go_offline()?;
+    world.device(PHONE)?.go_offline()?;
     world.device(LAPTOP)?.remove_device(&phone_uuid)?;
     world.settle()?;
     let post_removal_hash = world.device(LAPTOP)?.enrollment()?.chain_state_hash;
@@ -419,27 +359,16 @@ fn post_removal_device_state_hash_peer_claim_is_refused() -> Result<(), SimError
     )?;
 
     // LAPTOP relays the post-removal PeerClaim; BOB_LAPTOP pulls and must refuse it (Direct).
-    super::peer_claim_tests::queue_relayed_delta_on_device(
-        world.device(LAPTOP)?,
-        &note_local,
+    relay_delta(
+        &mut world,
+        LAPTOP,
+        (&note_local, &doc_id),
         &forged_bytes,
         |_| {},
     )?;
-    world
-        .device(LAPTOP)?
-        .request_document_sync(&note_local, &doc_id)?;
-    world.device(LAPTOP)?.step()?;
-    world.settle()?;
 
-    let ledger = list_document_verified_attribution(
-        world.device(BOB_LAPTOP)?.database()?,
-        crate::app_device::APP_KIND,
-        &doc_id,
-    )?;
-    let span = ledger
-        .iter()
-        .find(|s| s.peer_id == forged_peer.to_string())
-        .expect("relayed peer span must exist");
+    let ledger = ledger_of(&mut world, BOB_LAPTOP, &doc_id)?;
+    let span = span_of_peer(&ledger, forged_peer);
     assert_eq!(
         span.authority_kind,
         AttributionAuthorityKind::Direct,

@@ -23,42 +23,6 @@ use crate::sync::mutations::{
     persist_acknowledged_container_mutations_atomically, recite_pinned_descendants_best_effort,
 };
 use crate::sync::projections::deletion::ProvenDeletions;
-use crate::sync::projections_wire::HeldProjectionCitations;
-
-/// Host I/O ports shared across personal and shared organization rotation flows.
-pub struct RotationPorts<
-    'a,
-    'c,
-    S: ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: ?Sized,
-    C: ?Sized,
-> {
-    /// Local client SQLite storage port.
-    pub storage: &'a mut S,
-    /// Authenticated admin HTTP client.
-    pub client: &'a mut SyncHttpClient<'c, H, K>,
-    /// Bulk symmetric/PQC crypto port.
-    pub crypto: &'a C,
-    /// Cryptographic RNG port.
-    pub rng: &'a mut R,
-    /// Held projection citations accumulated across queries in this pass.
-    pub held: &'a mut HeldProjectionCitations,
-}
-
-impl<S, H, K, R, C> std::fmt::Debug for RotationPorts<'_, '_, S, H, K, R, C>
-where
-    S: ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: ?Sized,
-    C: ?Sized,
-{
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RotationPorts").finish_non_exhaustive()
-    }
-}
 
 /// Shared caller context for personal and shared organization key rotation.
 #[derive(Debug)]

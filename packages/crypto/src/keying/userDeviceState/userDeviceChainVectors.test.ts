@@ -1,144 +1,138 @@
 import { test } from "bun:test";
-import { base64ToBytes } from "@tearleads/encoding";
-import {
-  expectKeyingVectorFile,
-  type KeyingVectorCase,
-} from "../core/keyingVectors.testFixtures";
-import {
-  advanceUserDeviceChain,
-  verifyUserDeviceChain,
-} from "./userDeviceChain";
-import {
-  advanceCases,
-  CHAIN,
-  chainCases,
-  SIGNATURE,
-  signatureCases,
-} from "./userDeviceChainVectorCases.testFixtures";
-import { assertUserDeviceStateSignature } from "./userDeviceState";
-import { getUserDeviceStateTransitionMismatch } from "./userDeviceStateTransition";
+import type { KeyingVectorCase } from "../core/keyingVectors.testFixtures";
+import { verifyUserDeviceChain } from "./userDeviceChain";
+import { expectUserDeviceSceneVectors } from "./userDeviceStateScenario.testFixtures";
 import type {
-  SignedUserDeviceState,
-  UnsignedUserDeviceState,
   UserDeviceChainProgress,
   UserDeviceStateLink,
 } from "./userDeviceStateTypes";
 import {
-  ADVANCE,
-  MISMATCH,
-  transitionCases,
-} from "./userDeviceTransitionVectorCases.testFixtures";
-import {
-  loadUserDeviceVectorScene,
   rootIdentity,
   type SceneIdentity,
-  sceneCases,
   sceneOperation,
-  withRetiredDevices,
+  type UserDeviceVectorScene,
 } from "./userDeviceVectorScene.testFixtures";
 
-const HEADER = [
-  "over the chain of device/scene.jsonl. Recorded from",
-  "packages/crypto/src/keying/userDeviceState/ at 30a318fc7, before the core",
-  "replaced it, under Bun 1.4.3.",
-];
+const CHAIN = "verifyUserDeviceChain";
 
-/** A verifier's answer as a vector records it: its value, or what it threw. */
-function answerOf<T>(
-  result: { ok: true; value: T } | { ok: false; error: Error },
-): T {
-  if (!result.ok) throw result.error;
-  return result.value;
+function required<T>(value: T | undefined, name: string): T {
+  if (value === undefined) throw new Error(`the scene has no ${name}`);
+  return value;
 }
 
-const operations = {
-  [MISMATCH]: sceneOperation(
-    (args: {
-      previous: UserDeviceChainProgress | null;
-      next: UnsignedUserDeviceState;
-      retired?: number;
-    }) =>
-      getUserDeviceStateTransitionMismatch({
-        previous: withRetiredDevices(args.previous, args.retired),
-        next: args.next,
-      }),
-  ),
-  [ADVANCE]: sceneOperation(
-    async (args: {
-      identity: SceneIdentity;
-      progress: UserDeviceChainProgress | null;
-      link: UserDeviceStateLink;
-      retired?: number;
-    }) =>
-      answerOf(
-        await advanceUserDeviceChain({
-          identity: rootIdentity(args.identity),
-          progress: withRetiredDevices(args.progress, args.retired),
-          link: args.link,
-        }),
-      ),
-  ),
-  [CHAIN]: sceneOperation(
-    async (args: {
-      identity: SceneIdentity;
-      progress?: UserDeviceChainProgress | null;
-      links: readonly UserDeviceStateLink[];
-    }) =>
-      answerOf(
-        await verifyUserDeviceChain({
-          identity: rootIdentity(args.identity),
-          ...(args.progress === undefined ? {} : { progress: args.progress }),
-          links: args.links,
-        }),
-      ),
-  ),
-  [SIGNATURE]: sceneOperation(
-    async (args: { state: SignedUserDeviceState; signerPublicKey: string }) => {
-      await assertUserDeviceStateSignature(
-        args.state,
-        base64ToBytes(args.signerPublicKey),
-      );
-      return null;
+interface Chain {
+  readonly identity?: unknown;
+  readonly progress?: unknown;
+  readonly links: readonly unknown[];
+}
+
+function chainCases(scene: UserDeviceVectorScene): KeyingVectorCase[] {
+  const links: readonly UserDeviceStateLink[] = scene.bundles.map(
+    (bundle) => bundle.link,
+  );
+  const progress = (index: number) =>
+    required(scene.progress[index], "progress");
+  const link = (index: number) => required(links[index], "link");
+  const forged = (index: number): UserDeviceStateLink => ({
+    ...link(index),
+    state: {
+      ...link(index).state,
+      signature: required(scene.forgedSignatures[index], "signature"),
     },
-  ),
-};
-
-async function expectFile(
-  file: string,
-  title: string,
-  cases: readonly KeyingVectorCase[],
-): Promise<void> {
-  await expectKeyingVectorFile(
-    file,
-    [title, ...HEADER],
-    sceneCases(cases),
-    operations,
+  });
+  const replaced = (changes: Record<number, unknown>): unknown[] =>
+    links.map((current, index) =>
+      index in changes ? changes[index] : current,
+    );
+  const noKeys = { ...link(1), addedDeviceKeys: [] };
+  const cases: Record<string, Chain> = {
+    "the whole chain": { links },
+    "no links and no progress": { links: [] },
+    "no links and verified progress": { progress: progress(4), links: [] },
+    "no links and progress under another root": {
+      identity: scene.otherIdentity,
+      progress: progress(4),
+      links: [],
+    },
+    "a link that is no link and progress under another root": {
+      identity: scene.otherIdentity,
+      progress: progress(1),
+      links: [{ state: null }],
+    },
+    "the chain without genesis": { links: links.slice(1) },
+    "a forged first signature": { links: replaced({ 0: forged(0) }) },
+    "a forged last signature": { links: replaced({ 4: forged(4) }) },
+    "a forged signature before a link that is no link": {
+      links: replaced({ 1: forged(1), 3: { state: null } }),
+    },
+    "a forged signature before a repeated link": {
+      links: replaced({ 1: forged(1), 3: link(2) }),
+    },
+    "a forged signature before a padded one": {
+      links: replaced({
+        1: forged(1),
+        3: {
+          ...link(3),
+          state: { ...link(3).state, signature: ` ${link(3).state.signature}` },
+        },
+      }),
+    },
+    "missing keys before a forged signature": {
+      links: replaced({ 1: noKeys, 3: forged(3) }),
+    },
+    "a link that is no link": { links: replaced({ 3: { state: null } }) },
+    "a link dropped": { links: links.filter((_, index) => index !== 2) },
+    "a link repeated": { links: [...links.slice(0, 3), ...links.slice(2)] },
+    "two links swapped": { links: replaced({ 2: link(3), 3: link(2) }) },
+    "a branch and then the chain": {
+      links: [link(0), scene.branches.fork.bundle.link, link(2)],
+    },
+  };
+  for (const index of links.keys()) {
+    cases[`the chain resumed after link ${index + 1}`] = {
+      progress: progress(index),
+      links: links.slice(index + 1),
+    };
+  }
+  return Object.entries(cases).map(
+    ([name, { identity, progress: held, links: given }]) => ({
+      name: `${CHAIN} of ${name}`,
+      op: CHAIN,
+      args: {
+        identity: identity ?? scene.identity,
+        ...(held === undefined ? {} : { progress: held }),
+        links: given,
+      },
+    }),
   );
 }
-
-test("a state follows a chain, or does not, as the recorded vectors say", async () => {
-  const scene = await loadUserDeviceVectorScene();
-  await expectFile(
-    "device/transition.jsonl",
-    "getUserDeviceStateTransitionMismatch, and advanceUserDeviceChain's refusal of the same,",
-    transitionCases(scene),
-  );
-});
-
-test("a link extends a chain as the recorded vectors say", async () => {
-  const scene = await loadUserDeviceVectorScene();
-  await expectFile(
-    "device/advance.jsonl",
-    "advanceUserDeviceChain and assertUserDeviceStateSignature,",
-    [...advanceCases(scene), ...signatureCases(scene)],
-  );
-});
 
 test("a chain verifies as the recorded vectors say", async () => {
-  const scene = await loadUserDeviceVectorScene();
-  await expectFile(
+  await expectUserDeviceSceneVectors(
     "device/chain.jsonl",
-    "verifyUserDeviceChain,",
-    chainCases(scene),
+    [
+      "verifyUserDeviceChain,",
+      "over the chain of device/scene.jsonl. Recorded from",
+      "packages/crypto/src/keying/userDeviceState/ at 30a318fc7, before the core",
+      "replaced it, under Bun 1.4.3.",
+    ],
+    [chainCases],
+    {
+      [CHAIN]: sceneOperation(
+        async (args: {
+          identity: SceneIdentity;
+          progress?: UserDeviceChainProgress | null;
+          links: readonly UserDeviceStateLink[];
+        }) => {
+          const result = await verifyUserDeviceChain({
+            identity: rootIdentity(args.identity),
+            ...(args.progress === undefined ? {} : { progress: args.progress }),
+            links: args.links,
+          });
+          if (!result.ok) throw result.error;
+          return result.value;
+        },
+      ),
+    },
   );
 });

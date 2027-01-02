@@ -16,7 +16,6 @@ import "tearleads/core/v1/keying_container_kek.proto";
 // on as `SignatureObligation`s; the core never checks a signature. These
 // messages carry signed or served artifacts, never a secret.
 service ContainerKeyingService {
-  rpc ContainerAccessStructuralHash(ContainerAccessStructuralHashRequest) returns (ContainerAccessStructuralHashResponse);
   rpc VerifyAccessEvent(VerifyAccessEventRequest) returns (VerifyAccessEventResponse);
   rpc AccessEventHash(AccessEventHashRequest) returns (AccessEventHashResponse);
   rpc AccessEventSigningInput(AccessEventSigningInputRequest) returns (AccessEventSigningInputResponse);
@@ -25,37 +24,17 @@ service ContainerKeyingService {
   rpc ReadAccessManifest(ReadAccessManifestRequest) returns (ReadAccessManifestResponse);
   rpc VerifyAccessManifest(VerifyAccessManifestRequest) returns (VerifyAccessManifestResponse);
   rpc CheckAccessManifestLocalCheckpoint(CheckAccessManifestLocalCheckpointRequest) returns (CheckAccessManifestLocalCheckpointResponse);
-  rpc NormalizeIdentityStateHead(NormalizeIdentityStateHeadRequest) returns (NormalizeIdentityStateHeadResponse);
-  rpc VerifyIdentityStateCheckpoint(VerifyIdentityStateCheckpointRequest) returns (VerifyIdentityStateCheckpointResponse);
   rpc NormalizeContainerAccessEventBody(NormalizeContainerAccessEventBodyRequest) returns (NormalizeContainerAccessEventBodyResponse);
   rpc DeriveContainerAccessManifest(DeriveContainerAccessManifestRequest) returns (DeriveContainerAccessManifestResponse);
-  rpc ContainerAccessPartHash(ContainerAccessPartHashRequest) returns (ContainerAccessPartHashResponse);
   rpc VerifyContainerAccessManifest(VerifyContainerAccessManifestRequest) returns (VerifyContainerAccessManifestResponse);
   rpc ResolveContainerPathAccess(ResolveContainerPathAccessRequest) returns (ResolveContainerPathAccessResponse);
   rpc NormalizeContainerDeleteBody(NormalizeContainerDeleteBodyRequest) returns (NormalizeContainerDeleteBodyResponse);
   rpc VerifyContainerDeleteEvent(VerifyContainerDeleteEventRequest) returns (VerifyContainerDeleteEventResponse);
-  rpc VerifyContainerParentEdge(VerifyContainerParentEdgeRequest) returns (VerifyContainerParentEdgeResponse);
   rpc VerifyContainerKekState(VerifyContainerKekStateRequest) returns (VerifyContainerKekStateResponse);
-  rpc DeriveContainerKekRecipientTargets(DeriveContainerKekRecipientTargetsRequest) returns (DeriveContainerKekRecipientTargetsResponse);
   rpc ContainerKekPartHash(ContainerKekPartHashRequest) returns (ContainerKekPartHashResponse);
   rpc DeriveContentKeyKekTargets(DeriveContentKeyKekTargetsRequest) returns (DeriveContentKeyKekTargetsResponse);
   rpc MeasureSealedContainerKekKeyringPart(MeasureSealedContainerKekKeyringPartRequest) returns (MeasureSealedContainerKekKeyringPartResponse);
   rpc CheckContainerKekSealedArtifact(CheckContainerKekSealedArtifactRequest) returns (CheckContainerKekSealedArtifactResponse);
-}
-
-// `structural` is where a container sits and what it is for: its parent and
-// the parent's manifest, its system slot, and its metadata document.
-message ContainerAccessStructuralHashRequest {
-  ArtifactJson structural = 1;
-}
-
-// `digest` is the SHA-256 of the normalized state, framed under
-// `tearleads.keying.container-access-structural`.
-message ContainerAccessStructuralHashResponse {
-  oneof outcome {
-    bytes digest = 1;
-    KeyingRefusal refusal = 2;
-  }
 }
 
 // --- Access manifests ---
@@ -289,24 +268,6 @@ message DeriveContainerAccessManifestResponse {
   }
 }
 
-// One part of a state: an array of grants, or a key epoch and its public key.
-message ContainerAccessPartHashRequest {
-  oneof part {
-    ArtifactJson direct_grants = 1;
-    ArtifactJson key_state = 2;
-  }
-}
-
-// `digest` is the SHA-256 of the normalized part, framed under
-// `tearleads.keying.container-access-direct-grants` or
-// `tearleads.keying.container-access-key-target`.
-message ContainerAccessPartHashResponse {
-  oneof outcome {
-    bytes digest = 1;
-    KeyingRefusal refusal = 2;
-  }
-}
-
 // A container access event and what its verifier is handed with it.
 //
 // `body` is the verified event's body. `event`, `previous_manifest`, and the
@@ -364,32 +325,5 @@ message ResolveContainerPathAccessResponse {
   oneof outcome {
     ContainerPathAccess value = 1;
     KeyingRefusal refusal = 2;
-  }
-}
-
-// `edge` is evidence: `{ child, parentHistory }`, the child holding its
-// `parentContainerId` and `parentManifestHash`, and the history one
-// `[containerId, manifestHash]` for each verified manifest of the parent.
-//
-// A history too long to cross whole crosses in consecutive parts. Every part
-// but the last sets `more`, and is answered with whether the manifest the
-// child cites has been met so far; every part but the first carries that as
-// `cited_before`.
-message VerifyContainerParentEdgeRequest {
-  ArtifactJson edge = 1;
-  bool more = 2;
-  optional bool cited_before = 3;
-}
-
-// The child cites a manifest its parent has had.
-message ContainerParentEdgeHeld {}
-
-// `cited_pending` answers a request that had `more`: nothing is held yet, and
-// it says whether a part so far held the cited manifest.
-message VerifyContainerParentEdgeResponse {
-  oneof outcome {
-    ContainerParentEdgeHeld value = 1;
-    KeyingRefusal refusal = 2;
-    bool cited_pending = 3;
   }
 }

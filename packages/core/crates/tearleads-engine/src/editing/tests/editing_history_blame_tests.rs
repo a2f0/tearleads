@@ -1,26 +1,25 @@
 use loro::{CommitOptions, LoroDoc};
-use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
+use tearleads_client::repos::history::save_history_checkpoint_cas;
 use tearleads_core::canonical::StringMap;
 
+use super::session_fixture::{EditingDevice, TestResult, checkpoint, file, note_in, set_text};
 use crate::crdt::document_shape::{
-    DocumentAttachment, DocumentRowAttribution, add_document_attachments, initialize_document_kind,
-    set_document_text, upsert_document_row, write_seed_tag, write_structured_fields,
+    DocumentRowAttribution, add_document_attachments, initialize_document_kind, set_document_text,
+    upsert_document_row, write_seed_tag, write_structured_fields,
 };
 use crate::crdt::{
-    create_document_with_peer_id, encode_base64, encode_version_vector, export_all_updates,
+    create_document_with_peer_id, encode_version_vector, export_all_updates,
     export_full_history_snapshot, import_updates,
 };
 use crate::editing::{
-    DOCUMENTS_APP_KIND, DocumentAttributionInterval, DocumentHistoryViewer,
-    DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionManager, EditingError,
-    OpenDocumentSessionOptions, compare_local_and_signed_docs, compute_document_blame_report,
-    order_history_stops, read_founding_update, read_local_founding_update_from_storage,
+    DOCUMENTS_APP_KIND, DocumentAttributionInterval, DocumentBlameReport, DocumentHistoryViewer,
+    DocumentTextBlameSummary, EditingError, compare_local_and_signed_docs,
+    compute_document_blame_report, order_history_stops, read_founding_update,
+    read_local_founding_update_from_storage,
 };
-use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
 #[test]
-fn history_viewer_causal_ordering_view_diff_and_hostile_clock_skew()
--> Result<(), Box<dyn std::error::Error>> {
+fn history_viewer_causal_ordering_view_diff_and_hostile_clock_skew() -> TestResult {
     // Peer 10 writes at t=500; Peer 20 depends on Peer 10 but stamps hostile earlier t=100.
     let doc_a = create_document_with_peer_id(10)?;
     initialize_document_kind(&doc_a, "note")?;
@@ -89,7 +88,7 @@ fn history_viewer_causal_ordering_view_diff_and_hostile_clock_skew()
 }
 
 #[test]
-fn history_diff_tracks_fields_rows_and_attachments() -> Result<(), Box<dyn std::error::Error>> {
+fn history_diff_tracks_fields_rows_and_attachments() -> TestResult {
     let doc1 = create_document_with_peer_id(33)?;
     initialize_document_kind(&doc1, "contact")?;
     write_structured_fields(
@@ -106,16 +105,7 @@ fn history_diff_tracks_fields_rows_and_attachments() -> Result<(), Box<dyn std::
         &StringMap::from([("value".to_owned(), "ada@example.com".to_owned())]),
         &attr,
     )?;
-    add_document_attachments(
-        &doc1,
-        &[DocumentAttachment {
-            slot_id: "s1".to_owned(),
-            name: "a.txt".to_owned(),
-            mime_type: Some("text/plain".to_owned()),
-            byte_length: 10,
-            content_sha256: "11".repeat(32),
-        }],
-    )?;
+    add_document_attachments(&doc1, &[file("s1", "a.txt", "text/plain", 10, "11")])?;
     let u1 = export_all_updates(&doc1)?;
 
     // Second peer edits field, updates r1, adds r2, and replaces attachment s1.
@@ -137,16 +127,7 @@ fn history_diff_tracks_fields_rows_and_attachments() -> Result<(), Box<dyn std::
         &StringMap::from([("value".to_owned(), "+1-555-0100".to_owned())]),
         &attr,
     )?;
-    add_document_attachments(
-        &doc2,
-        &[DocumentAttachment {
-            slot_id: "s1".to_owned(),
-            name: "a-v2.txt".to_owned(),
-            mime_type: Some("text/plain".to_owned()),
-            byte_length: 20,
-            content_sha256: "22".repeat(32),
-        }],
-    )?;
+    add_document_attachments(&doc2, &[file("s1", "a-v2.txt", "text/plain", 20, "22")])?;
 
     let mut viewer = DocumentHistoryViewer::from_doc(doc2)?;
     assert_eq!(viewer.stops().len(), 2);
@@ -160,50 +141,26 @@ fn history_diff_tracks_fields_rows_and_attachments() -> Result<(), Box<dyn std::
 }
 
 #[test]
-fn founding_update_and_scratch_verification_match_ahead_and_forgery()
--> Result<(), Box<dyn std::error::Error>> {
-    let dir = TempTestDir::new("editing-verify");
-    let mut conn = open_chacha_db(&dir, "verify.db", 0x21);
-    let mut rng = TestRng(3);
-
-    let mut mgr = DocumentSessionManager::new();
-    let mut opts = OpenDocumentSessionOptions::new("doc-v", 50, "2026-04-01T00:00:00Z");
-    opts.document_kind = "note".to_owned();
-    opts.create_if_missing = true;
-    opts.initial_text = Some("Founding text".to_owned());
+fn founding_update_and_scratch_verification_match_ahead_and_forgery() -> TestResult {
+    let mut dev = EditingDevice::new("editing-verify", 3, &[])?;
+    let mut opts = note_in("c-1", "doc-v", 50, "Founding text");
     opts.initial_seed_tag = Some("welcome-v1".to_owned());
-    let _ = mgr.open_session(&mut conn, &mut rng, &opts)?;
+    let _ = dev.open(&opts)?;
 
     // Founding update from uncompacted tail.
-    let f1 = read_local_founding_update_from_storage(&mut conn, DOCUMENTS_APP_KIND, "doc-v")?
+    let f1 = read_local_founding_update_from_storage(&mut dev.conn, DOCUMENTS_APP_KIND, "doc-v")?
         .ok_or("missing founding update from tail")?;
     assert_eq!(f1.content.text, "Founding text");
     assert_eq!(f1.seed_tag.as_deref(), Some("welcome-v1"));
 
     // Apply a second edit and compact into a checkpoint; founding update still reflects stop 0.
-    let _ = mgr.apply_edit(
-        &mut conn,
-        &mut rng,
-        "doc-v",
-        &DocumentSessionEdit::SetText {
-            text: "Edited text".to_owned(),
-        },
-        DocumentSessionCommitMode::Immediate,
-        "2026-04-01T00:01:00Z",
-    )?;
-    let live_doc = mgr.get("doc-v").ok_or("missing session")?.doc();
+    let _ = dev.save("doc-v", &set_text("Edited text"), "2026-04-01T00:01:00Z")?;
+    let live_doc = dev.mgr.get("doc-v").ok_or("missing session")?.doc();
     let snap_bytes = export_full_history_snapshot(live_doc)?;
     let vv = encode_version_vector(live_doc);
     let saved = save_history_checkpoint_cas(
-        &mut conn,
-        &DocumentHistoryCheckpoint {
-            app_kind: DOCUMENTS_APP_KIND.to_owned(),
-            local_id: "doc-v".to_owned(),
-            snapshot: encode_base64(&snap_bytes),
-            end_version_vector: vv,
-            revision: "rev-1".to_owned(),
-            updated_at: "2026-04-01T00:02:00Z".to_owned(),
-        },
+        &mut dev.conn,
+        &checkpoint(DOCUMENTS_APP_KIND, "doc-v", &snap_bytes, &vv, "rev-1"),
         None,
     )?;
     assert!(saved);
@@ -220,7 +177,7 @@ fn founding_update_and_scratch_verification_match_ahead_and_forgery()
     assert_eq!(f_direct.writer_user_id.as_deref(), Some("alice"));
 
     // The signed history is what its updates give in a document of their own.
-    let against = |updates: &[u8]| -> Result<_, Box<dyn std::error::Error>> {
+    let against = |updates: &[u8]| -> TestResult<_> {
         let signed = LoroDoc::new();
         import_updates(&signed, &[updates])?;
         let compared = compare_local_and_signed_docs(&doc_local, &signed);
@@ -250,8 +207,7 @@ fn founding_update_and_scratch_verification_match_ahead_and_forgery()
     Ok(())
 }
 
-fn build_multi_peer_blame_fixture()
--> Result<(LoroDoc, Vec<DocumentAttributionInterval>), Box<dyn std::error::Error>> {
+fn build_multi_peer_blame_fixture() -> TestResult<(LoroDoc, Vec<DocumentAttributionInterval>)> {
     let doc_a = create_document_with_peer_id(100)?;
     initialize_document_kind(&doc_a, "todo_list")?;
     set_document_text(&doc_a, "Hi 👋 ")?;
@@ -311,95 +267,56 @@ fn build_multi_peer_blame_fixture()
     )?;
     doc_c.commit();
 
+    let wrote =
+        |peer_id: &str, writer: &str, counters: std::ops::Range<i32>| DocumentAttributionInterval {
+            peer_id: peer_id.to_owned(),
+            start_counter: counters.start,
+            end_counter: counters.end,
+            writer_user_id: writer.to_owned(),
+            writer_key_fingerprint: format!("fp-{writer}"),
+            authority_kind: "direct".to_owned(),
+        };
     let segments = vec![
-        DocumentAttributionInterval {
-            peer_id: "100".to_owned(),
-            start_counter: 0,
-            end_counter: a_end,
-            writer_user_id: "alice".to_owned(),
-            writer_key_fingerprint: "fp-alice".to_owned(),
-            authority_kind: "direct".to_owned(),
-        },
-        DocumentAttributionInterval {
-            peer_id: "200".to_owned(),
-            start_counter: 0,
-            end_counter: b_end,
-            writer_user_id: "bob".to_owned(),
-            writer_key_fingerprint: "fp-bob".to_owned(),
-            authority_kind: "direct".to_owned(),
-        },
-        DocumentAttributionInterval {
-            peer_id: "300".to_owned(),
-            start_counter: 0,
-            end_counter: carol_end,
-            writer_user_id: "carol".to_owned(),
-            writer_key_fingerprint: "fp-carol".to_owned(),
-            authority_kind: "direct".to_owned(),
-        },
-        DocumentAttributionInterval {
-            peer_id: "300".to_owned(),
-            start_counter: carol_end,
-            end_counter: dave_end,
-            writer_user_id: "dave".to_owned(),
-            writer_key_fingerprint: "fp-dave".to_owned(),
-            authority_kind: "direct".to_owned(),
-        },
+        wrote("100", "alice", 0..a_end),
+        wrote("200", "bob", 0..b_end),
+        wrote("300", "carol", 0..carol_end),
+        wrote("300", "dave", carol_end..dave_end),
     ];
     Ok((doc_c, segments))
 }
 
+/// Who wrote the value that the field `key` has now.
+fn field_writer<'a>(report: &'a DocumentBlameReport, key: &str) -> TestResult<Option<&'a str>> {
+    let field = report.field_blame.iter().find(|f| f.field_key == key);
+    Ok(field
+        .ok_or(format!("no blame for {key}"))?
+        .writer_user_id
+        .as_deref())
+}
+
+fn wrote_text(blame: &DocumentTextBlameSummary, user_id: &str) -> bool {
+    let mut ranges = blame.blame_ranges.iter();
+    ranges.any(|range| range.writer_user_id.as_deref() == Some(user_id))
+}
+
 #[test]
-fn blame_covers_text_emoji_fields_rows_reused_peers_and_char_cap()
--> Result<(), Box<dyn std::error::Error>> {
+fn blame_covers_text_emoji_fields_rows_reused_peers_and_char_cap() -> TestResult {
     let (doc_c, segments) = build_multi_peer_blame_fixture()?;
     let report = compute_document_blame_report(&doc_c, &segments, None)?;
     assert_eq!(report.document_kind, "todo_list");
 
-    let tb = report.text_blame.ok_or("expected text blame")?;
+    let tb = report.text_blame.as_ref().ok_or("expected text blame")?;
     assert_eq!(tb.character_blame.unattributed_character_count, 0);
-    assert!(
-        tb.blame_ranges
-            .iter()
-            .any(|r| r.writer_user_id.as_deref() == Some("alice"))
-    );
-    assert!(
-        tb.blame_ranges
-            .iter()
-            .any(|r| r.writer_user_id.as_deref() == Some("bob"))
-    );
+    assert!(wrote_text(tb, "alice"));
+    assert!(wrote_text(tb, "bob"));
 
-    let title_fb = report
-        .field_blame
-        .iter()
-        .find(|f| f.field_key == "title")
-        .ok_or("missing title field blame")?;
-    assert_eq!(title_fb.writer_user_id.as_deref(), Some("alice"));
-    let sub_fb = report
-        .field_blame
-        .iter()
-        .find(|f| f.field_key == "subtitle")
-        .ok_or("missing subtitle field blame")?;
-    assert_eq!(sub_fb.writer_user_id.as_deref(), Some("bob"));
+    assert_eq!(field_writer(&report, "title")?, Some("alice"));
+    assert_eq!(field_writer(&report, "subtitle")?, Some("bob"));
     // Counter-exact oplog blame disambiguates Carol and Dave on reused peer 300,
     // while uncovered counters on the same peer remain None!
-    let carol_fb = report
-        .field_blame
-        .iter()
-        .find(|f| f.field_key == "carolField")
-        .ok_or("missing carolField blame")?;
-    assert_eq!(carol_fb.writer_user_id.as_deref(), Some("carol"));
-    let dave_fb = report
-        .field_blame
-        .iter()
-        .find(|f| f.field_key == "daveField")
-        .ok_or("missing daveField blame")?;
-    assert_eq!(dave_fb.writer_user_id.as_deref(), Some("dave"));
-    let uncov_fb = report
-        .field_blame
-        .iter()
-        .find(|f| f.field_key == "uncovered")
-        .ok_or("missing uncovered field blame")?;
-    assert!(uncov_fb.writer_user_id.is_none());
+    assert_eq!(field_writer(&report, "carolField")?, Some("carol"));
+    assert_eq!(field_writer(&report, "daveField")?, Some("dave"));
+    assert_eq!(field_writer(&report, "uncovered")?, None);
 
     let row_b = report.row_blame.first().ok_or("missing row blame")?;
     assert_eq!(row_b.row_id, "row-1");
@@ -419,8 +336,7 @@ fn blame_covers_text_emoji_fields_rows_reused_peers_and_char_cap()
 }
 
 #[test]
-fn blame_resolves_counter_exact_fields_and_rows_with_uncovered_peer_ops()
--> Result<(), Box<dyn std::error::Error>> {
+fn blame_resolves_counter_exact_fields_and_rows_with_uncovered_peer_ops() -> TestResult {
     let (doc_c, mut segments) = build_multi_peer_blame_fixture()?;
     // Drop peer 100's verified interval to exercise unattributed ops on peer 100
     // while peers 200 and 300 remain covered.
@@ -428,18 +344,8 @@ fn blame_resolves_counter_exact_fields_and_rows_with_uncovered_peer_ops()
     let report = compute_document_blame_report(&doc_c, &segments, None)?;
 
     // Uncovered ops on peer 100 resolve to None, while covered peers resolve.
-    let title_fb = report
-        .field_blame
-        .iter()
-        .find(|f| f.field_key == "title")
-        .ok_or("missing title field blame")?;
-    assert!(title_fb.writer_user_id.is_none());
-    let sub_fb = report
-        .field_blame
-        .iter()
-        .find(|f| f.field_key == "subtitle")
-        .ok_or("missing subtitle field blame")?;
-    assert_eq!(sub_fb.writer_user_id.as_deref(), Some("bob"));
+    assert_eq!(field_writer(&report, "title")?, None);
+    assert_eq!(field_writer(&report, "subtitle")?, Some("bob"));
 
     let row_b = report.row_blame.first().ok_or("missing row blame")?;
     assert!(row_b.created_by.is_none());
@@ -453,12 +359,8 @@ fn blame_resolves_counter_exact_fields_and_rows_with_uncovered_peer_ops()
             .iter()
             .all(|cell| cell.writer_user_id.as_deref() != Some("alice"))
     );
-    let tb = report.text_blame.ok_or("expected text blame")?;
+    let tb = report.text_blame.as_ref().ok_or("expected text blame")?;
     assert!(tb.character_blame.unattributed_character_count > 0);
-    assert!(
-        tb.blame_ranges
-            .iter()
-            .any(|r| r.writer_user_id.as_deref() == Some("bob"))
-    );
+    assert!(wrote_text(tb, "bob"));
     Ok(())
 }

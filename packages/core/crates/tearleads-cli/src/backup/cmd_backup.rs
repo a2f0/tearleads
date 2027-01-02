@@ -20,13 +20,13 @@ use zeroize::Zeroizing;
 
 use crate::args::GlobalOptions;
 use crate::cmd_backup_io::{
-    FileBackupSink, TempArchiveGuard, commit_temp_archive, create_private_temp_file,
-    open_regular_archive_source, resolve_backup_destination,
+    FileBackupSink, TempArchiveGuard, archive_counts, commit_temp_archive,
+    create_private_temp_file, open_regular_archive_source, resolve_backup_destination,
 };
 use crate::error::CliError;
 use crate::io_ctx::{
     CliEnv, CliIo, HttpPortFactory, format_bytes, open_account_store, open_sync_account_store,
-    printable, resolve_api_origin, resolve_credential, short_fingerprint,
+    printable, refuse_two_piped_secrets, resolve_api_origin, resolve_credential, short_fingerprint,
     with_authenticated_session,
 };
 use crate::online_sync::{OnlineSyncMode, OnlineSyncParams, sync_account_online};
@@ -78,11 +78,8 @@ pub(crate) fn run_backup<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     io: &mut I,
 ) -> Result<(), CliError> {
     let offline = opts.source_mode == BackupSourceMode::Offline;
-    if global.key_stdin && !opts.no_password && !io.stdin_is_terminal() {
-        return Err(CliError::Runtime(
-            "backup --key-stdin reads the recovery key and then the backup password, so it needs a terminal: piped stdin carries only one of them."
-                .to_owned(),
-        ));
+    if !opts.no_password {
+        refuse_two_piped_secrets(global, io, "backup", "backup password")?;
     }
     if offline && env.data_dir.is_none() {
         return Err(CliError::Runtime(
@@ -251,12 +248,8 @@ fn report_backup_result<I: CliIo>(
         "Wrote incomplete backup"
     };
     io.write_stdout_line(&printable(&format!(
-        "{write_prefix} {} ({}, {} tables, {} rows, {} blobs).",
-        dest.display(),
-        format_bytes(exported.bytes_written),
-        exported.manifest.summary.table_count,
-        exported.manifest.summary.row_count,
-        exported.manifest.summary.blob_count,
+        "{write_prefix} {}.",
+        archive_counts(dest, exported)
     )))?;
     if !sync_notes.skipped_paused.is_empty() {
         io.write_stdout_line(&printable(&format!(

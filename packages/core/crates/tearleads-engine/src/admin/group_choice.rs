@@ -4,14 +4,12 @@
 //! the organization's policy says which groups are Admins and Members, and the policy of any
 //! other group holds its name.
 
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-
 use super::group_change_reads::GroupNow;
 use super::group_metadata::{GroupNameFailure, open_group_name, trimmed_group_name};
 use super::group_names::ContainerKeys;
 use super::policy_history_directory::GroupRole;
 pub use super::policy_mutations::parse::UnverifiedContainerProjectionWire;
-use crate::sync::mutations::query_single_container_projection;
+use crate::sync::mutations::{PortTypes, query_single_container_projection};
 use crate::sync::{MutationPorts, SyncError};
 
 /// Whether `group` has the name `chosen`, which the user saw. `open_container` opens the keys
@@ -20,22 +18,15 @@ use crate::sync::{MutationPorts, SyncError};
 ///
 /// # Errors
 /// Returns [`SyncError`] if the name cannot be read.
-pub fn is_chosen_group<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+pub fn is_chosen_group<P: PortTypes>(
+    ports: &mut MutationPorts<'_, '_, P>,
     group: &GroupNow,
     chosen: &str,
     open_container: impl FnOnce(
-        &mut S,
+        &mut P::Storage,
         UnverifiedContainerProjectionWire<'_>,
     ) -> Result<ContainerKeys, SyncError>,
-) -> Result<bool, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
+) -> Result<bool, SyncError> {
     let chosen = trimmed_group_name(chosen);
     match group.role {
         GroupRole::Admins => return Ok(chosen == "Admins"),
