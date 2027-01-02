@@ -1,5 +1,4 @@
 import type { RootJob } from "@tearleads/client-sdk";
-import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { useCallback, useState } from "react";
 import {
   MiniAppInfoHeading,
@@ -14,7 +13,12 @@ import {
 import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import { formatRootTimestamp } from "../identities/rootDisplay";
 import { RootFacts } from "../organizations/RootFacts";
-import { useRootPage } from "../organizations/useRootPage";
+import {
+  type RootPageQuery,
+  toRootPage,
+  useRootPage,
+} from "../organizations/useRootPage";
+import { useRootRefresh } from "../tables/useRootRefresh";
 import { JobRunHistory, type JobRunHistoryFilter } from "./JobRunHistory";
 import { JOB_HEALTH_LABELS, JOB_RUN_STATUS_LABELS } from "./jobDisplay";
 import { useRootRequest } from "./useRootRequest";
@@ -75,32 +79,23 @@ export function JobDetailView({
   const { refresh: refreshJob, state } = useRootRequest(loadJobs);
   const [filter, setFilter] = useState<JobRunHistoryFilter>("all");
   const requestRuns = useCallback(
-    async (cursor: string | null) => {
-      const result = await root.listJobRuns(jobId, {
-        ...(filter === "all" ? {} : { status: filter }),
-        ...(cursor === null ? {} : { cursor }),
-      });
-      return result.ok
-        ? {
-            ok: true as const,
-            data: {
-              items: result.data.runs,
-              nextCursor: result.data.nextCursor,
-            },
-          }
-        : result;
-    },
+    async (query: RootPageQuery) =>
+      toRootPage(
+        await root.listJobRuns(jobId, {
+          ...(filter === "all" ? {} : { status: filter }),
+          ...query,
+        }),
+        ({ runs }) => ({ items: runs }),
+      ),
     [filter, jobId, root],
   );
   const history = useRootPage(requestRuns);
-  const loading = state.status === "loading" || history.loading;
-  useWindowRefreshMenuItem({
-    disabled: loading,
-    onRefresh: () => {
+  useRootRefresh({
+    loading: state.status === "loading" || history.loading,
+    refresh: () => {
       refreshJob();
       history.refresh();
     },
-    refreshing: loading,
   });
   const job = state.data?.jobs.find((candidate) => candidate.id === jobId);
   const unknownJob = state.status === "loaded" && !job;
@@ -133,12 +128,9 @@ export function JobDetailView({
       <MiniAppInfoHeading>Runs</MiniAppInfoHeading>
       <JobRunHistory
         filter={filter}
-        loading={history.loading}
-        nextCursor={history.nextCursor}
+        history={history}
         onFilterChange={setFilter}
-        onLoadMore={history.loadMore}
         onSelectRun={onSelectRun}
-        runs={history.items}
       />
     </MiniAppSection>
   );

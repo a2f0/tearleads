@@ -1,10 +1,9 @@
-import type { OrganizationDataUsage as Usage } from "@tearleads/client-sdk";
-import { useWindowRefreshMenuItem } from "@tearleads/windowing";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback } from "react";
 import { MiniAppStatus } from "../../../components/mini-app/MiniAppLayout";
 import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import { DataUsageView } from "../../shared/DataUsageView";
-import { describeRootFailure, describeThrown } from "../identities/rootDisplay";
+import { useRootRequest } from "../jobs/useRootRequest";
+import { useRootRefresh } from "../tables/useRootRefresh";
 
 export function OrganizationDataUsage({
   organizationId,
@@ -12,43 +11,23 @@ export function OrganizationDataUsage({
   organizationId: string;
 }) {
   const root = useRootAdminClient();
-  const [usage, setUsage] = useState<Usage | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const sequence = useRef(0);
-  const load = useCallback(async () => {
-    const started = ++sequence.current;
-    setLoading(true);
-    setUsage(null);
-    setError(null);
-    try {
-      const result = await root.loadOrganizationDataUsage(organizationId);
-      if (started !== sequence.current) return;
-      if (result.ok) setUsage(result.data);
-      else setError(describeRootFailure(result));
-    } catch (error) {
-      if (started === sequence.current) setError(describeThrown(error));
-    } finally {
-      if (started === sequence.current) setLoading(false);
-    }
-  }, [organizationId, root]);
-  useEffect(() => {
-    void load();
-    return () => {
-      sequence.current += 1;
-    };
-  }, [load]);
+  const load = useCallback(
+    () => root.loadOrganizationDataUsage(organizationId),
+    [organizationId, root],
+  );
+  const { refresh, state } = useRootRequest(load);
+  const loading = state.status === "loading";
   // Above the organization detail's Refresh while this tab is open, so the
   // toolbar Refresh re-measures usage.
-  useWindowRefreshMenuItem({
-    disabled: loading,
-    onRefresh: load,
-    priority: 100,
-    refreshing: loading,
-  });
-  return error ? (
-    <MiniAppStatus tone="error">{error}</MiniAppStatus>
+  useRootRefresh({ loading, priority: 100, refresh });
+  return state.status === "failed" ? (
+    <MiniAppStatus tone="error">{state.message}</MiniAppStatus>
   ) : (
-    <DataUsageView canSync={null} dataUsage={usage} pending={loading} />
+    <DataUsageView
+      canSync={null}
+      // Usage from before a refresh is not shown as if it were measured now.
+      dataUsage={state.status === "loaded" ? state.data : null}
+      pending={loading}
+    />
   );
 }

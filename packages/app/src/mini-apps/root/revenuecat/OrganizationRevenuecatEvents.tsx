@@ -1,13 +1,16 @@
-import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { useCallback } from "react";
 import {
-  MiniAppButton,
   MiniAppInfoHeading,
   MiniAppStatus,
-  MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
 import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
-import { useRootPage } from "../organizations/useRootPage";
+import {
+  type RootPageQuery,
+  toRootPage,
+  useRootPage,
+} from "../organizations/useRootPage";
+import { RootLoadMore } from "../tables/RootTable";
+import { useRootRefresh } from "../tables/useRootRefresh";
 import { RevenuecatDeliveries } from "./RevenuecatDeliveries";
 
 export function OrganizationRevenuecatEvents({
@@ -25,37 +28,25 @@ export function OrganizationRevenuecatEvents({
 }) {
   const root = useRootAdminClient();
   const request = useCallback(
-    async (cursor: string | null) => {
-      const result = await root.listOrganizationRevenuecatEvents(
-        organizationId,
-        cursor === null ? {} : { cursor },
-      );
-      return result.ok
-        ? {
-            ok: true as const,
-            data: {
-              items: result.data.events,
-              nextCursor: result.data.nextCursor,
-            },
-          }
-        : result;
-    },
+    async (query: RootPageQuery) =>
+      toRootPage(
+        await root.listOrganizationRevenuecatEvents(organizationId, query),
+        ({ events }) => ({ items: events }),
+      ),
     [organizationId, root],
   );
-  const { items, error, loading, nextCursor, loadMore, refresh } =
-    useRootPage(request);
+  const page = useRootPage(request);
+  const { items, error, loading } = page;
   // Above the organization's own Refresh while the Billing tab is open, so one
   // Refresh reloads the billing and the deliveries beside it, and stays busy
   // until both settle.
-  const refreshing = loading || detailLoading;
-  useWindowRefreshMenuItem({
-    disabled: refreshing,
-    onRefresh: () => {
-      onRefreshDetail();
-      refresh();
-    },
+  useRootRefresh({
+    loading: loading || detailLoading,
     priority: 100,
-    refreshing,
+    refresh: () => {
+      onRefreshDetail();
+      page.refresh();
+    },
   });
   return (
     <>
@@ -76,13 +67,7 @@ export function OrganizationRevenuecatEvents({
           onSelectIdentity={onSelectIdentity}
         />
       )}
-      {nextCursor !== null && (
-        <MiniAppToolbar>
-          <MiniAppButton disabled={loading} onClick={loadMore}>
-            Load more deliveries
-          </MiniAppButton>
-        </MiniAppToolbar>
-      )}
+      <RootLoadMore label="Load more deliveries" page={page} />
     </>
   );
 }

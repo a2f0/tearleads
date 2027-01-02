@@ -3,7 +3,6 @@ import {
   ROOT_OPS_HEALTH_OVERDUE_MINUTES,
   ROOT_OPS_HEALTH_UPCOMING_DAYS,
 } from "@tearleads/validators/response";
-import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import {
   MiniAppInfoHeading,
   MiniAppSection,
@@ -12,16 +11,14 @@ import {
 } from "../../../components/mini-app/MiniAppLayout";
 import {
   MiniAppColumnSetCells,
-  MiniAppTable,
-  MiniAppTableEmptyRow,
-  MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableText,
   useMiniAppColumnSet,
 } from "../../../components/mini-app/MiniAppTable";
 import { formatRootTimestamp } from "../identities/rootDisplay";
+import { RootTable } from "../tables/RootTable";
 import { ROOT_DOCUMENT_UPDATE_COUNT_COLUMNS } from "../tables/rootTableColumns";
-import { ROOT_TABLE_FRAME_CLASS_NAME } from "../tables/rootTableFrame";
+import { useRootRefresh } from "../tables/useRootRefresh";
 import { type OpsHealthColumn, OpsHealthTable } from "./OpsHealthTable";
 import { useRootOpsHealthReport } from "./useRootOpsHealthReport";
 
@@ -134,34 +131,25 @@ function DocumentUpdateCountsSection({
           ? "Trigger count_document_updates is active on document_updates."
           : "Trigger count_document_updates is missing or disabled on document_updates."}
       </MiniAppStatus>
-      <MiniAppTableFrame className={ROOT_TABLE_FRAME_CLASS_NAME.inset}>
-        <MiniAppTable aria-label="Document update counts" columns={columns}>
-          {section.rows.length === 0 ? (
-            <MiniAppTableEmptyRow colSpan={columns.length}>
-              No document update-count drift detected.
-            </MiniAppTableEmptyRow>
-          ) : (
-            section.rows.map((row) => (
-              <MiniAppTableRow key={row.documentId}>
-                <MiniAppColumnSetCells
-                  cells={{
-                    document: (
-                      <MiniAppTableText>{row.documentId}</MiniAppTableText>
-                    ),
-                    stored: (
-                      <MiniAppTableText>{row.storedCount}</MiniAppTableText>
-                    ),
-                    actual: (
-                      <MiniAppTableText>{row.actualCount}</MiniAppTableText>
-                    ),
-                  }}
-                  columnIds={visibleColumnIds}
-                />
-              </MiniAppTableRow>
-            ))
-          )}
-        </MiniAppTable>
-      </MiniAppTableFrame>
+      <RootTable
+        columns={columns}
+        empty="No document update-count drift detected."
+        frame="inset"
+        label="Document update counts"
+      >
+        {section.rows.map((row) => (
+          <MiniAppTableRow key={row.documentId}>
+            <MiniAppColumnSetCells
+              cells={{
+                document: <MiniAppTableText>{row.documentId}</MiniAppTableText>,
+                stored: <MiniAppTableText>{row.storedCount}</MiniAppTableText>,
+                actual: <MiniAppTableText>{row.actualCount}</MiniAppTableText>,
+              }}
+              columnIds={visibleColumnIds}
+            />
+          </MiniAppTableRow>
+        ))}
+      </RootTable>
       {section.truncated && (
         <MiniAppStatus>
           Showing the first {section.rows.length} documents; more match.
@@ -177,11 +165,7 @@ export function OpsHealthReportView({
   onSelectOrganization: (organizationId: string) => void;
 }) {
   const { error, loading, refresh, report } = useRootOpsHealthReport();
-  useWindowRefreshMenuItem({
-    disabled: loading,
-    onRefresh: refresh,
-    refreshing: loading,
-  });
+  useRootRefresh({ loading, refresh });
   const overdue = `${ROOT_OPS_HEALTH_OVERDUE_MINUTES} minutes`;
   const upcoming = `${ROOT_OPS_HEALTH_UPCOMING_DAYS} days`;
   return (

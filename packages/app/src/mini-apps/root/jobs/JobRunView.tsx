@@ -1,5 +1,4 @@
 import type { RootJobRun } from "@tearleads/client-sdk";
-import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { useCallback } from "react";
 import {
   MiniAppInfoHeading,
@@ -8,18 +7,16 @@ import {
   MiniAppStatus,
 } from "../../../components/mini-app/MiniAppLayout";
 import {
-  MiniAppTable,
   MiniAppTableCell,
   type MiniAppTableColumn,
-  MiniAppTableEmptyRow,
-  MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableText,
 } from "../../../components/mini-app/MiniAppTable";
 import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import { formatRootTimestamp } from "../identities/rootDisplay";
 import { RootFacts } from "../organizations/RootFacts";
-import { ROOT_TABLE_FRAME_CLASS_NAME } from "../tables/rootTableFrame";
+import { RootTable } from "../tables/RootTable";
+import { useRootRefresh } from "../tables/useRootRefresh";
 import "./JobRun.css";
 import {
   formatJobCounts,
@@ -35,16 +32,7 @@ const STEP_COLUMNS: ReadonlyArray<MiniAppTableColumn> = [
   { header: "Counts", id: "counts" },
 ];
 
-function StepRows({ run }: { run: RootJobRun }) {
-  if (run.steps.length === 0) {
-    return (
-      <MiniAppTableEmptyRow colSpan={STEP_COLUMNS.length}>
-        {run.status === "running"
-          ? "Steps are recorded when the run ends."
-          : "No steps ran."}
-      </MiniAppTableEmptyRow>
-    );
-  }
+function stepRows(run: RootJobRun) {
   return run.steps.map((step) => {
     const failure = step.error
       ? `${step.error.name}: ${step.error.message}`
@@ -121,11 +109,7 @@ export function JobRunView({ jobId, runId }: { jobId: string; runId: string }) {
   );
   const { refresh, state } = useRootRequest(load);
   const loading = state.status === "loading";
-  useWindowRefreshMenuItem({
-    disabled: loading,
-    onRefresh: refresh,
-    refreshing: loading,
-  });
+  useRootRefresh({ loading, refresh });
   const run = state.data;
   return (
     <MiniAppSection>
@@ -159,11 +143,18 @@ export function JobRunView({ jobId, runId }: { jobId: string; runId: string }) {
             ]}
           />
           <MiniAppInfoHeading>Steps</MiniAppInfoHeading>
-          <MiniAppTableFrame className={ROOT_TABLE_FRAME_CLASS_NAME.inset}>
-            <MiniAppTable aria-label="Steps" columns={STEP_COLUMNS}>
-              <StepRows run={run} />
-            </MiniAppTable>
-          </MiniAppTableFrame>
+          <RootTable
+            columns={STEP_COLUMNS}
+            empty={
+              run.status === "running"
+                ? "Steps are recorded when the run ends."
+                : "No steps ran."
+            }
+            frame="inset"
+            label="Steps"
+          >
+            {stepRows(run)}
+          </RootTable>
           <RunOutput run={run} />
         </>
       )}

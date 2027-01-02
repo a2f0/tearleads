@@ -1,8 +1,6 @@
 import type { RootAuditEvent } from "@tearleads/client-sdk";
-import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { useCallback } from "react";
 import {
-  MiniAppButton,
   MiniAppInput,
   MiniAppSection,
   MiniAppSectionHeading,
@@ -11,25 +9,24 @@ import {
 } from "../../../components/mini-app/MiniAppLayout";
 import {
   MiniAppColumnSetCells,
-  MiniAppTable,
   MiniAppTableActionButton,
-  MiniAppTableEmptyRow,
-  MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableText,
   useMiniAppColumnSet,
 } from "../../../components/mini-app/MiniAppTable";
 import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
+import { compactRootIdentifier } from "../identities/rootDisplay";
 import {
-  compactRootIdentifier,
-  formatRootTimestamp,
-} from "../identities/rootDisplay";
-import { useRootPage } from "../organizations/useRootPage";
+  type RootPageQuery,
+  toRootPage,
+  useRootPage,
+} from "../organizations/useRootPage";
+import { RootLoadMore, RootTable, RootTimestamp } from "../tables/RootTable";
 import {
   ROOT_AUDIT_COLUMNS,
   type RootAuditColumnId,
 } from "../tables/rootTableColumns";
-import { ROOT_TABLE_FRAME_CLASS_NAME } from "../tables/rootTableFrame";
+import { useRootRefresh } from "../tables/useRootRefresh";
 import { rootAuditActionLabel } from "./auditLabels";
 import { useAuditSubjectDraft } from "./useAuditSubjectDraft";
 import { type OperatorNames, useOperatorNames } from "./useOperatorNames";
@@ -133,11 +130,7 @@ function AuditRow({
     <MiniAppTableRow>
       <MiniAppColumnSetCells
         cells={{
-          when: (
-            <MiniAppTableText truncate={false}>
-              {formatRootTimestamp(event.occurredAt)}
-            </MiniAppTableText>
-          ),
+          when: <RootTimestamp value={event.occurredAt} />,
           operator:
             actorUserId === null ? (
               <MiniAppTableText>API CLI</MiniAppTableText>
@@ -195,37 +188,28 @@ export function AuditView({
     onSubjectChange,
   );
   const request = useCallback(
-    async (cursor: string | null) => {
-      const result = await root.listAuditEvents({
-        ...(subjectId === null ? {} : { subjectId }),
-        ...(cursor === null ? {} : { cursor }),
-      });
-      if (!result.ok) {
-        return result;
-      }
-      return {
-        ok: true as const,
-        data: {
-          items: result.data.events,
-          nextCursor: result.data.nextCursor,
-          // Kept across refreshes, so the roster's names stay loaded.
-          context: result.data.operatorOrganizationId,
-        },
-      };
-    },
+    async (query: RootPageQuery) =>
+      toRootPage(
+        await root.listAuditEvents({
+          ...(subjectId === null ? {} : { subjectId }),
+          ...query,
+        }),
+        // The organization is kept across refreshes, so the roster's names
+        // stay loaded.
+        ({ events, operatorOrganizationId }) => ({
+          context: operatorOrganizationId,
+          items: events,
+        }),
+      ),
     [root, subjectId],
   );
-  const { context, items, error, loading, nextCursor, loadMore, refresh } =
-    useRootPage(request);
+  const page = useRootPage(request);
+  const { context, items, error, loading, refresh } = page;
   const operatorNames = useOperatorNames(context ?? null);
   const names =
     operatorNames.status === "named" ? operatorNames.names : NO_NAMES;
   const { columns, visibleColumnIds } = useMiniAppColumnSet(ROOT_AUDIT_COLUMNS);
-  useWindowRefreshMenuItem({
-    disabled: loading,
-    onRefresh: refresh,
-    refreshing: loading,
-  });
+  useRootRefresh({ loading, refresh });
   return (
     <MiniAppSection>
       <MiniAppSectionHeading>
@@ -250,32 +234,23 @@ export function AuditView({
       )}
       {error && <MiniAppStatus tone="error">{error}</MiniAppStatus>}
       <OperatorNamesStatus operatorNames={operatorNames} />
-      <MiniAppTableFrame className={ROOT_TABLE_FRAME_CLASS_NAME.list}>
-        <MiniAppTable aria-label="Audit events" columns={columns}>
-          {items.length === 0 ? (
-            <MiniAppTableEmptyRow colSpan={columns.length}>
-              {loading ? "Loading audit events..." : "No audit events."}
-            </MiniAppTableEmptyRow>
-          ) : (
-            items.map((event) => (
-              <AuditRow
-                columnIds={visibleColumnIds}
-                event={event}
-                key={event.id}
-                names={names}
-                {...links}
-              />
-            ))
-          )}
-        </MiniAppTable>
-      </MiniAppTableFrame>
-      {nextCursor !== null && (
-        <MiniAppToolbar>
-          <MiniAppButton disabled={loading} onClick={loadMore}>
-            Load more
-          </MiniAppButton>
-        </MiniAppToolbar>
-      )}
+      <RootTable
+        columns={columns}
+        empty={loading ? "Loading audit events..." : "No audit events."}
+        frame="list"
+        label="Audit events"
+      >
+        {items.map((event) => (
+          <AuditRow
+            columnIds={visibleColumnIds}
+            event={event}
+            key={event.id}
+            names={names}
+            {...links}
+          />
+        ))}
+      </RootTable>
+      <RootLoadMore page={page} />
     </MiniAppSection>
   );
 }

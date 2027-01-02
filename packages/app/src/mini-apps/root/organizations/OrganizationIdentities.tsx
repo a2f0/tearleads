@@ -1,37 +1,31 @@
 import type { RootOrganizationIdentity } from "@tearleads/client-sdk";
-import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { useCallback } from "react";
 import {
   type KeyboardRovingItemProps,
   useKeyboardListNavigation,
 } from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
-import {
-  MiniAppButton,
-  MiniAppStatus,
-  MiniAppToolbar,
-} from "../../../components/mini-app/MiniAppLayout";
+import { MiniAppStatus } from "../../../components/mini-app/MiniAppLayout";
 import {
   MiniAppColumnSetCells,
-  MiniAppTable,
-  MiniAppTableActionButton,
-  MiniAppTableEmptyRow,
-  MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableText,
   useMiniAppColumnSet,
 } from "../../../components/mini-app/MiniAppTable";
 import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
+import { compactRootIdentifier } from "../identities/rootDisplay";
 import {
-  compactRootIdentifier,
-  formatRootTimestamp,
-} from "../identities/rootDisplay";
+  RootIdentityLink,
+  RootLoadMore,
+  RootTable,
+  RootTimestamp,
+} from "../tables/RootTable";
 import {
   ROOT_ROSTER_COLUMNS,
   type RootRosterColumnId,
 } from "../tables/rootTableColumns";
-import { ROOT_TABLE_FRAME_CLASS_NAME } from "../tables/rootTableFrame";
+import { useRootRefresh } from "../tables/useRootRefresh";
 import { rosterSeatAndSyncCells } from "./rosterSeatAndSyncCells";
-import { useRootPage } from "./useRootPage";
+import { type RootPageQuery, toRootPage, useRootPage } from "./useRootPage";
 
 function RosterRow({
   columnIds,
@@ -54,14 +48,11 @@ function RosterRow({
       <MiniAppColumnSetCells
         cells={{
           key: (
-            <MiniAppTableActionButton
-              {...keyboardProps}
-              aria-label={`Open identity ${identity.signingKeyFingerprint}`}
-              onClick={() => onSelectIdentity(identity.userId)}
-              title={identity.signingKeyFingerprint}
-            >
-              {compactRootIdentifier(identity.signingKeyFingerprint)}
-            </MiniAppTableActionButton>
+            <RootIdentityLink
+              identity={identity}
+              keyboardProps={keyboardProps}
+              onSelect={onSelectIdentity}
+            />
           ),
           user: (
             <MiniAppTableText title={identity.userId}>
@@ -73,16 +64,8 @@ function RosterRow({
           ),
           status: <MiniAppTableText>{roster.status}</MiniAppTableText>,
           ...rosterSeatAndSyncCells(roster),
-          joined: (
-            <MiniAppTableText truncate={false}>
-              {formatRootTimestamp(roster.joinedAt)}
-            </MiniAppTableText>
-          ),
-          disabled: (
-            <MiniAppTableText truncate={false}>
-              {formatRootTimestamp(roster.disabledAt)}
-            </MiniAppTableText>
-          ),
+          joined: <RootTimestamp value={roster.joinedAt} />,
+          disabled: <RootTimestamp value={roster.disabledAt} />,
         }}
         columnIds={columnIds}
       />
@@ -99,25 +82,15 @@ export function OrganizationIdentities({
 }) {
   const root = useRootAdminClient();
   const request = useCallback(
-    async (cursor: string | null) => {
-      const result = await root.listOrganizationIdentities(
-        organizationId,
-        cursor === null ? {} : { cursor },
-      );
-      return result.ok
-        ? {
-            ok: true as const,
-            data: {
-              items: result.data.identities,
-              nextCursor: result.data.nextCursor,
-            },
-          }
-        : result;
-    },
+    async (query: RootPageQuery) =>
+      toRootPage(
+        await root.listOrganizationIdentities(organizationId, query),
+        ({ identities }) => ({ items: identities }),
+      ),
     [organizationId, root],
   );
-  const { items, error, loading, nextCursor, loadMore, refresh } =
-    useRootPage(request);
+  const page = useRootPage(request);
+  const { items, error, loading, refresh } = page;
   const keyboard = useKeyboardListNavigation({
     getItemKey: ({ identity }) => identity.userId,
     items,
@@ -127,51 +100,33 @@ export function OrganizationIdentities({
     useMiniAppColumnSet(ROOT_ROSTER_COLUMNS);
   // Above the organization detail's Refresh while this tab is open, so the
   // toolbar Refresh reloads the roster.
-  useWindowRefreshMenuItem({
-    disabled: loading,
-    onRefresh: refresh,
-    priority: 100,
-    refreshing: loading,
-  });
+  useRootRefresh({ loading, priority: 100, refresh });
   return (
     <>
       {error && <MiniAppStatus tone="error">{error}</MiniAppStatus>}
-      <MiniAppTableFrame className={ROOT_TABLE_FRAME_CLASS_NAME.inset}>
-        <MiniAppTable
-          {...keyboard.containerProps}
-          aria-label="Organization identities"
-          columns={columns}
-          ref={keyboard.setContainerNode}
-        >
-          {items.length === 0 ? (
-            <MiniAppTableEmptyRow colSpan={columns.length}>
-              {loading ? "Loading identities..." : "No roster identities."}
-            </MiniAppTableEmptyRow>
-          ) : (
-            items.map((member, index) => (
-              <RosterRow
-                columnIds={visibleColumnIds}
-                key={member.identity.userId}
-                keyboardProps={keyboard.getItemProps({
-                  index,
-                  key: member.identity.userId,
-                  onActivate: () => onSelectIdentity(member.identity.userId),
-                })}
-                member={member}
-                onSelectIdentity={onSelectIdentity}
-                organizationId={organizationId}
-              />
-            ))
-          )}
-        </MiniAppTable>
-      </MiniAppTableFrame>
-      {nextCursor !== null && (
-        <MiniAppToolbar>
-          <MiniAppButton disabled={loading} onClick={loadMore}>
-            Load more identities
-          </MiniAppButton>
-        </MiniAppToolbar>
-      )}
+      <RootTable
+        columns={columns}
+        empty={loading ? "Loading identities..." : "No roster identities."}
+        frame="inset"
+        keyboard={keyboard}
+        label="Organization identities"
+      >
+        {items.map((member, index) => (
+          <RosterRow
+            columnIds={visibleColumnIds}
+            key={member.identity.userId}
+            keyboardProps={keyboard.getItemProps({
+              index,
+              key: member.identity.userId,
+              onActivate: () => onSelectIdentity(member.identity.userId),
+            })}
+            member={member}
+            onSelectIdentity={onSelectIdentity}
+            organizationId={organizationId}
+          />
+        ))}
+      </RootTable>
+      <RootLoadMore label="Load more identities" page={page} />
     </>
   );
 }
