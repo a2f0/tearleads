@@ -10,9 +10,9 @@ use super::super::crypto_kek_wrap::{
 };
 use super::super::document_write::{DocumentCreateAck, DocumentCreatePlanExpectation};
 use super::super::{SyncError, is_sha256_hex};
+pub(super) use super::codec::ack_parse::expected_targets_json;
 use super::codec::ack_parse::parse_plan_key_epoch;
 pub use super::codec::ack_parse::{ContainerMutationAckSliceWire, ContainerMutationAckWire};
-pub(super) use super::codec::ack_parse::{expected_targets_json, req_str};
 use super::wire_types::{
     ContainerCreateWithMetadataAck, ContainerMutationAck, ContainerMutationPlanHead,
     ContainerReciteAck, ContainerRotationAck,

@@ -6,7 +6,7 @@ use tearleads_client::repos::verdicts::record_committed_seed_progress;
 
 use crate::sync::documents::document_pull::DOCUMENT_VERDICT_JUDGE;
 use crate::sync::documents::document_sync_wire::is_valid_wal_lsn;
-use crate::sync::proj::projections_bundle_parse::req_non_empty_str as req_str;
+use crate::sync::transport::fields_parse::{req_epoch, req_str};
 use crate::sync::transport::http::SyncHttpClient;
 use crate::sync::{SyncError, is_sha256_hex};
 
@@ -79,13 +79,7 @@ where
     let manifest_hash = req_str(&resp, "manifestHash", "document create ack")?.to_owned();
     let target_hash = req_str(&resp, "targetHash", "document create ack")?.to_owned();
     let created_at = req_str(&resp, "createdAt", "document create ack")?.to_owned();
-    let ep_u64 = resp
-        .get("contentKeyEpoch")
-        .and_then(Value::as_u64)
-        .filter(|&e| e >= 1)
-        .ok_or_else(|| SyncError::protocol("document create ack missing contentKeyEpoch"))?;
-    let content_key_epoch =
-        u32::try_from(ep_u64).map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))?;
+    let content_key_epoch = req_epoch(&resp, "contentKeyEpoch", "document create ack")?;
 
     if id != expected.expected_document_id
         || content_key_epoch != expected.expected_content_key_epoch

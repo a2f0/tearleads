@@ -10,6 +10,7 @@ pub(in crate::sync) mod coordinator_types;
 pub mod error;
 /// Looks into deletion records that contradict what this device verified.
 pub mod false_deletions;
+pub(in crate::sync) mod fields_parse;
 pub(in crate::sync) mod hex_digest;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;

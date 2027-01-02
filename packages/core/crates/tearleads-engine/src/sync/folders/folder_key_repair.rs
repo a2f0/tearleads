@@ -6,13 +6,13 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_core::canonical::StringSet;
 
 use crate::sync::SyncError;
-use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::mutations::ContainerProjectionWire;
 use crate::sync::mutations::stale_levels::StaleLevels;
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
 use crate::sync::steps::repair::step_repair::RepairDocumentAncestorsStep;
 use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
 use crate::sync::steps::step_http::run_step_machine_blocking_with_recite_tape;
+use crate::sync::transport::fields_parse::req_str;
 use crate::sync::trust::parse::trust_projection_parse::VerifiedPaths;
 use crate::sync::trust::people_with_newer_keys::MAX_WORKFLOW_HTTP_STEPS;
 
@@ -56,7 +56,7 @@ where
             Ok(_) | Err(SyncError::RecipientBehind(_)) => {}
             Err(err) => return Err(err),
         }
-        let container_id = req_field(&projection, "containerId", "folder projection")?.to_owned();
+        let container_id = req_str(&projection, "containerId", "folder projection")?.to_owned();
         let step = RepairDocumentAncestorsStep::of_folder(container_id.clone(), projection);
         let repaired = self.run_repair(step, now_iso)?;
         self.exec

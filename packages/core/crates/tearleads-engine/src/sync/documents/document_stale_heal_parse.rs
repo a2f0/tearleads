@@ -7,9 +7,8 @@ use crate::sync::SyncError;
 pub(crate) use crate::sync::documents::document_heads_parse::extract_doc_org_id;
 pub(in crate::sync) use crate::sync::documents::document_heads_parse::{
     VerifiedDocWrapTarget, VerifiedHeadMap, VerifiedTargetEntry, build_authorizing_path_refs,
-    collect_authorizing_manifest_hashes, collect_verified_container_heads, req_field,
-    req_positive_u32, resolve_verified_wrap_targets, verified_link_set_manifest_hash,
-    verified_target_entries,
+    collect_authorizing_manifest_hashes, collect_verified_container_heads,
+    resolve_verified_wrap_targets, verified_link_set_manifest_hash, verified_target_entries,
 };
 use crate::sync::documents::document_stale_heal::is_content_key_bundle_stale_input;
 use crate::sync::ids::{DocumentId, ManifestHash, OrganizationId};
@@ -17,6 +16,7 @@ use crate::sync::proj::projections_logs_parse::{
     DocumentDekLogEpochWire, DocumentDekTargetWire, SealedDocumentDekKeyringWire,
     parse_document_dek_log_epochs, parse_document_dek_targets, parse_optional_document_dek_keyring,
 };
+use crate::sync::transport::fields_parse::{req_epoch, req_str};
 
 /// Borrowed target identity tuple parsed from a `contentKeyBundle.targets` entry.
 #[derive(Clone, Copy)]
@@ -109,12 +109,7 @@ pub(in crate::sync) struct ParsedActiveBundle<'a> {
 }
 
 fn req_content_key_epoch(val: &Value) -> Result<u32, SyncError> {
-    req_positive_u32(
-        val,
-        "contentKeyEpoch",
-        "contentKeyBundle missing contentKeyEpoch",
-        "contentKeyEpoch exceeds u32",
-    )
+    req_epoch(val, "contentKeyEpoch", "contentKeyBundle")
 }
 
 fn req_content_key_bundle(doc_projection: &Value) -> Result<&Value, SyncError> {
@@ -160,8 +155,8 @@ pub(in crate::sync) fn parse_bundle_staleness_input(
     let manifest = doc_projection
         .get("documentManifest")
         .ok_or_else(|| SyncError::protocol("document projection missing documentManifest"))?;
-    let wrapped_at = req_field(bundle, "linkSetManifestHash", "contentKeyBundle")?;
-    if wrapped_at != req_field(manifest, "manifestHash", "documentManifest")? {
+    let wrapped_at = req_str(bundle, "linkSetManifestHash", "contentKeyBundle")?;
+    if wrapped_at != req_str(manifest, "manifestHash", "documentManifest")? {
         return Ok(ParsedBundleStaleness::LinkSetChanged);
     }
     let verified_targets = verified_target_entries(doc_projection)?;
@@ -287,26 +282,25 @@ pub(in crate::sync) fn parse_stale_heal_wrap_plan(
 pub(in crate::sync) fn parse_stale_heal_input(
     doc_projection: &Value,
 ) -> Result<ParsedStaleHealInput<'_>, SyncError> {
-    let document_id = DocumentId::new(req_field(
+    let document_id = DocumentId::new(req_str(
         doc_projection,
         "documentId",
         "document projection",
     )?);
     let (doc_state, kek_targets) = req_doc_state_and_kek_targets(doc_projection)?;
-    let organization_id = OrganizationId::new(req_field(
+    let organization_id = OrganizationId::new(req_str(
         doc_state,
         "organizationId",
         "documentManifest.state",
     )?);
     let stale_bundle_val = req_content_key_bundle(doc_projection)?;
     let stale_epoch = req_content_key_epoch(stale_bundle_val)?;
-    let stale_commitment = req_field(stale_bundle_val, "contentKeyCommitment", "contentKeyBundle")?;
+    let stale_commitment = req_str(stale_bundle_val, "contentKeyCommitment", "contentKeyBundle")?;
     let link_set_manifest_hash = ManifestHash::new(verified_link_set_manifest_hash(
         doc_projection,
         kek_targets,
     )?);
-    let expected_target_hash =
-        req_field(kek_targets, "documentKeyTargetHash", "documentKekTargets")?;
+    let expected_target_hash = req_str(kek_targets, "documentKeyTargetHash", "documentKekTargets")?;
     let wrap_plan = build_stale_heal_wrap_plan(doc_projection, doc_state, kek_targets)?;
     Ok(ParsedStaleHealInput {
         document_id,
@@ -325,7 +319,7 @@ pub(in crate::sync) fn parse_active_bundle(
 ) -> Result<ParsedActiveBundle<'_>, SyncError> {
     let bundle = req_content_key_bundle(doc_projection)?;
     let epoch = req_content_key_epoch(bundle)?;
-    let commitment = req_field(bundle, "contentKeyCommitment", "contentKeyBundle")?;
+    let commitment = req_str(bundle, "contentKeyCommitment", "contentKeyBundle")?;
     Ok(ParsedActiveBundle {
         epoch,
         commitment,

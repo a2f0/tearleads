@@ -13,7 +13,6 @@ use tearleads_core::keying::enums::ManagedPrincipalKind;
 use tearleads_core::keying::read_artifacts;
 
 use super::super::{SyncError, artifact_from_json, hex_lower};
-use super::ack_verify::req_str;
 use super::author::build_referenced_principal_policies_json;
 use super::projection_citations::{
     assert_cited_ancestors_do_not_regress, collect_ancestor_path_entries,
@@ -24,6 +23,7 @@ use super::projection_verify::parse::{
 };
 use super::projection_verify::{MAX_HISTORY_CHAIN_STEPS, verify_signed_access_bundle_event};
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
+use crate::sync::transport::fields_parse::req_str;
 
 /// Total memoized verification step ceiling derived from server
 /// `MAX_SAME_EPOCH_MANIFEST_HISTORY` (`1024`) across full `MAX_CONTAINER_PATH_LENGTH`

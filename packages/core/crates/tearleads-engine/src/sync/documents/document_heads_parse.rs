@@ -7,7 +7,7 @@ use tearleads_core::canonical::{StringMap, StringSet, compare_canonical_strings}
 use crate::sync::SyncError;
 use crate::sync::documents::document_access_parse::DocumentTargetRef;
 use crate::sync::folders::folder_key_currency::FolderPublicKey;
-pub(in crate::sync) use crate::sync::proj::projections_bundle_parse::req_non_empty_str as req_field;
+use crate::sync::transport::fields_parse::{req_epoch, req_str};
 
 #[derive(Clone)]
 pub(in crate::sync) struct VerifiedDocWrapTarget {
@@ -66,7 +66,7 @@ pub(in crate::sync) fn resolve_verified_wrap_targets(
     let mut out = Vec::with_capacity(server_targets.len());
     let mut seen_ids: StringSet = StringSet::new();
     for st in server_targets {
-        let cid = req_field(st, "containerId", "documentKekTargets.target")?;
+        let cid = req_str(st, "containerId", "documentKekTargets.target")?;
         if !linked_ids.contains(cid) {
             return Err(SyncError::Crypto(format!(
                 "documentKekTargets names unlinked container {cid}"
@@ -136,27 +136,13 @@ pub(in crate::sync) fn verified_target_entries(
     Ok(targets)
 }
 
-pub(in crate::sync) fn req_positive_u32(
-    val: &Value,
-    key: &str,
-    missing_msg: &str,
-    overflow_msg: &str,
-) -> Result<u32, SyncError> {
-    let raw = val
-        .get(key)
-        .and_then(Value::as_u64)
-        .filter(|&e| e >= 1)
-        .ok_or_else(|| SyncError::protocol(missing_msg))?;
-    u32::try_from(raw).map_err(|_| SyncError::protocol(overflow_msg))
-}
-
 pub(in crate::sync) fn parse_path_bundle_ref(bundle: &Value) -> Result<(&str, &str), SyncError> {
     let cid = bundle
         .get("state")
         .and_then(|s| s.get("containerId"))
         .and_then(Value::as_str)
         .ok_or_else(|| SyncError::protocol("path bundle missing containerId"))?;
-    let mh = req_field(bundle, "manifestHash", "path bundle")?;
+    let mh = req_str(bundle, "manifestHash", "path bundle")?;
     Ok((cid, mh))
 }
 
@@ -206,13 +192,8 @@ pub(in crate::sync) fn collect_verified_container_heads(
         .and_then(Value::as_array)
     {
         for p in public_paths {
-            let cid = req_field(p, "containerId", "linkedContainerPublicPaths entry")?;
-            let ep = req_positive_u32(
-                p,
-                "containerKeyEpoch",
-                "linkedContainerPublicPaths missing positive containerKeyEpoch",
-                "containerKeyEpoch exceeds u32",
-            )?;
+            let cid = req_str(p, "containerId", "linkedContainerPublicPaths entry")?;
+            let ep = req_epoch(p, "containerKeyEpoch", "linkedContainerPublicPaths")?;
             let path = p
                 .get("path")
                 .and_then(Value::as_array)
@@ -223,8 +204,8 @@ pub(in crate::sync) fn collect_verified_container_heads(
             let st = leaf_m
                 .get("state")
                 .ok_or_else(|| SyncError::protocol("public path leaf missing state"))?;
-            let mh = req_field(leaf_m, "manifestHash", "public path leaf")?;
-            let ep_id = req_field(st, "containerKeyEpochId", "public path leaf")?;
+            let mh = req_str(leaf_m, "manifestHash", "public path leaf")?;
+            let ep_id = req_str(st, "containerKeyEpochId", "public path leaf")?;
             let public_key = FolderPublicKey::of_public_path(path, doc_projection)?;
             if head_by_container.contains_key(cid) {
                 return Err(SyncError::Crypto(format!(
@@ -244,14 +225,14 @@ pub(in crate::sync) fn verified_link_set_manifest_hash<'a>(
     doc_projection: &'a Value,
     kek_targets: &'a Value,
 ) -> Result<&'a str, SyncError> {
-    let verified_doc_mh = req_field(
+    let verified_doc_mh = req_str(
         doc_projection
             .get("documentManifest")
             .ok_or_else(|| SyncError::protocol("doc projection missing documentManifest"))?,
         "manifestHash",
         "documentManifest",
     )?;
-    let cited_mh = req_field(kek_targets, "linkSetManifestHash", "documentKekTargets")?;
+    let cited_mh = req_str(kek_targets, "linkSetManifestHash", "documentKekTargets")?;
     if cited_mh != verified_doc_mh {
         return Err(SyncError::Crypto(
             "documentKekTargets linkSetManifestHash disagrees with verified documentManifest"
@@ -295,7 +276,7 @@ pub(in crate::sync) fn collect_authorizing_manifest_hashes(
     for auth in paths {
         if let Some(arr) = auth.get("path").and_then(Value::as_array) {
             for b in arr {
-                let mh = req_field(b, "manifestHash", "auth path bundle")?;
+                let mh = req_str(b, "manifestHash", "auth path bundle")?;
                 let _ = set.insert(mh.to_owned());
             }
         }

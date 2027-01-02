@@ -10,8 +10,8 @@ use crate::sync::SyncError;
 use crate::sync::crawl::local_root_reconcile::{
     parse_container_lineage_bundle, parse_lineage_bundle_ref_map, trace_create_manifest_bundle,
 };
-use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::steps::policy::step_projection_checkpoints::linked_folder_paths;
+use crate::sync::transport::fields_parse::req_str;
 
 /// Borrowed wire-JSON view over a served container or document writer projection
 /// checked for organization binding, root-folder founder authority, or group ownership.
@@ -60,8 +60,8 @@ fn parse_served_manifest_identity<'p>(
         .ok_or_else(|| SyncError::protocol("served manifest missing state"))?;
     Ok((
         state,
-        req_field(state, id_field, "served manifest state")?,
-        req_field(state, "organizationId", "served manifest state")?,
+        req_str(state, id_field, "served manifest state")?,
+        req_str(state, "organizationId", "served manifest state")?,
     ))
 }
 
@@ -139,8 +139,8 @@ fn identity_of(bundle: &Value) -> Result<(&str, &str), SyncError> {
         .get("state")
         .ok_or_else(|| SyncError::protocol("container path bundle missing state"))?;
     Ok((
-        req_field(state, "containerId", "container path bundle.state")?,
-        req_field(state, "organizationId", "container path bundle.state")?,
+        req_str(state, "containerId", "container path bundle.state")?,
+        req_str(state, "organizationId", "container path bundle.state")?,
     ))
 }
 
@@ -217,7 +217,7 @@ pub(in crate::sync) fn trace_projection_root_creators<'p>(
             .raw()
             .get("event")
             .map_or(&Value::Null, |it| it.get("event").unwrap_or(it));
-        let signer_user_id = req_field(event, "signerUserId", "container.create")?;
+        let signer_user_id = req_str(event, "signerUserId", "container.create")?;
         let signer_key_fingerprint = event.get("signerKeyFingerprint").and_then(Value::as_str);
         traced.push(TracedRootCreator {
             organization_id: candidate.organization_id,

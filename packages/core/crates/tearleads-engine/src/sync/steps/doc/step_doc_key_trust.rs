@@ -2,7 +2,6 @@
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_stale_heal_seal::extract_doc_org_id;
-use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::mutations::projection_verify_doc::verify_content_key_bundle;
 use crate::sync::mutations::projection_verify_doc_key::KeyBundleEvidence;
@@ -11,6 +10,7 @@ use crate::sync::steps::policy::step_projection_checkpoints::{
     KeyingIncidentSubject, record_keying_security_incident,
 };
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps};
+use crate::sync::transport::fields_parse::req_str;
 use crate::sync::trust::held_people::HeldPeople;
 
 /// Refuses a page with an `older` key that no writer of the document signed, and
@@ -30,7 +30,7 @@ pub(in crate::sync) fn verify_older_document_keys<P: StepPorts>(
         return Ok(());
     }
     let doc_projection = doc_head.as_projection();
-    let document_id = req_field(doc_projection, "documentId", "document projection")?;
+    let document_id = req_str(doc_projection, "documentId", "document projection")?;
     let organization_id = extract_doc_org_id(doc_projection)?;
     let evidence = KeyBundleEvidence::of_verified_projection(doc_head, &organization_id)?;
     let signers = held.effective_signers_for_org(deps.exec, Some(&organization_id));

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet, compare_canonical_strings};
 
-use super::ack_parse::{expected_targets_json, req_str};
+use super::ack_parse::expected_targets_json;
 use super::plan_parse::{ProjectionLeaf, manifest_ref_from_bundle, parse_kek_keyring_wire};
 use crate::sync::SyncError;
 use crate::sync::crypto_kek::ContainerKekKeyringWire;
@@ -16,6 +16,7 @@ use crate::sync::crypto_kek_wrap::{
 use crate::sync::mutations::author::{DerivedAccessManifestResult, GroupPrincipalPolicyRef};
 use crate::sync::mutations::projection_verify::ContainerProjectionWire;
 use crate::sync::mutations::wire_types::ContainerMutationPlanHead;
+use crate::sync::transport::fields_parse::{req_epoch, req_str};
 
 /// Parsed `(subjectType, subjectId)` pair from a direct-grant wire JSON entry.
 #[derive(Clone, Copy)]
@@ -116,15 +117,7 @@ impl<'a> DerivedStateWire<'a> {
                 }
                 let state_hash = req_str(head, "userDeviceStateHash", "referencedUserDeviceHead")?;
                 let key_fingerprint = req_str(head, "keyFingerprint", "referencedUserDeviceHead")?;
-                let ep_u64 = head
-                    .get("userKeyEpoch")
-                    .and_then(Value::as_u64)
-                    .filter(|&e| e >= 1)
-                    .ok_or_else(|| {
-                        SyncError::protocol("referencedUserDeviceHead missing userKeyEpoch")
-                    })?;
-                let user_key_epoch = u32::try_from(ep_u64)
-                    .map_err(|_| SyncError::protocol("userKeyEpoch exceeds u32"))?;
+                let user_key_epoch = req_epoch(head, "userKeyEpoch", "referencedUserDeviceHead")?;
                 out.push(DerivedUserDeviceHead {
                     user_id,
                     state_hash,

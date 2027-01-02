@@ -13,7 +13,6 @@ use crate::sync::attachments::{
     BlobAttachmentSummaryWire, BlobDownloadDescriptorWire, DocumentAttachmentSlotIntent,
     RecoverableBlobAttachmentSummaryWire, parse_recoverable_document_attachments_list,
 };
-use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::documents::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use crate::sync::runner::executor_peer_warmup::PeerChainWarmupStep;
 use crate::sync::steps::attach::step_attach_hydrate_download::{
@@ -30,6 +29,7 @@ use crate::sync::steps::step_http::{
     require_incoming_response,
 };
 use crate::sync::steps::step_key_logs::HydrateContainerKeksStep;
+use crate::sync::transport::fields_parse::req_str;
 use crate::sync::{SyncError, is_sha256_hex, validate_path_segment};
 
 /// Target attachment descriptor requested for detached recovery.
@@ -345,7 +345,7 @@ impl RecoverDetachedAttachmentsStepMachine {
                     .and_then(|m| m.get("state"))
                     .ok_or_else(|| SyncError::protocol("documentManifest missing state"))?;
                 let organization_id =
-                    req_field(state_obj, "organizationId", "documentManifest.state")?.to_owned();
+                    req_str(state_obj, "organizationId", "documentManifest.state")?.to_owned();
                 self.phase = RecoverPhase::DriveSlot(Box::new(RecoveryWorkState {
                     organization_id,
                     doc_projection,

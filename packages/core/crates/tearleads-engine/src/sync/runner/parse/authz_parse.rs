@@ -13,9 +13,9 @@ use crate::sync::crawl::cited_paths::{
     index_all_verified_projection_manifests, index_verified_projection_manifests,
     intern_container_path_entry, pack_container_paths, reconstruct_cited_container_paths,
 };
-use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::documents::document_sync_types::DocumentSyncUpdateWire;
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
+use crate::sync::transport::fields_parse::req_str;
 
 /// Borrowed slice of served historical `DocumentContentKeyBundle` JSON records
 /// returned alongside pulled updates.
@@ -301,7 +301,7 @@ pub(crate) fn parse_doc_authz_head(
     let kek_targets = raw
         .get("documentKekTargets")
         .ok_or_else(|| SyncError::protocol("doc projection missing documentKekTargets"))?;
-    let manifest_hash = req_field(doc_manifest, "manifestHash", "documentManifest")?;
+    let manifest_hash = req_str(doc_manifest, "manifestHash", "documentManifest")?;
     let state = doc_manifest
         .get("state")
         .ok_or_else(|| SyncError::protocol("documentManifest missing state"))?;
@@ -377,7 +377,7 @@ pub(crate) fn parse_write_header_deps(
 
 /// Extracts the required `documentId` string from a verified document projection.
 pub(crate) fn parse_document_id(head: VerifiedDocumentHeadRef<'_>) -> Result<&str, SyncError> {
-    req_field(head.as_projection(), "documentId", "doc projection")
+    req_str(head.as_projection(), "documentId", "doc projection")
 }
 
 fn extract_target_ref_fields(entry: &Value) -> Value {

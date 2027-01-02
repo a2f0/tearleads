@@ -256,11 +256,8 @@ fn sync_recovery_and_push_types_redact_debug_output() {
 
     use crate::sync::device_chain::EpochSecretMap;
 
-    let mut kek_epochs = EpochSecretMap::new();
-    kek_epochs.insert(1, Zeroizing::new([0x5a_u8; 32]));
-    let container_keks = crate::sync::projections_logs::RecoveredContainerKeks {
-        by_epoch: kek_epochs,
-    };
+    let mut container_keks = EpochSecretMap::new();
+    container_keks.insert(1, Zeroizing::new([0x5a_u8; 32]));
     let mut dek_epochs = EpochSecretMap::new();
     dek_epochs.insert(1, Zeroizing::new([0x6b_u8; 32]));
     let doc_deks = crate::sync::projections_logs::RecoveredDocumentDeks {

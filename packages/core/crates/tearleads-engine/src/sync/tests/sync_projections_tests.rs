@@ -209,6 +209,7 @@ fn citation_decode_refuses_unheld_omissions_and_query_retries_without_citations(
     let err = decode_container_writer_projections_batch(&cited_response, &expected_ctr, &held)
         .unwrap_err();
     assert!(matches!(err, SyncError::Protocol(_)));
+    assert_cited_level_has_no_other_fields(&cited_response, &held);
 
     let full_response = json!({
         "bundles": { &mhash: served },
@@ -267,6 +268,27 @@ fn assert_projection_batch_id_guards(full_response: &Value, held: &HeldProjectio
         ),
         Err(SyncError::Protocol(_))
     ));
+    let mut twice = full_response.clone();
+    let results = twice["results"].as_array_mut().unwrap();
+    results.push(results[0].clone());
+    let err = decode_container_writer_projections_batch(&twice, &["ctr-1".to_owned()], held);
+    let err = err.unwrap_err().to_string();
+    assert!(err.contains("duplicate containerId"), "{err}");
+}
+
+/// A level that the server cites comes from this device, so the server must not
+/// add to it.
+fn assert_cited_level_has_no_other_fields(cited: &Value, held: &HeldProjectionCitations) {
+    let decode = |resp: &Value| {
+        let ids = ["ctr-1".to_owned()];
+        decode_container_writer_projections_batch(resp, &ids, held).map_err(|err| err.to_string())
+    };
+    let mut cited = cited.clone();
+    cited["policyEvidenceByOrganization"]["org-1"]["organizationPayloads"] = json!([]);
+    decode(&cited).unwrap();
+    cited["results"][0]["projection"]["containerKeks"][0]["containerKeyEpochId"] = json!("other");
+    let err = decode(&cited).unwrap_err();
+    assert!(err.contains("must contain only levelDigest"), "{err}");
 }
 
 #[test]
@@ -320,9 +342,9 @@ fn container_kek_log_recovers_via_bridge_and_wrap_backstop() {
     );
     let parsed_kek_epochs = parse_container_kek_log_epochs(&kek_epochs).unwrap();
     let container_keks = recover_kek_ep3(&eid3, &k3, &parsed_kek_epochs, &parent_map).unwrap();
-    assert_eq!(container_keks.by_epoch.get(&1).unwrap().as_slice(), &k1);
-    assert_eq!(container_keks.by_epoch.get(&2).unwrap().as_slice(), &k2);
-    assert_eq!(container_keks.by_epoch.get(&3).unwrap().as_slice(), &k3);
+    assert_eq!(container_keks.get(&1).unwrap().as_slice(), &k1);
+    assert_eq!(container_keks.get(&2).unwrap().as_slice(), &k2);
+    assert_eq!(container_keks.get(&3).unwrap().as_slice(), &k3);
 
     // Bridge predecessorContainerKeyEpochId disagreeing with epoch 1 log entry MUST fail!
     let mut forged_kek_epochs = parsed_kek_epochs;
@@ -428,7 +450,7 @@ fn recover_kek_ep3(
     k3: &[u8; 32],
     epochs: &[crate::sync::proj::projections_logs_parse::ContainerKekLogEpochWire],
     parents: &StringMap<(String, Zeroizing<[u8; 32]>)>,
-) -> Result<crate::sync::projections::RecoveredContainerKeks, SyncError> {
+) -> Result<crate::sync::device_chain::EpochSecretMap, SyncError> {
     let input = ContainerKekRecoveryInput {
         container_id: ContainerId::new("ctr-kat-1"),
         current_epoch: 3,

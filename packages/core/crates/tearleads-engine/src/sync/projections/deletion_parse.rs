@@ -1,8 +1,6 @@
 //! Explicit wire-JSON decoding and parsing boundary for signed container
 //! deletion proofs (`sync/projections/deletion.rs`).
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_client::repos::container_attribution::{
     VerifiedAccessEventAttributionRecord, VerifiedAccessObjectKind,
@@ -12,42 +10,32 @@ use tearleads_core::canonical::StringMap;
 use super::deletion::DeletedFolder;
 use crate::sync::SyncError;
 use crate::sync::deletions::purge_wire::{ManifestIdentity, parse_manifest_identity};
-use crate::sync::proj::projections_citations::UsedHeldCitations;
-use crate::sync::projections_wire::{
-    HeldProjectionCitations, decode_policy_evidence, resolve_bundle_array,
-};
+use crate::sync::projections_wire::BatchEvidence;
 use crate::sync::provenance::access_records::{RawAccessEventRef, extract_access_event_from_raw};
 use crate::sync::step_projection_checkpoints::collect_container_projection_links;
+use crate::sync::transport::fields_parse::{req_str, req_value};
 
 /// Decodes the proof that the server sent for `container_id` into the form of a folder.
 /// The event that deleted it is in `deletion`, in the form of a signed state.
 pub(in crate::sync) fn decode_deletion(
     container_id: &str,
     wire: &Value,
-    resp: &Value,
-    by_hash: &BTreeMap<String, Value>,
-    held: &HeldProjectionCitations,
-    used: &mut UsedHeldCitations,
+    evidence: &mut BatchEvidence<'_>,
 ) -> Result<Value, SyncError> {
-    let part = |name: &str| {
-        wire.get(name)
-            .ok_or_else(|| SyncError::Protocol(format!("container deletion missing {name}")))
-    };
-    let organization_id = part("organizationId")?
-        .as_str()
-        .ok_or_else(|| SyncError::protocol("container deletion organizationId must be string"))?;
-    let states =
-        |name: &str| resolve_bundle_array(by_hash, part(name)?, "container deletion manifests");
-    let history = crate::json_obj! {
-        "containerManifestHistory": states("containerManifestHistory")?,
-    };
+    const DELETION: &str = "container deletion";
+    let part = |name: &str| req_value(wire, name, DELETION);
+    let organization_id = req_str(wire, "organizationId", DELETION)?;
+    let path = evidence.bundles(part("path")?, "container deletion manifests")?;
+    let history = part("containerManifestHistory")?;
+    let history = evidence.bundles(history, "container deletion manifests")?;
+    let history = crate::json_obj! { "containerManifestHistory": history };
     let event = crate::json_obj! { "event": part("event")?, "body": part("body")? };
     Ok(crate::json_obj! {
         "containerId": container_id,
         "organizationId": organization_id,
-        "path": states("path")?,
+        "path": path,
         "containerKeks": crate::json_arr![history],
-        "policyEvidence": decode_policy_evidence(resp, organization_id, held, used)?,
+        "policyEvidence": evidence.policy_evidence(organization_id)?,
         "deletion": crate::json_obj! { "event": event },
     })
 }
