@@ -1,22 +1,9 @@
 import type {
-  RequestFailure,
-  RequestResult,
-  RequestResultOptions,
-} from "@tearleads/api-client";
-import {
-  BILLING_ERROR_CODES,
-  type NativeSubscriptionStore,
-} from "@tearleads/validators/billing";
-import type {
   OrganizationBillingHistoryResponse,
   OrganizationBillingManagementUrlResponse,
   OrganizationBillingResponse,
   OrganizationBillingStatus,
   OrganizationBillingSubscriptionSource,
-  OrganizationNativePurchaseEligibilityResponse,
-  StripeCheckoutIntentResponse,
-  StripeCheckoutOptionsResponse,
-  StripeCheckoutSessionResponse,
 } from "@tearleads/validators/response";
 
 /** Per-organization sync-billing snapshot (the server wire shape). */
@@ -32,134 +19,6 @@ export type OrganizationBillingHistoryEntry =
 /** Per-organization subscription-management URL (the server wire shape). */
 export type OrganizationBillingManagementUrl =
   OrganizationBillingManagementUrlResponse;
-
-/** Server-backed, point-in-time policy decision made before native checkout. */
-export type OrganizationNativePurchaseEligibility =
-  OrganizationNativePurchaseEligibilityResponse;
-
-/** Purchasable sync options for the direct Stripe checkout (the wire shape). */
-export type StripeCheckoutOptions = StripeCheckoutOptionsResponse;
-
-/**
- * The subscription started when the buyer pressed Pay, and the client secret
- * that confirms its first payment (the wire shape).
- */
-export type StripeCheckoutIntent = StripeCheckoutIntentResponse;
-
-/** The billing methods these workflows need from the api client. */
-interface OrganizationBillingApi {
-  readonly claimNativeOrganizationSubscription: (
-    organizationId: string,
-    store: NativeSubscriptionStore,
-  ) => Promise<RequestResult<OrganizationBillingResponse>>;
-  readonly getStripeCheckoutOptions: (
-    organizationId: string,
-    options?: RequestResultOptions,
-  ) => Promise<RequestResult<StripeCheckoutOptionsResponse>>;
-  readonly createStripeCheckout: (
-    organizationId: string,
-    priceId: string,
-    options?: RequestResultOptions,
-  ) => Promise<RequestResult<StripeCheckoutIntentResponse>>;
-  readonly createStripeCheckoutSession: (
-    organizationId: string,
-    priceId: string,
-    returnUrl: string,
-    options?: RequestResultOptions,
-  ) => Promise<RequestResult<StripeCheckoutSessionResponse>>;
-}
-
-export async function claimNativeOrganizationSubscription(input: {
-  readonly apiClient: Pick<
-    OrganizationBillingApi,
-    "claimNativeOrganizationSubscription"
-  >;
-  readonly organizationId: string;
-  readonly store: NativeSubscriptionStore;
-}): Promise<OrganizationBilling | null> {
-  const result = await input.apiClient.claimNativeOrganizationSubscription(
-    input.organizationId,
-    input.store,
-  );
-  if (!result.ok) {
-    result.report();
-    throw Object.assign(new Error(result.message), { status: result.status });
-  }
-  return result.data;
-}
-
-export async function loadStripeCheckoutOptions(input: {
-  readonly apiClient: Pick<OrganizationBillingApi, "getStripeCheckoutOptions">;
-  readonly organizationId: string;
-}): Promise<StripeCheckoutOptions | null> {
-  const result = await input.apiClient.getStripeCheckoutOptions(
-    input.organizationId,
-    { reportErrors: false },
-  );
-  if (!result.ok) {
-    result.report();
-    throw Object.assign(new Error(result.message), {
-      ...(result.code === undefined ? {} : { code: result.code }),
-    });
-  }
-  return result.data;
-}
-
-/**
- * Throws a refused checkout as an `Error` carrying the server's billing
- * `code`. `billing_checkout_plan_unavailable` is an expected outcome (the
- * caller reloads the options), so only other failures are reported to
- * diagnostics.
- */
-function throwCheckoutRefusal(result: RequestFailure): never {
-  if (result.code !== BILLING_ERROR_CODES.checkoutPlanUnavailable) {
-    result.report();
-  }
-  throw Object.assign(new Error(result.message), {
-    ...(result.code === undefined ? {} : { code: result.code }),
-  });
-}
-
-/**
- * Starts the subscription when the buyer presses Pay, at the plan they chose.
- * A refusal throws with the server's billing `code` (see
- * {@link throwCheckoutRefusal}).
- */
-export async function createStripeCheckout(input: {
-  readonly apiClient: Pick<OrganizationBillingApi, "createStripeCheckout">;
-  readonly organizationId: string;
-  readonly priceId: string;
-}): Promise<StripeCheckoutIntent> {
-  const result = await input.apiClient.createStripeCheckout(
-    input.organizationId,
-    input.priceId,
-    { reportErrors: false },
-  );
-  return result.ok ? result.data : throwCheckoutRefusal(result);
-}
-
-/**
- * Opens the hosted fallback for the plan the buyer chose. A null URL means
- * the integration is unconfigured; a refusal throws with the server's billing
- * `code`.
- */
-export async function createStripeCheckoutSession(input: {
-  readonly apiClient: Pick<
-    OrganizationBillingApi,
-    "createStripeCheckoutSession"
-  >;
-  readonly organizationId: string;
-  readonly priceId: string;
-  readonly returnUrl: string;
-}): Promise<StripeCheckoutSessionResponse> {
-  const result = await input.apiClient.createStripeCheckoutSession(
-    input.organizationId,
-    input.priceId,
-    input.returnUrl,
-    { reportErrors: false },
-  );
-  return result.ok ? result.data : throwCheckoutRefusal(result);
-}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

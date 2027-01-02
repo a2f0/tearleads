@@ -5,6 +5,7 @@ import { readDocument, readText } from "../../harness/documentReads";
 import { keepPersistentDeviceBacking } from "../../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../../harness/expectations";
 import { letADayPassSinceKeyLooks } from "../../harness/sharedRotationRuns";
+import { startTrial } from "../../harness/startTrial";
 import { until } from "../../harness/until";
 import { World } from "../../harness/world";
 
@@ -132,7 +133,7 @@ test("member continues reading/writing after device removal before admin rotatio
   });
   if (!sharedOrg) throw new Error("expected shared org creation");
   aliceDevice.enterOrganization(sharedOrg.organizationId);
-  await aliceDevice.sdk.organizations.startTrial();
+  await startTrial(aliceDevice);
   await aliceDevice.idle();
 
   const editors = await aliceDevice.sdk.organizations.createGroup("Editors");

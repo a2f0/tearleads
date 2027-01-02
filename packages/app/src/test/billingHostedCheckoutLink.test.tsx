@@ -1,12 +1,13 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { act, waitFor } from "@testing-library/react";
+import { billingRequest } from "../../test/helpers/billing/billingEngine";
 import {
   capabilityWith,
   createCapturingDiagnostics,
   OPTION,
   renderFlow,
   restoreDirectCheckoutSpies,
-  stubTearleads,
+  stubCheckoutEngine,
 } from "../../test/helpers/billing/directCheckoutTestKit";
 import { CHECKOUT_LABELS } from "../mini-apps/org-manager/billing/checkoutCopy";
 
@@ -63,13 +64,9 @@ function stubAssign() {
 
 /** A flow with the default plan's form open and ready. */
 async function openForm(
-  createStripeCheckoutSession: (
-    priceId: string,
-    returnUrl: string,
-    organizationId?: string,
-  ) => Promise<unknown>,
+  createStripeCheckoutSession: () => Promise<{ url: string | null }>,
 ) {
-  const organizations = stubTearleads({ createStripeCheckoutSession });
+  const billing = stubCheckoutEngine({ createStripeCheckoutSession });
   const unmount = mock(() => undefined);
   const { capability, mounted } = capabilityWith({ unmount });
   const { captured, diagnostics } = createCapturingDiagnostics();
@@ -79,14 +76,14 @@ async function openForm(
   await waitFor(() =>
     expect(flow.result.current.phase.kind).toBe("collecting"),
   );
-  return { ...flow, captured, mounted, organizations, unmount };
+  return { ...flow, captured, mounted, billing, unmount };
 }
 
 test("Stripe's page opens for the form's plan in a new tab, and the form closes", async () => {
   const tab = fakeTab();
   const openTab = mock(() => tab);
   stubOpen(openTab);
-  const { organizations, result, unmount } = await openForm(() =>
+  const { billing, result, unmount } = await openForm(() =>
     Promise.resolve({ url: "https://checkout.stripe.com/pay/x" }),
   );
 
@@ -95,10 +92,9 @@ test("Stripe's page opens for the form's plan in a new tab, and the form closes"
   // Opened synchronously on the click (before the await), so pop-up blockers
   // allow it, then pointed at the minted URL.
   expect(openTab).toHaveBeenCalledWith("about:blank", "_blank");
-  const [priceId, , organizationId] =
-    organizations.createStripeCheckoutSession.mock.calls[0] ?? [];
-  expect(priceId).toBe(OPTION.priceId);
-  expect(organizationId).toBe("org-1");
+  expect(billing.createStripeCheckoutSession).toHaveBeenCalledWith(
+    billingRequest("org-1", { priceId: OPTION.priceId }),
+  );
   await waitFor(() =>
     expect(tab.location.href).toBe("https://checkout.stripe.com/pay/x"),
   );
@@ -125,7 +121,7 @@ test("a blocked pop-up falls back to same-tab navigation", async () => {
 test("while Stripe's page opens, neither Pay nor the plan can change", async () => {
   stubOpen(() => fakeTab());
   const minted = Promise.withResolvers<{ url: string | null }>();
-  const { organizations, result } = await openForm(() => minted.promise);
+  const { billing, result } = await openForm(() => minted.promise);
   const team = { ...OPTION, priceId: "price_team_5", unitAmount: 1000 };
 
   act(() => {
@@ -139,9 +135,10 @@ test("while Stripe's page opens, neither Pay nor the plan can change", async () 
   });
 
   expect(result.current.phase.kind).toBe("opening-stripe");
-  expect(organizations.createStripeCheckoutSession).toHaveBeenCalledTimes(1);
-  expect(organizations.createStripeCheckout).not.toHaveBeenCalled();
   await act(async () => minted.resolve({ url: null }));
+  await waitFor(() => expect(result.current.phase.kind).toBe("collecting"));
+  expect(billing.createStripeCheckoutSession).toHaveBeenCalledTimes(1);
+  expect(billing.createStripeCheckout).not.toHaveBeenCalled();
 });
 
 test("an unavailable page returns to the form with a notice", async () => {
@@ -176,7 +173,7 @@ test("a refused page returns to the form, and the failure is reported", async ()
 test("a plan no longer offered closes the form quietly and reloads the plans", async () => {
   const tab = fakeTab();
   stubOpen(() => tab);
-  const { captured, organizations, result } = await openForm(() =>
+  const { captured, billing, result } = await openForm(() =>
     Promise.reject(
       Object.assign(new Error("plan unavailable"), {
         code: "billing_checkout_plan_unavailable",
@@ -190,7 +187,7 @@ test("a plan no longer offered closes the form quietly and reloads the plans", a
   expect(result.current.error).toBe(CHECKOUT_LABELS.planUnavailable);
   expect(tab.close).toHaveBeenCalledTimes(1);
   await waitFor(() =>
-    expect(organizations.loadStripeCheckoutOptions).toHaveBeenCalledTimes(2),
+    expect(billing.getStripeOptions).toHaveBeenCalledTimes(2),
   );
   expect(captured).toEqual([]);
 });

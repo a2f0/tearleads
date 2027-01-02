@@ -89,7 +89,7 @@ test("Delete Account gates native subscriptions behind acknowledgement and opens
     return "native-closed";
   };
 
-  const { tearleads, view } = await renderDeleteAccountHarness(restores, {
+  const { view } = await renderDeleteAccountHarness(restores, {
     host: { openSubscriptionManagement },
     workflows: {
       getAccountDeletionStatus: async () => {
@@ -102,7 +102,7 @@ test("Delete Account gates native subscriptions behind acknowledgement and opens
       },
     },
   });
-  stubNativeManagementUrl(restores, tearleads);
+  stubNativeManagementUrl(restores);
 
   await view.findByText("Active App Store or Google Play subscription");
   expect(view.getByText("Subscription will be cancelled")).toBeTruthy();
@@ -253,7 +253,7 @@ test("Closing and reopening Identity Manager clears ready state, checkbox, and d
       },
     },
   );
-  stubNativeManagementUrl(restores, tearleads);
+  stubNativeManagementUrl(restores);
 
   await seedAuthenticatedIdentity(tearleads);
   fireEvent.click(view.getByRole("button", { name: "Delete Account" }));

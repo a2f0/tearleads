@@ -16,6 +16,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
+import { stubBillingEngine } from "../../../../test/helpers/billing/billingEngine";
 import {
   restoreBillingPanelSpies,
   spies,
@@ -86,13 +87,9 @@ test("downgrade notice omits trailing date placeholder when renewal date is empt
 
 test("dismisses an open plan-change confirmation when the roster outgrows the chosen tier", async () => {
   spies.push(
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-      organizations: {
-        changeStripePlan: () => Promise.resolve("scheduled"),
-        loadStripeCheckoutOptions: () =>
-          Promise.resolve({ options: [SOLO_OPTION, TEAM_OPTION] }),
-      },
-    } as never),
+    stubBillingEngine({
+      getStripeOptions: () => ({ options: [SOLO_OPTION, TEAM_OPTION] }),
+    }),
   );
   const { result, rerender } = renderHook(
     ({ rosterSeatCount }: { rosterSeatCount: number }) =>
@@ -114,38 +111,19 @@ test("dismisses an open plan-change confirmation when the roster outgrows the ch
 });
 
 test("cross-locks inline cancellation and Stripe plan switching while either is in flight", async () => {
-  let resolvePlanChange: ((value: StripePlanChange) => void) | undefined;
-  let resolveCancel: ((value: { cancelAt: number | null }) => void) | undefined;
+  const planChange = Promise.withResolvers<{ change: StripePlanChange }>();
+  const cancel = Promise.withResolvers<{ cancelAt: number }>();
   stubEnvironment(true, {
     canCancelDirectly: true,
-    isActive: true,
-    loadStripeCheckoutOptions: () =>
-      Promise.resolve({ options: [SOLO_OPTION, TEAM_OPTION, TEAM_10_OPTION] }),
+    answers: {
+      cancelStripeSubscription: () => cancel.promise,
+      changeStripePlan: () => planChange.promise,
+      getStripeOptions: () => ({
+        options: [SOLO_OPTION, TEAM_OPTION, TEAM_10_OPTION],
+      }),
+    },
     subscriptionSource: "stripe",
   });
-  spies.push(
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-      network: { online: true },
-      organizations: {
-        cancelStripeSubscription: () =>
-          new Promise<{ cancelAt: number | null }>((resolve) => {
-            resolveCancel = resolve;
-          }),
-        changeStripePlan: () =>
-          new Promise<StripePlanChange>((resolve) => {
-            resolvePlanChange = resolve;
-          }),
-        claimNativeSubscription: () => Promise.resolve(null),
-        loadBillingHistory: () => Promise.resolve(null),
-        loadBillingManagementUrl: () =>
-          Promise.resolve({ managementUrl: null }),
-        loadStripeCheckoutOptions: () =>
-          Promise.resolve({
-            options: [SOLO_OPTION, TEAM_OPTION, TEAM_10_OPTION],
-          }),
-      },
-    } as never),
-  );
 
   const view = render(
     <BillingPanel isOrgAdmin organizationId="org-1" userId="user-1" />,
@@ -171,7 +149,7 @@ test("cross-locks inline cancellation and Stripe plan switching while either is 
       ).disabled,
     ).toBe(true),
   );
-  await act(async () => resolvePlanChange?.("upgraded"));
+  await act(async () => planChange.resolve({ change: "upgraded" }));
   await waitFor(() =>
     expect(
       (
@@ -201,7 +179,7 @@ test("cross-locks inline cancellation and Stripe plan switching while either is 
       ).disabled,
     ).toBe(true),
   );
-  await act(async () => resolveCancel?.({ cancelAt: 1893456000 }));
+  await act(async () => cancel.resolve({ cancelAt: 1893456000 }));
 });
 
 test("startTrial and subscribe drop synchronous double submissions before re-render", async () => {
@@ -334,15 +312,6 @@ test("unpaid purge-recovery refresh keeps awaiting-billing copy and stable refer
     } as unknown as ReturnType<typeof IdentityProvider.useIdentity>),
     spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
       network: { online: true },
-      organizations: {
-        loadBillingForOrganization: (organizationId: string) =>
-          Promise.resolve({
-            ...localFixture.billing,
-            organizationId,
-            status: "local",
-          }),
-        startTrial: () => Promise.resolve(null),
-      },
       session: {},
     } as never),
   );

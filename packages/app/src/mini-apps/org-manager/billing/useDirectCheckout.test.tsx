@@ -1,29 +1,57 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { act, waitFor } from "@testing-library/react";
+import {
+  billingRequest,
+  createBillingEngine,
+} from "../../../../test/helpers/billing/billingEngine";
 import {
   capabilityWith,
   createCapturingDiagnostics,
   OPTION,
   renderFlow,
   restoreDirectCheckoutSpies,
-  stubTearleads,
+  stubCheckoutEngine,
 } from "../../../../test/helpers/billing/directCheckoutTestKit";
 import {
   openCollectingCheckout,
   openControlledDirectCheckout,
 } from "../../../../test/helpers/org-manager/directCheckoutHarness";
+import * as IdentityEngine from "../../../providers/engine/useIdentityEngineClient";
 import { CHECKOUT_LABELS } from "./checkoutCopy";
 
 afterEach(restoreDirectCheckoutSpies);
 
 test("loads the purchasable option when the platform supports checkout", async () => {
-  stubTearleads();
+  stubCheckoutEngine();
   const { capability } = capabilityWith({});
   const { result } = renderFlow(capability);
 
   await waitFor(() => expect(result.current.options).toEqual([OPTION]));
   expect(result.current.available).toBe(true);
   expect(result.current.phase.kind).toBe("idle");
+});
+
+test("the plans load once the identity has an engine", async () => {
+  const engine = spyOn(
+    IdentityEngine,
+    "useIdentityEngineClient",
+  ).mockReturnValue(null);
+  try {
+    const { capability } = capabilityWith({});
+    const { rerender, result } = renderFlow(capability);
+    await act(async () => undefined);
+    expect(result.current.error).toBeNull();
+    expect(result.current.options).toEqual([]);
+
+    engine.mockReturnValue(
+      createBillingEngine({ getStripeOptions: () => ({ options: [OPTION] }) }),
+    );
+    rerender();
+    await waitFor(() => expect(result.current.options).toEqual([OPTION]));
+    expect(result.current.error).toBeNull();
+  } finally {
+    engine.mockRestore();
+  }
 });
 
 test("begin mounts into the panel's host and tracks the form's email", async () => {
@@ -112,7 +140,7 @@ test("unmounting the panel tears the element down", async () => {
 });
 
 test("a form that cannot mount surfaces an error and stays idle", async () => {
-  stubTearleads();
+  stubCheckoutEngine();
   const failure = new Error("The payment form could not be loaded.");
   const { capability } = capabilityWith(
     {},
@@ -131,16 +159,15 @@ test("a form that cannot mount surfaces an error and stays idle", async () => {
 });
 
 test("the form opens for the offer, and only Pay starts the subscription", async () => {
-  const { mounted, organizations, result } = await openCollectingCheckout();
+  const { mounted, billing, result } = await openCollectingCheckout();
   expect(mounted[0]?.price).toEqual({ amount: 99, currency: "usd" });
-  expect(organizations.createStripeCheckout).not.toHaveBeenCalled();
+  expect(billing.createStripeCheckout).not.toHaveBeenCalled();
 
   await act(async () => result.current.confirm());
 
   await waitFor(() => expect(result.current.phase.kind).toBe("idle"));
-  expect(organizations.createStripeCheckout).toHaveBeenCalledWith(
-    OPTION.priceId,
-    "org-1",
+  expect(billing.createStripeCheckout).toHaveBeenCalledWith(
+    billingRequest("org-1", { priceId: OPTION.priceId }),
   );
 });
 
@@ -149,24 +176,23 @@ test("a Pay for a plan no longer offered closes the form and offers the current 
   const reloaded = Promise.withResolvers<{ options: (typeof OPTION)[] }>();
   let loads = 0;
   const unmount = mock(() => undefined);
-  const { captured, mounted, organizations, result } =
-    await openCollectingCheckout({
-      session: { unmount },
-      tearleads: {
-        createStripeCheckout: () =>
-          Promise.reject(
-            Object.assign(new Error("plan unavailable"), {
-              code: "billing_checkout_plan_unavailable",
-            }),
-          ),
-        loadStripeCheckoutOptions: () => {
-          loads += 1;
-          return loads === 1
-            ? Promise.resolve({ options: [OPTION] })
-            : reloaded.promise;
-        },
+  const { captured, mounted, billing, result } = await openCollectingCheckout({
+    session: { unmount },
+    answers: {
+      createStripeCheckout: () =>
+        Promise.reject(
+          Object.assign(new Error("plan unavailable"), {
+            code: "billing_checkout_plan_unavailable",
+          }),
+        ),
+      getStripeOptions: () => {
+        loads += 1;
+        return loads === 1
+          ? Promise.resolve({ options: [OPTION] })
+          : reloaded.promise;
       },
-    });
+    },
+  });
 
   await act(async () => result.current.confirm());
 
@@ -174,7 +200,7 @@ test("a Pay for a plan no longer offered closes the form and offers the current 
   expect(result.current.error).toBe(CHECKOUT_LABELS.planUnavailable);
   expect(unmount).toHaveBeenCalledTimes(1);
   await waitFor(() =>
-    expect(organizations.loadStripeCheckoutOptions).toHaveBeenCalledTimes(2),
+    expect(billing.getStripeOptions).toHaveBeenCalledTimes(2),
   );
   // While the plans reload there is no offer, so the refused one cannot be
   // opened again.
@@ -193,11 +219,10 @@ test("a Pay for a plan no longer offered closes the form and offers the current 
 
 test("switching plans re-prices the open form, and Pay starts the new plan", async () => {
   const team = { ...OPTION, priceId: "price_team_5", unitAmount: 1000 };
-  const { organizations, prices, result } = await openCollectingCheckout({
+  const { billing, prices, result } = await openCollectingCheckout({
     expectedOptions: [OPTION, team],
-    tearleads: {
-      loadStripeCheckoutOptions: () =>
-        Promise.resolve({ options: [OPTION, team] }),
+    answers: {
+      getStripeOptions: () => Promise.resolve({ options: [OPTION, team] }),
     },
   });
 
@@ -207,9 +232,8 @@ test("switching plans re-prices the open form, and Pay starts the new plan", asy
   expect(prices).toEqual([{ amount: 1000, currency: "usd" }]);
   await act(async () => result.current.confirm());
   await waitFor(() => expect(result.current.phase.kind).toBe("idle"));
-  expect(organizations.createStripeCheckout).toHaveBeenCalledWith(
-    team.priceId,
-    "org-1",
+  expect(billing.createStripeCheckout).toHaveBeenCalledWith(
+    billingRequest("org-1", { priceId: team.priceId }),
   );
 });
 
@@ -289,7 +313,7 @@ test("disabling the checkout mid-flow tears the element down", async () => {
 });
 
 test("the checkout stays starting until the mounted form is ready", async () => {
-  stubTearleads();
+  stubCheckoutEngine();
   const { capability, mounted } = capabilityWith({}, { formReady: false });
   const { result } = renderFlow(capability);
   await waitFor(() => expect(result.current.options).toEqual([OPTION]));
@@ -303,7 +327,7 @@ test("the checkout stays starting until the mounted form is ready", async () => 
 });
 
 test("a form that fails to load unmounts its session and reports why", async () => {
-  stubTearleads();
+  stubCheckoutEngine();
   const unmount = mock(() => undefined);
   const { capability, mounted } = capabilityWith(
     { unmount },

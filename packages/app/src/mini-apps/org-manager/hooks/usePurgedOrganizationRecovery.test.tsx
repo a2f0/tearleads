@@ -12,13 +12,12 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { type PropsWithChildren, useState } from "react";
+import { stubBillingEngine } from "../../../../test/helpers/billing/billingEngine";
 import { billingFixture } from "../../../../test/helpers/billing/organizationBillingTestFixtures";
-import { createMockEngineClient } from "../../../../test/helpers/engine/mockEngineClient";
 import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
 import type { AppDiagnostics } from "../../../host/AppDiagnostics";
 import * as BillingProvider from "../../../providers/billing/BillingProvider";
 import { DirectCheckoutProvider } from "../../../providers/direct-checkout/DirectCheckoutProvider";
-import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
 import * as IdentityProvider from "../../../providers/identity/IdentityProvider";
 import { LogProvider } from "../../../providers/logging/LogProvider";
@@ -77,21 +76,13 @@ function stubReplacementEngineBilling(
     organizationId: string,
   ) => Promise<ReturnType<typeof billing> | null>,
 ) {
-  const mockEngine = createMockEngineClient();
   spies.push(
-    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
-      mockEngine.client,
-    ),
-    spyOn(engineWorkflows, "loadEngineBilling").mockImplementation(
-      (_client, organizationId) => loadBillingForOrganization(organizationId),
-    ),
-    spyOn(engineWorkflows, "loadEngineBillingHistory").mockResolvedValue(null),
-    spyOn(engineWorkflows, "loadEngineBillingManagementUrl").mockResolvedValue(
-      null,
-    ),
-    spyOn(engineWorkflows, "loadEngineStripeCheckoutOptions").mockResolvedValue(
-      { options: [] },
-    ),
+    stubBillingEngine({
+      getStatus: async ({ organizationId }) => ({
+        billing: await loadBillingForOrganization(organizationId),
+      }),
+      getStripeOptions: () => ({ options: [] }),
+    }),
   );
 }
 
@@ -150,7 +141,6 @@ function stubRecoveryRuntime(input: {
   readonly recoverPurgedOrganization: (
     arg: engineWorkflows.RecoverEnginePurgedOrganizationInput,
   ) => Promise<SessionRecoverOrganizationResult | null>;
-  readonly tearleadsOrganizations?: Record<string, unknown>;
   readonly network?: { readonly online: boolean };
 }) {
   stubReplacementEngineBilling(input.loadBillingForOrganization);
@@ -164,15 +154,6 @@ function stubRecoveryRuntime(input: {
     } as unknown as ReturnType<typeof IdentityProvider.useIdentity>),
     spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
       ...(input.network ? { network: input.network } : {}),
-      organizations: {
-        checkNativePurchaseEligibility: () => Promise.resolve(null),
-        claimNativeSubscription: () => Promise.resolve(null),
-        loadBillingForOrganization: input.loadBillingForOrganization,
-        loadBillingManagementUrl: () => Promise.resolve(null),
-        loadStripeCheckoutOptions: () => Promise.resolve({ options: [] }),
-        startTrial: () => Promise.resolve(null),
-        ...input.tearleadsOrganizations,
-      },
       session: {},
     } as never),
   );
@@ -288,11 +269,6 @@ test("surfaces and retries a finalized recovery whose session was not persisted"
     network: { online: true },
     persistSession,
     recoverPurgedOrganization,
-    tearleadsOrganizations: {
-      loadBillingForOrganization: () =>
-        Promise.resolve(replacementBillingState.billing),
-      loadBillingHistory: () => Promise.resolve(null),
-    },
   });
   spies.push(
     spyOn(BillingProvider, "useOrganizationBilling").mockImplementation(() =>

@@ -3,11 +3,7 @@ import {
   PurgedOrganizationRecoveryBillingRequiredError,
   resolveOrganizationBillingView,
 } from "@tearleads/client-sdk";
-import {
-  loadEngineBilling,
-  recoverEnginePurgedOrganization,
-  startEngineTrial,
-} from "@tearleads/client-sdk/engine-workflows";
+import { recoverEnginePurgedOrganization } from "@tearleads/client-sdk/engine-workflows";
 import {
   type Dispatch,
   useCallback,
@@ -17,6 +13,7 @@ import {
   useRef,
 } from "react";
 import { useOrganizationBillingState } from "../../../providers/billing/BillingProvider";
+import { createEngineBillingClient } from "../../../providers/billing/engineBillingClient";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
@@ -71,23 +68,12 @@ function useReplacementBilling(
 ) {
   const engineClient = useIdentityEngineClient();
   const client = useMemo(
-    () => ({
-      network: tearleads.network,
-      organizations: {
-        loadBilling: () => {
-          if (!targetOrganizationId || !engineClient) {
-            return Promise.resolve(null);
-          }
-          return loadEngineBilling(engineClient, targetOrganizationId);
-        },
-        startTrial: () => {
-          if (!targetOrganizationId || !engineClient) {
-            return Promise.resolve(null);
-          }
-          return startEngineTrial(engineClient, targetOrganizationId);
-        },
-      },
-    }),
+    () =>
+      createEngineBillingClient({
+        engineClient,
+        network: tearleads.network,
+        organizationId: targetOrganizationId,
+      }),
     [engineClient, targetOrganizationId, tearleads],
   );
   const billing = useOrganizationBillingState(
