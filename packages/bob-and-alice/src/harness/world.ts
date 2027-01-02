@@ -237,18 +237,17 @@ export class World {
   ): Promise<SharedDocument> {
     trace(`createDocument`);
     const device = primary(actor);
-    const store = device.sdk.documents.open({
-      containerId: folder.id,
-      localId: crypto.randomUUID(),
-    });
+    const localId = crypto.randomUUID();
+    const containerId = folder.id;
+    const store = device.sdk.documents.open({ containerId, localId });
     await store.setText(text);
     await device.idle();
-    const documentId = store.getSnapshot().documentId;
-    if (!documentId) throw new Error(`${actor.name}'s document has no id`);
     // A first write too large for one request leaves the document created
     // empty with its text still queued: that is not the document a scenario
     // asked for.
-    await requireWriteReachedApi(device, documentId, "create");
+    await requireWriteReachedApi(device, localId, "create");
+    const documentId = store.getSnapshot().documentId;
+    if (!documentId) throw new Error(`${actor.name}'s document has no id`);
     this.model.addDocument(documentId, folder.id, text);
     return { documentId, containerId: folder.id };
   }

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { applyOperation } from "./applyOperation";
 import type { ChaosOperation } from "./chaosOperations";
 import {
@@ -8,6 +8,7 @@ import {
   offlineDevices,
 } from "./chaosState";
 import { withChaosWorld } from "./chaosWorld";
+import { sendRestoredEdits } from "./restoredEdits";
 
 const LEAVE: ChaosOperation = { device: "bob", kind: "goOffline" };
 const RETURN: ChaosOperation = { device: "bob", kind: "goOnline" };
@@ -67,6 +68,36 @@ test("an edit made offline waits for the access its user lost meanwhile", async 
     await apply({ ...SHARED, kind: "shareWithUser" });
     expect(lines(state)).toContain("bob");
     await apply(VERIFY);
+  });
+}, 120_000);
+
+test("an edit made offline goes to where its folder moved meanwhile", async () => {
+  await inRun(async (state, apply) => {
+    const move = {
+      actor: "alice",
+      folder: "Shared",
+      kind: "moveFolder",
+    } as const;
+    await apply(LEAVE, edit("bob"), { ...move, parent: "Aux" }, RETURN);
+    expect(lines(state)).toContain("bob");
+    await apply(VERIFY);
+  });
+}, 120_000);
+
+test("a device may not hold an edit of a note that did not move", async () => {
+  await inRun(async (state, apply) => {
+    await apply(LEAVE, edit("bob"), {
+      actor: "alice",
+      folder: "Shared",
+      kind: "moveFolder",
+      parent: "Aux",
+    });
+    const { world } = state;
+    const moved = spyOn(world.model, "hasMoved").mockReturnValue(false);
+    await expect(applyOperation(state, RETURN)).rejects.toThrow("did not move");
+    moved.mockRestore();
+    await sendRestoredEdits(world, named(state.documents, "note-1"));
+    expect(lines(state)).toContain("bob");
   });
 }, 120_000);
 

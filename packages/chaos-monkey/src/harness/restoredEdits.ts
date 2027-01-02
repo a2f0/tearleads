@@ -10,6 +10,7 @@ import type {
   World,
 } from "@tearleads/bob-and-alice/harness/world";
 import { isOffline } from "./chaosState";
+import { agreeToNewPlace } from "./heldPlaces";
 
 /** Whether some device still keeps an edit of `document` that nobody else has. */
 export function hasWaitingEdit(
@@ -25,11 +26,11 @@ export function hasWaitingEdit(
 
 /**
  * A refused edit waits on its device and is sent once its writer may write
- * again, and one made offline once the device returns. Lets every device that is
- * online, and whose user may write now, send what it kept, checks
- * that the note gained exactly those lines, and records the text as the edit it
- * has become, which every other device must then show. Returns whether there was
- * anything to send.
+ * again, and one made offline once the device returns, if its user agrees to
+ * where the note is by then. Lets every device that is online, and whose user may
+ * write now, send what it kept, checks that the note gained exactly those lines,
+ * and records the text as the edit it has become, which every other device must
+ * then show. Returns whether there was anything to send.
  */
 export async function sendRestoredEdits(
   world: World,
@@ -59,6 +60,7 @@ export async function sendRestoredEdits(
     await until(
       async () => {
         await readPreparedText(device, ref);
+        await agreeToNewPlace(world, device, document);
         return !(await hasUnsentEdit(device, documentId));
       },
       `${device.label} to send the edit it kept`,
