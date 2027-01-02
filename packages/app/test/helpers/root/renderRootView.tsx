@@ -53,7 +53,12 @@ export function renderRootView(
     </WindowMenuProvider>,
   );
   return {
-    refresh: () => act(async () => refreshItem.current?.onClick()),
+    /** Uses the Refresh that the view has to have registered. */
+    refresh: () => {
+      const { current } = refreshItem;
+      if (!current) throw new Error("The view registered no Refresh.");
+      return act(async () => current.onClick());
+    },
     /** Whether Refresh shows that the view loads, and can't be used meanwhile. */
     refreshState: () => {
       const { disabled, refreshing } = refreshItem.current ?? {};

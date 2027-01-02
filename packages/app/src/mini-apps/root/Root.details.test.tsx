@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { RootJob, RootJobRun } from "@tearleads/client-sdk";
+import { fireEvent } from "@testing-library/react";
 import type { ReactElement } from "react";
 import {
   renderRootView,
@@ -46,6 +47,7 @@ const usage = (byteLength: number) => ({
 });
 
 test("a tab's own Refresh takes the place of the organization's", async () => {
+  let detailReloads = 0;
   const tabs: ReadonlyArray<
     [
       ReactElement,
@@ -70,7 +72,9 @@ test("a tab's own Refresh takes the place of the organization's", async () => {
       <OrganizationRevenuecatEvents
         key="2"
         detailLoading={false}
-        onRefreshDetail={ignore}
+        onRefreshDetail={() => {
+          detailReloads += 1;
+        }}
         onSelectIdentity={ignore}
         organizationId={organizationId}
       />,
@@ -107,6 +111,8 @@ test("a tab's own Refresh takes the place of the organization's", async () => {
     });
     view.unmount();
   }
+  // The deliveries sit beside the organization's billing, and reload it too.
+  expect(detailReloads).toBe(1);
 });
 
 test("the deliveries' Refresh stays busy while the organization reloads", async () => {
@@ -176,7 +182,7 @@ test("a job's Refresh reads the job and its runs, and is busy for both", async (
   await sentAt(listJobs).answer(jobs);
   expect(refreshState()).toEqual({ disabled: false, refreshing: false });
 
-  view.getByRole("button", { name: "Load more runs" }).click();
+  fireEvent.click(view.getByRole("button", { name: "Load more runs" }));
   expect(sentAt(2).args).toEqual([job.id, { cursor: "next" }]);
   await sentAt(2).answer({ data: { nextCursor: null, runs: [] }, ok: true });
 
