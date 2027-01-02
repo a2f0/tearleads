@@ -200,10 +200,20 @@ fn tampered_or_deleted_metadata_peer_claim_recovers_from_loro_oplog() {
     );
 
     // Cross-document replay must be refused!
-    let cross_doc = claims_of_all_peers(&doc_b, "doc-other", &keys).verified;
+    let cross_doc = claims_of_all_peers(&doc_b, "doc-other", &WriterKeyMap::new());
     assert!(
-        cross_doc.is_empty(),
+        cross_doc.verified.is_empty(),
         "PeerClaim bound to doc-tamper-1 must never verify on doc-other"
+    );
+    assert_eq!(
+        cross_doc.into_missing_authors(),
+        Vec::<String>::new(),
+        "a claim for another document gives no reason to fetch its author"
+    );
+    assert!(
+        claims_of_all_peers(&doc_b, "doc-other", &keys)
+            .verified
+            .is_empty()
     );
 
     // Authority classification: same device UUID across state_hash rotation stays Authored,
@@ -268,7 +278,7 @@ fn a_claim_that_was_changed_after_signing_credits_nobody() {
         let claims = read_peer_claims(&doc, doc_id, &peers, &keys);
         assert_eq!(claims.verified.contains_key(&peers[0]), is_genuine);
         // The key of the signer is held, so there is nothing to fetch.
-        assert!(claims.into_missing_authors().is_empty());
+        assert_eq!(claims.into_missing_authors(), Vec::<String>::new());
     }
 }
 

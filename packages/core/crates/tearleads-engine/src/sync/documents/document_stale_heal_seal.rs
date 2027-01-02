@@ -356,3 +356,7 @@ fn verified_target_hash(targets: &[VerifiedTargetEntry<'_>]) -> Result<String, S
     let json_targets = targets.iter().map(VerifiedTargetEntry::to_json).collect();
     compute_document_content_key_target_hash(&Value::Array(json_targets))
 }
+
+#[cfg(test)]
+#[path = "document_stale_heal_seal_tests.rs"]
+mod tests;
