@@ -71,6 +71,14 @@ impl<T: Clone + Into<Self>> From<&T> for SqlValue {
     }
 }
 
+/// Binds each value in order, as the `From` of [`SqlValue`] for its type says.
+#[macro_export]
+macro_rules! binds {
+    ($($value:expr),* $(,)?) => {
+        vec![$($crate::ports::SqlValue::from($value)),*]
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::SqlValue;

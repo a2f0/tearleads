@@ -198,9 +198,10 @@ pub use self::error::{
 pub(crate) use self::row_reader::{
     Column, RowReader, TableRow, WritableRow, table_row, writable_row,
 };
+pub(crate) use crate::binds;
+
 pub(crate) use self::sql::{
-    binds, exec_changed, exec_sql, in_batches, query_all, query_first, row_exists, run_sql,
-    text_binds,
+    exec_changed, exec_sql, in_batches, query_all, query_first, row_exists, run_sql, text_binds,
 };
 pub(crate) use self::upserts::{insert_sql, overwrite_clause, upsert, upsert_sql};
 use crate::ports::{PortError, SqlQuery, SqlRow, SqlValue, StoragePort, StorageRef};

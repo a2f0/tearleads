@@ -2,7 +2,8 @@
 //! [`crate::sync::transport::remote_reset::clear_remote_sync_state`].
 
 use loro::LoroDoc;
-use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::binds;
+use tearleads_client::ports::{RngPort, SqlValue, StoragePort, exec_sql};
 use tearleads_client::repos::typed_places::keep_places_of_all_unsent_work;
 use tearleads_client::repos::unused_files::write_row_naming_file;
 use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_replacement_id};
@@ -106,25 +107,19 @@ pub(in crate::sync) fn load_record_history_blobs<S: StoragePort + ?Sized>(
     local_id: &str,
 ) -> Result<Vec<String>, SyncError> {
     // Read tail BEFORE checkpoint to match TS `loadResetHistoryRows` compaction-safe order.
-    let tail = tx.exec(&SqlQuery {
-        sql: r#"SELECT "update_data" FROM "document_history_updates"
+    let tail = exec_sql(
+        tx,
+        r#"SELECT "update_data" FROM "document_history_updates"
                 WHERE "app_kind" = ?1 AND "local_id" = ?2 AND "origin" <> 'outbox'
-                ORDER BY rowid"#
-            .to_owned(),
-        bindings: vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-        ],
-    })?;
-    let ckpt = tx.exec(&SqlQuery {
-        sql: r#"SELECT "snapshot" FROM "document_history_checkpoints"
-                WHERE "app_kind" = ?1 AND "local_id" = ?2 LIMIT 1"#
-            .to_owned(),
-        bindings: vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-        ],
-    })?;
+                ORDER BY rowid"#,
+        binds![app_kind, local_id],
+    )?;
+    let ckpt = exec_sql(
+        tx,
+        r#"SELECT "snapshot" FROM "document_history_checkpoints"
+                WHERE "app_kind" = ?1 AND "local_id" = ?2 LIMIT 1"#,
+        binds![app_kind, local_id],
+    )?;
     let mut blobs = Vec::with_capacity(tail.rows.len() + 1);
     if let Some(snap) = ckpt
         .rows
@@ -154,10 +149,7 @@ fn load_attachment_rows_for_locals<S: StoragePort + ?Sized>(
         r#"SELECT "local_id", "slot_id", "storage_key", "mime_type", "byte_length" FROM "document_attachment_blob_projection""#,
         r#"SELECT "local_id", "slot_id", "storage_key", "mime_type", "byte_length" FROM "document_pending_attachments""#,
     ] {
-        let res = tx.exec(&SqlQuery {
-            sql: sql.to_owned(),
-            bindings: Vec::new(),
-        })?;
+        let res = exec_sql(tx, sql, Vec::new())?;
         for row in &res.rows {
             let (Some(local_id), Some(slot_id), Some(storage_key)) = (
                 col_text(row, "local_id"),
@@ -375,23 +367,23 @@ where
             raw_row_id
         };
         let update_id = random_uuid_v4(rng)?;
-        tx.exec(&SqlQuery {
-            sql: r#"INSERT INTO "document_history_updates"
+        exec_sql(
+            tx,
+            r#"INSERT INTO "document_history_updates"
                     ("id", "app_kind", "local_id", "update_data", "origin", "created_at",
                      "update_id", "partial_start_version_vector", "partial_end_version_vector", "rekey_count")
-                    VALUES (?1, ?2, ?3, ?4, 'outbox', ?5, ?6, ?7, ?8, 0)"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(row_id),
-                SqlValue::Text(upd.app_kind.clone()),
-                SqlValue::Text(target_local_id.to_owned()),
-                SqlValue::Text(upd.update_data.clone()),
-                SqlValue::Text(now_iso.to_owned()),
-                SqlValue::Text(update_id),
-                SqlValue::Text(upd.partial_start_version_vector.clone()),
-                SqlValue::Text(upd.partial_end_version_vector.clone()),
+                    VALUES (?1, ?2, ?3, ?4, 'outbox', ?5, ?6, ?7, ?8, 0)"#,
+            binds![
+                row_id,
+                &upd.app_kind,
+                target_local_id,
+                &upd.update_data,
+                now_iso,
+                update_id,
+                &upd.partial_start_version_vector,
+                &upd.partial_end_version_vector
             ],
-        })?;
+        )?;
     }
 
     for att in &plans.attachment_uploads {
@@ -418,15 +410,12 @@ where
                 SqlValue::Text(now_iso.to_owned()),
             ],
         )?;
-        tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "document_attachment_blob_projection"
-                    WHERE "local_id" = ?1 AND "slot_id" = ?2"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(target_local_id.to_owned()),
-                SqlValue::Text(att.slot_id.clone()),
-            ],
-        })?;
+        exec_sql(
+            tx,
+            r#"DELETE FROM "document_attachment_blob_projection"
+                    WHERE "local_id" = ?1 AND "slot_id" = ?2"#,
+            binds![target_local_id, &att.slot_id],
+        )?;
     }
     Ok(())
 }
@@ -468,20 +457,14 @@ where
             continue;
         };
         let intent_id = random_uuid_v4(rng)?;
-        tx.exec(&SqlQuery {
-            sql: r#"INSERT INTO "local_intents"
+        exec_sql(
+            tx,
+            r#"INSERT INTO "local_intents"
                     ("id", "lane", "intent_type", "subject_id", "target_container_id",
                      "sync_status", "created_at", "updated_at")
-                    VALUES (?1, 'container.create', 'container.create', ?2, ?3, 'pending', ?4, ?5)"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(intent_id),
-                SqlValue::Text(id.to_owned()),
-                SqlValue::Text(target_parent_id.to_owned()),
-                SqlValue::Text(ctx.now_iso.to_owned()),
-                SqlValue::Text(ctx.now_iso.to_owned()),
-            ],
-        })?;
+                    VALUES (?1, 'container.create', 'container.create', ?2, ?3, 'pending', ?4, ?5)"#,
+            binds![intent_id, id, target_parent_id, ctx.now_iso, ctx.now_iso],
+        )?;
         queued_creates += 1;
     }
     Ok(queued_creates)

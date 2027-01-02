@@ -1,6 +1,6 @@
 //! Statement helpers shared by the repositories: run, read rows, and bind.
 
-use crate::ports::{SqlQuery, SqlQueryResult, SqlRow, SqlValue, StoragePort};
+use crate::ports::{self, SqlQueryResult, SqlRow, SqlValue, StoragePort};
 
 use super::{RepoError, SQLITE_IN_BATCH_SIZE, in_placeholders};
 
@@ -13,10 +13,7 @@ pub(crate) fn exec_sql<S: StoragePort + ?Sized>(
     sql: &str,
     bindings: Vec<SqlValue>,
 ) -> Result<SqlQueryResult, RepoError> {
-    Ok(storage.exec(&SqlQuery {
-        sql: sql.to_owned(),
-        bindings,
-    })?)
+    Ok(ports::exec_sql(storage, sql, bindings)?)
 }
 
 /// Runs a statement whose result is not needed.
@@ -67,14 +64,6 @@ pub(crate) fn query_all<S: StoragePort + ?Sized, T>(
     let res = exec_sql(storage, sql, bindings)?;
     res.rows.iter().map(decode).collect()
 }
-
-/// Binds each value in order, as the `From` of `SqlValue` for its type says.
-macro_rules! binds {
-    ($($value:expr),* $(,)?) => {
-        vec![$($crate::ports::SqlValue::from($value)),*]
-    };
-}
-pub(crate) use binds;
 
 /// Binds each string as one `TEXT` value, in order.
 #[inline(never)]
