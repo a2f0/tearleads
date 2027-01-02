@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { beforeEach, expect, spyOn, test } from "bun:test";
 import type { Tearleads } from "@tearleads/client-sdk";
 import {
   decodeIdentityLink,
@@ -6,18 +6,14 @@ import {
   generateSigningKeyPair,
   toFingerprint,
 } from "@tearleads/crypto";
-import { act, render, waitFor } from "@testing-library/react";
+import { act, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
+import { createIdentityManagerHostConfig } from "../../../test/helpers/identity/identityManagerTestRuntime";
 import {
-  cleanupIdentityManagerTestEnvironment,
-  createIdentityManagerHostConfig,
-  IdentityManagerTestRuntime,
-  TestWebSocket,
-} from "../../../test/helpers/identity/identityManagerTestRuntime";
-import {
-  MOCK_SERVER_RESET_TIMEOUT_MS,
-  resetMockServer,
-} from "../../../test/helpers/msw/server";
+  isolateIdentityRuntime,
+  renderInIdentityRuntime,
+} from "../../../test/helpers/identity/renderInIdentityRuntime";
+import { resetMockServer } from "../../../test/helpers/msw/server";
 import {
   DualPaneProvider,
   PaneSideProvider,
@@ -31,17 +27,8 @@ const API_BASE_URL = "http://localhost:3001/api";
 const APP_URL = "https://app.example.test";
 const USER_ID = "33333333-3333-4333-8333-333333333333";
 
-const originalWebSocket = globalThis.WebSocket;
-
-beforeEach(() => {
-  Reflect.set(globalThis, "WebSocket", TestWebSocket);
-});
-
-afterEach(async () => {
-  await cleanupIdentityManagerTestEnvironment();
-  await resetMockServer();
-  Reflect.set(globalThis, "WebSocket", originalWebSocket);
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
+const restores = isolateIdentityRuntime();
+beforeEach(() => restores.push(() => resetMockServer()));
 
 function createPathApiHostConfig() {
   return createIdentityManagerHostConfig().withOverrides({
@@ -73,8 +60,7 @@ test("useIdentityLinks.createLink uses the engine instead of sdk.userIdentities.
   const state: {
     createLink: (() => Promise<string>) | null;
     engineReady: boolean;
-    tearleads: Tearleads | null;
-  } = { createLink: null, engineReady: false, tearleads: null };
+  } = { createLink: null, engineReady: false };
 
   function Probe() {
     const links = useIdentityLinks();
@@ -84,22 +70,10 @@ test("useIdentityLinks.createLink uses the engine instead of sdk.userIdentities.
     return null;
   }
 
-  render(
-    <IdentityManagerTestRuntime
-      hostConfig={createPathApiHostConfig()}
-      onTearleadsReady={(sdk) => {
-        state.tearleads = sdk;
-      }}
-    >
-      <Probe />
-    </IdentityManagerTestRuntime>,
-  );
-
-  await waitFor(() => expect(state.tearleads).not.toBeNull());
-  const sdk = state.tearleads;
-  if (!sdk || !state.createLink) {
-    throw new Error("Expected initialized runtime and createLink callback.");
-  }
+  const { tearleads: sdk } = await renderInIdentityRuntime(<Probe />, {
+    hostConfig: createPathApiHostConfig(),
+  });
+  if (!state.createLink) throw new Error("Expected a createLink callback.");
   await expect(state.createLink()).rejects.toThrow(
     "Sign in before sharing your identity link.",
   );
@@ -131,8 +105,7 @@ async function renderPublisher(
   const state: {
     engineReady: boolean;
     publishedLeft: string | null;
-    tearleads: Tearleads | null;
-  } = { engineReady: false, publishedLeft: null, tearleads: null };
+  } = { engineReady: false, publishedLeft: null };
 
   function Publisher() {
     usePublishIdentityLink();
@@ -145,24 +118,14 @@ async function renderPublisher(
     return null;
   }
 
-  render(
-    <DualPaneProvider peerUserIdsEnabled>
-      <PaneSideProvider side="left">
-        <IdentityManagerTestRuntime
-          hostConfig={hostConfig}
-          onTearleadsReady={(sdk) => {
-            state.tearleads = sdk;
-          }}
-        >
-          <Publisher />
-        </IdentityManagerTestRuntime>
-      </PaneSideProvider>
-    </DualPaneProvider>,
-  );
-
-  await waitFor(() => expect(state.tearleads).not.toBeNull());
-  const sdk = state.tearleads;
-  if (!sdk) throw new Error("Expected initialized Tearleads runtime.");
+  const { tearleads: sdk } = await renderInIdentityRuntime(<Publisher />, {
+    around: (runtime) => (
+      <DualPaneProvider peerUserIdsEnabled>
+        <PaneSideProvider side="left">{runtime}</PaneSideProvider>
+      </DualPaneProvider>
+    ),
+    hostConfig,
+  });
   return { sdk, state };
 }
 

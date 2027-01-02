@@ -6,9 +6,9 @@ import type {
 import type { MutableRefObject } from "react";
 import { prepareForIdentityTransition } from "./identityRuntimeTransition";
 import {
-  type IdentityTransitionKind,
   logIdentityTransitionPhase,
   logIdentityTransitionResult,
+  type TracedIdentityTransition,
 } from "./identityTransitionTrace";
 import type {
   LocalIdentityRepository,
@@ -36,9 +36,9 @@ export interface IdentitySwitchDependencies {
   readonly transitionInFlightRef: MutableRefObject<boolean>;
 }
 
-export interface IdentitySwitchOperation extends IdentitySwitchDependencies {
-  readonly generationId: number;
-  readonly kind: IdentityTransitionKind;
+export interface IdentitySwitchOperation
+  extends IdentitySwitchDependencies,
+    Pick<TracedIdentityTransition, "generationId" | "kind"> {
   readonly signingFingerprint: string;
 }
 
@@ -53,6 +53,19 @@ export function assertTransitionIsCurrent(
   if (input.generationIdRef.current !== input.generationId) {
     throw new Error("Identity switch was superseded.");
   }
+}
+
+/** Reports a change that failed while the current identity was untouched. */
+export function reportFailureBeforeTransition(
+  input: Pick<IdentitySwitchOperation, "generationId" | "kind" | "tearleads">,
+  message: string,
+  error: unknown,
+): void {
+  input.tearleads.logError(message, error);
+  logIdentityTransitionResult(input, {
+    rollback: "not-needed",
+    status: "failed",
+  });
 }
 
 async function loadPreviousIdentity(
@@ -114,26 +127,11 @@ async function activateTargetIdentity(
   input.clearDatabase();
   await clearPublishedIdentity(input);
   await importExpectedIdentity(input, target, input.signingFingerprint);
-  logIdentityTransitionPhase(
-    input.tearleads,
-    input.generationId,
-    input.kind,
-    "runtime-prepared",
-  );
-  logIdentityTransitionPhase(
-    input.tearleads,
-    input.generationId,
-    input.kind,
-    "database-wait-started",
-  );
+  logIdentityTransitionPhase(input, "runtime-prepared");
+  logIdentityTransitionPhase(input, "database-wait-started");
   await input.ensureIdentityDatabaseReady(input.signingFingerprint);
   assertTransitionIsCurrent(input);
-  logIdentityTransitionPhase(
-    input.tearleads,
-    input.generationId,
-    input.kind,
-    "database-ready",
-  );
+  logIdentityTransitionPhase(input, "database-ready");
   await afterTargetReady?.();
   assertTransitionIsCurrent(input);
 
@@ -163,12 +161,7 @@ async function restorePreviousIdentity(
   );
   await input.ensureIdentityDatabaseReady(previous.signingFingerprint);
   assertTransitionIsCurrent(input);
-  logIdentityTransitionPhase(
-    input.tearleads,
-    input.generationId,
-    input.kind,
-    "rollback-database-ready",
-  );
+  logIdentityTransitionPhase(input, "rollback-database-ready");
   if (input.localPersistence) {
     const identities = await input.localPersistence.setActive(
       previous.signingFingerprint,
@@ -191,19 +184,12 @@ export async function transitionLocalIdentity(
     previous = await loadPreviousIdentity(input);
     await input.persistSessionBeforeIdentityTransition();
     assertTransitionIsCurrent(input);
-    logIdentityTransitionPhase(
-      input.tearleads,
-      input.generationId,
-      input.kind,
-      "session-persisted",
-    );
+    logIdentityTransitionPhase(input, "session-persisted");
   } catch (error: unknown) {
-    input.tearleads.logError("Failed to transition local identity", error);
-    logIdentityTransitionResult(
-      input.tearleads,
-      input.generationId,
-      input.kind,
-      { rollback: "not-needed", status: "failed" },
+    reportFailureBeforeTransition(
+      input,
+      "Failed to transition local identity",
+      error,
     );
     return false;
   }
@@ -211,58 +197,39 @@ export async function transitionLocalIdentity(
   const previousSession = { ...input.tearleads.session.snapshot };
   try {
     await activateTargetIdentity(input, target, commitTarget, afterTargetReady);
-    logIdentityTransitionResult(
-      input.tearleads,
-      input.generationId,
-      input.kind,
-      { status: "succeeded" },
-    );
+    logIdentityTransitionResult(input, { status: "succeeded" });
     return true;
   } catch (error: unknown) {
     input.tearleads.logError("Failed to transition local identity", error);
   }
 
   if (input.generationIdRef.current === input.generationId) {
-    logIdentityTransitionPhase(
-      input.tearleads,
-      input.generationId,
-      input.kind,
-      "rollback-started",
-    );
+    logIdentityTransitionPhase(input, "rollback-started");
     try {
       const restored = await restorePreviousIdentity(
         input,
         previous,
         previousSession,
       );
-      logIdentityTransitionResult(
-        input.tearleads,
-        input.generationId,
-        input.kind,
-        {
-          rollback: restored ? "succeeded" : "unavailable",
-          status: "failed",
-        },
-      );
+      logIdentityTransitionResult(input, {
+        rollback: restored ? "succeeded" : "unavailable",
+        status: "failed",
+      });
     } catch (error: unknown) {
       input.tearleads.logError(
         "Failed to restore the previous local identity",
         error,
       );
-      logIdentityTransitionResult(
-        input.tearleads,
-        input.generationId,
-        input.kind,
-        { rollback: "failed", status: "failed" },
-      );
+      logIdentityTransitionResult(input, {
+        rollback: "failed",
+        status: "failed",
+      });
     }
   } else {
-    logIdentityTransitionResult(
-      input.tearleads,
-      input.generationId,
-      input.kind,
-      { rollback: "superseded", status: "failed" },
-    );
+    logIdentityTransitionResult(input, {
+      rollback: "superseded",
+      status: "failed",
+    });
   }
   return false;
 }

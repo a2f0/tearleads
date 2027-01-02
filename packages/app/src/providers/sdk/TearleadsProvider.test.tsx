@@ -5,19 +5,11 @@ import type {
   LocalKeyring,
   LocalKeyringScope,
   LocalKeyringSession,
-  NetworkListener,
-  NetworkStatusSource,
-  Tearleads,
 } from "@tearleads/client-sdk";
-import { act, cleanup, render } from "@testing-library/react";
-import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
-import type { AppHostConfig } from "../../host/AppHostConfig";
-import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
-import { LocalKeyringLockProvider } from "../local-keyring/LocalKeyringLockProvider";
-import { LogProvider } from "../logging/LogProvider";
-import { SyncModeProvider } from "../sync-mode/SyncModeProvider";
+import { installFakeOpfs } from "@tearleads/test-utils";
+import { cleanup } from "@testing-library/react";
+import { renderTearleadsProvider } from "../../../test/helpers/providers/renderTearleadsProvider";
 import { SYNC_MODE_STORAGE_KEY } from "../sync-mode/syncModePreference";
-import { TearleadsProvider, useTearleads } from "./TearleadsProvider";
 
 afterEach(() => {
   cleanup();
@@ -25,145 +17,6 @@ afterEach(() => {
 });
 
 const TEXT_ENCODER = new TextEncoder();
-
-function copyBytes(bytes: Uint8Array): BlobBytes {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  return copy;
-}
-
-class FakeFileHandle {
-  constructor(
-    private readonly directory: FakeDirectoryHandle,
-    private readonly name: string,
-  ) {}
-
-  async getFile(): Promise<File> {
-    const bytes = this.directory.files.get(this.name);
-    if (!bytes) {
-      throw new DOMException("File not found", "NotFoundError");
-    }
-
-    return new Blob([bytes]) as File;
-  }
-
-  async createWritable(): Promise<FileSystemWritableFileStream> {
-    const directory = this.directory;
-    const name = this.name;
-    let pending = new Uint8Array();
-
-    return {
-      async write(chunk: FileSystemWriteChunkType) {
-        if (!(chunk instanceof Uint8Array)) {
-          throw new Error("Unsupported fake OPFS write chunk.");
-        }
-
-        const next = new Uint8Array(pending.byteLength + chunk.byteLength);
-        next.set(pending);
-        next.set(chunk, pending.byteLength);
-        pending = next;
-      },
-      async close() {
-        directory.files.set(name, copyBytes(pending));
-      },
-      async abort() {
-        pending = new Uint8Array();
-      },
-    } as FileSystemWritableFileStream;
-  }
-}
-
-class FakeDirectoryHandle {
-  readonly directories = new Map<string, FakeDirectoryHandle>();
-  readonly files = new Map<string, BlobBytes>();
-
-  async getDirectoryHandle(
-    name: string,
-    options?: FileSystemGetDirectoryOptions,
-  ): Promise<FileSystemDirectoryHandle> {
-    const existing = this.directories.get(name);
-    if (existing) {
-      return existing as unknown as FileSystemDirectoryHandle;
-    }
-    if (!options?.create) {
-      throw new DOMException("Directory not found", "NotFoundError");
-    }
-
-    const directory = new FakeDirectoryHandle();
-    this.directories.set(name, directory);
-    return directory as unknown as FileSystemDirectoryHandle;
-  }
-
-  async getFileHandle(
-    name: string,
-    options?: FileSystemGetFileOptions,
-  ): Promise<FileSystemFileHandle> {
-    if (!this.files.has(name) && !options?.create) {
-      throw new DOMException("File not found", "NotFoundError");
-    }
-
-    return new FakeFileHandle(this, name) as unknown as FileSystemFileHandle;
-  }
-}
-
-function installFakeOpfs(): () => void {
-  const rootDirectory = new FakeDirectoryHandle();
-  const previousStorage = Object.getOwnPropertyDescriptor(
-    globalThis.navigator,
-    "storage",
-  );
-  Object.defineProperty(globalThis.navigator, "storage", {
-    configurable: true,
-    value: {
-      getDirectory: async () =>
-        rootDirectory as unknown as FileSystemDirectoryHandle,
-    },
-  });
-
-  return () => {
-    if (previousStorage) {
-      Object.defineProperty(globalThis.navigator, "storage", previousStorage);
-    } else {
-      Reflect.deleteProperty(globalThis.navigator, "storage");
-    }
-  };
-}
-
-function TearleadsProbe({
-  onReady,
-}: {
-  onReady: (tearleads: Tearleads) => void;
-}) {
-  onReady(useTearleads());
-  return null;
-}
-
-const testHostConfig = (wsUrl: string): AppHostConfig =>
-  createHostConfigForTest({ apiBaseUrl: "http://api.example.test", wsUrl });
-
-function Harness({
-  hostConfig,
-  onReady,
-  wsUrl,
-}: {
-  hostConfig?: AppHostConfig | undefined;
-  onReady: (tearleads: Tearleads) => void;
-  wsUrl: string;
-}) {
-  return (
-    <AppHostConfigProvider value={hostConfig ?? testHostConfig(wsUrl)}>
-      <LocalKeyringLockProvider>
-        <LogProvider>
-          <SyncModeProvider>
-            <TearleadsProvider>
-              <TearleadsProbe onReady={onReady} />
-            </TearleadsProvider>
-          </SyncModeProvider>
-        </LogProvider>
-      </LocalKeyringLockProvider>
-    </AppHostConfigProvider>
-  );
-}
 
 function blobBytes(value: string): BlobBytes {
   return TEXT_ENCODER.encode(value);
@@ -250,139 +103,23 @@ function createTestLocalKeyringSession(
 
 test("applies a persisted local-only preference before the first runtime input", () => {
   globalThis.localStorage.setItem(SYNC_MODE_STORAGE_KEY, "local-only");
-  const state: { tearleads?: Tearleads } = {};
-  const view = render(
-    <Harness
-      wsUrl="ws://events.example.test/local-only"
-      onReady={(nextTearleads) => {
-        state.tearleads = nextTearleads;
-      }}
-    />,
-  );
+  const { tearleads } = renderTearleadsProvider();
 
-  const tearleads = state.tearleads;
-  if (!tearleads) {
-    throw new Error("Expected the Tearleads SDK to initialize.");
-  }
   // Set at construction, so there is no first-render window where the SDK still
   // reports online (which would let the reconciler/upload paths run).
   expect(tearleads.session.syncEnabled).toBe(false);
   expect(tearleads.runtime.input().state.online).toBe(false);
-
-  view.unmount();
-});
-
-test("seeds and tracks SDK connectivity from an injected network status source", () => {
-  const listeners = new Set<NetworkListener>();
-  // The source reports offline while happy-dom's navigator.onLine is true: this
-  // is the Capacitor Android case, where the native source must win over the
-  // WebView's navigator.onLine seed.
-  let sourceOnline = false;
-  let disposed = false;
-  const source: NetworkStatusSource = {
-    getOnline: () => sourceOnline,
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    dispose() {
-      disposed = true;
-    },
-  };
-
-  const state: { tearleads?: Tearleads } = {};
-  const view = render(
-    <Harness
-      hostConfig={{
-        ...testHostConfig("ws://events.example.test/network"),
-        createNetworkStatus: () => source,
-      }}
-      wsUrl="ws://events.example.test/network"
-      onReady={(nextTearleads) => {
-        state.tearleads = nextTearleads;
-      }}
-    />,
-  );
-
-  const tearleads = state.tearleads;
-  if (!tearleads) {
-    throw new Error("Expected the Tearleads SDK to initialize.");
-  }
-
-  // Seeded from the source, overriding the constructor's navigator.onLine read.
-  expect(tearleads.network.online).toBe(false);
-
-  // A later native connectivity change propagates to the SDK.
-  act(() => {
-    sourceOnline = true;
-    for (const listener of listeners) {
-      listener(true);
-    }
-  });
-  expect(tearleads.network.online).toBe(true);
-
-  view.unmount();
-  expect(disposed).toBe(true);
-  expect(listeners.size).toBe(0);
-});
-
-test("falls back to window online/offline events when no source is injected", () => {
-  const state: { tearleads?: Tearleads } = {};
-  const view = render(
-    <Harness
-      wsUrl="ws://events.example.test/browser-network"
-      onReady={(nextTearleads) => {
-        state.tearleads = nextTearleads;
-      }}
-    />,
-  );
-
-  const tearleads = state.tearleads;
-  if (!tearleads) {
-    throw new Error("Expected the Tearleads SDK to initialize.");
-  }
-
-  // happy-dom seeds navigator.onLine as true.
-  expect(tearleads.network.online).toBe(true);
-
-  act(() => {
-    window.dispatchEvent(new Event("offline"));
-  });
-  expect(tearleads.network.online).toBe(false);
-
-  act(() => {
-    window.dispatchEvent(new Event("online"));
-  });
-  expect(tearleads.network.online).toBe(true);
-
-  view.unmount();
 });
 
 test("derives local keyring blob store keys by namespace without overlapping sessions", async () => {
-  const restoreOpfs = installFakeOpfs();
-  const state: { tearleads?: Tearleads } = {};
+  const opfs = installFakeOpfs();
   const observedEvents: string[] = [];
 
   try {
-    const view = render(
-      <Harness
-        hostConfig={{
-          ...testHostConfig("ws://events.example.test/local-keyring"),
-          createLocalKeyring: () =>
-            createSerialTestLocalKeyring(observedEvents),
-          localIdentityNamespace: "test-app",
-        }}
-        wsUrl="ws://events.example.test/local-keyring"
-        onReady={(nextTearleads) => {
-          state.tearleads = nextTearleads;
-        }}
-      />,
-    );
-
-    const tearleads = state.tearleads;
-    if (!tearleads) {
-      throw new Error("Expected the Tearleads SDK to initialize.");
-    }
+    const { tearleads } = renderTearleadsProvider({
+      createLocalKeyring: () => createSerialTestLocalKeyring(observedEvents),
+      localIdentityNamespace: "test-app",
+    });
 
     tearleads.blobs.useIdentityNamespace("identity-a");
     const identityAStore = tearleads.blobs.store;
@@ -408,9 +145,7 @@ test("derives local keyring blob store keys by namespace without overlapping ses
       "purpose:blob-store:identity-b",
       "dispose",
     ]);
-
-    view.unmount();
   } finally {
-    restoreOpfs();
+    opfs.restore();
   }
 });

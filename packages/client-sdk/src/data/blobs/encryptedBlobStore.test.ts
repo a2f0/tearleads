@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
+import { installFakeOpfs } from "@tearleads/test-utils";
 import {
   type BlobByteSource,
   type BlobBytes,
@@ -56,125 +57,16 @@ function createInspectableBlobStore(): {
   };
 }
 
-class FakeFileHandle {
-  constructor(
-    private readonly directory: FakeDirectoryHandle,
-    private readonly name: string,
-  ) {}
-
-  async getFile(): Promise<File> {
-    const bytes = this.directory.files.get(this.name);
-    if (!bytes) {
-      throw new DOMException("File not found", "NotFoundError");
-    }
-
-    return new Blob([bytes]) as File;
-  }
-
-  async createWritable(): Promise<FileSystemWritableFileStream> {
-    const directory = this.directory;
-    const name = this.name;
-    let pending = new Uint8Array();
-
-    return {
-      async write(chunk: FileSystemWriteChunkType) {
-        if (chunk instanceof Uint8Array) {
-          const next = new Uint8Array(pending.byteLength + chunk.byteLength);
-          next.set(pending);
-          next.set(chunk, pending.byteLength);
-          pending = next;
-          return;
-        }
-        if (chunk instanceof Blob) {
-          pending = new Uint8Array(await chunk.arrayBuffer());
-          return;
-        }
-        if (typeof chunk === "string") {
-          pending = TEXT_ENCODER.encode(chunk);
-          return;
-        }
-        if (chunk instanceof ArrayBuffer) {
-          pending = new Uint8Array(chunk.slice(0));
-          return;
-        }
-
-        throw new Error("Unsupported fake OPFS write chunk.");
-      },
-      async close() {
-        directory.files.set(name, copyBytes(pending));
-      },
-      async abort() {
-        pending = new Uint8Array();
-      },
-    } as FileSystemWritableFileStream;
-  }
-}
-
-class FakeDirectoryHandle {
-  readonly directories = new Map<string, FakeDirectoryHandle>();
-  readonly files = new Map<string, BlobBytes>();
-
-  async getDirectoryHandle(
-    name: string,
-    options?: FileSystemGetDirectoryOptions,
-  ): Promise<FileSystemDirectoryHandle> {
-    const existing = this.directories.get(name);
-    if (existing) {
-      return existing as unknown as FileSystemDirectoryHandle;
-    }
-    if (!options?.create) {
-      throw new DOMException("Directory not found", "NotFoundError");
-    }
-
-    const directory = new FakeDirectoryHandle();
-    this.directories.set(name, directory);
-    return directory as unknown as FileSystemDirectoryHandle;
-  }
-
-  async getFileHandle(
-    name: string,
-    options?: FileSystemGetFileOptions,
-  ): Promise<FileSystemFileHandle> {
-    if (!this.files.has(name) && !options?.create) {
-      throw new DOMException("File not found", "NotFoundError");
-    }
-
-    return new FakeFileHandle(this, name) as unknown as FileSystemFileHandle;
-  }
-
-  async removeEntry(name: string): Promise<void> {
-    if (!this.files.delete(name)) {
-      throw new DOMException("File not found", "NotFoundError");
-    }
-  }
-}
-
-async function withFakeOpfs<T>(
-  operation: (rootDirectory: FakeDirectoryHandle) => Promise<T>,
-): Promise<T> {
-  const rootDirectory = new FakeDirectoryHandle();
-  const previousNavigator = Object.getOwnPropertyDescriptor(
-    globalThis,
-    "navigator",
-  );
-  Object.defineProperty(globalThis, "navigator", {
-    configurable: true,
-    value: {
-      storage: {
-        getDirectory: async () =>
-          rootDirectory as unknown as FileSystemDirectoryHandle,
-      },
-    },
-  });
-
+async function withFakeOpfs(
+  operation: (
+    rootDirectory: ReturnType<typeof installFakeOpfs>["root"],
+  ) => Promise<void>,
+): Promise<void> {
+  const { restore, root } = installFakeOpfs();
   try {
-    return await operation(rootDirectory);
+    await operation(root);
   } finally {
-    if (previousNavigator) {
-      Object.defineProperty(globalThis, "navigator", previousNavigator);
-    } else {
-      Reflect.deleteProperty(globalThis, "navigator");
-    }
+    restore();
   }
 }
 
