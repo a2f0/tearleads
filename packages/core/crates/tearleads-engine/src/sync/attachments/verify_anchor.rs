@@ -30,11 +30,13 @@ pub(super) fn assert_write_targets_anchored_to_document_manifest<'a>(
     let has_anchored_manifest = anchored_doc_hash == Some(document_manifest_hash.as_str())
         && anchored_doc_hash.is_some_and(|h| {
             write_targets
+                .claims()
                 .document_manifest_hashes
                 .iter()
                 .any(|dh| dh == h)
         });
     let doc_targets: Vec<&BlobContentKeyTargetRef> = write_targets
+        .claims()
         .targets
         .iter()
         .filter(|t| t.document_id == document_id.as_str())

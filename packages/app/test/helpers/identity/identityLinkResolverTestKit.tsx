@@ -38,30 +38,3 @@ export async function flushIdentityLinkResolution(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
-
-/** Records clipboard writes; call the returned restore in `afterEach`. */
-export function mockClipboardWrites(): {
-  restore: () => void;
-  writes: string[];
-} {
-  const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
-  const writes: string[] = [];
-  Object.defineProperty(navigator, "clipboard", {
-    configurable: true,
-    value: {
-      writeText: async (value: string) => {
-        writes.push(value);
-      },
-    },
-  });
-  return {
-    restore: () => {
-      if (original) {
-        Object.defineProperty(navigator, "clipboard", original);
-      } else {
-        Reflect.deleteProperty(navigator, "clipboard");
-      }
-    },
-    writes,
-  };
-}

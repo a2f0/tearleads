@@ -19,10 +19,8 @@ import {
   restorePaneRecoveryKey,
 } from "../../../../test/helpers/dual-pane/dualPaneRecoveryKit";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
-import {
-  MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
-} from "../../../../test/helpers/msw/server";
+import { holdTestApiRequests } from "../../../../test/helpers/msw/heldRequests";
+import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import {
@@ -139,34 +137,15 @@ async function findDocumentByLocalId(client: EngineClient, localId: string) {
 test(
   "discovery-first Me hydration completes mounted bootstrap without a manual retry",
   async () => {
-    const hydration = Promise.withResolvers<void>();
     let heldDocumentId: string | null = null;
-    let heldRequests = 0;
-    useTestApiAppHandlers({
-      holdRequest: (request) => {
-        if (!heldDocumentId || request.method !== "POST") {
-          return undefined;
-        }
-        const pathname = new URL(request.url).pathname;
-        if (pathname === `/documents/${heldDocumentId}/sync`) {
-          heldRequests += 1;
-          return hydration.promise;
-        }
-        if (pathname === "/documents/pulls/query") {
-          const targetId = heldDocumentId;
-          return request
-            .clone()
-            .text()
-            .then((body) => {
-              if (!body.includes(targetId)) {
-                return undefined;
-              }
-              heldRequests += 1;
-              return hydration.promise;
-            });
-        }
-        return undefined;
-      },
+    const hydration = holdTestApiRequests(async (request, path) => {
+      const documentId = heldDocumentId;
+      if (documentId === null || request.method !== "POST") return false;
+      if (path === `/documents/${documentId}/sync`) return true;
+      return (
+        path === "/documents/pulls/query" &&
+        (await request.clone().text()).includes(documentId)
+      );
     });
     const probe = createBootstrapProbe();
     const view = renderDualPane({
@@ -245,7 +224,7 @@ test(
         expect(
           await readDocumentShell(receiver.engineClient, canonicalId),
         ).toBeNull();
-        expect(heldRequests).toBeGreaterThan(0);
+        expect(hydration.heldCount()).toBeGreaterThan(0);
       }, WAIT_OPTIONS);
 
       const receiver = probe.get("right");
@@ -261,7 +240,7 @@ test(
 
       // No explicit ensureBootstrapped, opening mini-apps, network toggle,
       // remount or second activation. Resume the original real HTTP requests.
-      hydration.resolve();
+      hydration.release();
       await waitFor(async () => {
         const contacts = await listContactsFromEngine(
           receiverEngine,
@@ -293,8 +272,7 @@ test(
       ).toBeNull();
       expect(probe.get("right").bootstrap.status).toBe("ready");
     } finally {
-      heldDocumentId = null;
-      hydration.resolve();
+      hydration.release();
     }
   },
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,

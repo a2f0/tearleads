@@ -1,330 +1,154 @@
-import { afterEach, expect, test } from "bun:test";
-import { cleanup, fireEvent, render } from "@testing-library/react";
-import { useState } from "react";
+import { expect, test } from "bun:test";
+import { fireEvent, render } from "@testing-library/react";
+import { type ComponentProps, useState } from "react";
+import { recordClipboardWrites } from "../../../../test/helpers/clipboard";
 import {
   flushIdentityLinkResolution,
-  mockClipboardWrites,
   TestIdentityLinkResolver,
 } from "../../../../test/helpers/identity/identityLinkResolverTestKit";
+import { undoAfterEach } from "../../../../test/helpers/undoAfterEach";
 import { COPY_IDENTITY_LINK_LABEL } from "../../../components/identity/CopyIdentityLinkMenuItem";
 import { ORG_MANAGER_LABELS } from "../labels";
 import {
   OrgManagerContextMenuLayer,
-  type OrgManagerContextMenuState,
+  type OrgManagerContextMenuTarget,
 } from "./OrgManagerContextMenu";
 
-afterEach(() => cleanup());
+const restores = undoAfterEach();
 
 const VERIFIED_LINK = "https://app.example.test/app/contacts/import/ada";
 const VERIFIED_LINKS = { "user-1": VERIFIED_LINK };
+const ROSTER_USER = { kind: "directory-user", userId: "user-1" } as const;
 
-function ContextMenuLayerHarness(params: {
-  canDisableContextMenuRosterUser?: boolean | undefined;
-  canEditContextMenuRosterUser?: boolean | undefined;
-  canCreateGroup?: boolean | undefined;
-  canImportRosterUser?: boolean | undefined;
-  contextMenu: OrgManagerContextMenuState;
-  contextMenuRosterUserAskedToLeave?: boolean | undefined;
-  disableRosterUser?: ((userId: string) => void) | undefined;
-  importRosterUserIntoContacts?: ((userId: string) => void) | undefined;
-  openCreateGroupDialog?: (() => void) | undefined;
-  openImportUserDialog?: (() => void) | undefined;
-  openRosterUser?: ((userId: string) => void) | undefined;
-  openRosterUserForEditing?: ((userId: string) => void) | undefined;
+type LayerProps = ComponentProps<typeof OrgManagerContextMenuLayer>;
+
+/** The menu of `id`, which closes as it does in the app. */
+function OpenMenu({
+  id,
+  ...layer
+}: Omit<LayerProps, "closeContextMenu" | "contextMenu"> & {
+  id: OrgManagerContextMenuTarget;
 }) {
-  const [contextMenu, setContextMenu] =
-    useState<OrgManagerContextMenuState | null>(params.contextMenu);
-
+  const [contextMenu, setContextMenu] = useState<LayerProps["contextMenu"]>({
+    id,
+    position: { x: 12, y: 34 },
+  });
   return (
     <TestIdentityLinkResolver links={VERIFIED_LINKS}>
       <OrgManagerContextMenuLayer
-        canCreateGroup={params.canCreateGroup ?? true}
-        canDisableContextMenuRosterUser={
-          params.canDisableContextMenuRosterUser ?? true
-        }
-        canEditContextMenuRosterUser={
-          params.canEditContextMenuRosterUser ?? true
-        }
-        canImportRosterUser={params.canImportRosterUser ?? true}
+        {...layer}
         closeContextMenu={() => setContextMenu(null)}
         contextMenu={contextMenu}
-        contextMenuRosterUserAskedToLeave={
-          params.contextMenuRosterUserAskedToLeave ?? false
-        }
-        disableRosterUser={params.disableRosterUser ?? (() => undefined)}
-        importRosterUserIntoContacts={
-          params.importRosterUserIntoContacts ?? (() => undefined)
-        }
-        loading={false}
-        mutating={false}
-        openCreateGroupDialog={
-          params.openCreateGroupDialog ?? (() => undefined)
-        }
-        openImportUserDialog={params.openImportUserDialog ?? (() => undefined)}
-        openRosterUser={params.openRosterUser ?? (() => undefined)}
-        openRosterUserForEditing={
-          params.openRosterUserForEditing ?? (() => undefined)
-        }
       />
     </TestIdentityLinkResolver>
   );
 }
 
-test("org manager roster context menu opens import user", () => {
-  let importCount = 0;
+/** Opens a menu to someone who may do everything, and lists what they do. */
+function openMenu(
+  id: OrgManagerContextMenuTarget,
+  overrides: Partial<LayerProps> = {},
+) {
+  const calls: string[] = [];
   const view = render(
-    <ContextMenuLayerHarness
-      contextMenu={{
-        id: "directory",
-        position: { x: 12, y: 34 },
-      }}
-      openImportUserDialog={() => {
-        importCount += 1;
-      }}
+    <OpenMenu
+      canCreateGroup
+      canDisableContextMenuRosterUser
+      canEditContextMenuRosterUser
+      canImportRosterUser
+      contextMenuRosterUserAskedToLeave={false}
+      disableRosterUser={(userId) => calls.push(`disable ${userId}`)}
+      id={id}
+      importRosterUserIntoContacts={(userId) => calls.push(`import ${userId}`)}
+      loading={false}
+      mutating={false}
+      openCreateGroupDialog={() => calls.push("new group")}
+      openImportUserDialog={() => calls.push("import user")}
+      openRosterUser={(userId) => calls.push(`open ${userId}`)}
+      openRosterUserForEditing={(userId) => calls.push(`edit ${userId}`)}
+      {...overrides}
     />,
   );
+  return {
+    calls,
+    findItem: (name: string) => view.findByRole("button", { name }),
+    item: (name: string) => view.queryByRole("button", { name }),
+  };
+}
 
-  fireEvent.click(
-    view.getByRole("button", { name: ORG_MANAGER_LABELS.importUserAction }),
-  );
+test.each([
+  ["directory", ORG_MANAGER_LABELS.importUserAction, "import user"],
+  ["groups", ORG_MANAGER_LABELS.newGroupAction, "new group"],
+  [ROSTER_USER, ORG_MANAGER_LABELS.openRosterEntryAction, "open user-1"],
+  [ROSTER_USER, ORG_MANAGER_LABELS.editRosterEntryAction, "edit user-1"],
+  [ROSTER_USER, ORG_MANAGER_LABELS.disableRosterEntryAction, "disable user-1"],
+  [
+    ROSTER_USER,
+    ORG_MANAGER_LABELS.importRosterEntryIntoContactsAction,
+    "import user-1",
+  ],
+] as const)("the menu of %j does %j and closes", async (id, label, call) => {
+  const { calls, findItem, item } = openMenu(id);
 
-  expect(importCount).toBe(1);
-  expect(
-    view.queryByRole("button", { name: ORG_MANAGER_LABELS.importUserAction }),
-  ).toBeNull();
+  fireEvent.click(await findItem(label));
+
+  expect(calls).toEqual([call]);
+  expect(item(label)).toBeNull();
 });
 
-test("org manager groups context menu opens new group dialog", () => {
-  let createCount = 0;
-  const view = render(
-    <ContextMenuLayerHarness
-      contextMenu={{
-        id: "groups",
-        position: { x: 12, y: 34 },
-      }}
-      openCreateGroupDialog={() => {
-        createCount += 1;
-      }}
-    />,
-  );
+test.each<[OrgManagerContextMenuTarget, string, Partial<LayerProps>]>([
+  [
+    "directory",
+    ORG_MANAGER_LABELS.importUserAction,
+    { canImportRosterUser: false },
+  ],
+  ["groups", ORG_MANAGER_LABELS.newGroupAction, { canCreateGroup: false }],
+  [
+    ROSTER_USER,
+    ORG_MANAGER_LABELS.editRosterEntryAction,
+    { canEditContextMenuRosterUser: false },
+  ],
+  [
+    ROSTER_USER,
+    ORG_MANAGER_LABELS.disableRosterEntryAction,
+    { canDisableContextMenuRosterUser: false },
+  ],
+  [ROSTER_USER, ORG_MANAGER_LABELS.openRosterEntryAction, { loading: true }],
+  [ROSTER_USER, ORG_MANAGER_LABELS.openRosterEntryAction, { mutating: true }],
+])("the menu of %j dims %j with %j", async (id, label, overrides) => {
+  const { calls, findItem } = openMenu(id, overrides);
+  const action = await findItem(label);
 
-  fireEvent.click(
-    view.getByRole("button", { name: ORG_MANAGER_LABELS.newGroupAction }),
-  );
-
-  expect(createCount).toBe(1);
-  expect(
-    view.queryByRole("button", { name: ORG_MANAGER_LABELS.newGroupAction }),
-  ).toBeNull();
+  expect(action.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(action);
+  expect(calls).toEqual([]);
 });
 
-test("org manager roster row context menu opens, edits, disables, and imports users", () => {
-  const openedUserIds: string[] = [];
-  const editedUserIds: string[] = [];
-  const disabledUserIds: string[] = [];
-  const importedUserIds: string[] = [];
-  const contextMenu = {
-    id: { kind: "directory-user", userId: "user-1" },
-    position: { x: 12, y: 34 },
-  } satisfies OrgManagerContextMenuState;
-  const view = render(
-    <ContextMenuLayerHarness
-      contextMenu={contextMenu}
-      importRosterUserIntoContacts={(userId) => {
-        importedUserIds.push(userId);
-      }}
-      openRosterUser={(userId) => {
-        openedUserIds.push(userId);
-      }}
-      openRosterUserForEditing={(userId) => {
-        editedUserIds.push(userId);
-      }}
-      disableRosterUser={(userId) => {
-        disabledUserIds.push(userId);
-      }}
-    />,
-  );
+test("a member who asked to leave is removed by approving the request", async () => {
+  const { calls, findItem, item } = openMenu(ROSTER_USER, {
+    contextMenuRosterUserAskedToLeave: true,
+  });
 
-  fireEvent.click(
-    view.getByRole("button", {
-      name: ORG_MANAGER_LABELS.openRosterEntryAction,
-    }),
-  );
-  expect(openedUserIds).toEqual(["user-1"]);
-
-  view.rerender(
-    <ContextMenuLayerHarness
-      key="edit"
-      contextMenu={contextMenu}
-      importRosterUserIntoContacts={(userId) => {
-        importedUserIds.push(userId);
-      }}
-      openRosterUser={(userId) => {
-        openedUserIds.push(userId);
-      }}
-      openRosterUserForEditing={(userId) => {
-        editedUserIds.push(userId);
-      }}
-    />,
-  );
-  fireEvent.click(
-    view.getByRole("button", {
-      name: ORG_MANAGER_LABELS.editRosterEntryAction,
-    }),
-  );
-  expect(editedUserIds).toEqual(["user-1"]);
-
-  view.rerender(
-    <ContextMenuLayerHarness
-      key="disable"
-      contextMenu={contextMenu}
-      importRosterUserIntoContacts={(userId) => {
-        importedUserIds.push(userId);
-      }}
-      openRosterUser={(userId) => {
-        openedUserIds.push(userId);
-      }}
-      openRosterUserForEditing={(userId) => {
-        editedUserIds.push(userId);
-      }}
-      disableRosterUser={(userId) => {
-        disabledUserIds.push(userId);
-      }}
-    />,
-  );
-  fireEvent.click(
-    view.getByRole("button", {
-      name: ORG_MANAGER_LABELS.disableRosterEntryAction,
-    }),
-  );
-  expect(disabledUserIds).toEqual(["user-1"]);
-
-  view.rerender(
-    <ContextMenuLayerHarness
-      key="import"
-      contextMenu={contextMenu}
-      importRosterUserIntoContacts={(userId) => {
-        importedUserIds.push(userId);
-      }}
-      openRosterUser={(userId) => {
-        openedUserIds.push(userId);
-      }}
-      openRosterUserForEditing={(userId) => {
-        editedUserIds.push(userId);
-      }}
-      disableRosterUser={(userId) => {
-        disabledUserIds.push(userId);
-      }}
-    />,
-  );
-  fireEvent.click(
-    view.getByRole("button", {
-      name: ORG_MANAGER_LABELS.importRosterEntryIntoContactsAction,
-    }),
-  );
-
-  expect(importedUserIds).toEqual(["user-1"]);
+  expect(item(ORG_MANAGER_LABELS.disableRosterEntryAction)).toBeNull();
+  fireEvent.click(await findItem(ORG_MANAGER_LABELS.approveLeaveRequestAction));
+  expect(calls).toEqual(["disable user-1"]);
 });
 
-test("org manager roster row context menu disables the disable action when unavailable", () => {
-  const disabledUserIds: string[] = [];
-  const view = render(
-    <ContextMenuLayerHarness
-      canDisableContextMenuRosterUser={false}
-      contextMenu={{
-        id: { kind: "directory-user", userId: "user-1" },
-        position: { x: 12, y: 34 },
-      }}
-      disableRosterUser={(userId) => {
-        disabledUserIds.push(userId);
-      }}
-    />,
-  );
+test("the menu of a verified user copies their identity link", async () => {
+  const copied = recordClipboardWrites(restores);
+  const { findItem, item } = openMenu(ROSTER_USER);
 
-  const disableButton = view.getByRole("button", {
-    name: ORG_MANAGER_LABELS.disableRosterEntryAction,
-  }) as HTMLButtonElement;
+  fireEvent.click(await findItem(COPY_IDENTITY_LINK_LABEL));
 
-  expect(disableButton.disabled).toBe(true);
-  fireEvent.click(disableButton);
-  expect(disabledUserIds).toEqual([]);
+  expect(copied).toEqual([VERIFIED_LINK]);
+  expect(item(COPY_IDENTITY_LINK_LABEL)).toBeNull();
 });
 
-test("a member who asked to leave is removed by approving the request", () => {
-  const disabledUserIds: string[] = [];
-  const view = render(
-    <ContextMenuLayerHarness
-      contextMenu={{
-        id: { kind: "directory-user", userId: "user-1" },
-        position: { x: 12, y: 34 },
-      }}
-      contextMenuRosterUserAskedToLeave
-      disableRosterUser={(userId) => {
-        disabledUserIds.push(userId);
-      }}
-    />,
-  );
+test("the menu of an unverified user has no identity link", async () => {
+  recordClipboardWrites(restores);
+  const { item } = openMenu({ kind: "directory-user", userId: "user-2" });
 
-  expect(
-    view.queryByRole("button", {
-      name: ORG_MANAGER_LABELS.disableRosterEntryAction,
-    }),
-  ).toBeNull();
-  fireEvent.click(
-    view.getByRole("button", {
-      name: ORG_MANAGER_LABELS.approveLeaveRequestAction,
-    }),
-  );
-  expect(disabledUserIds).toEqual(["user-1"]);
-});
-
-test("org manager roster user menu copies a verified user's identity link", async () => {
-  const clipboard = mockClipboardWrites();
-  try {
-    const view = render(
-      <ContextMenuLayerHarness
-        contextMenu={{
-          id: { kind: "directory-user", userId: "user-1" },
-          position: { x: 12, y: 34 },
-        }}
-      />,
-    );
-
-    fireEvent.click(
-      await view.findByRole("button", { name: COPY_IDENTITY_LINK_LABEL }),
-    );
-
-    expect(clipboard.writes).toEqual([VERIFIED_LINK]);
-    expect(
-      view.queryByRole("button", { name: COPY_IDENTITY_LINK_LABEL }),
-    ).toBeNull();
-  } finally {
-    clipboard.restore();
-  }
-});
-
-test("org manager roster user menu omits the identity link for an unverified user", async () => {
-  const clipboard = mockClipboardWrites();
-  try {
-    const view = render(
-      <ContextMenuLayerHarness
-        contextMenu={{
-          id: { kind: "directory-user", userId: "user-2" },
-          position: { x: 12, y: 34 },
-        }}
-      />,
-    );
-
-    await flushIdentityLinkResolution();
-    expect(
-      view.getByRole("button", {
-        name: ORG_MANAGER_LABELS.openRosterEntryAction,
-      }),
-    ).toBeTruthy();
-    expect(
-      view.queryByRole("button", { name: COPY_IDENTITY_LINK_LABEL }),
-    ).toBeNull();
-  } finally {
-    clipboard.restore();
-  }
+  await flushIdentityLinkResolution();
+  expect(item(ORG_MANAGER_LABELS.openRosterEntryAction)).not.toBeNull();
+  expect(item(COPY_IDENTITY_LINK_LABEL)).toBeNull();
 });

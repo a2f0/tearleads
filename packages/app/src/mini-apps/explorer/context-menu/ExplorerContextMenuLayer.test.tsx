@@ -1,15 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import {
-  cleanup,
   fireEvent,
   type RenderResult,
   render,
   waitFor,
 } from "@testing-library/react";
-import {
-  flushIdentityLinkResolution,
-  mockClipboardWrites,
-} from "../../../../test/helpers/identity/identityLinkResolverTestKit";
+import { recordClipboardWrites } from "../../../../test/helpers/clipboard";
+import { flushIdentityLinkResolution } from "../../../../test/helpers/identity/identityLinkResolverTestKit";
+import { undoAfterEach } from "../../../../test/helpers/undoAfterEach";
 import { COPY_IDENTITY_LINK_LABEL } from "../../../components/identity/CopyIdentityLinkMenuItem";
 import { EXPLORER_LABELS } from "../labels";
 import type { ExplorerContextMenuState } from "./ExplorerContextMenu";
@@ -18,10 +16,8 @@ import {
   rootNode,
 } from "./ExplorerContextMenuLayer.testUtils";
 
-afterEach(() => {
-  cleanup();
-  globalThis.localStorage.clear();
-});
+const restores = undoAfterEach();
+afterEach(() => globalThis.localStorage.clear());
 
 const documentContextMenu: ExplorerContextMenuState = {
   id: {
@@ -336,25 +332,21 @@ test("document context menu purges the selected document forever", async () => {
 const ADA_LINK = "https://app.example.test/app/contacts/import/ada";
 
 test("contact document context menu copies a verified contact's identity link", async () => {
-  const clipboard = mockClipboardWrites();
-  try {
-    const view = render(
-      <ExplorerContextMenuLayerHarness
-        contextMenu={documentContextMenu}
-        contextMenuContactUserId="ada-user"
-        identityLinks={{ "ada-user": ADA_LINK }}
-      />,
-    );
+  const copied = recordClipboardWrites(restores);
+  const view = render(
+    <ExplorerContextMenuLayerHarness
+      contextMenu={documentContextMenu}
+      contextMenuContactUserId="ada-user"
+      identityLinks={{ "ada-user": ADA_LINK }}
+    />,
+  );
 
-    fireEvent.click(
-      await view.findByRole("button", { name: COPY_IDENTITY_LINK_LABEL }),
-    );
+  fireEvent.click(
+    await view.findByRole("button", { name: COPY_IDENTITY_LINK_LABEL }),
+  );
 
-    expect(clipboard.writes).toEqual([ADA_LINK]);
-    expectHiddenButtons(view, [COPY_IDENTITY_LINK_LABEL]);
-  } finally {
-    clipboard.restore();
-  }
+  expect(copied).toEqual([ADA_LINK]);
+  expectHiddenButtons(view, [COPY_IDENTITY_LINK_LABEL]);
 });
 
 for (const [name, userId] of [
@@ -362,23 +354,19 @@ for (const [name, userId] of [
   ["a contact no link verified", "grace-user"],
 ] as const) {
   test(`document context menu omits the identity link for ${name}`, async () => {
-    const clipboard = mockClipboardWrites();
-    try {
-      const view = render(
-        <ExplorerContextMenuLayerHarness
-          contextMenu={documentContextMenu}
-          contextMenuContactUserId={userId}
-          identityLinks={{ "ada-user": ADA_LINK }}
-        />,
-      );
+    recordClipboardWrites(restores);
+    const view = render(
+      <ExplorerContextMenuLayerHarness
+        contextMenu={documentContextMenu}
+        contextMenuContactUserId={userId}
+        identityLinks={{ "ada-user": ADA_LINK }}
+      />,
+    );
 
-      await flushIdentityLinkResolution();
-      expect(buttonLabels(view)).toEqual([
-        EXPLORER_LABELS.documentInfoGetInfoAction,
-        EXPLORER_LABELS.addToFavoritesAction,
-      ]);
-    } finally {
-      clipboard.restore();
-    }
+    await flushIdentityLinkResolution();
+    expect(buttonLabels(view)).toEqual([
+      EXPLORER_LABELS.documentInfoGetInfoAction,
+      EXPLORER_LABELS.addToFavoritesAction,
+    ]);
   });
 }

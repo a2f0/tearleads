@@ -3,7 +3,7 @@
 //! [`crate::sync::steps::attach::step_attach_upload::UploadPendingAttachmentsStep`].
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpHeader, HttpMethod, HttpRequest};
+use tearleads_client::ports::{HttpMethod, HttpRequest};
 use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, give_up_pending_attachment, pending_attachment_matches,
 };
@@ -15,17 +15,15 @@ use crate::crdt::document_shape::list_document_attachments;
 use crate::crdt::encode_version_vector;
 
 use crate::sync::attachments::{
-    AttachmentAccessMaterial, AttachmentEventSigner, BindEnvelopeInput, BlobEncryptionPlan,
-    MAX_MULTIPART_BLOB_PART_BYTES, MAX_MULTIPART_FIRST_PARTS, MultipartPartUploadGrantWire,
-    MultipartStageStatusWire, PreparedBindEnvelope, VerifiedDocumentBindVersion,
-    build_signed_bind_envelope, ensure_persisted_upload_identity, is_part_grant_fresh,
-    prepare_blob_encryption, prepare_first_stage_parts,
+    AttachmentAccessMaterial, BindEnvelopeInput, BlobEncryptionPlan, MultipartPartUploadGrantWire,
+    MultipartStageStatusWire, PartUpload, PreparedBindEnvelope, STAGES_PATH, StagePartCache,
+    VerifiedDocumentBindVersion, bind_path, build_signed_bind_envelope,
+    ensure_persisted_upload_identity, insert_document_version, open_stage_body, part_number,
+    part_put_headers, prepare_blob_encryption, stage_path,
 };
 use crate::sync::documents::document_pull::read_sendable_processed_cursor;
 use crate::sync::documents::document_write::random_uuid_v4;
 use crate::sync::documents::tail_settlement::reconstruct_document_from_storage;
-use crate::sync::keys::crypto_blobs::md5_base64;
-use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps};
 use crate::sync::{SyncError, hex_lower, validate_path_segment};
 
@@ -37,10 +35,8 @@ pub(in crate::sync) struct ActiveAttachmentUpload {
     pub(in crate::sync) content_key: Zeroizing<[u8; 32]>,
     pub(in crate::sync) plan: BlobEncryptionPlan,
     pub(in crate::sync) initial_ver: VerifiedDocumentBindVersion,
-    pub(in crate::sync) prepared_first_parts: Vec<(u32, Vec<u8>, String)>,
-    pub(in crate::sync) last_encrypted_chunk: Option<(u32, Vec<u8>)>,
+    pub(in crate::sync) parts: StagePartCache,
     pub(in crate::sync) stage: Option<MultipartStageStatusWire>,
-    pub(in crate::sync) uploaded_by_num: Vec<(u32, usize)>,
     pub(in crate::sync) next_part_idx: usize,
     pub(in crate::sync) binding_id: Option<String>,
     pub(in crate::sync) access: AttachmentAccessMaterial,
@@ -138,17 +134,6 @@ pub(in crate::sync) fn build_list_attachments_request<P: StepPorts>(
     )
 }
 
-pub(in crate::sync) fn attachment_event_signer(
-    author: &ContainerMutationAuthor,
-) -> AttachmentEventSigner<'_> {
-    AttachmentEventSigner {
-        signer_user_id: &author.signer_user_id,
-        signer_device_id: &author.signer_device_id,
-        signer_public_key: &author.signer_public_key,
-        signer_secret_key: &author.signer_secret_key,
-    }
-}
-
 pub(in crate::sync) enum UploadKind {
     Pending(Option<String>),
     Repair(String),
@@ -173,10 +158,8 @@ pub(in crate::sync) fn build_active_upload(
         content_key,
         plan,
         initial_ver,
-        prepared_first_parts: Vec::new(),
-        last_encrypted_chunk: None,
+        parts: StagePartCache::default(),
         stage: None,
-        uploaded_by_num: Vec::new(),
         next_part_idx: 0,
         binding_id: None,
         access: access.clone(),
@@ -241,13 +224,10 @@ pub(in crate::sync) fn prepare_pending_upload_start<P: StepPorts>(
         access,
     );
     if let Some(sid) = resume_stage_id {
-        validate_path_segment(&sid, "stageId")?;
-        let req = deps.env.build_json_request(
-            HttpMethod::Get,
-            &format!("/blobs/stages/multipart/{sid}"),
-            None,
-            true,
-        )?;
+        let path = stage_path(&sid)?;
+        let req = deps
+            .env
+            .build_json_request(HttpMethod::Get, &path, None, true)?;
         return Ok(PreparedStageStart::ResumeStage {
             active,
             resume_stage_id: sid,
@@ -270,45 +250,14 @@ pub(in crate::sync) fn build_initiate_stage_request<P: StepPorts>(
     deps: &StepRuntimeDeps<'_, P>,
     mut active: Box<ActiveAttachmentUpload>,
 ) -> Result<PreparedStageStart, SyncError> {
-    let first_count = active.plan.layout.part_count.min(MAX_MULTIPART_FIRST_PARTS);
-    if first_count == 0 {
-        return Err(SyncError::Protocol(format!(
-            "multipart stage initiation requires 1..={MAX_MULTIPART_FIRST_PARTS} firstParts"
-        )));
-    }
-    let first_reqs = {
-        let source = SliceBlobSource(&active.raw_plain);
-        prepare_first_stage_parts(
-            deps.crypto,
-            &active.plan,
-            &source,
-            first_count,
-            &mut active.prepared_first_parts,
-            &mut active.last_encrypted_chunk,
-        )?
-    };
-    let parts_json: Vec<Value> = first_reqs
-        .iter()
-        .map(|p| {
-            crate::json_obj! {
-                "partNumber": p.part_number,
-                "byteLength": p.byte_length,
-                "contentMd5": &p.content_md5,
-            }
-        })
-        .collect();
-    let req_body = crate::json_obj! {
-        "organizationId": &active.plan.organization_id,
-        "byteLength": active.plan.encrypted_byte_length,
-        "sha256": &active.plan.encrypted_sha256,
-        "firstParts": parts_json,
-    };
-    let req = deps.env.build_json_request(
-        HttpMethod::Post,
-        "/blobs/stages/multipart",
-        Some(&req_body),
-        true,
-    )?;
+    let source = SliceBlobSource(&active.raw_plain);
+    let first_parts = active
+        .parts
+        .encrypt_first_parts(deps.crypto, &active.plan, &source)?;
+    let body = open_stage_body(&active.plan, &first_parts)?;
+    let req = deps
+        .env
+        .build_json_request(HttpMethod::Post, STAGES_PATH, Some(&body), true)?;
     Ok(PreparedStageStart::InitiateStage { active, req })
 }
 
@@ -329,68 +278,33 @@ pub(in crate::sync) fn prepare_next_part_action<P: StepPorts>(
     deps: &StepRuntimeDeps<'_, P>,
     active: &mut ActiveAttachmentUpload,
 ) -> Result<NextPartAction, SyncError> {
-    let part_count = active.plan.layout.part_count;
-    while active.next_part_idx < part_count {
-        let part_idx = active.next_part_idx;
-        let part_num = u32::try_from(part_idx + 1).unwrap_or(1);
-        let expected_len = active.plan.layout.part_byte_length(part_idx)?;
-        if active
-            .uploaded_by_num
-            .iter()
-            .any(|&(n, len)| n == part_num && len == expected_len)
-        {
-            active.next_part_idx = part_idx.saturating_add(1);
+    let stage = active
+        .stage
+        .as_ref()
+        .ok_or_else(|| SyncError::protocol("missing active stage"))?;
+    while active.next_part_idx < active.plan.layout.part_count {
+        let index = active.next_part_idx;
+        let part_num = part_number(index);
+        if stage.has_part(part_num, active.plan.layout.part_byte_length(index)?) {
+            active.next_part_idx = index.saturating_add(1);
             continue;
         }
-        let (part_bytes, md5) = if let Some(pos) = active
-            .prepared_first_parts
-            .iter()
-            .position(|(n, _, _)| *n == part_num)
-        {
-            let (_, bytes, md5) = active.prepared_first_parts.swap_remove(pos);
-            (bytes, md5)
-        } else {
-            let source = SliceBlobSource(&active.raw_plain);
-            let bytes = active.plan.encrypt_transport_part_cached(
-                deps.crypto,
-                &source,
-                part_idx,
-                &mut active.last_encrypted_chunk,
-            )?;
-            let md5 = md5_base64(&bytes);
-            (bytes, md5)
+        let source = SliceBlobSource(&active.raw_plain);
+        let (part_bytes, md5) =
+            active
+                .parts
+                .take_part(deps.crypto, &active.plan, &source, index)?;
+        let part = PartUpload {
+            stage,
+            part_number: part_num,
+            byte_length: part_bytes.len(),
+            content_md5: &md5,
         };
-        let stage = active
-            .stage
-            .as_ref()
-            .ok_or_else(|| SyncError::protocol("missing active stage"))?;
-        if let Some(pre_grant) = stage
-            .initial_part_grants
-            .iter()
-            .find(|g| g.part_number == part_num)
-            && pre_grant.byte_length == part_bytes.len()
-            && pre_grant.content_md5 == md5
-            && is_part_grant_fresh(pre_grant, deps.env.now_ms)
-        {
-            let req = build_part_put_request(deps, pre_grant, part_bytes)?;
+        if let Some(grant) = part.early_grant(deps.env.now_ms) {
+            let req = build_part_put_request(deps, grant, part_bytes)?;
             return Ok(NextPartAction::PutPart { req });
         }
-        validate_path_segment(&stage.stage_id, "stageId")?;
-        if part_num == 0
-            || part_bytes.is_empty()
-            || part_bytes.len() > MAX_MULTIPART_BLOB_PART_BYTES
-        {
-            return Err(SyncError::protocol("invalid multipart part parameters"));
-        }
-        let path = format!(
-            "/blobs/stages/multipart/{}/parts/{part_num}/upload",
-            stage.stage_id
-        );
-        let body = crate::json_obj! {
-            "uploadId": &stage.upload_id,
-            "byteLength": part_bytes.len(),
-            "contentMd5": &md5,
-        };
+        let (path, body) = part.grant_request()?;
         let req = deps
             .env
             .build_json_request(HttpMethod::Post, &path, Some(&body), true)?;
@@ -409,17 +323,9 @@ pub(in crate::sync) fn build_part_put_request<P: StepPorts>(
     grant: &MultipartPartUploadGrantWire,
     part_bytes: Vec<u8>,
 ) -> Result<HttpRequest, SyncError> {
-    if part_bytes.len() != grant.byte_length {
-        return Err(SyncError::protocol("multipart part byte length mismatch"));
-    }
-    deps.env.build_put_raw_absolute(
-        &grant.signed_url,
-        &[HttpHeader {
-            name: "Content-MD5".to_owned(),
-            value: grant.content_md5.clone(),
-        }],
-        part_bytes,
-    )
+    let headers = part_put_headers(grant, &part_bytes)?;
+    deps.env
+        .build_put_raw_absolute(&grant.signed_url, &headers, part_bytes)
 }
 
 pub(in crate::sync) fn build_signed_bind_http_request<P: StepPorts>(
@@ -445,11 +351,10 @@ pub(in crate::sync) fn build_signed_bind_http_request<P: StepPorts>(
         .map(|s| s.stage_id.clone())
         .ok_or_else(|| SyncError::protocol("missing stage_id before bind"))?;
     let event_id = random_uuid_v4(deps.rng)?;
-    let signer = attachment_event_signer(deps.exec.author());
     let prepared = build_signed_bind_envelope(
         deps.rng,
         &BindEnvelopeInput {
-            signer: &signer,
+            signer: &deps.exec.author().into(),
             access: &active.access,
             plan: &active.plan,
             content_key: &active.content_key,
@@ -462,24 +367,16 @@ pub(in crate::sync) fn build_signed_bind_http_request<P: StepPorts>(
             signed_at: deps.env.now_iso,
         },
     )?;
-    let mut req_map = prepared.base_body.clone();
-    req_map.insert(
-        "documentVersionVector".to_owned(),
-        Value::String(active.initial_ver.document_version_vector.clone()),
+    let path = bind_path(&active.plan.blob_id)?;
+    let mut request = prepared.base_body.clone();
+    insert_document_version(
+        &mut request,
+        &active.initial_ver.document_version_vector,
+        active.initial_ver.processed_through_update_id.as_deref(),
     );
-    if let Some(ref cursor) = active.initial_ver.processed_through_update_id {
-        req_map.insert(
-            "processedThroughUpdateId".to_owned(),
-            Value::String(cursor.clone()),
-        );
-    }
-    validate_path_segment(&active.plan.blob_id, "blobId")?;
-    let body_val = Value::Object(req_map);
-    let req = deps.env.build_json_request(
-        HttpMethod::Post,
-        &format!("/blobs/{}/attachment-bindings", active.plan.blob_id),
-        Some(&body_val),
-        true,
-    )?;
+    let body = Value::Object(request);
+    let req = deps
+        .env
+        .build_json_request(HttpMethod::Post, &path, Some(&body), true)?;
     Ok((req, prepared))
 }

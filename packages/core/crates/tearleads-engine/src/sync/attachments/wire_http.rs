@@ -1,173 +1,66 @@
 //! HTTP transport helpers for attachment staging, bind/detach, listing, and download.
 
 use serde_json::Value;
-use tearleads_client::ports::{ClockPort, HttpHeader, HttpPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_core::hash::sha256_bytes;
 
 use super::super::error::find_header;
 use super::super::http::SyncHttpClient;
 use super::super::{SyncError, hex_lower, validate_path_segment};
-use super::parts::MAX_MULTIPART_BLOB_PART_BYTES;
-use super::wire_parse::{
-    parse_attachment_summary, parse_download_descriptor, parse_multipart_stage, parse_part_grant,
-    req_str,
+use super::envelope::BlobEncryptionPlan;
+use super::requests_wire::{
+    PartUpload, STAGES_PATH, assert_part_stored, bind_path, detach_path, open_stage_body,
+    part_put_headers, read_opened_stage, read_resumed_stage, stage_path,
 };
+use super::wire_parse::{parse_document_attachments_list, parse_download_descriptor};
 use super::wire_types::{
-    BlobAttachmentBindAck, BlobAttachmentDetachAck, BlobAttachmentSummaryWire,
-    BlobDownloadDescriptorWire, BlobDownloadSourceWire, MAX_MULTIPART_FIRST_PARTS,
-    MultipartFirstPartRequest, MultipartPartUploadGrantWire, MultipartStageStatusWire,
+    BlobAttachmentBindAck, BlobAttachmentSummaryWire, BlobDownloadDescriptorWire,
+    BlobDownloadSourceWire, MultipartFirstPartRequest, MultipartPartUploadGrantWire,
+    MultipartStageStatusWire,
 };
+use crate::sync::transport::fields_parse::{opt_string, req_epoch, req_str};
 
-/// Calls `POST /blobs/stages/multipart` and validates echoed organization, size, and SHA-256.
-///
-/// # Errors
-/// Returns [`SyncError`] on invalid request, HTTP failure, or response mismatch.
-pub fn initiate_multipart_blob_stage<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+/// Calls `POST /blobs/stages/multipart`.
+pub(super) fn open_stage<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     client: &mut SyncHttpClient<'_, H, K>,
-    organization_id: &str,
-    byte_length: u64,
-    sha256: &str,
+    plan: &BlobEncryptionPlan,
     first_parts: &[MultipartFirstPartRequest],
 ) -> Result<MultipartStageStatusWire, SyncError> {
-    if first_parts.is_empty() || first_parts.len() > MAX_MULTIPART_FIRST_PARTS {
-        return Err(SyncError::Protocol(format!(
-            "multipart stage initiation requires 1..={MAX_MULTIPART_FIRST_PARTS} firstParts"
-        )));
-    }
-    let parts_json: Vec<Value> = first_parts
-        .iter()
-        .map(|p| {
-            crate::json_obj! {
-                "partNumber": p.part_number,
-                "byteLength": p.byte_length,
-                "contentMd5": &p.content_md5,
-            }
-        })
-        .collect();
-    let resp = client.post_json(
-        "/blobs/stages/multipart",
-        Some(&crate::json_obj! {
-            "organizationId": organization_id,
-            "byteLength": byte_length,
-            "sha256": sha256,
-            "firstParts": parts_json,
-        }),
-        true,
-    )?;
-    let stage = parse_multipart_stage(&resp, false)?;
-    if stage.organization_id != organization_id
-        || stage.byte_length != byte_length
-        || stage.sha256 != sha256
-    {
-        return Err(SyncError::protocol(
-            "multipart blob stage initiation response disagrees with request",
-        ));
-    }
-    Ok(stage)
+    let body = open_stage_body(plan, first_parts)?;
+    read_opened_stage(&client.post_json(STAGES_PATH, Some(&body), true)?, plan)
 }
 
-/// Calls `GET /blobs/stages/multipart/{stageId}` and validates echoed stage identity and bytes.
-///
-/// # Errors
-/// Returns [`SyncError`] on HTTP failure or mismatch.
-pub fn get_multipart_blob_stage<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+/// Calls `GET /blobs/stages/multipart/{stageId}`.
+pub(super) fn resume_stage<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     client: &mut SyncHttpClient<'_, H, K>,
     stage_id: &str,
-    expected_org_id: &str,
-    expected_byte_length: u64,
-    expected_sha256: &str,
+    plan: &BlobEncryptionPlan,
 ) -> Result<MultipartStageStatusWire, SyncError> {
-    validate_path_segment(stage_id, "stageId")?;
-    let resp = client.get_json(&format!("/blobs/stages/multipart/{stage_id}"), true)?;
-    let stage = parse_multipart_stage(&resp, true)?;
-    if stage.stage_id != stage_id
-        || stage.organization_id != expected_org_id
-        || stage.byte_length != expected_byte_length
-        || stage.sha256 != expected_sha256
-    {
-        return Err(SyncError::protocol(
-            "multipart blob resume stage response disagrees with persisted metadata",
-        ));
-    }
-    Ok(stage)
+    let resp = client.get_json(&stage_path(stage_id)?, true)?;
+    read_resumed_stage(&resp, stage_id, plan)
 }
 
-/// Calls `POST /blobs/stages/multipart/{stageId}/parts/{partNumber}/upload` to mint a signed URL.
-///
-/// # Errors
-/// Returns [`SyncError`] on invalid bounds, HTTP failure, or echoed-field mismatch.
-pub fn request_multipart_part_upload_grant<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+/// Calls `POST /blobs/stages/multipart/{stageId}/parts/{partNumber}/upload`.
+pub(super) fn request_part_grant<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     client: &mut SyncHttpClient<'_, H, K>,
-    stage_id: &str,
-    upload_id: &str,
-    part_number: u32,
-    byte_length: usize,
-    content_md5: &str,
+    part: &PartUpload<'_>,
 ) -> Result<MultipartPartUploadGrantWire, SyncError> {
-    validate_path_segment(stage_id, "stageId")?;
-    if part_number == 0 || byte_length == 0 || byte_length > MAX_MULTIPART_BLOB_PART_BYTES {
-        return Err(SyncError::protocol("invalid multipart part parameters"));
-    }
-    let path = format!("/blobs/stages/multipart/{stage_id}/parts/{part_number}/upload");
-    let resp = client.post_json(
-        &path,
-        Some(&crate::json_obj! {
-            "uploadId": upload_id,
-            "byteLength": byte_length,
-            "contentMd5": content_md5,
-        }),
-        true,
-    )?;
-    if resp.get("stageId").and_then(Value::as_str) != Some(stage_id)
-        || resp.get("uploadId").and_then(Value::as_str) != Some(upload_id)
-    {
-        return Err(SyncError::protocol(
-            "part upload grant stage/upload mismatch",
-        ));
-    }
-    let grant = parse_part_grant(&resp)?;
-    if grant.part_number != part_number
-        || grant.byte_length != byte_length
-        || grant.content_md5 != content_md5
-    {
-        return Err(SyncError::protocol("part upload grant metadata mismatch"));
-    }
-    Ok(grant)
+    let (path, body) = part.grant_request()?;
+    part.read_grant(&client.post_json(&path, Some(&body), true)?)
 }
 
-/// Uploads one encrypted part directly to the presigned object-store URL with
-/// `Content-MD5` and WITHOUT attaching any Tearleads Bearer credential.
-///
-/// # Errors
-/// Returns [`SyncError`] on HTTP failure or missing `ETag` response header.
-pub fn upload_multipart_part_to_signed_url<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+/// Sends an encrypted part to the object store, without the bearer token.
+pub(super) fn put_part<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     client: &mut SyncHttpClient<'_, H, K>,
     grant: &MultipartPartUploadGrantWire,
-    part_bytes: Vec<u8>,
-) -> Result<String, SyncError> {
-    if part_bytes.len() != grant.byte_length {
-        return Err(SyncError::protocol("multipart part byte length mismatch"));
-    }
-    let resp = client.put_raw_absolute(
-        &grant.signed_url,
-        &[HttpHeader {
-            name: "Content-MD5".to_owned(),
-            value: grant.content_md5.clone(),
-        }],
-        part_bytes,
-    )?;
-    find_header(&resp.headers, "etag")
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| SyncError::protocol("signed part PUT response missing ETag"))
+    part: Vec<u8>,
+) -> Result<(), SyncError> {
+    let headers = part_put_headers(grant, &part)?;
+    assert_part_stored(&client.put_raw_absolute(&grant.signed_url, &headers, part)?)
 }
 
 /// Calls `POST /blobs/{blobId}/attachment-bindings` and parses the hash-only ack.
-///
-/// # Errors
-/// Returns [`SyncError`] on HTTP error or malformed ack.
-pub fn post_blob_attachment_bind<
+pub(super) fn post_blob_attachment_bind<
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
@@ -177,103 +70,67 @@ pub fn post_blob_attachment_bind<
     blob_id: &str,
     request_body: &Value,
 ) -> Result<BlobAttachmentBindAck, SyncError> {
-    validate_path_segment(blob_id, "blobId")?;
-    let resp = client.post_json_verified(
-        storage,
-        &format!("/blobs/{blob_id}/attachment-bindings"),
-        Some(request_body),
-        true,
-    )?;
+    let path = bind_path(blob_id)?;
+    let resp = client.post_json_verified(storage, &path, Some(request_body), true)?;
     parse_blob_attachment_bind_ack(&resp)
 }
 
 pub(crate) fn parse_blob_attachment_bind_ack(
     resp: &Value,
 ) -> Result<BlobAttachmentBindAck, SyncError> {
-    let obj = resp
-        .as_object()
-        .ok_or_else(|| SyncError::protocol("bind ack must be object"))?;
-    let ep_u64 = obj
-        .get("contentKeyEpoch")
-        .and_then(Value::as_u64)
-        .filter(|&e| e >= 1)
-        .ok_or_else(|| SyncError::protocol("bind ack missing contentKeyEpoch"))?;
+    let text = |field| req_str(resp, field, "bind ack").map(str::to_owned);
     Ok(BlobAttachmentBindAck {
-        binding_id: req_str(obj, "bindingId")?.to_owned(),
-        blob_id: req_str(obj, "blobId")?.to_owned(),
-        document_id: req_str(obj, "documentId")?.to_owned(),
-        slot_id: req_str(obj, "slotId")?.to_owned(),
-        previous_binding_id: obj
-            .get("previousBindingId")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        document_manifest_hash: req_str(obj, "documentManifestHash")?.to_owned(),
-        blob_access_manifest_hash: req_str(obj, "blobAccessManifestHash")?.to_owned(),
-        blob_key_target_hash: req_str(obj, "blobKeyTargetHash")?.to_owned(),
-        content_key_epoch: u32::try_from(ep_u64)
-            .map_err(|_| SyncError::protocol("bind ack epoch exceeds u32"))?,
-        event_hash: req_str(obj, "eventHash")?.to_owned(),
-        write_header_hash: req_str(obj, "writeHeaderHash")?.to_owned(),
-        document_sync: obj.get("documentSync").cloned(),
+        binding_id: text("bindingId")?,
+        blob_id: text("blobId")?,
+        document_id: text("documentId")?,
+        slot_id: text("slotId")?,
+        previous_binding_id: opt_string(resp, "previousBindingId"),
+        document_manifest_hash: text("documentManifestHash")?,
+        blob_access_manifest_hash: text("blobAccessManifestHash")?,
+        blob_key_target_hash: text("blobKeyTargetHash")?,
+        content_key_epoch: req_epoch(resp, "contentKeyEpoch", "bind ack")?,
+        event_hash: text("eventHash")?,
+        write_header_hash: text("writeHeaderHash")?,
+        document_sync: resp.get("documentSync").cloned(),
     })
 }
 
-/// Calls `POST /blobs/{blobId}/attachment-bindings/{bindingId}/detach` and validates echoed IDs.
-///
-/// # Errors
-/// Returns [`SyncError`] on HTTP failure or echoed-field mismatch.
-pub fn post_blob_attachment_detach<
+/// Calls `POST /blobs/{blobId}/attachment-bindings/{bindingId}/detach`.
+pub(super) fn post_blob_attachment_detach<
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 >(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
-    blob_id: &str,
-    binding_id: &str,
-    expected_document_id: &str,
-    expected_slot_id: &str,
+    binding: &BlobAttachmentSummaryWire,
+    document_id: &str,
     request_body: &Value,
-) -> Result<BlobAttachmentDetachAck, SyncError> {
-    validate_path_segment(blob_id, "blobId")?;
-    validate_path_segment(binding_id, "bindingId")?;
-    let path = format!("/blobs/{blob_id}/attachment-bindings/{binding_id}/detach");
+) -> Result<(), SyncError> {
+    let path = detach_path(binding)?;
     let resp = client.post_json_verified(storage, &path, Some(request_body), true)?;
-    verify_blob_attachment_detach_ack(
-        &resp,
-        blob_id,
-        binding_id,
-        expected_document_id,
-        expected_slot_id,
-    )
+    verify_blob_attachment_detach_ack(&resp, binding, document_id)
 }
 
+/// The answer to a detach has to name the `binding` of `document_id` that was detached.
 pub(crate) fn verify_blob_attachment_detach_ack(
     resp: &Value,
-    blob_id: &str,
-    binding_id: &str,
-    expected_document_id: &str,
-    expected_slot_id: &str,
-) -> Result<BlobAttachmentDetachAck, SyncError> {
-    let obj = resp
-        .as_object()
-        .ok_or_else(|| SyncError::protocol("detach ack must be object"))?;
-    let ack = BlobAttachmentDetachAck {
-        binding_id: req_str(obj, "bindingId")?.to_owned(),
-        blob_id: req_str(obj, "blobId")?.to_owned(),
-        document_id: req_str(obj, "documentId")?.to_owned(),
-        slot_id: req_str(obj, "slotId")?.to_owned(),
-    };
-    if ack.binding_id != binding_id
-        || ack.blob_id != blob_id
-        || ack.document_id != expected_document_id
-        || ack.slot_id != expected_slot_id
-    {
-        return Err(SyncError::protocol(
-            "attachment detach response did not match request",
-        ));
+    binding: &BlobAttachmentSummaryWire,
+    document_id: &str,
+) -> Result<(), SyncError> {
+    for (field, expected) in [
+        ("bindingId", binding.binding_id.as_str()),
+        ("blobId", &binding.blob_id),
+        ("documentId", document_id),
+        ("slotId", &binding.slot_id),
+    ] {
+        if resp.get(field).and_then(Value::as_str) != Some(expected) {
+            return Err(SyncError::protocol(
+                "attachment detach response did not match request",
+            ));
+        }
     }
-    Ok(ack)
+    Ok(())
 }
 
 /// Calls `GET /documents/{documentId}/attachments`, refilling omitted
@@ -298,33 +155,6 @@ pub fn list_document_attachments<
         true,
     )?;
     parse_document_attachments_list(&resp)
-}
-
-pub(crate) fn parse_document_attachments_list(
-    resp: &Value,
-) -> Result<Vec<BlobAttachmentSummaryWire>, SyncError> {
-    let arr = resp
-        .as_object()
-        .and_then(|obj| obj.get("attachments"))
-        .and_then(Value::as_array)
-        .ok_or_else(|| {
-            SyncError::protocol(
-                "document attachments response must be object with attachments array",
-            )
-        })?;
-    let mut out = Vec::with_capacity(arr.len());
-    let mut seen_slots = tearleads_core::canonical::StringSet::new();
-    for entry in arr {
-        let item = parse_attachment_summary(entry)?;
-        if !seen_slots.insert(item.slot_id.clone()) {
-            return Err(SyncError::Protocol(format!(
-                "duplicate slotId '{}' in document attachments response",
-                item.slot_id
-            )));
-        }
-        out.push(item);
-    }
-    Ok(out)
 }
 
 /// Calls `GET /blobs/{blobId}/download` and fetches raw encrypted blob bytes

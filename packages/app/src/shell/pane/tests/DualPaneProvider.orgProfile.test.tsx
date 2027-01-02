@@ -7,7 +7,6 @@ import {
   interact,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import {
-  openOrgManagerAndExpectOrganizationName,
   provisionPrimaryPane,
   recoverSecondaryPaneFromPrimary,
 } from "../../../../test/helpers/dual-pane/dualPaneScenarioKit";
@@ -77,17 +76,10 @@ test(
     await renameOrganization(primaryPane, RENAMED_ORGANIZATION_NAME);
 
     await recoverSecondaryPaneFromPrimary({
-      errorMessage: "Secondary pane did not restore the primary identity.",
+      organizationName: RENAMED_ORGANIZATION_NAME,
       primaryPane,
       primaryUserId,
       secondaryPane,
-    });
-
-    await openOrgManagerAndExpectOrganizationName({
-      errorMessage:
-        "Recovered session did not resolve the organization name in the switcher.",
-      organizationName: RENAMED_ORGANIZATION_NAME,
-      pane: secondaryPane,
     });
   },
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,

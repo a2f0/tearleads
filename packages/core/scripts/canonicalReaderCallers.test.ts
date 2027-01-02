@@ -25,8 +25,6 @@ const REFUSE_NUMBERS = [
 const READ_WRITTEN_TEXT = [
   "tearleads-engine/src/admin/policy_journal.rs",
   "tearleads-engine/src/admin/policy_journal_codec.rs",
-  "tearleads-engine/src/auth/register_containers.rs",
-  "tearleads-engine/src/sync/attachments/sign.rs",
   "tearleads-engine/src/sync/attachments/verify_anchor.rs",
   "tearleads-engine/src/sync/mutations/author.rs",
   "tearleads-engine/src/sync/mutations/verify/projection_verify_parse.rs",

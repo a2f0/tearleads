@@ -22,7 +22,7 @@ use crate::test_support::{AttachmentTestFixture, TestRng, staged_pending_attachm
 
 use crate::sync::SyncError;
 use crate::sync::attachments::{
-    AttachmentAccessMaterial, BlobEncryptionPlan, MultipartStageStatusWire,
+    AttachmentAccessMaterial, BlobEncryptionPlan, MultipartStageStatusWire, StagePartCache,
     VerifiedDocumentBindVersion, prepare_blob_encryption,
 };
 use crate::sync::hex_lower;
@@ -68,9 +68,7 @@ pub(in crate::sync) fn upload_in_progress(
             document_version_vector: String::new(),
             processed_through_update_id: None,
         },
-        prepared_first_parts: Vec::new(),
-        last_encrypted_chunk: None,
-        uploaded_by_num: Vec::new(),
+        parts: StagePartCache::default(),
         next_part_idx: 0,
         binding_id: None,
         staged_org_id: access.organization_id.clone(),

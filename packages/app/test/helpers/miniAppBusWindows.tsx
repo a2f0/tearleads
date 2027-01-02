@@ -4,8 +4,9 @@ import {
   WindowStateProvider,
 } from "@tearleads/windowing";
 import { fireEvent, render } from "@testing-library/react";
-import type { ComponentType } from "react";
+import type { ComponentType, PropsWithChildren } from "react";
 import { MiniAppBusProvider } from "../../src/mini-apps/shared/bus/bus";
+import type { MiniAppDefinition, MiniAppId } from "../../src/mini-apps/types";
 import { AppNavigationTestProvider } from "./appNavigationTestProvider";
 import { createMiniApps } from "./miniAppBusFixtures";
 
@@ -14,6 +15,25 @@ function OpenWindows() {
   return windows.map((entry) => (
     <MiniAppWindow key={entry.id} windowId={entry.id} />
   ));
+}
+
+/** A desktop where `children` can message `apps`, each opened in a window. */
+export function MiniAppBusDesktop({
+  apps,
+  children,
+}: PropsWithChildren<{
+  apps: Readonly<Record<MiniAppId, MiniAppDefinition>>;
+}>) {
+  return (
+    <WindowStateProvider>
+      <AppNavigationTestProvider mode="windowed" launcher={{ apps }}>
+        <MiniAppBusProvider>
+          {children}
+          <OpenWindows />
+        </MiniAppBusProvider>
+      </AppNavigationTestProvider>
+    </WindowStateProvider>
+  );
 }
 
 /**
@@ -32,17 +52,9 @@ export function sendToOrgManager(
     );
   }
   const view = render(
-    <WindowStateProvider>
-      <AppNavigationTestProvider
-        mode="windowed"
-        launcher={{ apps: createMiniApps(OrgManager) }}
-      >
-        <MiniAppBusProvider>
-          <SendButton />
-          <OpenWindows />
-        </MiniAppBusProvider>
-      </AppNavigationTestProvider>
-    </WindowStateProvider>,
+    <MiniAppBusDesktop apps={createMiniApps(OrgManager)}>
+      <SendButton />
+    </MiniAppBusDesktop>,
   );
   fireEvent.click(view.getByRole("button", { name: "Send" }));
 }
