@@ -38,6 +38,7 @@ import type {
   EngineSliceView,
   EngineTransport,
 } from "./engineClientTypes";
+import { EngineClosedError } from "./engineClosedError";
 
 const MAX_CACHED_UNSUBSCRIBED_ENTRIES = 256;
 
@@ -81,7 +82,9 @@ class EngineClientImpl implements EngineClient {
           return this.lifecycle.promise;
         }
         if (this.lifecycle.status !== "open") {
-          return Promise.reject(new Error("EngineClient is closed."));
+          return Promise.reject(
+            new EngineClosedError("EngineClient is closed."),
+          );
         }
         // Defer invocation to a microtask so BEGIN_DELETE is applied before
         // deleteDb() runs (handling synchronous throws cleanly).
@@ -144,10 +147,10 @@ class EngineClientImpl implements EngineClient {
 
   private assertActive(): void {
     if (this.lifecycle.status === "deleting") {
-      throw new Error("EngineClient is deleting database.");
+      throw new EngineClosedError("EngineClient is deleting database.");
     }
     if (this.isClosed()) {
-      throw new Error("EngineClient is closed.");
+      throw new EngineClosedError("EngineClient is closed.");
     }
   }
 
@@ -422,7 +425,7 @@ class EngineClientImpl implements EngineClient {
       };
       const result = await this.transport.execute(command);
       if (this.isClosed()) {
-        throw new Error("EngineClient is closed.");
+        throw new EngineClosedError("EngineClient is closed.");
       }
       if (result.kind !== "sliceSnapshot") {
         throw new Error(

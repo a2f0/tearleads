@@ -194,9 +194,10 @@ describe("EngineClient transport guards, post-write kick error isolation, and bl
     const p1 = client.deleteDatabase?.();
     const p2 = client.deleteDatabase?.();
     // Dispatch during in-flight deleteDatabase must fail explicitly.
-    await expect(client.dispatch({ method: "version" })).rejects.toThrow(
-      /EngineClient is deleting database/,
-    );
+    await expect(client.dispatch({ method: "version" })).rejects.toMatchObject({
+      message: "EngineClient is deleting database.",
+      name: "EngineClosedError",
+    });
     // Wait one tick so closeTransportAndDrain completes and enters deleteDatabase callback.
     await new Promise((r) => setTimeout(r, 10));
     expect(purgeCalls).toBe(1);

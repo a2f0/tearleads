@@ -11,37 +11,7 @@ import {
   INITIAL_ENGINE_DOCUMENT_SESSION_STATE,
   transitionEngineDocumentSession,
 } from "@tearleads/client-sdk/engine-workflows";
-import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm";
-
-function makeSessionSnapshot(localId: string): EngineDocumentSessionSnapshot {
-  return {
-    attachments: [],
-    calendarChanged: false,
-    canWrite: true,
-    contactChanged: false,
-    containerId: "c-1",
-    created: false,
-    deferInitialUpdate: false,
-    documentId: null,
-    documentKind: "note",
-    effectiveAccessLevel: "admin",
-    fieldValidationIssues: [],
-    hasPendingLocalWrites: false,
-    icon: null,
-    localId,
-    pendingBaseVersion: "{}",
-    queuedUpdateId: null,
-    relinkedElsewhere: false,
-    rows: [],
-    seedTag: null,
-    structuredFields: {},
-    text: "hello",
-    title: "hello",
-    unsavedLocalEdits: false,
-    versionVector: "{}",
-    writeAccess: "writable",
-  };
-}
+import { makeSessionSnapshot } from "../../../test/helpers/engine/documentSessionSnapshot";
 
 function makeReadyRuntime(): DocumentsRuntime {
   return {

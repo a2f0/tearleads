@@ -1,4 +1,5 @@
 export type { EngineGroupKeyRefusalSummary as GroupKeyRefusal } from "@tearleads/core/engine-wasm";
+export { EngineClosedError, isEngineClosedError } from "../engine";
 export { EngineLostError } from "../sqlite/engine-worker/engineLostError";
 export {
   AccountDeletedError,

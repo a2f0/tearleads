@@ -12,6 +12,7 @@ import {
   enqueueClientWorkflow,
   ensureEngineRootIdentity,
   isDeviceRemovedError,
+  isEngineClosedError,
   isLiveSyncRetryPending,
   isSameRootIdentityKeys,
   type LiveSyncSigner,
@@ -54,20 +55,12 @@ export function clearPendingRetryTimer(refs: LiveSyncRunnerRefs): void {
   }
 }
 
-function isEngineTeardownError(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  return (
-    error.message === "EngineClient is closed." ||
-    error.message === "EngineClient is deleting database."
-  );
-}
-
 function logNonTeardownSyncError(
   refs: LiveSyncRunnerRefs,
   message: string,
   error: unknown,
 ): void {
-  if (!isEngineTeardownError(error)) {
+  if (!isEngineClosedError(error)) {
     refs.logErrorRef.current(message, error);
   }
 }

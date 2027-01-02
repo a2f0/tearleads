@@ -11,7 +11,6 @@ import { isEngineSyncReady } from "../engineSyncStatus";
 /** What the check of a document's files needs from its store. */
 export interface HeldFilesContext {
   readonly client: EngineClient;
-  readonly ensureInitialized: () => Promise<boolean>;
   readonly getDocumentId: () => string | null;
   /** A new one after every sign-out and every later sign-in. */
   readonly getDomainScope: () => DomainScope;
@@ -24,6 +23,7 @@ export interface HeldFilesContext {
   readonly isOnline: () => boolean;
   readonly isSignedIn: () => boolean;
   readonly localId: string;
+  readonly openToShow: () => Promise<boolean>;
   readonly setAttachmentMeta: (
     storageKeys: Readonly<Record<string, string>>,
     statuses: Readonly<Record<string, DocumentAttachmentStatus>>,
@@ -176,7 +176,7 @@ export async function requestLostFiles(ctx: HeldFilesContext): Promise<void> {
 export async function runEngineCheckHeldAttachments(
   ctx: HeldFilesContext,
 ): Promise<void> {
-  if (!(await ctx.ensureInitialized())) return;
+  if (!(await ctx.openToShow())) return;
   const { attachments } = ctx.getSnapshot();
   await checkFiles(
     ctx,

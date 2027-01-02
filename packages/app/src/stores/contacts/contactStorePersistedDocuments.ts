@@ -67,7 +67,7 @@ async function applyPersistedContactDocument(
 
   const store = ensureContactDocumentStore(state, contactId);
   if (isEngineDocumentStore(store)) {
-    void store.ensureInitialized();
+    void store.ensureInitialized({ nothingToLose: true });
   }
   const entry = contactEntryFromDocumentStore(contactId, store);
   if (entry) {

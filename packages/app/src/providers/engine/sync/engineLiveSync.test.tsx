@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import {
+  EngineClosedError,
   INITIAL_ENGINE_LIVE_SYNC_STATE,
   transitionEngineLiveSyncState,
 } from "@tearleads/client-sdk/engine-workflows";
@@ -256,26 +257,33 @@ test("useEngineLiveSync dispatches syncStart, openIdentity, syncInstallCredentia
   view.unmount();
 });
 
-test("useEngineLiveSync retries after a transient syncStart failure and installs credentials once recovered", async () => {
-  const { baseInput, dispatched, loggedErrors } = makeLiveSyncFixture({
-    failFirstStart: true,
-    startRetryBaseDelayMs: 10,
-  });
+test.each([
+  [new Error("transient network glitch"), ["Failed to start Rust engine sync"]],
+  // The engine was closed on purpose.
+  [new EngineClosedError("EngineClient is closed."), []],
+])(
+  "useEngineLiveSync retries after the syncStart failure %p and installs credentials once recovered",
+  async (firstStartError, expectedLog) => {
+    const { baseInput, dispatched, loggedErrors } = makeLiveSyncFixture({
+      firstStartError,
+      startRetryBaseDelayMs: 10,
+    });
 
-  const view = render(<LiveSyncHarness input={baseInput} />);
+    const view = render(<LiveSyncHarness input={baseInput} />);
 
-  await waitFor(() => {
-    expect(dispatched.map((c) => c.method)).toEqual([
-      "syncStart",
-      "syncStart",
-      "openIdentity",
-      "syncInstallCredentials",
-    ]);
-  });
-  expect(loggedErrors).toContain("Failed to start Rust engine sync");
+    await waitFor(() => {
+      expect(dispatched.map((c) => c.method)).toEqual([
+        "syncStart",
+        "syncStart",
+        "openIdentity",
+        "syncInstallCredentials",
+      ]);
+    });
+    expect(loggedErrors).toEqual(expectedLog);
 
-  view.unmount();
-});
+    view.unmount();
+  },
+);
 
 test("useEngineLiveSync uses enrolled device signer on paired seedless installs", async () => {
   const { baseInput, dispatched } = makeLiveSyncFixture({
