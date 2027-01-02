@@ -10,7 +10,7 @@ use crate::host_bridge::HostStoragePort;
 use crate::sync::tests_live_sync::{CTR_ID, DOC_ID, ORG_ID, setup_authed_engine};
 use crate::sync::tests_live_sync_attach::seed_doc_with_pending_attachment;
 use crate::sync::tests_live_sync_fixtures::{
-    build_doc_projection_fixture, deliver_http_json, find_http_effect, sync_step_json,
+    build_doc_projection_fixture, deliver_http_json, expect_post, find_http_effect, sync_step_json,
 };
 
 use super::mock_server::SeedSyncServer;
@@ -45,8 +45,7 @@ fn completed_document_sync_wakes_pending_attachments_unless_refused() {
     );
 
     let s1 = sync_step_json(&host, &mut state);
-    let (r1, _, url1, _) = find_http_effect(&s1).expect("doc projection");
-    assert!(url1.ends_with("/documents/writer-projections/query"));
+    let r1 = expect_post(&s1, "/documents/writer-projections/query");
     let s2 = deliver_http_json(&host, &mut state, r1, 200, &fixture.projection);
     let (r2, _, url2, body2) = find_http_effect(&s2).expect("doc sync");
     assert!(url2.ends_with(&format!("/documents/{DOC_ID}/sync")));
@@ -311,16 +310,14 @@ fn read_typed_places(host: &crate::test_host::NativeCallbackHost, local_id: &str
 
 #[test]
 fn seeded_docs_and_folder_links_sync_in_shared_workspace_without_consent_hold() {
-    use crate::remote::seed::tests_seed_local::install_blob_key;
-    use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
+    use crate::remote::seed::tests_seed_local::setup_seeding_engine;
+    use crate::remote::tests_mutations::ROOT_ID;
     use crate::sync::tests_live_sync::USER_ID;
     use tearleads_engine::seed::deterministic::{
         derive_stable_document_id, seed_folder_id, seed_local_id,
     };
 
-    let (host, mut state, actor) = setup_authed_engine(true);
-    install_blob_key(&host, &mut state, true);
-    upsert_root(&host, &mut state);
+    let (host, mut state, actor) = setup_seeding_engine();
 
     let signing_sk = &actor.author.signer_secret_key;
     let target_id = seed_folder_id(signing_sk, ROOT_ID, "SharedTarget").unwrap();
@@ -409,15 +406,13 @@ fn seeded_docs_and_folder_links_sync_in_shared_workspace_without_consent_hold() 
 #[test]
 fn cancelling_unsynced_folder_link_narrows_document_typed_places() {
     use crate::remote::seed::tests_seed_local::{
-        install_blob_key, seed_local_continuity_proto, seed_local_continuity_req,
+        seed_local_continuity_proto, seed_local_continuity_req, setup_seeding_engine,
     };
-    use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
+    use crate::remote::tests_mutations::ROOT_ID;
     use crate::sync::tests_live_sync::USER_ID;
     use tearleads_engine::seed::deterministic::{seed_folder_id, seed_local_id};
 
-    let (host, mut state, actor) = setup_authed_engine(true);
-    install_blob_key(&host, &mut state, true);
-    upsert_root(&host, &mut state);
+    let (host, mut state, actor) = setup_seeding_engine();
 
     let signing_sk = &actor.author.signer_secret_key;
     let target_id = seed_folder_id(signing_sk, ROOT_ID, "SharedTarget").unwrap();

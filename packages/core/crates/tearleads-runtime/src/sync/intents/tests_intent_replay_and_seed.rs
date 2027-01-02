@@ -23,11 +23,14 @@ use crate::documents::tests_child_projection_fixtures::{
 };
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
+use crate::session_state::WasmEngineState;
+use crate::sync::intents::tests_intent_undo_folders::merge_batches;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, build_doc_projection_fixture, deliver_http_json, find_http_effect,
+    LiveActor, build_doc_projection_fixture, deliver_http_json, expect_post, find_http_effect,
     install_credentials_with_foreign_signer, sync_step_json,
 };
+use crate::test_host::NativeCallbackHost;
 
 #[test]
 fn sync_refresh_root_lane_confirms_root_listing_generation() {
@@ -137,6 +140,39 @@ pub(crate) fn wrap_container_projection_batch(fixture: &Value, cid: &str) -> Val
     })
 }
 
+/// Sends the create of a folder in the root, which the server has already and refuses with
+/// `code`. Returns the request for the folder that the server has.
+#[track_caller]
+pub(crate) fn create_until_conflict(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    root: &Value,
+    code: &str,
+) -> u64 {
+    let step = sync_step_json(host, state);
+    let parent = expect_post(&step, "/containers/writer-projections/query");
+    let served = wrap_container_projection_batch(root, ROOT_ID);
+    let step = deliver_http_json(host, state, parent, 200, &served);
+    let create = expect_post(&step, "/containers/with-metadata-document");
+    let refusal = json!({ "code": code, "error": "already exists" });
+    let step = deliver_http_json(host, state, create, 409, &refusal);
+    expect_post(&step, "/containers/writer-projections/query")
+}
+
+/// The create of `child_id`, and no other, is blocked because somebody else made the folder.
+#[track_caller]
+pub(crate) fn assert_create_is_foreign(host: &NativeCallbackHost, child_id: &str) {
+    let mut creates = list_all_local_intents(&mut HostStoragePort::new(host), 100).unwrap();
+    creates.retain(|intent| intent.lane == LocalIntentLane::ContainerCreate);
+    let [create] = &creates[..] else {
+        panic!("one create: {creates:?}");
+    };
+    assert_eq!(create.subject_id, child_id);
+    assert_eq!(create.sync_status, LocalIntentSyncStatus::Blocked);
+    let code = create.failure_code.as_deref();
+    assert_eq!(code, Some("foreign_container_create"));
+}
+
 #[test]
 fn container_create_adoption_refuses_foreign_signer() {
     let (host, mut state, actor) = setup_authed_engine(false);
@@ -160,42 +196,9 @@ fn container_create_adoption_refuses_foreign_signer() {
         RUNTIME_SEED,
     );
 
-    let step1 = sync_step_json(&host, &mut state);
-    let (req1, method1, url1, _) = find_http_effect(&step1).expect("parent projection fetch");
-    assert_eq!(method1, "POST");
-    assert!(
-        url1.contains("/containers/writer-projections/query"),
-        "got {url1}"
-    );
-
-    let step2 = deliver_http_json(
-        &host,
-        &mut state,
-        req1,
-        200,
-        &wrap_container_projection_batch(&root_proj_fixture.projection, ROOT_ID),
-    );
-    let (req2, method2, url2, _) =
-        find_http_effect(&step2).expect("POST /containers/with-metadata-document");
-    assert_eq!(method2, "POST");
-    assert!(
-        url2.contains("/containers/with-metadata-document"),
-        "got {url2}"
-    );
-
-    let step3 = deliver_http_json(
-        &host,
-        &mut state,
-        req2,
-        409,
-        &json!({ "code": "container_already_exists", "error": "already exists" }),
-    );
-    let (req3, method3, url3, _) = find_http_effect(&step3).expect("adoption projection fetch");
-    assert_eq!(method3, "POST");
-    assert!(
-        url3.contains("/containers/writer-projections/query"),
-        "got {url3}"
-    );
+    let root = &root_proj_fixture.projection;
+    let taken = "container_already_exists";
+    let req3 = create_until_conflict(&host, &mut state, root, taken);
 
     let foreign_fixture = build_doc_projection_fixture(
         &host,
@@ -212,18 +215,7 @@ fn container_create_adoption_refuses_foreign_signer() {
         &wrap_container_projection_batch(&foreign_fixture.projection, &child_id),
     );
     assert!(step4["pendingHttpRequestId"].is_null());
-    let mut storage = HostStoragePort::new(&host);
-    let intents: Vec<_> = list_all_local_intents(&mut storage, 100)
-        .unwrap()
-        .into_iter()
-        .filter(|i| i.lane == LocalIntentLane::ContainerCreate)
-        .collect();
-    assert_eq!(intents.len(), 1);
-    assert_eq!(intents[0].sync_status, LocalIntentSyncStatus::Blocked);
-    assert_eq!(
-        intents[0].failure_code.as_deref(),
-        Some("foreign_container_create")
-    );
+    assert_create_is_foreign(&host, &child_id);
 }
 
 #[test]
@@ -249,27 +241,17 @@ fn container_move_structural_refusal_reverts_and_records_sync_notice() {
     }
     let _ = crate::test_host::move_container_proto(&host, &mut state, child_id, dst_id).unwrap();
     let step1 = sync_step_json(&host, &mut state);
-    let (req1, method1, url1, _) = find_http_effect(&step1).expect("move projection fetch");
-    assert_eq!(method1, "POST");
-    assert!(
-        url1.contains("/containers/writer-projections/query"),
-        "got {url1}"
-    );
+    let req1 = expect_post(&step1, "/containers/writer-projections/query");
 
     let mut rng = HostRng::new(&host);
     let root_fix = build_container_fixture(&mut rng, ORG_ID, src_id, &actor);
     let parent = Some((src_id, &root_fix));
     let [child_fix, dst_fix] = [child_id, dst_id]
         .map(|id| build_container_fixture_impl(&mut rng, ORG_ID, id, parent, None, &actor, None));
-    let mut both = projection_batch(ORG_ID, &[&root_fix, &child_fix]);
-    let dst_batch = projection_batch(ORG_ID, &[&root_fix, &dst_fix]);
-    for (hash, bundle) in dst_batch["bundles"].as_object().unwrap() {
-        both["bundles"][hash] = bundle.clone();
-    }
-    both["results"]
-        .as_array_mut()
-        .unwrap()
-        .push(dst_batch["results"][0].clone());
+    let both = merge_batches(
+        projection_batch(ORG_ID, &[&root_fix, &child_fix]),
+        &projection_batch(ORG_ID, &[&root_fix, &dst_fix]),
+    );
     let step_move = deliver_http_json(&host, &mut state, req1, 200, &both);
     let (req2, method2, url2, _) = find_http_effect(&step_move).expect("move submit");
     assert_eq!(method2, "POST");

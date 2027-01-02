@@ -90,33 +90,121 @@ pub(crate) fn advance_to_device_state_put(
     panic!("PUT /auth/device-state was never sent");
 }
 
-fn reopen_unrolled(host: &NativeCallbackHost) -> WasmEngineState {
-    let mut state = WasmEngineState::new();
-    start_sync(host, &mut state, TEST_USER_ID, "dev-test", true);
-    state
+/// An install that adds its device to the list that `server` keeps.
+pub(crate) struct AddingInstall {
+    pub(crate) server: MockAuthServer,
+    pub(crate) host: NativeCallbackHost,
+    pub(crate) state: WasmEngineState,
+}
+
+impl AddingInstall {
+    /// Drives `started` up to the request that adds the device. In a first try, nothing
+    /// of the device may be stored before that.
+    pub(crate) fn advance_to_put(
+        &mut self,
+        started: Value,
+        is_first_try: bool,
+    ) -> (Value, Request) {
+        let Self {
+            server,
+            host,
+            state,
+        } = self;
+        advance_to_device_state_put(host, state, server, started, is_first_try)
+    }
+
+    /// The server adds the device, but its answer does not arrive.
+    #[track_caller]
+    pub(crate) fn serve_unheard(&mut self, at_put: &Value, put: &Request) {
+        assert_eq!(serve_request(&mut self.server, at_put, put.id).0, 200);
+    }
+
+    pub(crate) fn refuse(&mut self, request: &Request, status: u16, message: &str) -> Value {
+        let body = json!({ "error": message });
+        deliver_json(&self.host, &mut self.state, request.id, status, &body)
+    }
+
+    /// Somebody else has changed the list in the meantime.
+    pub(crate) fn refuse_as_conflict(&mut self, request: &Request) -> Value {
+        let body = json!({ "code": "user_device_state_conflict", "error": "conflict" });
+        deliver_json(&self.host, &mut self.state, request.id, 409, &body)
+    }
+
+    pub(crate) fn finish(&mut self, status: Value) -> Value {
+        drive_workflow(&self.host, &mut self.state, &mut self.server, status)
+    }
+
+    #[track_caller]
+    pub(crate) fn finish_refused(&mut self, status: Value) {
+        let ended = self.finish(status);
+        assert_eq!(ended["lastWorkflowResult"]["ok"], false, "{ended}");
+    }
+
+    /// The workflow succeeds, with the device that has been pending since its first try.
+    #[track_caller]
+    pub(crate) fn finish_enrolled(&mut self, status: Value, device_id: &str) {
+        let done = self.finish(status);
+        assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
+        self.expect_row(DeviceEnrollmentStatus::Enrolled, device_id);
+    }
+
+    #[track_caller]
+    pub(crate) fn expect_row(&self, status: DeviceEnrollmentStatus, device_id: &str) {
+        let row = read_enrollment(&self.host).map(|row| (row.status, row.device_id));
+        assert_eq!(row, Some((status, device_id.to_owned())));
+    }
+
+    pub(crate) fn device_id(&self) -> String {
+        read_enrollment(&self.host).unwrap().device_id
+    }
+
+    pub(crate) fn active_device_ids(&self) -> Vec<String> {
+        active_chain_device_ids(&self.server)
+    }
+}
+
+/// An install that enrolls next to a phone, and the root keys of both.
+fn enrolling_install() -> (AddingInstall, RootKeys) {
+    let keys = RootKeys::new();
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let _phone = enroll_root(&mut server, &keys);
+    let (host, state) = new_install(&mut server, true);
+    let install = AddingInstall {
+        server,
+        host,
+        state,
+    };
+    (install, keys)
+}
+
+impl AddingInstall {
+    fn start(&mut self, keys: &RootKeys) -> Value {
+        start_enroll(&self.host, &mut self.state, keys)
+    }
+
+    /// Starts to enroll, up to the request that adds the device.
+    fn start_to_put(&mut self, keys: &RootKeys) -> (Value, Request) {
+        let started = self.start(keys);
+        self.advance_to_put(started, true)
+    }
+
+    /// The app closes and opens again.
+    fn reopen(&mut self) {
+        self.state = WasmEngineState::new();
+        start_sync(&self.host, &mut self.state, TEST_USER_ID, "dev-test", true);
+    }
 }
 
 #[test]
 fn an_enrollment_stores_pending_keys_before_put_and_replays_cleanly() {
-    let keys = RootKeys::new();
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let _phone = enroll_root(&mut server, &keys);
-    let (host, mut state) = new_install(&mut server, true);
-
-    let started = start_enroll(&host, &mut state, &keys);
-    let (at_put, put_req) =
-        advance_to_device_state_put(&host, &mut state, &mut server, started, true);
-    let pending_row = read_enrollment(&host).expect("pending row committed before PUT");
+    let (mut install, keys) = enrolling_install();
+    let (at_put, put) = install.start_to_put(&keys);
+    let pending_row = read_enrollment(&install.host).expect("pending row committed before PUT");
     assert_eq!(pending_row.status, DeviceEnrollmentStatus::Pending);
     assert_ne!(pending_row.signing_private_key, "");
     assert_ne!(pending_row.encapsulation_secret_key, "");
-    let mut storage = HostStoragePort::new(&host);
-    let sign_fp = hex_lower(&sha256_bytes(
-        &decode_canonical_base64(&keys.verify).unwrap(),
-    ));
-    let rec_fp = hex_lower(&sha256_bytes(
-        &decode_canonical_base64(&keys.encap).unwrap(),
-    ));
+    let mut storage = HostStoragePort::new(&install.host);
+    let fingerprint = |key: &str| hex_lower(&sha256_bytes(&decode_canonical_base64(key).unwrap()));
     assert!(
         get_trusted_user_identity_pin(&mut storage, ENROLL_ORIGIN, TEST_USER_ID)
             .unwrap()
@@ -128,204 +216,120 @@ fn an_enrollment_stores_pending_keys_before_put_and_replays_cleanly() {
             &mut storage,
             ENROLL_ORIGIN,
             TEST_USER_ID,
-            &sign_fp,
-            &rec_fp
+            &fingerprint(&keys.verify),
+            &fingerprint(&keys.encap)
         )
         .unwrap()
         .is_none(),
         "only the pending enrollment row should be pre-committed"
     );
 
-    let done = answer_request(&host, &mut state, &mut server, &at_put, put_req.id);
+    let AddingInstall {
+        server,
+        host,
+        state,
+    } = &mut install;
+    let done = answer_request(host, state, server, &at_put, put.id);
     assert!(pending(&done).is_none(), "{done}");
-    assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
-    let enrolled = read_enrollment(&host).unwrap();
-    assert_eq!(enrolled.status, DeviceEnrollmentStatus::Enrolled);
-    assert_eq!(enrolled.device_id, pending_row.device_id);
-    assert_eq!(active_chain_device_ids(&server).len(), 2);
+    install.finish_enrolled(done, &pending_row.device_id);
+    assert_eq!(install.active_device_ids().len(), 2);
 }
 
 #[test]
 fn an_enrollment_that_hits_409_conflict_retries_with_the_same_device_keys() {
-    let keys = RootKeys::new();
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let _phone = enroll_root(&mut server, &keys);
-    let (host, mut state) = new_install(&mut server, true);
+    let (mut install, keys) = enrolling_install();
+    let (_, put) = install.start_to_put(&keys);
+    let pending_id = install.device_id();
 
-    let started = start_enroll(&host, &mut state, &keys);
-    let (_at_put, put_req) =
-        advance_to_device_state_put(&host, &mut state, &mut server, started, true);
-    let pending_id = read_enrollment(&host).unwrap().device_id;
-
-    let conflict = deliver_json(
-        &host,
-        &mut state,
-        put_req.id,
-        409,
-        &json!({ "code": "user_device_state_conflict", "error": "conflict" }),
-    );
-    let done = drive_workflow(&host, &mut state, &mut server, conflict);
-    assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
-    let enrolled = read_enrollment(&host).unwrap();
-    assert_eq!(enrolled.status, DeviceEnrollmentStatus::Enrolled);
-    assert_eq!(enrolled.device_id, pending_id);
-    assert_eq!(active_chain_device_ids(&server).len(), 2);
+    let conflict = install.refuse_as_conflict(&put);
+    install.finish_enrolled(conflict, &pending_id);
+    assert_eq!(install.active_device_ids().len(), 2);
 }
 
 #[test]
 fn an_enrollment_whose_answer_is_lost_after_server_commit_adopts_without_a_second_device() {
     for close_before_error in [true, false] {
-        let keys = RootKeys::new();
-        let mut server = MockAuthServer::new(TEST_USER_ID);
-        let _phone = enroll_root(&mut server, &keys);
-        let (host, mut state) = new_install(&mut server, true);
-
-        let started = start_enroll(&host, &mut state, &keys);
-        let (at_put, put_req) =
-            advance_to_device_state_put(&host, &mut state, &mut server, started, true);
-        let pending_id = read_enrollment(&host).unwrap().device_id;
-        let (code, _) = serve_request(&mut server, &at_put, put_req.id);
-        assert_eq!(code, 200);
-        let links_after_commit = server.links.len();
-        assert_eq!(active_chain_device_ids(&server).len(), 2);
+        let (mut install, keys) = enrolling_install();
+        let (at_put, put) = install.start_to_put(&keys);
+        let pending_id = install.device_id();
+        install.serve_unheard(&at_put, &put);
+        let links_after_commit = install.server.links.len();
+        assert_eq!(install.active_device_ids().len(), 2);
 
         if close_before_error {
-            state = reopen_unrolled(&host);
+            install.reopen();
         } else {
-            let failed = deliver_network_drop(&host, &mut state, put_req.id);
-            assert!(
-                !crate::test_host::last_remote_workflow_result(&failed).ok,
-                "{failed:?}"
-            );
+            let failed = deliver_network_drop(&install.host, &mut install.state, put.id);
+            assert!(!last_remote_workflow_result(&failed).ok, "{failed:?}");
         }
-        assert_eq!(
-            read_enrollment(&host).map(|r| (r.status, r.device_id)),
-            Some((DeviceEnrollmentStatus::Pending, pending_id.clone()))
-        );
+        install.expect_row(DeviceEnrollmentStatus::Pending, &pending_id);
 
-        let retry = start_enroll(&host, &mut state, &keys);
-        let done = drive_workflow(&host, &mut state, &mut server, retry);
-        assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
-        assert_eq!(server.links.len(), links_after_commit);
-        assert_eq!(active_chain_device_ids(&server).len(), 2);
-        let enrolled = read_enrollment(&host).unwrap();
-        assert_eq!(enrolled.status, DeviceEnrollmentStatus::Enrolled);
-        assert_eq!(enrolled.device_id, pending_id);
+        let retry = install.start(&keys);
+        install.finish_enrolled(retry, &pending_id);
+        assert_eq!(install.server.links.len(), links_after_commit);
+        assert_eq!(install.active_device_ids().len(), 2);
     }
 }
 
 #[test]
 fn an_enrollment_whose_put_never_arrived_reuses_stored_keys_on_restart() {
-    let keys = RootKeys::new();
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let _phone = enroll_root(&mut server, &keys);
-    let (host, mut state) = new_install(&mut server, true);
+    let (mut install, keys) = enrolling_install();
+    let _ = install.start_to_put(&keys);
+    let pending_id = install.device_id();
+    assert_eq!(install.active_device_ids().len(), 1);
 
-    let started = start_enroll(&host, &mut state, &keys);
-    let _ = advance_to_device_state_put(&host, &mut state, &mut server, started, true);
-    let pending_id = read_enrollment(&host).unwrap().device_id;
-    assert_eq!(active_chain_device_ids(&server).len(), 1);
-
-    state = reopen_unrolled(&host);
+    install.reopen();
     // Advance host RNG so a bug generating new keys would produce a different device_id.
-    host.start_rng_at(99_000_000);
-    let retry = start_enroll(&host, &mut state, &keys);
-    let done = drive_workflow(&host, &mut state, &mut server, retry);
-    assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
-    assert_eq!(active_chain_device_ids(&server).len(), 2);
-    let enrolled = read_enrollment(&host).unwrap();
-    assert_eq!(enrolled.status, DeviceEnrollmentStatus::Enrolled);
-    assert_eq!(enrolled.device_id, pending_id);
+    install.host.start_rng_at(99_000_000);
+    let retry = install.start(&keys);
+    install.finish_enrolled(retry, &pending_id);
+    assert_eq!(install.active_device_ids().len(), 2);
 }
 
 #[test]
 fn an_enrollment_clearly_refused_by_server_erases_pending_keys() {
     for status_code in [400_u16, 403] {
-        let keys = RootKeys::new();
-        let mut server = MockAuthServer::new(TEST_USER_ID);
-        let _phone = enroll_root(&mut server, &keys);
-        let (host, mut state) = new_install(&mut server, true);
+        let (mut install, keys) = enrolling_install();
+        let (_, put) = install.start_to_put(&keys);
+        assert!(read_enrollment(&install.host).is_some());
 
-        let started = start_enroll(&host, &mut state, &keys);
-        let (_at_put, put_req) =
-            advance_to_device_state_put(&host, &mut state, &mut server, started, true);
-        assert!(read_enrollment(&host).is_some());
-
-        let refused = deliver_json(
-            &host,
-            &mut state,
-            put_req.id,
-            status_code,
-            &json!({ "error": "refused" }),
-        );
+        let refused = install.refuse(&put, status_code, "refused");
         assert_eq!(refused["lastWorkflowResult"]["ok"], false, "{refused}");
         assert_eq!(
-            read_enrollment(&host),
+            read_enrollment(&install.host),
             None,
             "HTTP {status_code} refusal must erase pending keys"
         );
     }
 
     // Three consecutive 409 conflicts also prove the server never committed.
-    let keys = RootKeys::new();
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let _phone = enroll_root(&mut server, &keys);
-    let (host, mut state) = new_install(&mut server, true);
-    let mut cur = start_enroll(&host, &mut state, &keys);
+    let (mut install, keys) = enrolling_install();
+    let mut cur = install.start(&keys);
     for attempt in 0..3 {
-        let (_at_put, put_req) =
-            advance_to_device_state_put(&host, &mut state, &mut server, cur, attempt == 0);
-        cur = deliver_json(
-            &host,
-            &mut state,
-            put_req.id,
-            409,
-            &json!({ "code": "user_device_state_conflict", "error": "conflict" }),
-        );
+        let (_, put) = install.advance_to_put(cur, attempt == 0);
+        cur = install.refuse_as_conflict(&put);
     }
     assert_eq!(cur["lastWorkflowResult"]["ok"], false, "{cur}");
-    assert_eq!(read_enrollment(&host), None);
+    assert_eq!(read_enrollment(&install.host), None);
 }
 
 #[test]
 fn an_enrollment_with_503_keeps_pending_keys_and_previously_interrupted_refusal_erases_them() {
-    let keys = RootKeys::new();
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let _phone = enroll_root(&mut server, &keys);
-    let (host, mut state) = new_install(&mut server, true);
+    let (mut install, keys) = enrolling_install();
+    let (_, put) = install.start_to_put(&keys);
+    let pending_id = install.device_id();
 
-    let started = start_enroll(&host, &mut state, &keys);
-    let (_at_put, put_req) =
-        advance_to_device_state_put(&host, &mut state, &mut server, started, true);
-    let pending_id = read_enrollment(&host).unwrap().device_id;
-
-    let ambiguous = deliver_json(
-        &host,
-        &mut state,
-        put_req.id,
-        503,
-        &json!({ "error": "unavailable" }),
-    );
+    let ambiguous = install.refuse(&put, 503, "unavailable");
     assert_eq!(ambiguous["lastWorkflowResult"]["ok"], false, "{ambiguous}");
-    assert_eq!(
-        read_enrollment(&host).map(|r| (r.status, r.device_id)),
-        Some((DeviceEnrollmentStatus::Pending, pending_id))
-    );
+    install.expect_row(DeviceEnrollmentStatus::Pending, &pending_id);
 
     // Retry reaches the server, confirms the device is not on the chain, and
     // receives a clear 403 refusal -> the previously stored pending keys are erased.
-    let retry = start_enroll(&host, &mut state, &keys);
-    let (_at_put2, put_req2) =
-        advance_to_device_state_put(&host, &mut state, &mut server, retry, false);
-    let refused = deliver_json(
-        &host,
-        &mut state,
-        put_req2.id,
-        403,
-        &json!({ "error": "forbidden" }),
-    );
+    let retry = install.start(&keys);
+    let (_, put) = install.advance_to_put(retry, false);
+    let refused = install.refuse(&put, 403, "forbidden");
     assert_eq!(refused["lastWorkflowResult"]["ok"], false, "{refused}");
-    assert_eq!(read_enrollment(&host), None);
+    assert_eq!(read_enrollment(&install.host), None);
 }
 
 #[test]
@@ -374,12 +378,10 @@ fn a_refused_re_enrollment_restores_the_prior_removed_row_without_keys() {
 
 #[test]
 fn storage_failure_during_precommit_refuses_to_send_device_state_put() {
-    let keys = RootKeys::new();
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let _phone = enroll_root(&mut server, &keys);
-    let (inner, mut state) = new_install(&mut server, true);
+    let (install, keys) = enrolling_install();
+    let (mut server, mut state) = (install.server, install.state);
     let host = FaultySqlHost {
-        inner,
+        inner: install.host,
         fail_matching: Cell::new(Some("SAVEPOINT precommit_device_enrollment")),
         statements: RefCell::new(Vec::new()),
         locks_per_statement: Cell::new(false),

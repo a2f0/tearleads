@@ -11,10 +11,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_engine::crdt::document_shape::{list_document_rows, read_document_text};
 
-use crate::host_bridge::HostStoragePort;
 use crate::remote::seed::tests_seed_local::{
     seed_local_continuity_proto, seed_local_continuity_req,
 };
@@ -22,7 +20,7 @@ use crate::sync::tests_live_sync::RUNTIME_SEED;
 
 use super::cases::pack_seed_assets_with_files;
 use super::pump_until_idle;
-use super::reconcile_409::{RUNTIME_SEED_B, TwoSeededDevices, load_doc};
+use super::reconcile_409::{RUNTIME_SEED_B, TwoSeededDevices, load_doc, queued_updates};
 
 fn three_row_divergent_seed_assets() -> Value {
     let seed_json = json!({
@@ -74,16 +72,7 @@ fn ambiguous_push_committed_before_503_does_not_duplicate_own_post_seed_edit() {
     // Retry on Device A (committed_version and last_commit_lsn are still None!).
     let _ = crate::test_host::sync_reset_crawl_proto(&env.host_a, &mut env.state_a);
     pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
-    assert_eq!(
-        list_queued_history_updates(
-            &mut HostStoragePort::new(&env.host_a),
-            "documents",
-            &note_local
-        )
-        .unwrap()
-        .len(),
-        0
-    );
+    assert_eq!(queued_updates(&env.host_a, &note_local).len(), 0);
     assert_eq!(
         read_document_text(&load_doc(&env.host_a, &note_local)),
         expected,
@@ -228,12 +217,7 @@ fn empty_shell_first_push_failure_preserves_seed_additions_when_base_arrives_bef
 
     // Device B sees empty server history, tries to push without coalescing seed rows, hits 503.
     pump_until_idle(&env.host_b, &mut env.state_b, &mut env.server);
-    let queued_after_fail = list_queued_history_updates(
-        &mut HostStoragePort::new(&env.host_b),
-        "documents",
-        &note_local,
-    )
-    .unwrap();
+    let queued_after_fail = queued_updates(&env.host_b, &note_local);
     assert_eq!(queued_after_fail.len(), 2);
     assert!(
         queued_after_fail
@@ -277,16 +261,7 @@ fn adopted_seed_verification_continues_past_64_pull_pages_and_reconciles() {
         server_updates_before,
         "66-page verification must continue across passes and reconcile without pushing duplicate seed"
     );
-    assert_eq!(
-        list_queued_history_updates(
-            &mut HostStoragePort::new(&env.host_b),
-            "documents",
-            &note_local
-        )
-        .unwrap()
-        .len(),
-        0
-    );
+    assert_eq!(queued_updates(&env.host_b, &note_local).len(), 0);
     let (text_a, text_b) = env.read_both_texts(&note_local);
     assert_eq!(text_a, "Standalone note\nKeep synced.");
     assert_eq!(text_b, "Standalone note\nKeep synced.");
@@ -327,12 +302,7 @@ fn add_edit_readd_on_seeded_note_reconciles_on_409_without_unresolved_dependenci
     );
     reseed_req.apply_member_additions = true;
     let _ = seed_local_continuity_proto(&env.host_b, &mut env.state_b, &reseed_req).unwrap();
-    let queued_before = list_queued_history_updates(
-        &mut HostStoragePort::new(&env.host_b),
-        "documents",
-        &note_local,
-    )
-    .unwrap();
+    let queued_before = queued_updates(&env.host_b, &note_local);
     let add_count = queued_before
         .iter()
         .filter(|u| u.id.starts_with("seed-add:"))
@@ -344,13 +314,7 @@ fn add_edit_readd_on_seeded_note_reconciles_on_409_without_unresolved_dependenci
 
     pump_until_idle(&env.host_b, &mut env.state_b, &mut env.server);
     assert_eq!(
-        list_queued_history_updates(
-            &mut HostStoragePort::new(&env.host_b),
-            "documents",
-            &note_local
-        )
-        .unwrap()
-        .len(),
+        queued_updates(&env.host_b, &note_local).len(),
         0,
         "add -> user edit -> second add must reconcile on 409 without UnresolvedDependencies"
     );
@@ -365,9 +329,7 @@ fn add_edit_readd_on_seeded_note_reconciles_on_409_without_unresolved_dependenci
 
 #[test]
 fn owner_self_contact_v1_vs_v2_seed_tag_mismatch_reconciles_without_duplicate_rows() {
-    use tearleads_engine::crdt::document_shape::{
-        RawFieldValue, list_document_attachments, read_raw_structured_fields,
-    };
+    use tearleads_engine::crdt::document_shape::list_document_attachments;
 
     use super::reconcile_409_owner::OwnerTwoDeviceHarness;
 
@@ -407,21 +369,14 @@ fn owner_self_contact_v1_vs_v2_seed_tag_mismatch_reconciles_without_duplicate_ro
         Some("B offline note"),
     )]));
     env.sync_b_and_pull_a();
+    env.assert_self_fields(&[
+        ("firstName", "Maya-A"),
+        ("website", "https://maya.example"),
+        ("bio", "B offline note"),
+    ]);
 
     for (label, host) in [("dev_a", &env.host_a), ("dev_b", &env.host_b)] {
         let doc = load_doc(host, &env.self_local);
-        let fields = read_raw_structured_fields(&doc);
-        for (k, want) in [
-            ("firstName", "Maya-A"),
-            ("website", "https://maya.example"),
-            ("bio", "B offline note"),
-        ] {
-            assert_eq!(
-                fields.get(k),
-                Some(&RawFieldValue::String(want.to_owned())),
-                "{label} field {k} mismatch: {fields:?}"
-            );
-        }
         let rows = list_document_rows(&doc);
         let count = |v: &str| {
             rows.iter()

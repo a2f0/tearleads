@@ -23,12 +23,12 @@ use crate::documents::tests_child_projection_fixtures::{
 };
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::remote::seed::tests_seed_local::{
-    install_blob_key, seed_local_continuity_proto, seed_local_continuity_req,
-    seed_verify_local_proto, seed_verify_local_req,
+    seed_local_continuity_proto, seed_local_continuity_req, seed_verify_local_proto,
+    seed_verify_local_req, setup_seeding_engine,
 };
-use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
+use crate::remote::tests_mutations::ROOT_ID;
 use crate::session_state::WasmEngineState;
-use crate::sync::tests_live_sync::{ORG_ID, USER_ID, setup_authed_engine};
+use crate::sync::tests_live_sync::{ORG_ID, USER_ID};
 use crate::sync::tests_live_sync_fixtures::LiveActor;
 use crate::test_host::NativeCallbackHost;
 
@@ -166,9 +166,7 @@ fn seed_linked_note(
 
 #[test]
 fn placement_intent_waits_for_local_document_promotion_even_when_target_folder_is_synced() {
-    let (host, mut state, actor) = setup_authed_engine(true);
-    install_blob_key(&host, &mut state, true);
-    upsert_root(&host, &mut state);
+    let (host, mut state, actor) = setup_seeding_engine();
 
     let signing_sk = &actor.author.signer_secret_key;
     let target_id = seed_folder_id(signing_sk, ROOT_ID, "Target").unwrap();
@@ -201,9 +199,7 @@ fn placement_intent_waits_for_local_document_promotion_even_when_target_folder_i
 
 #[test]
 fn moving_seeded_linked_doc_to_trash_before_sync_cancels_queued_folder_link() {
-    let (host, mut state, actor) = setup_authed_engine(true);
-    install_blob_key(&host, &mut state, true);
-    upsert_root(&host, &mut state);
+    let (host, mut state, actor) = setup_seeding_engine();
 
     let signing_sk = &actor.author.signer_secret_key;
     let target_id = seed_folder_id(signing_sk, ROOT_ID, "Target").unwrap();
@@ -272,9 +268,7 @@ fn run_local_seed(
 
 #[test]
 fn apply_member_additions_queues_initial_and_addition_deltas_and_drains_both_on_sync() {
-    let (host, mut state, actor) = setup_authed_engine(true);
-    install_blob_key(&host, &mut state, true);
-    upsert_root(&host, &mut state);
+    let (host, mut state, actor) = setup_seeding_engine();
     let mut server = setup_seed_server_with_children(&host, &mut state, &actor, &[]);
 
     let signing_sk = &actor.author.signer_secret_key;
@@ -327,9 +321,7 @@ fn apply_member_additions_queues_initial_and_addition_deltas_and_drains_both_on_
 
 #[test]
 fn member_additions_preserve_prior_uncompacted_local_edits() {
-    let (host, mut state, actor) = setup_authed_engine(true);
-    install_blob_key(&host, &mut state, true);
-    upsert_root(&host, &mut state);
+    let (host, mut state, actor) = setup_seeding_engine();
     let mut server = setup_seed_server_with_children(&host, &mut state, &actor, &[]);
 
     let signing_sk = &actor.author.signer_secret_key;
@@ -382,9 +374,7 @@ fn member_additions_preserve_prior_uncompacted_local_edits() {
 
 #[test]
 fn moving_unsynced_two_link_seeded_doc_between_folders_updates_placement_without_refusal() {
-    let (host, mut state, actor) = setup_authed_engine(true);
-    install_blob_key(&host, &mut state, true);
-    upsert_root(&host, &mut state);
+    let (host, mut state, actor) = setup_seeding_engine();
 
     let signing_sk = &actor.author.signer_secret_key;
     let target_id = seed_folder_id(signing_sk, ROOT_ID, "Target").unwrap();

@@ -48,6 +48,16 @@ struct Invented<'a> {
     previous: Option<&'a str>,
 }
 
+impl<'a> Invented<'a> {
+    fn first_in(organization_id: &'a str) -> Self {
+        Self {
+            organization_id,
+            epoch: 1,
+            previous: None,
+        }
+    }
+}
+
 /// The server's answers for `invented`: its proof, and `OTHER_FOLDER`, which has
 /// the document in it. `signer` administers that folder, so every signature and
 /// every access level is valid.
@@ -150,21 +160,13 @@ fn keeps_its_copy(has_pin: bool, invented: Invented<'_>) {
 
 #[test]
 fn a_proof_from_another_organization_keeps_a_document_with_a_verified_head() {
-    let invented = Invented {
-        organization_id: FOREIGN_ORG,
-        epoch: 1,
-        previous: None,
-    };
+    let invented = Invented::first_in(FOREIGN_ORG);
     keeps_its_copy(true, invented);
 }
 
 #[test]
 fn a_proof_from_another_organization_keeps_a_document_that_has_only_a_row() {
-    let invented = Invented {
-        organization_id: FOREIGN_ORG,
-        epoch: 1,
-        previous: None,
-    };
+    let invented = Invented::first_in(FOREIGN_ORG);
     keeps_its_copy(false, invented);
 }
 
@@ -180,11 +182,7 @@ fn a_proof_with_an_invented_next_head_keeps_the_document() {
 
 #[test]
 fn a_proof_with_an_invented_first_head_keeps_a_document_that_has_only_a_row() {
-    let invented = Invented {
-        organization_id: ORG_ID,
-        epoch: 1,
-        previous: None,
-    };
+    let invented = Invented::first_in(ORG_ID);
     keeps_its_copy(false, invented);
 }
 
@@ -258,11 +256,7 @@ fn engine_with_synced_note() -> (NativeCallbackHost, WasmEngineState) {
 fn an_ordinary_sync_keeps_a_note_that_only_the_server_calls_deleted() {
     let (host, mut state) = engine_with_synced_note();
     let stranger = LiveActor::new(41, FOREIGN_ORG, STRANGER, "root");
-    let invented = Invented {
-        organization_id: FOREIGN_ORG,
-        epoch: 1,
-        previous: None,
-    };
+    let invented = Invented::first_in(FOREIGN_ORG);
     let (proof, folder) = serve(&host, DOC_ID, invented, &stranger);
     let pop = crate::sync::tests_http_slot_races::test_root_identity_pop(
         "https://api.example",

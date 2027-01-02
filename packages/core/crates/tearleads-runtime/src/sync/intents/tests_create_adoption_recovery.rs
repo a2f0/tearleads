@@ -18,11 +18,13 @@ use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 
 use crate::host_bridge::HostStoragePort;
 use crate::remote::tests_mutations::ROOT_ID;
-use crate::sync::intents::tests_intent_replay_and_seed::wrap_container_projection_batch;
+use crate::sync::intents::tests_intent_replay_and_seed::{
+    assert_create_is_foreign, create_until_conflict, wrap_container_projection_batch,
+};
 use crate::sync::intents::tests_intent_replay_extra::{first_http_body_utf8, upsert_synced_ctr};
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, build_doc_projection_fixture, deliver_http_json, find_http_effect,
+    LiveActor, build_doc_projection_fixture, deliver_http_json, expect_post,
     install_credentials_with_foreign_signer, sync_step_json,
 };
 
@@ -64,13 +66,7 @@ fn hydrated_container_create_refuses_foreign_listing_instead_of_settling_blindly
     crate::test_host::upsert_container_req_proto(&host, &mut state, &hydrated);
 
     let step1 = sync_step_json(&host, &mut state);
-    let (req1, method1, url1, _) =
-        find_http_effect(&step1).expect("hydrated create must verify projection before settling");
-    assert_eq!(method1, "POST");
-    assert!(
-        url1.contains("/containers/writer-projections/query"),
-        "expected projection query, got {url1}"
-    );
+    let req1 = expect_post(&step1, "/containers/writer-projections/query");
     assert!(
         first_http_body_utf8(&step1).contains(&child_id),
         "must query hydrated child projection"
@@ -92,18 +88,7 @@ fn hydrated_container_create_refuses_foreign_listing_instead_of_settling_blindly
     );
     assert!(step2["pendingHttpRequestId"].is_null());
 
-    let mut storage = HostStoragePort::new(&host);
-    let intents: Vec<_> = list_all_local_intents(&mut storage, 64)
-        .unwrap()
-        .into_iter()
-        .filter(|i| i.lane == LocalIntentLane::ContainerCreate && i.subject_id == child_id)
-        .collect();
-    assert_eq!(intents.len(), 1);
-    assert_eq!(intents[0].sync_status, LocalIntentSyncStatus::Blocked);
-    assert_eq!(
-        intents[0].failure_code.as_deref(),
-        Some("foreign_container_create")
-    );
+    assert_create_is_foreign(&host, &child_id);
 }
 
 fn assert_parked_destination_deleted(host: &crate::test_host::NativeCallbackHost, child_id: &str) {
@@ -141,30 +126,9 @@ fn container_create_409_then_404_parks_destination_deleted_and_reconciles_tombst
 
     let child_id = create_child_id(&host, &mut state, ROOT_ID, "PeerDeleted");
 
-    let s1 = sync_step_json(&host, &mut state);
-    let (req1, _, url1, _) = find_http_effect(&s1).expect("parent projection fetch");
-    assert!(url1.contains("/containers/writer-projections/query"));
-
-    let s2 = deliver_http_json(
-        &host,
-        &mut state,
-        req1,
-        200,
-        &wrap_container_projection_batch(&root_fixture.projection, ROOT_ID),
-    );
-    let (req2, _, url2, _) =
-        find_http_effect(&s2).expect("POST /containers/with-metadata-document");
-    assert!(url2.contains("/containers/with-metadata-document"));
-
-    let s3 = deliver_http_json(
-        &host,
-        &mut state,
-        req2,
-        409,
-        &json!({ "code": "container_manifest_already_exists", "error": "already exists" }),
-    );
-    let (req3, _, url3, _) = find_http_effect(&s3).expect("adoption projection fetch");
-    assert!(url3.contains("/containers/writer-projections/query"));
+    let root = &root_fixture.projection;
+    let taken = "container_manifest_already_exists";
+    let req3 = create_until_conflict(&host, &mut state, root, taken);
 
     let s4 = deliver_http_json(
         &host,
@@ -175,12 +139,7 @@ fn container_create_409_then_404_parks_destination_deleted_and_reconciles_tombst
     );
     assert_parked_destination_deleted(&host, &child_id);
 
-    let (req4, _, url4, _) =
-        find_http_effect(&s4).expect("404 adoption must schedule parent-lane crawl");
-    assert!(
-        url4.contains("/containers/parent-lanes/query"),
-        "url={url4}"
-    );
+    let req4 = expect_post(&s4, "/containers/parent-lanes/query");
     assert!(first_http_body_utf8(&s4).contains(&format!("parent:{ROOT_ID}")));
 
     // Parent lane returns deletion tombstone -> settles parked create + birth seed.

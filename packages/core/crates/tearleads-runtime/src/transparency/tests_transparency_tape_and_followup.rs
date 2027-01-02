@@ -51,7 +51,9 @@ use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 #[cfg(feature = "dev-services")]
 use crate::sync::tests_live_sync::RUNTIME_SEED;
 use crate::sync::tests_live_sync::{ORG_ID, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{deliver_http_json, find_http_effect, sync_step_json};
+use crate::sync::tests_live_sync_fixtures::{
+    deliver_http_json, expect_post, find_http_effect, sync_step_json,
+};
 use crate::test_host::NativeCallbackHost;
 
 const CHILD_ID: &str = "20000000-0000-4000-8000-0000000000c1";
@@ -715,18 +717,14 @@ fn container_create_intent_replay_records_metadata_transparency_coords() {
     );
 
     let step1 = sync_step_json(&host, &mut state);
-    let (proj_req_id, _, proj_url, _) = find_http_effect(&step1).expect("writer-projections query");
-    assert!(proj_url.contains("/containers/writer-projections/query"));
+    let proj_req_id = expect_post(&step1, "/containers/writer-projections/query");
     let idx_root = fx.append(&ctr_manifest_leaf(ROOT_ID, &root_ctr.manifest_hash));
     let mut proj_resp = projection_batch(ORG_ID, &[&root_ctr]);
     proj_resp["transparencyProof"] =
         bundle_envelope_json(&fx.bundle(1, 0, &now_iso, now_unix - 10, idx_root));
 
     let step2 = deliver_http_json(&host, &mut state, proj_req_id, 200, &proj_resp);
-    let (create_req_id, method, url, _) =
-        find_http_effect(&step2).expect("POST /containers/with-metadata-document");
-    assert_eq!(method, "POST");
-    assert!(url.contains("/containers/with-metadata-document"), "{url}");
+    let create_req_id = expect_post(&step2, "/containers/with-metadata-document");
 
     let req_body = decode_send_http_body(&step2);
     let (status, _, mut create_resp) =

@@ -23,7 +23,7 @@ use crate::containers::tests_proto_containers::TestRes;
 use crate::host_bridge::EngineHostCallbacks;
 use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::session_state::WasmEngineState;
-use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
+use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::LiveActor;
 use crate::sync::tests_proto_sync_remote::{init_authed_sync, remote_rpc};
 use crate::test_host::{
@@ -101,6 +101,14 @@ pub(crate) fn install_blob_key(
     let _ =
         crate::test_host::install_blob_key_res_proto(host, state, &key, "seed-test-ns", allow_seed)
             .unwrap();
+}
+
+/// A signed-in device with its root folder that may seed.
+pub(crate) fn setup_seeding_engine() -> (NativeCallbackHost, WasmEngineState, LiveActor) {
+    let (host, mut state, actor) = setup_authed_engine(true);
+    install_blob_key(&host, &mut state, true);
+    upsert_root(&host, &mut state);
+    (host, state, actor)
 }
 
 pub(crate) fn assets_value_to_proto_map(assets: &Value) -> HashMap<String, Vec<u8>> {

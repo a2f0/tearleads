@@ -12,7 +12,7 @@ use crate::documents::tests_moved_note_place::nothing_listed;
 use crate::host_bridge::{EngineHostCallbacks as _, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync_fixtures::{
-    DocProjectionFixture, LiveActor, build_doc_projection_fixture, deliver_http_json,
+    DocProjectionFixture, LiveActor, build_doc_projection_fixture, deliver_http_json, expect_post,
     find_http_effect, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
@@ -193,9 +193,7 @@ fn credentials_mismatch_rejected_and_buffered_lanes_drain_on_install() {
     let st_installed = actor.install_creds(&host, &mut state, RUNTIME_SEED);
     assert!(st_installed.credentials_installed);
     let st_after = sync_step_json(&host, &mut state);
-    let (_rid, method, url, _) = find_http_effect(&st_after).expect("buffered lane should fire");
-    assert_eq!(method, "POST");
-    assert!(url.ends_with("/documents/writer-projections/query"));
+    let _rid = expect_post(&st_after, "/documents/writer-projections/query");
 }
 
 fn assert_expected_doc_sync_slices(step: &Value) {
@@ -309,9 +307,7 @@ fn live_document_sync_pushes_pulls_and_emits_exact_invalidate_slices() {
     );
 
     let step1 = sync_step_json(&host, &mut state);
-    let (rid1, method1, url1, _) = find_http_effect(&step1).expect("expected projection query");
-    assert_eq!(method1, "POST");
-    assert!(url1.ends_with("/documents/writer-projections/query"));
+    let rid1 = expect_post(&step1, "/documents/writer-projections/query");
 
     let step2 = deliver_http_json(&host, &mut state, rid1, 200, &fixture.projection);
     let (rid2, method2, url2, push_body) =
@@ -433,10 +429,7 @@ fn cancel_on_delete_and_logout_drops_credentials_and_ignores_stale_responses() {
     let (swap_rid, _, _, _) = find_http_effect(&swap1).expect("expected in-flight projection POST");
     let _ = actor.install_creds(&host, &mut state, RUNTIME_SEED);
     let after_swap = deliver_http_json(&host, &mut state, swap_rid, 200, &fixture.projection);
-    let (_restarted_rid, restarted_method, restarted_url, _) =
-        find_http_effect(&after_swap).expect("cancelled lane must restart under new executor");
-    assert_eq!(restarted_method, "POST");
-    assert!(restarted_url.ends_with("/documents/writer-projections/query"));
+    let _restarted_rid = expect_post(&after_swap, "/documents/writer-projections/query");
 
     // Empty runtimePeerSeed must be rejected (peerId-only installs are not accepted).
     let no_seed = actor.credentials_proto("");
