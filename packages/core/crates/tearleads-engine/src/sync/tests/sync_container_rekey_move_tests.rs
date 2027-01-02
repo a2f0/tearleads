@@ -10,10 +10,10 @@ use tearleads_core::canonical::{
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use zeroize::Zeroizing;
 
-use super::sync_container_query_helpers::encode_container_query_response;
+use super::sync_container_query_helpers::{encode_container_query_response, share_container_at};
 use super::sync_container_stale_projection_helpers::replay_move;
 use super::sync_container_test_helpers::{
-    ContainerCtxBundle, ContainerTestDb, ContainerTestEnv, DynamicMockHttp, UserActor,
+    ContainerCtxBundle, ContainerTestDb, ContainerTestEnv, DynamicMockHttp, SplitMixRng, UserActor,
     ack_from_mutation_request, authed_mock_client, make_child_plan, make_root_plan, status_resp,
 };
 use super::sync_transport_tests::json_resp;
@@ -23,9 +23,10 @@ use crate::sync::crypto_kek::compute_container_kek_material_id;
 use crate::sync::hex_lower;
 use crate::sync::keys::epoch_keys::KeyringEntry;
 use crate::sync::mutations::{
-    ContainerRotationPlanInput, MoveMode, MovedContainerOutcome, build_container_move_plan,
-    derive_container_manifest_from_state, move_container, recite_container,
-    recite_held_descendants, rekey_container,
+    ContainerProjectionWire, ContainerRotationPlan, ContainerRotationPlanInput, MoveMode,
+    MovePlanOutcome, MovedContainerOutcome, build_container_move_plan, build_container_rekey_plan,
+    build_container_revoke_plan, derive_container_manifest_from_state, move_container,
+    recite_container, recite_held_descendants, rekey_container,
 };
 use crate::sync::projections_wire::{
     compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
@@ -405,4 +406,70 @@ fn respond_recite_request(
             "updatedAt": "2026-04-01T00:00:00.000Z",
         }),
     )
+}
+
+/// A rekey, a revocation and a move of a folder that Alice and Bob can use, all three
+/// planned with the keyring `entries`.
+fn plan_each_rotation(
+    entries: Option<&[KeyringEntry]>,
+) -> [Result<ContainerRotationPlan, SyncError>; 3] {
+    let mut rng = TestRng(38);
+    let [alice, bob] = [("alice", "dev-a"), ("bob", "dev-b")]
+        .map(|(user, device)| UserActor::new(&mut rng, "org-1", user, device));
+    let [root_a, root_b] =
+        ["ctr-root-a", "ctr-root-b"].map(|id| make_root_plan(&mut rng, "org-1", id, &alice));
+    let bundle = ContainerCtxBundle::with_extras(alice, &[&bob], &[], StringMap::new());
+    let (ctx, known_keks) = (bundle.ctx(), StringMap::new());
+    let ids = ("ctr-folder", "meta-folder");
+    let folder = make_child_plan(&mut rng, &root_a.writer_projection, ids, &ctx, &known_keks);
+    let (shared, _) = share_container_at(
+        &mut SplitMixRng(39),
+        &folder.unwrap().writer_projection,
+        &bundle.alice,
+        &bob,
+        "write",
+        ctx.now_iso,
+    );
+    let (crypto, checkpoints) = (&PureRustBulkCrypto, RecipientCheckpoints::none());
+    let input = ContainerRotationPlanInput {
+        projection: &shared,
+        keyring_entries_override: entries,
+        author: ctx.author,
+        caller_keys: ctx.caller_keys,
+        user_targets: ctx.user_targets,
+        group_policies: ctx.group_policies,
+        known_keks: &known_keks,
+        signed_at: ctx.now_iso,
+        checkpoints: &checkpoints,
+    };
+    let destination = ContainerProjectionWire::from_wire(&root_b.writer_projection);
+    let moved = build_container_move_plan(crypto, &mut rng, &input, destination, false);
+    [
+        build_container_rekey_plan(crypto, &mut rng, &input),
+        build_container_revoke_plan(crypto, &mut rng, &input, "user", "bob"),
+        moved.map(|outcome| match outcome {
+            MovePlanOutcome::Plan(plan) => *plan,
+            MovePlanOutcome::AlreadyApplied(_) => panic!("the folder is not there yet"),
+        }),
+    ]
+}
+
+#[test]
+fn a_rotation_notes_the_access_that_its_author_was_checked_for() {
+    let noted = plan_each_rotation(None).map(|plan| plan.unwrap().head.effective_access_level);
+    assert_eq!(noted, ["write", "admin", "admin"]);
+}
+
+#[test]
+fn only_a_rekey_takes_a_rebuilt_keyring() {
+    let key = Zeroizing::new([0xEE_u8; 32]);
+    let foreign = [KeyringEntry {
+        epoch: 1,
+        name: compute_container_kek_material_id("ctr-folder", 1, &key).unwrap(),
+        key,
+    }];
+    let [rekeyed, revoked, moved] = plan_each_rotation(Some(&foreign));
+    assert!(matches!(rekeyed, Err(SyncError::Keying(_))), "{rekeyed:?}");
+    revoked.unwrap();
+    moved.unwrap();
 }

@@ -273,6 +273,28 @@ fn hydrated_adoption_keying_failure_parks_records_incident_and_drains_sibling() 
 }
 
 #[test]
+fn an_adopted_folder_without_its_document_counts_as_deleted() {
+    let (host, mut state, actor, folder) = setup_two_org_hydrated_folder("DocumentGone");
+    let (folder_batch, _) =
+        build_adopted_child_projection_batch(&host, ORG_ID, ROOT_ID, &folder, &actor);
+    let gone = json!({
+        "bundles": {}, "omittedBundles": [], "policyEvidenceByOrganization": {},
+        "results": [{
+            "documentId": format!("meta-{folder}"),
+            "failure": { "status": 404, "code": "document_not_found", "error": "gone" },
+        }],
+    });
+    let step = drive_two_step_adoption(&host, &mut state, &folder, &folder_batch, &gone);
+    // The first request cited what this device holds, so it is sent again without that.
+    let (again, _, url, _) = find_http_effect(&step).expect("document query without citations");
+    assert!(url.contains("/documents/writer-projections/query"));
+    deliver_http_json(&host, &mut state, again, 200, &gone);
+    let intent = read_create(&host, &folder);
+    assert_eq!(intent.sync_status, LocalIntentSyncStatus::Unavailable);
+    assert_eq!(intent.failure_code.as_deref(), Some("destination_deleted"));
+}
+
+#[test]
 fn hydrated_adoption_malformed_200_backs_off_drains_sibling_and_recovers() {
     let (host, mut state, actor, folder_f) = setup_two_org_hydrated_folder("MalformedBodyFolder");
     let sibling_id = spawn_other_org_sibling(&host, &mut state, "peer-sib-html");

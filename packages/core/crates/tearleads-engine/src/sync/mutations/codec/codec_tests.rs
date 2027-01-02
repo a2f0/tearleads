@@ -1,4 +1,6 @@
 use serde_json::json;
+use tearleads_core::canonical::StringMap;
+use zeroize::Zeroizing;
 
 use super::ack_parse::{ContainerMutationAckWire, expected_targets_json};
 use super::author_wire::ReferencedPrincipalHeadRef;
@@ -7,7 +9,10 @@ use super::plan_wire::DirectGrantsWire;
 use crate::sync::SyncError;
 use crate::sync::document_write::DocumentCreatePlanExpectation;
 use crate::sync::mutations::ack_verify::parse_and_verify_container_create_ack;
+use crate::sync::mutations::plan_kek_rotate::wrap_for_parent;
 use crate::sync::mutations::wire_types::ContainerMutationPlanHead;
+use crate::sync::tests::sync_container_test_helpers::{UserActor, make_root_plan};
+use crate::test_support::TestRng;
 
 #[test]
 fn referenced_principal_head_ref_parses_valid_and_rejects_partial() {
@@ -373,4 +378,23 @@ fn workflows_parse_and_wraps_keyring_reject_malformed_inputs() {
     assert_eq!(synth_wire.path_depth_and_id().unwrap(), (2, "ctr-child"));
     assert!(synth_wire.path_contains_any(|cid| cid == "ctr-root"));
     assert!(!synth_wire.path_contains_any(|cid| cid == "ctr-other"));
+}
+
+#[test]
+fn a_folder_key_is_not_wrapped_for_a_parent_key_other_than_the_held_one() {
+    let mut rng = TestRng(61);
+    let alice = UserActor::new(&mut rng, "org-1", "alice", "dev-a");
+    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
+    let leaf = read_projection_leaf(&root.writer_projection).unwrap();
+    let parent = leaf.as_parent().unwrap();
+    let key = (
+        root.container_key_epoch_id.as_str(),
+        root.head.manifest_hash.as_str(),
+    );
+    let mut wrap_if_held = |held: [u8; 32]| {
+        let held = StringMap::from([(root.container_key_epoch_id.clone(), Zeroizing::new(held))]);
+        wrap_for_parent(&mut rng, &parent, key, &[7; 32], &held)
+    };
+    wrap_if_held(*root.container_kek).unwrap();
+    assert!(matches!(wrap_if_held([9; 32]), Err(SyncError::Crypto(_))));
 }
