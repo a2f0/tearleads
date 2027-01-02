@@ -110,38 +110,23 @@ function useRecoveryVisibilityState(params: {
       documentQueries,
       organizationId,
     })
-      .then(
-        ({ summary, visible }) => {
-          if (!current) return;
-          setVisibility((previous) =>
-            retainEqualVisibility(previous, {
-              accessibleOrganizationIds,
-              documentQueries,
-              organizationId,
-              summary,
-              visible,
-            }),
-          );
-        },
-        (error: unknown) => {
-          if (!current) return;
-          if (!isIgnorableDatabaseWorkerError(error)) {
-            logErrorRef.current(
-              "Failed to check for orphaned documents",
-              error,
-            );
-          }
-          setVisibility((previous) =>
-            retainEqualVisibility(previous, {
-              accessibleOrganizationIds,
-              documentQueries,
-              organizationId,
-              summary: EMPTY_RECOVERY_SUMMARY,
-              visible: false,
-            }),
-          );
-        },
-      )
+      .catch((error: unknown) => {
+        if (current && !isIgnorableDatabaseWorkerError(error)) {
+          logErrorRef.current("Failed to check for orphaned documents", error);
+        }
+        return { summary: EMPTY_RECOVERY_SUMMARY, visible: false };
+      })
+      .then((found) => {
+        if (!current) return;
+        setVisibility((previous) =>
+          retainEqualVisibility(previous, {
+            accessibleOrganizationIds,
+            documentQueries,
+            organizationId,
+            ...found,
+          }),
+        );
+      })
       .finally(() => {
         if (current) setIsLoading(false);
       });
@@ -229,16 +214,8 @@ export function useExplorerRecoveryNodes(params: {
   return { nodes: nextNodes, recoveryCount, recoverySummary: summary };
 }
 
-export function useExplorerNodesWithOrphanedDocuments(params: {
-  accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
-  dbReady: boolean;
-  documentLinkProjectionVersion: number;
-  documentListRevision: number;
-  documentQueries: ContainerDocumentQueries;
-  nodes: ReadonlyArray<ContainerNode>;
-  organizationId: string | null;
-  logError: (message: string, cause?: unknown) => void;
-  ready: boolean;
-}): ReadonlyArray<ContainerNode> {
+export function useExplorerNodesWithOrphanedDocuments(
+  params: Parameters<typeof useExplorerRecoveryNodes>[0],
+): ReadonlyArray<ContainerNode> {
   return useExplorerRecoveryNodes(params).nodes;
 }
