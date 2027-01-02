@@ -244,6 +244,12 @@ pub enum SeedError {
     Sync(#[from] SyncError),
 }
 
+impl tearleads_client::repos::SavepointError for SeedError {
+    fn is_storage_full(&self) -> bool {
+        Self::is_storage_full(self)
+    }
+}
+
 impl SeedError {
     /// Returns `true` when this error stems from exhausted local disk space or
     /// browser storage quota.

@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use super::auth_device_enrollment_tests::make_session;
 use serde_json::{Value, json};
 use tearleads_client::ports::RngPort;
 use tearleads_core::hash::sha256_bytes;
@@ -15,18 +16,10 @@ use crate::auth::two_factor::{
 use crate::sync::SyncError;
 use crate::sync::crypto::{two_factor_enable_signing_bytes, two_factor_setup_signing_bytes};
 use crate::sync::hex_lower;
-use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::http::SyncHttpClient;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
+use crate::test_support::device_list_change;
 use crate::test_support::{FixedClock, TestRng};
-
-fn make_session(user_id: &str) -> SessionContext {
-    SessionContext {
-        user_id: user_id.to_owned(),
-        token: "tok-auth-test".to_owned(),
-        issued_at_ms: 1_765_000_000_000,
-        login_ws_ticket: None,
-    }
-}
 
 fn gen_root_signing_keypair(rng: &mut TestRng) -> (Vec<u8>, Vec<u8>, String) {
     let mut seed = [0_u8; 32];
@@ -464,9 +457,7 @@ fn device_self_removal_scrubs_local_enrollment_and_drops_new_epoch_secret() {
 
     use super::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
     use crate::auth::device_enrollment::{DeviceEnrollmentOutcome, EnrollUserDeviceInput};
-    use crate::auth::device_management::{
-        DeviceMutationActor, RemoveUserDeviceInput, remove_user_device,
-    };
+    use crate::auth::device_management::{DeviceMutationActor, remove_user_device};
     use crate::blobs::PureRustBulkCrypto;
     use crate::test_support::{TempTestDir, open_chacha_db};
 
@@ -503,19 +494,18 @@ fn device_self_removal_scrubs_local_enrollment_and_drops_new_epoch_secret() {
         &mut client,
         &PureRustBulkCrypto,
         &mut rng,
-        &RemoveUserDeviceInput {
-            user_id: uid,
-            root_signing_public_key: &root.signing_public_key,
-            root_recovery_public_key: &root.recovery_public_key,
-            actor: DeviceMutationActor::Device {
+        &device_list_change(
+            uid,
+            &root,
+            DeviceMutationActor::Device {
                 device_id: &enrollment.device_id,
                 signing_secret_key: &sign_sk,
                 encapsulation_secret_key: &kem_sk,
                 root_key: None,
             },
-            target_device_id: &enrollment.device_id,
-            now_iso: "2026-06-01T00:01:00.000Z",
-        },
+            "2026-06-01T00:01:00.000Z",
+        ),
+        &enrollment.device_id,
     )
     .unwrap();
     assert!(outcome.removed_current_device);

@@ -14,16 +14,12 @@ use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_b
 use zeroize::Zeroizing;
 
 use super::device_chain_read::{VerifiedDeviceChainSnapshot, fetch_optional_verified_device_chain};
-use super::device_enrollment::{
-    DeviceEnrollmentOutcome, MAX_DEVICE_STATE_CONFLICT_ATTEMPTS, RootKeyMaterial,
-};
+use super::device_change::EpochSecrets;
+use super::device_enrollment::DeviceEnrollmentOutcome;
 use super::device_keys::{
-    AuthorDeviceStateInput, AuthoredDeviceSpec, DeviceStateSigner, GeneratedDeviceKeys,
-    author_user_device_state, decode_key_epoch_secrets, encode_key_epoch_secrets,
-    generate_user_device_keys,
+    AuthoredDeviceStateBundle, GeneratedDeviceKeys, decode_key_epoch_secrets,
+    encode_key_epoch_secrets, generate_user_device_keys,
 };
-use super::device_state_author::AuthoredDeviceStateBundle;
-use super::{copy_zeroized_secrets, is_stale_device_chain_head_key_error};
 use crate::sync::SyncError;
 use crate::sync::device_chain::fetch_and_open_user_device_keys;
 use crate::sync::http::SyncHttpClient;
@@ -57,12 +53,7 @@ where
     else {
         return Err(SyncError::EmptyDeviceChain);
     };
-    let is_active = snap
-        .chain
-        .devices
-        .iter()
-        .any(|d| d.device_id == existing.device_id && d.active);
-    if !is_active {
+    if !snap.has_active(&existing.device_id) {
         let removed = scrub_removed_enrollment(
             storage,
             client.api_origin(),
@@ -75,14 +66,14 @@ where
             enrollment: removed,
         });
     }
-    if existing.chain_version == i64::from(chain_version(&snap)?)
+    if existing.chain_version == snap.checkpoint.version
         && existing.chain_state_hash == snap.checkpoint.state_hash
     {
         let held = decode_key_epoch_secrets(&existing.key_epoch_secrets)?;
         if u64::try_from(held.len()).is_ok_and(|held| held >= snap.head_key_epoch) {
             return Ok(DeviceEnrollmentOutcome::Enrolled {
                 enrollment: existing.clone(),
-                chain_version: chain_version(&snap)?,
+                chain_version: snap.version()?,
                 chain_state_hash: existing.chain_state_hash.clone(),
                 key_epoch_secrets: held,
             });
@@ -111,11 +102,6 @@ where
     )
 }
 
-fn chain_version(snap: &VerifiedDeviceChainSnapshot) -> Result<u32, SyncError> {
-    u32::try_from(snap.checkpoint.version)
-        .map_err(|_| SyncError::protocol("checkpoint version out of u32 range"))
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct EnrollmentScope<'a> {
     pub(super) api_origin: &'a str,
@@ -129,21 +115,16 @@ pub(super) fn persist_enrolled_from_recovered<S: StoragePort + ?Sized>(
     storage: &mut S,
     scope: &EnrollmentScope<'_>,
     snap: &VerifiedDeviceChainSnapshot,
-    key_epoch_secrets: Vec<Zeroizing<[u8; 32]>>,
+    key_epoch_secrets: EpochSecrets,
 ) -> Result<DeviceEnrollmentOutcome, SyncError> {
-    let raw = copy_zeroized_secrets(&key_epoch_secrets);
-    let version = chain_version(snap)?;
-    let row = build_enrollment_row(&EnrollmentRowSpec::at_checkpoint(
-        EnrollmentIdentity {
-            api_origin: scope.api_origin,
-            user_id: scope.user_id,
-        },
+    let version = snap.version()?;
+    let row = enrollment_row(
+        &snap.checkpoint,
         DeviceEnrollmentStatus::Enrolled,
         scope.device_keys,
-        &raw,
-        &snap.checkpoint,
+        &key_epoch_secrets,
         scope.now_iso,
-    ))?;
+    )?;
     let saved = save_user_device_enrollment(storage, &row, scope.allow_recovery_replacement)?;
     Ok(DeviceEnrollmentOutcome::Enrolled {
         enrollment: saved,
@@ -185,8 +166,6 @@ pub(super) fn scrub_removed_enrollment<S: StoragePort + ?Sized>(
 /// tells it from a first enrollment: that one starts without a state.
 pub(super) fn prepare_pending_enrollment(
     rng: &mut dyn RngPort,
-    api_origin: &str,
-    user_id: &str,
     existing: Option<&UserDeviceEnrollment>,
     newest: &UserDeviceChainCheckpoint,
     now_iso: &str,
@@ -195,34 +174,17 @@ pub(super) fn prepare_pending_enrollment(
         Some(row) if row.status == DeviceEnrollmentStatus::Pending => {
             Ok((decode_enrollment_keys(row)?, false, None))
         }
-        Some(row) if row.status == DeviceEnrollmentStatus::Removed => {
+        replaced => {
             let fresh = generate_user_device_keys(rng)?;
-            let pending = build_enrollment_row(&EnrollmentRowSpec::at_checkpoint(
-                EnrollmentIdentity {
-                    api_origin,
-                    user_id,
-                },
-                DeviceEnrollmentStatus::Pending,
-                &fresh,
-                &[],
-                newest,
-                now_iso,
-            ))?;
-            Ok((fresh, true, Some(pending)))
-        }
-        _ => {
-            let fresh = generate_user_device_keys(rng)?;
-            let pending = build_enrollment_row(&EnrollmentRowSpec {
-                api_origin,
-                user_id,
-                status: DeviceEnrollmentStatus::Pending,
-                keys: &fresh,
-                secrets: &[],
-                chain_version: 0,
-                chain_state_hash: "",
-                now_iso,
-            })?;
-            Ok((fresh, false, Some(pending)))
+            let status = DeviceEnrollmentStatus::Pending;
+            let mut pending = enrollment_row(newest, status, &fresh, &[], now_iso)?;
+            let replaces_removed =
+                replaced.is_some_and(|row| row.status == DeviceEnrollmentStatus::Removed);
+            if !replaces_removed {
+                pending.chain_version = 0;
+                pending.chain_state_hash.clear();
+            }
+            Ok((fresh, replaces_removed, Some(pending)))
         }
     }
 }
@@ -278,67 +240,22 @@ where
     }))
 }
 
-pub(super) fn resolve_enrollment_secrets<S, H, K, C>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    root_keys: &RootKeyMaterial,
-    snap: &VerifiedDeviceChainSnapshot,
-    attempt: usize,
-) -> Result<Option<Vec<Zeroizing<[u8; 32]>>>, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-{
-    match fetch_and_open_user_device_keys(
-        storage,
-        client,
-        crypto,
-        &snap.chain,
-        &snap.head_state,
-        &root_keys.recovery_secret_key,
-    ) {
-        Ok(recovered) => Ok(Some(recovered.secrets_by_epoch.into_values().collect())),
-        Err(err)
-            if attempt + 1 < MAX_DEVICE_STATE_CONFLICT_ATTEMPTS
-                && is_stale_device_chain_head_key_error(&err) =>
-        {
-            Ok(None)
-        }
-        Err(err) => Err(err),
-    }
-}
-
 pub(super) fn finalize_committed_enrollment<S: StoragePort + ?Sized>(
     storage: &mut S,
     scope: &EnrollmentScope<'_>,
     authored: AuthoredDeviceStateBundle,
-    key_epoch_secrets: Vec<Zeroizing<[u8; 32]>>,
-    raw_secrets: &[[u8; 32]],
+    key_epoch_secrets: EpochSecrets,
 ) -> Result<DeviceEnrollmentOutcome, SyncError> {
-    let checkpoint = UserDeviceChainCheckpoint {
-        identity_trust_domain: scope.api_origin.to_owned(),
-        user_id: scope.user_id.to_owned(),
-        root_signing_key_fingerprint: authored.head_state.root_signing_key_fingerprint.clone(),
-        root_recovery_key_fingerprint: authored.head_state.root_recovery_key_fingerprint.clone(),
-        version: i64::from(authored.version),
-        state_hash: authored.state_hash.clone(),
-        updated_at: scope.now_iso.to_owned(),
-    };
-    let enrollment = build_enrollment_row(&EnrollmentRowSpec {
-        api_origin: scope.api_origin,
-        user_id: scope.user_id,
-        status: DeviceEnrollmentStatus::Enrolled,
-        keys: scope.device_keys,
-        secrets: raw_secrets,
-        chain_version: i64::from(authored.version),
-        chain_state_hash: &authored.state_hash,
-        now_iso: scope.now_iso,
-    })?;
+    let head = authored.checkpoint(scope.api_origin, scope.now_iso);
+    let enrollment = enrollment_row(
+        &head,
+        DeviceEnrollmentStatus::Enrolled,
+        scope.device_keys,
+        &key_epoch_secrets,
+        scope.now_iso,
+    )?;
     let saved = run_in_savepoint(storage, "finalize_device_enrollment", |tx| {
-        let _ = advance_user_device_chain_checkpoint(tx, &checkpoint)?;
+        let _ = advance_user_device_chain_checkpoint(tx, &head)?;
         save_user_device_enrollment(tx, &enrollment, scope.allow_recovery_replacement)
     })?;
     Ok(DeviceEnrollmentOutcome::Enrolled {
@@ -349,102 +266,27 @@ pub(super) fn finalize_committed_enrollment<S: StoragePort + ?Sized>(
     })
 }
 
-pub(super) fn author_enrollment_transition<C>(
-    crypto: &C,
-    rng: &mut dyn RngPort,
-    input: &super::device_enrollment::EnrollUserDeviceInput<'_>,
-    device_keys: &GeneratedDeviceKeys,
-    snapshot: &VerifiedDeviceChainSnapshot,
-    raw_secrets: &[[u8; 32]],
-) -> Result<AuthoredDeviceStateBundle, SyncError>
-where
-    C: BulkCryptoPort + ?Sized,
-{
-    let add_spec = AuthoredDeviceSpec {
-        device_id: &device_keys.device_id,
-        signing_public_key: &device_keys.signing_public_key,
-        encapsulation_public_key: &device_keys.encapsulation_public_key,
-        label: input.label,
-        descriptor: input.descriptor,
-    };
-    let empty_labels = tearleads_core::canonical::StringMap::new();
-    author_user_device_state(
-        crypto,
-        rng,
-        &AuthorDeviceStateInput {
-            user_id: input.user_id,
-            root_signing_public_key: &input.root_keys.signing_public_key,
-            root_recovery_public_key: &input.root_keys.recovery_public_key,
-            previous: Some(snapshot.as_previous_context()),
-            add_devices: &[add_spec],
-            remove_device_ids: &[],
-            update_device_labels: &empty_labels,
-            update_device_descriptors: &tearleads_core::canonical::StringMap::new(),
-            key_epoch_secrets: raw_secrets,
-            signer: DeviceStateSigner::Root {
-                signing_secret_key: &input.root_keys.signing_secret_key,
-            },
-            signed_at: input.now_iso,
-        },
-    )
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct EnrollmentIdentity<'a> {
-    pub(crate) api_origin: &'a str,
-    pub(crate) user_id: &'a str,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct EnrollmentRowSpec<'a> {
-    pub(crate) api_origin: &'a str,
-    pub(crate) user_id: &'a str,
-    pub(crate) status: DeviceEnrollmentStatus,
-    pub(crate) keys: &'a GeneratedDeviceKeys,
-    pub(crate) secrets: &'a [[u8; 32]],
-    pub(crate) chain_version: i64,
-    pub(crate) chain_state_hash: &'a str,
-    pub(crate) now_iso: &'a str,
-}
-
-impl<'a> EnrollmentRowSpec<'a> {
-    pub(crate) fn at_checkpoint(
-        identity: EnrollmentIdentity<'a>,
-        status: DeviceEnrollmentStatus,
-        keys: &'a GeneratedDeviceKeys,
-        secrets: &'a [[u8; 32]],
-        checkpoint: &'a UserDeviceChainCheckpoint,
-        now_iso: &'a str,
-    ) -> Self {
-        Self {
-            api_origin: identity.api_origin,
-            user_id: identity.user_id,
-            status,
-            keys,
-            secrets,
-            chain_version: checkpoint.version,
-            chain_state_hash: &checkpoint.state_hash,
-            now_iso,
-        }
-    }
-}
-
-pub(crate) fn build_enrollment_row(
-    spec: &EnrollmentRowSpec<'_>,
+/// The row of the device with `keys`, as of the state `head` of its user's list.
+pub(super) fn enrollment_row(
+    head: &UserDeviceChainCheckpoint,
+    status: DeviceEnrollmentStatus,
+    keys: &GeneratedDeviceKeys,
+    secrets: &[Zeroizing<[u8; 32]>],
+    now_iso: &str,
 ) -> Result<UserDeviceEnrollment, SyncError> {
     Ok(UserDeviceEnrollment {
-        identity_trust_domain: spec.api_origin.to_owned(),
-        user_id: spec.user_id.to_owned(),
-        status: spec.status,
-        device_id: spec.keys.device_id.clone(),
-        signing_public_key: encode_canonical_base64(&spec.keys.signing_public_key),
-        signing_private_key: encode_canonical_base64(&spec.keys.signing_secret_key),
-        encapsulation_public_key: encode_canonical_base64(&spec.keys.encapsulation_public_key),
-        encapsulation_secret_key: encode_canonical_base64(&spec.keys.encapsulation_secret_key),
-        key_epoch_secrets: encode_key_epoch_secrets(spec.secrets)?,
-        chain_version: spec.chain_version,
-        chain_state_hash: spec.chain_state_hash.to_owned(),
-        updated_at: spec.now_iso.to_owned(),
+        identity_trust_domain: head.identity_trust_domain.clone(),
+        user_id: head.user_id.clone(),
+        status,
+        device_id: keys.device_id.clone(),
+        signing_public_key: encode_canonical_base64(&keys.signing_public_key),
+        signing_private_key: encode_canonical_base64(&keys.signing_secret_key),
+        encapsulation_public_key: encode_canonical_base64(&keys.encapsulation_public_key),
+        encapsulation_secret_key: encode_canonical_base64(&keys.encapsulation_secret_key),
+        key_epoch_secrets: encode_key_epoch_secrets(secrets)?,
+        chain_version: head.version,
+        chain_state_hash: head.state_hash.clone(),
+        updated_at: now_iso.to_owned(),
     })
 }
 

@@ -11,7 +11,6 @@ use tearleads_client::repos::identity_pins::{IdentityPinProvenance, TrustedUserI
 use tearleads_core::canonical::device_signer_name;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::admin_policy_history_tests::{chain_entry, wire_state};
@@ -29,9 +28,7 @@ use crate::admin::roster_vouching::{
 use crate::auth::device_enrollment::{
     DeviceEnrollmentOutcome, EnrollUserDeviceInput, RootKeyMaterial, decode_enrollment_keys,
 };
-use crate::auth::device_management::{
-    DeviceMutationActor, RotateUserDeviceKeyEpochInput, rotate_user_device_key_epoch,
-};
+use crate::auth::device_management::{DeviceMutationActor, rotate_user_device_key_epoch};
 use crate::auth::tests::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::crypto::derive_user_encryption_key_pair;
@@ -39,6 +36,7 @@ use crate::sync::hex_lower;
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::tests::sync_transport_tests::json_resp;
+use crate::test_support::device_list_change;
 use crate::test_support::test_signed_root_identity_json;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
@@ -161,17 +159,11 @@ impl RosterUser {
                 &mut client,
                 &PureRustBulkCrypto,
                 rng,
-                &RotateUserDeviceKeyEpochInput {
-                    user_id,
-                    root_signing_public_key: &root.signing_public_key,
-                    root_recovery_public_key: &root.recovery_public_key,
-                    actor: DeviceMutationActor::Root(&root),
-                    now_iso: NOW_ISO,
-                },
+                &device_list_change(user_id, &root, DeviceMutationActor::Root(&root), NOW_ISO),
             )
             .unwrap();
             chain_state_hash = rotated.state_hash;
-            key_epoch_secrets = rotated.key_epoch_secrets;
+            key_epoch_secrets = rotated.secrets;
         }
         let pair = derive_user_encryption_key_pair(key_epoch_secrets.last().unwrap()).unwrap();
         let bundle_fp = user_identity_bundle_fingerprint(
@@ -216,13 +208,12 @@ impl RosterUser {
             &mut client,
             &PureRustBulkCrypto,
             rng,
-            &RotateUserDeviceKeyEpochInput {
-                user_id: self.user_id,
-                root_signing_public_key: &self.root.signing_public_key,
-                root_recovery_public_key: &self.root.recovery_public_key,
-                actor: DeviceMutationActor::device(&keys, None),
-                now_iso: NOW_ISO,
-            },
+            &device_list_change(
+                self.user_id,
+                &self.root,
+                DeviceMutationActor::device(&keys, None),
+                NOW_ISO,
+            ),
         )
         .unwrap();
         self.device_links.clone_from(&device.chain.links);
@@ -263,13 +254,8 @@ impl RosterUser {
         }
     }
 
-    pub(crate) fn root_key_strings(&self) -> (String, String, String, String) {
-        (
-            encode_canonical_base64(&self.root.signing_public_key),
-            hex_lower(&sha256_bytes(&self.root.signing_public_key)),
-            encode_canonical_base64(&self.root.recovery_public_key),
-            hex_lower(&sha256_bytes(&self.root.recovery_public_key)),
-        )
+    pub(crate) fn root_key_fingerprint(&self) -> String {
+        hex_lower(&sha256_bytes(&self.root.signing_public_key))
     }
 
     pub(crate) fn identity_response(&self) -> Value {
@@ -277,20 +263,14 @@ impl RosterUser {
     }
 
     pub(crate) fn pin(&self, provenance: IdentityPinProvenance) -> TrustedUserIdentityPin {
-        let (sp, sf, ep, ef) = self.root_key_strings();
-        TrustedUserIdentityPin {
-            identity_trust_domain: ORIGIN.to_owned(),
-            user_id: self.user_id.to_owned(),
-            format_version: 1,
-            signing_suite: "ML-DSA-87".to_owned(),
-            signing_public_key: sp,
-            signing_key_fingerprint: sf,
-            encapsulation_suite: "ML-KEM-1024".to_owned(),
-            encapsulation_public_key: ep,
-            encapsulation_key_fingerprint: ef,
-            first_seen_at: NOW_ISO.to_owned(),
+        TrustedUserIdentityPin::of_root_keys(
+            ORIGIN,
+            self.user_id,
+            &self.root.signing_public_key,
+            &self.root.recovery_public_key,
             provenance,
-        }
+            NOW_ISO,
+        )
     }
 }
 

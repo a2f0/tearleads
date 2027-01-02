@@ -107,7 +107,7 @@ impl Install {
     }
 
     fn hold_own_keys(&mut self, count: u8) {
-        let secrets: Vec<[u8; 32]> = (1..=count).map(|n| [n; 32]).collect();
+        let secrets: Vec<_> = (1..=count).map(|n| Zeroizing::new([n; 32])).collect();
         let enrollment = UserDeviceEnrollment {
             identity_trust_domain: ORIGIN.to_owned(),
             user_id: "alice".to_owned(),

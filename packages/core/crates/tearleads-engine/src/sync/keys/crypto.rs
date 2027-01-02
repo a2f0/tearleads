@@ -27,8 +27,9 @@ const USER_DEVICE_LABEL_INFO: &[u8] = b"tearleads.user-key-epoch.device-label.ae
 const USER_DEVICE_DESCRIPTOR_INFO: &[u8] =
     b"tearleads.user-key-epoch.device-descriptor.aes-256-gcm.v1";
 
+/// Builds a canonical JSON object from `(key, value)` pairs.
 #[inline(never)]
-pub(in crate::sync) fn canonical_obj<'a>(
+pub(crate) fn canonical_obj<'a>(
     entries: Vec<(&'a str, CanonicalJson<'a>)>,
 ) -> Result<CanonicalObject<'a>, SyncError> {
     let pairs = entries
@@ -39,8 +40,9 @@ pub(in crate::sync) fn canonical_obj<'a>(
         .map_err(|err| SyncError::Crypto(format!("invalid canonical object: {err}")))
 }
 
+/// Encodes a domain-separated canonical JSON envelope `{ domain, payload }` as UTF-8 bytes.
 #[inline(never)]
-pub(in crate::sync) fn canonical_domain_bytes(
+pub(crate) fn canonical_domain_bytes(
     domain: &str,
     payload: CanonicalObject<'_>,
 ) -> Result<Vec<u8>, SyncError> {
@@ -53,8 +55,9 @@ pub(in crate::sync) fn canonical_domain_bytes(
         .into_bytes())
 }
 
+/// Encodes a JS-safe non-negative integer as [`CanonicalJson`].
 #[inline(never)]
-pub(in crate::sync) fn canonical_u64(val: u64) -> Result<CanonicalJson<'static>, SyncError> {
+pub(crate) fn canonical_u64(val: u64) -> Result<CanonicalJson<'static>, SyncError> {
     if val > MAX_SAFE_JS_INTEGER {
         return Err(SyncError::Crypto(format!(
             "canonical integer {val} exceeds JS MAX_SAFE_INTEGER ({MAX_SAFE_JS_INTEGER})"
@@ -67,7 +70,9 @@ pub(in crate::sync) fn canonical_u64(val: u64) -> Result<CanonicalJson<'static>,
         .map_err(|err| SyncError::Crypto(format!("invalid canonical integer: {err}")))
 }
 
-pub(in crate::sync) fn hkdf_32(
+/// Derives a 32-byte HKDF-SHA-256 key wrapped in [`Zeroizing`].
+#[inline(never)]
+pub(crate) fn hkdf_32(
     ikm: &[u8],
     salt: &[u8],
     info: &[u8],
@@ -321,7 +326,7 @@ pub fn seal_user_keyring<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     rng: &mut R,
     user_id: &str,
     current_secret: &[u8; 32],
-    predecessor_secrets: &[[u8; 32]],
+    predecessor_secrets: &[Zeroizing<[u8; 32]>],
 ) -> Result<SealedUserKeyringWire, SyncError> {
     if predecessor_secrets.is_empty() {
         return Err(SyncError::crypto(
@@ -341,7 +346,7 @@ pub fn seal_user_keyring<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     let mut seen_fps: StringSet = StringSet::new();
     seen_fps.insert(current_fp.clone());
     for secret in predecessor_secrets {
-        let hash = sha256_bytes(secret);
+        let hash = sha256_bytes(&**secret);
         if seen_hashes.contains(&hash) {
             return Err(SyncError::crypto(
                 "user keyring entry reuses a key epoch secret",

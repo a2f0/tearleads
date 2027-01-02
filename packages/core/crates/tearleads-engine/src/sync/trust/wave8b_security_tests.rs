@@ -17,7 +17,6 @@ use tearleads_client::repos::identity_pins::{
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::canonical::StringSet;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::test_support::TestRng;
@@ -292,19 +291,14 @@ fn warm_pinned_root_signers_from_storage_registers_root_and_avoids_network_looku
     let mut exec = DefaultSyncLaneExecutor::new(alice.author, alice.caller_keys, "note", 7);
     let _ = upsert_trusted_user_identity_pin(
         &mut db,
-        &TrustedUserIdentityPin {
-            identity_trust_domain: SEC_ENV.api_origin.to_owned(),
-            user_id: "bob".to_owned(),
-            format_version: 1,
-            signing_suite: "ML-DSA-87".to_owned(),
-            signing_public_key: encode_canonical_base64(&peer.author.signer_public_key),
-            signing_key_fingerprint: peer.signer_fp.clone(),
-            encapsulation_suite: "ML-KEM-1024".to_owned(),
-            encapsulation_public_key: encode_canonical_base64(&peer.target.public_key),
-            encapsulation_key_fingerprint: peer.target.key_fingerprint.clone(),
-            first_seen_at: SEC_ENV.now_iso.to_owned(),
-            provenance: IdentityPinProvenance::Observed,
-        },
+        &TrustedUserIdentityPin::of_root_keys(
+            SEC_ENV.api_origin,
+            "bob",
+            &peer.author.signer_public_key,
+            &peer.target.public_key,
+            IdentityPinProvenance::Observed,
+            SEC_ENV.now_iso,
+        ),
     )
     .unwrap();
     let proj_citing_root = json!({

@@ -265,12 +265,24 @@ fn release_repo_savepoint(
     Ok(())
 }
 
+/// An error that work in a savepoint can fail with.
+pub trait SavepointError: From<RepoError> + std::fmt::Display {
+    /// Whether the disk or the browser's storage quota is full.
+    fn is_storage_full(&self) -> bool;
+}
+
+impl SavepointError for RepoError {
+    fn is_storage_full(&self) -> bool {
+        Self::is_storage_full(self)
+    }
+}
+
 #[inline(never)]
-fn abort_repo_savepoint(
+fn abort_repo_savepoint<E: SavepointError>(
     storage: &mut dyn StoragePort,
     savepoint_name: &str,
-    err: RepoError,
-) -> RepoError {
+    err: E,
+) -> E {
     if let Err(rollback) = rollback_and_release_repo_savepoint(storage, savepoint_name) {
         // SQLite automatically rolls back the enclosing transaction and drops
         // all active savepoints on SQLITE_FULL, so ROLLBACK TO SAVEPOINT fails
@@ -278,7 +290,7 @@ fn abort_repo_savepoint(
         if err.is_storage_full() && is_savepoint_aborted_by_sqlite(&rollback) {
             return err;
         }
-        return RepoError::savepoint_rollback_failed(err.to_string(), rollback);
+        return RepoError::savepoint_rollback_failed(err.to_string(), rollback).into();
     }
     err
 }
@@ -301,6 +313,24 @@ pub fn run_in_savepoint<S, T, F>(
 where
     S: StoragePort + ?Sized,
     F: FnOnce(&mut S) -> Result<T, RepoError>,
+{
+    try_in_savepoint(storage, savepoint_name, operation)
+}
+
+/// Like [`run_in_savepoint`], for an `operation` with an error type of its own.
+///
+/// # Errors
+/// Returns the error of `operation`, or [`RepoError`] if the savepoint cannot be opened,
+/// released or undone.
+pub fn try_in_savepoint<S, T, E, F>(
+    storage: &mut S,
+    savepoint_name: &str,
+    operation: F,
+) -> Result<T, E>
+where
+    S: StoragePort + ?Sized,
+    E: SavepointError,
+    F: FnOnce(&mut S) -> Result<T, E>,
 {
     begin_repo_savepoint(&mut StorageRef(storage), savepoint_name)?;
     match operation(storage) {

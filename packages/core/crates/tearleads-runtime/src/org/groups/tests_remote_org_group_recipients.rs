@@ -84,19 +84,14 @@ pub(super) fn served_policy_for_url(host: &NativeCallbackHost, id: &str, url: &s
 
 /// The root keys that this device knows a user by.
 pub(super) fn pin_identity(host: &NativeCallbackHost, user_id: &str, keys: &TestKeys) {
-    let pin = TrustedUserIdentityPin {
-        identity_trust_domain: API.to_owned(),
-        user_id: user_id.to_owned(),
-        format_version: 1,
-        signing_suite: "ML-DSA-87".to_owned(),
-        signing_public_key: encode_canonical_base64(&keys.verify_key),
-        signing_key_fingerprint: keys.signing_fp.clone(),
-        encapsulation_suite: "ML-KEM-1024".to_owned(),
-        encapsulation_public_key: encode_canonical_base64(&keys.recovery_key),
-        encapsulation_key_fingerprint: hex_lower(&sha256_bytes(&keys.recovery_key)),
-        first_seen_at: NOW_ISO.to_owned(),
-        provenance: IdentityPinProvenance::Link,
-    };
+    let pin = TrustedUserIdentityPin::of_root_keys(
+        API,
+        user_id,
+        &keys.verify_key,
+        &keys.recovery_key,
+        IdentityPinProvenance::Link,
+        NOW_ISO,
+    );
     let _ = upsert_trusted_user_identity_pin(&mut HostStoragePort::new(host), &pin).unwrap();
 }
 
