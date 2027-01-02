@@ -8,7 +8,7 @@ use tearleads_proto::v1::{
 
 use crate::canonical::parse_canonical_json;
 use crate::handlers::testing::{
-    artifact, assert_malformed, assert_refused, assert_verification_refusal, rpc_call,
+    artifact, assert_malformed, assert_refused, assert_verification_refusal, expect_case, rpc_call,
 };
 use crate::keying::base64::decode_canonical_base64;
 use crate::keying::device::vector_scene::scene_json;
@@ -48,9 +48,7 @@ fn a_bundle_is_answered_with_its_link_s_advance_and_the_artifacts_its_state_sign
     use verify_user_device_state_bundle_response::Outcome;
     let response = verify_bundle(&genesis_bundle()).unwrap();
     assert_eq!(response.obligations.len(), 1);
-    let Some(Outcome::Value(verified)) = response.outcome else {
-        panic!("expected a bundle, got {:?}", response.outcome);
-    };
+    let verified = expect_case!(response.outcome, Outcome::Value);
     assert_eq!(verified.advance.unwrap().head.unwrap().version, 1.0);
     let artifacts = verified.artifacts.unwrap();
     assert_eq!(artifacts.key_envelopes.len(), 2);
@@ -63,9 +61,7 @@ fn a_bundle_s_shape_is_judged_before_its_link_and_its_artifacts_after_its_signat
     use verify_user_device_state_bundle_response::Outcome;
     let refusal_of = |request: &VerifyUserDeviceStateBundleRequest| {
         let response = verify_bundle(request).unwrap();
-        let Some(Outcome::Refusal(refusal)) = response.outcome else {
-            panic!("expected a refusal, got {:?}", response.outcome);
-        };
+        let refusal = expect_case!(response.outcome, Outcome::Refusal);
         (response.obligations.len(), refusal)
     };
 
@@ -115,11 +111,12 @@ fn genesis_head() -> UserDeviceStateValue {
 }
 
 fn head_artifacts(
+    head: Option<UserDeviceStateValue>,
     key_envelopes: Option<ArtifactJson>,
     sealed_user_keyring: Option<ArtifactJson>,
 ) -> Result<VerifyUserDeviceHeadArtifactsResponse, tearleads_proto::v1::ErrorResponse> {
     let request = VerifyUserDeviceHeadArtifactsRequest {
-        head: Some(genesis_head()),
+        head,
         key_envelopes,
         sealed_user_keyring,
     };
@@ -138,7 +135,10 @@ fn a_head_s_artifacts_are_asked_about_together_or_one_at_a_time_and_never_neithe
         (envelopes(), None, 2),
         (None, Some(artifact("null")), 0),
     ] {
-        match head_artifacts(key_envelopes, keyring).unwrap().outcome {
+        match head_artifacts(Some(genesis_head()), key_envelopes, keyring)
+            .unwrap()
+            .outcome
+        {
             Some(Outcome::Value(artifacts)) => {
                 assert_eq!(artifacts.key_envelopes.len(), held);
                 assert_eq!(artifacts.sealed_user_keyring, None);
@@ -149,15 +149,34 @@ fn a_head_s_artifacts_are_asked_about_together_or_one_at_a_time_and_never_neithe
     // A keyring at key epoch 1 is one its state does not commit to.
     let keyring = Some(artifact(&scene_json("bundles.2.sealedUserKeyring")));
     assert_refused!(
-        head_artifacts(None, keyring).unwrap().outcome,
+        head_artifacts(Some(genesis_head()), None, keyring)
+            .unwrap()
+            .outcome,
         Outcome::Refusal,
         KeyingVerificationCode::MissingDependency,
         "sealed user keyring must be present exactly when its state commits to one"
     );
     assert_malformed(
-        &head_artifacts(None, None).unwrap_err(),
+        &head_artifacts(Some(genesis_head()), None, None).unwrap_err(),
         "key_envelopes or sealed_user_keyring is required",
     );
+}
+
+#[test]
+fn a_head_that_is_no_verified_state_is_an_rpc_error() {
+    let refused = |head: Option<UserDeviceStateValue>, problem: &str| {
+        let envelopes = artifact(&scene_json("bundles.0.keyEnvelopes"));
+        assert_malformed(
+            &head_artifacts(head, Some(envelopes), None).unwrap_err(),
+            problem,
+        );
+    };
+    refused(None, "head is required");
+    let unsigned = UserDeviceStateValue {
+        signer_kind: "server".to_owned(),
+        ..genesis_head()
+    };
+    refused(Some(unsigned), "head names no signer kind");
 }
 
 mod pairing {
@@ -171,7 +190,7 @@ mod pairing {
     };
 
     use super::SERVICE;
-    use crate::handlers::testing::{artifact, assert_malformed, rpc_call};
+    use crate::handlers::testing::{artifact, assert_malformed, expect_case, rpc_call};
 
     const ID: &str = "0123456789abcdef0123456789abcdef";
     const NONCE: &str = "fedcba9876543210fedcba9876543210";
@@ -233,9 +252,7 @@ mod pairing {
     #[test]
     fn an_approval_tag_is_computed_without_a_tag_and_verified_with_one() {
         use device_pairing_approval_tag_response::Outcome;
-        let Some(Outcome::Tag(tag)) = approval_tag(NONCE, None) else {
-            panic!("expected a tag");
-        };
+        let tag = expect_case!(approval_tag(NONCE, None), Outcome::Tag);
         assert_eq!(tag.len(), 32);
         let hex = crate::encode_lower_hex(&tag);
         assert_eq!(

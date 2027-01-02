@@ -1,6 +1,7 @@
 //! Proof lengths at sizes no test tree reaches: the bounds the service puts
 //! on a proof it lets across, and the top of the `u64` range.
 
+use super::test_log::{cosignature, pinned_witness};
 use super::tests::checkpoint;
 use super::*;
 
@@ -80,18 +81,9 @@ fn duplicate_witness_keeps_fresher_timestamp_and_matching_verifying_signature() 
     }
     .to_note_body()
     .unwrap();
-    let seed = [0x33u8; 32];
-    let pinned = PinnedWitnessKey {
-        witness_id: "w1.tearleads.com/v1".to_owned(),
-        algorithm: WitnessCosignatureAlgorithm::Ed25519CosignatureV1,
-        public_key: ed25519_public_key_from_seed(&seed).to_vec(),
-    };
-    let older =
-        sign_witness_cosignature_ed25519(&pinned.witness_id, &seed, &note_body, 1_700_000_000)
-            .unwrap();
-    let fresher =
-        sign_witness_cosignature_ed25519(&pinned.witness_id, &seed, &note_body, 1_700_000_500)
-            .unwrap();
+    let pinned = pinned_witness("w1.tearleads.com/v1", 0x33);
+    let signed_at = |at| cosignature(&note_body, &pinned.witness_id, 0x33, at);
+    let (older, fresher) = (signed_at(1_700_000_000), signed_at(1_700_000_500));
     assert_ne!(older.signature, fresher.signature);
 
     let quorum = verify_witness_quorum(

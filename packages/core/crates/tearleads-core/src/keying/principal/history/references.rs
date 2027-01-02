@@ -10,10 +10,9 @@ use crate::keying::reader::{
     assert_exact_keys, read_hash_array, read_non_negative_integer, read_positive_integer,
     read_version,
 };
-use crate::keying::{JsValue, KeyingRefusal, KeyingResult, KeyingVerificationCode, refuse};
+use crate::keying::{JsValue, KeyingResult, KeyingVerificationCode, refuse};
 use crate::transparency::{
-    Checkpoint, Digest, InclusionProof, MAX_INCLUSION_PATH_LEN, Refusal, RefusalCode,
-    digest_from_hex, verify_inclusion,
+    Checkpoint, Digest, InclusionProof, MAX_INCLUSION_PATH_LEN, digest_from_hex, verify_inclusion,
 };
 
 /// A selection from a verified history.
@@ -89,19 +88,6 @@ fn require_wire_size(number: f64) -> KeyingResult<u64> {
     )
 }
 
-/// A transparency refusal as the `KeyingVerificationError` it is thrown as.
-fn transparency_refusal(refusal: Refusal) -> KeyingRefusal {
-    let code = match refusal.code {
-        RefusalCode::Equivocation => KeyingVerificationCode::Equivocation,
-        RefusalCode::HashMismatch => KeyingVerificationCode::HashMismatch,
-        RefusalCode::InvalidShape => KeyingVerificationCode::InvalidShape,
-        RefusalCode::MissingDependency => KeyingVerificationCode::MissingDependency,
-        RefusalCode::ObjectMismatch => KeyingVerificationCode::ObjectMismatch,
-        RefusalCode::Rollback => KeyingVerificationCode::Rollback,
-    };
-    KeyingRefusal::verification(code, refusal.message)
-}
-
 /// The verified history a selection is from.
 struct History {
     root: Digest,
@@ -154,8 +140,7 @@ fn verify_item(
                 leaf_index,
                 audit_path,
             },
-        )
-        .map_err(transparency_refusal)?;
+        )?;
         Ok(entry.into_orders())
     };
     Ok(check().map_err(as_verifier_refusal))

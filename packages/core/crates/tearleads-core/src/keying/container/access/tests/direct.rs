@@ -4,11 +4,10 @@
 use tearleads_proto::v1 as proto;
 
 use super::super::*;
-use super::{checkpoint_vector, current_link, predecessor_links};
+use super::checkpoints_answer_with;
 use crate::canonical::parse_canonical_json;
 use crate::encode_lower_hex;
 use crate::hash::sha256_bytes;
-use crate::keying::vectors::replay;
 use crate::keying::{
     JsValue, KeyingRefusalKind, KeyingResult, KeyingVerificationCode, Obligations, read_artifact,
     read_artifacts,
@@ -183,23 +182,7 @@ fn check_in_parts<'e>(
 
 #[test]
 fn a_checkpoint_path_in_parts_answers_as_the_whole_path_does() {
-    let ran = replay(
-        include_str!("../../../vectors/container/access_checkpoints.jsonl"),
-        |operation, args| {
-            if operation != "verifyAccessManifestLocalCheckpoint" {
-                return checkpoint_vector(operation, args);
-            }
-            let input = args.record("input");
-            let predecessors = predecessor_links(input.get("checkpointPredecessors"));
-            check_in_parts(
-                &current_link(input.get("current")),
-                input.get("localCheckpoint"),
-                &predecessors,
-            )?;
-            Ok(true.into())
-        },
-    );
-    assert!(ran > 300, "{ran} vectors ran");
+    checkpoints_answer_with(check_in_parts);
 }
 
 #[test]

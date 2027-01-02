@@ -28,7 +28,7 @@ use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
 use super::transparency_enforce_tests::{
-    EngineLogFixture, GLOBAL_LOG, SHARD_LOG, bundle_proof, make_manifest, open_db, pinned_size,
+    GLOBAL_LOG, SHARD_LOG, bundle_proof, make_manifest, open_db, pinned_size, trusted_log, wire_log,
 };
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::{
@@ -45,6 +45,7 @@ use crate::transparency::{
     WireVerifyMeta, classify_transparency_route, prepare_transparency_request_dyn,
 };
 use HttpMethod::{Delete, Get, Post, Put};
+use tearleads_core::transparency::test_log::TestLog;
 
 pub(crate) const API_ORIGIN: &str = "https://api.tearleads.test";
 pub(crate) const NOW_UNIX: u64 = 1_798_545_600;
@@ -414,12 +415,11 @@ fn seed_queued_doc(db: &mut NativeSqliteConnection, update_uuid: &str) -> String
 #[test]
 fn honest_wire_flow_advances_pins_and_populates_attribution_coords() {
     let mut db = open_db();
-    let (mut fx, manifest) = EngineLogFixture::trusted(0x11, 0x22);
+    let (mut fx, manifest) = trusted_log(0x11, 0x22);
 
     let (mut id_body, id_leaf) = build_user_identity_payload("alice", [0x31; 32]);
     let idx0 = fx.append(&id_leaf);
-    id_body["transparencyProof"] =
-        bundle_proof(fx.bundle((1, 1), (0, 0), NOW_UNIX - 30, &[idx0], 1));
+    id_body["transparencyProof"] = bundle_proof(fx.bundle((1, 1), (0, 0), NOW_UNIX - 30, &[idx0]));
 
     let (sb, dek_leaf) = build_dek_bundle("org-1", "doc-1", 1);
     let idx1 = fx.append(&dek_leaf);
@@ -435,7 +435,7 @@ fn honest_wire_flow_advances_pins_and_populates_attribution_coords() {
         "pullPage": {
             "hasMore": false, "nextCursor": null, "throughUpdateCount": 1, "throughUpdateId": update_uuid,
         },
-        "transparencyProof": bundle_proof(fx.bundle((2, 2), (1, 1), NOW_UNIX - 10, &[idx1], 2)),
+        "transparencyProof": bundle_proof(fx.bundle((2, 2), (1, 1), NOW_UNIX - 10, &[idx1])),
     });
 
     let end_vv = seed_queued_doc(&mut db, update_uuid);
@@ -516,8 +516,8 @@ fn honest_wire_flow_advances_pins_and_populates_attribution_coords() {
 #[test]
 fn threat_matrix_omitted_unknown_and_tampered_inclusion_refuse() {
     let mut db = open_db();
-    let mut fx = EngineLogFixture::new(GLOBAL_LOG, [0x41; 32], "wit-1", [0x42; 32]);
-    let mut rogue_fx = EngineLogFixture::new(SHARD_LOG, [0x43; 32], "wit-2", [0x44; 32]);
+    let mut fx = wire_log(GLOBAL_LOG, 0x41, ("wit-1", 0x42));
+    let mut rogue_fx = wire_log(SHARD_LOG, 0x43, ("wit-2", 0x44));
     let manifest = Arc::new(make_manifest(&fx, None));
 
     let (id1_raw, leaf1) = build_user_identity_payload("alice", [0x51; 32]);
@@ -533,20 +533,18 @@ fn threat_matrix_omitted_unknown_and_tampered_inclusion_refuse() {
     );
 
     let mut bad = id1_raw;
-    bad["transparencyProof"] =
-        bundle_proof(rogue_fx.bundle((1, 1), (0, 0), NOW_UNIX - 10, &[0], 1));
+    bad["transparencyProof"] = bundle_proof(rogue_fx.bundle((1, 1), (0, 0), NOW_UNIX - 10, &[0]));
     let err = get_verified(&mut db, &manifest, "/auth/user-identity/alice", &bad).unwrap_err();
     assert!(matches!(err, SyncError::TransparencyProofRefused(_)));
 
     let (mut id2_ok, leaf2) = build_user_identity_payload("bob", [0x52; 32]);
     let idx1 = fx.append(&leaf2);
-    id2_ok["transparencyProof"] =
-        bundle_proof(fx.bundle((2, 2), (0, 0), NOW_UNIX - 10, &[idx1], 2));
+    id2_ok["transparencyProof"] = bundle_proof(fx.bundle((2, 2), (0, 0), NOW_UNIX - 10, &[idx1]));
     let _ = get_verified(&mut db, &manifest, "/auth/user-identity/bob", &id2_ok).unwrap();
 
     let (mut id3, leaf3) = build_user_identity_payload("carol", [0x53; 32]);
     let idx2 = fx.append(&leaf3);
-    let mut bundle = fx.bundle((3, 3), (2, 2), NOW_UNIX - 10, &[idx2], 3);
+    let mut bundle = fx.bundle((3, 3), (2, 2), NOW_UNIX - 10, &[idx2]);
     bundle.inclusions[0].audit_path[0] = "f".repeat(64);
     id3["transparencyProof"] = bundle_proof(bundle);
     let err = get_verified(&mut db, &manifest, "/auth/user-identity/carol", &id3).unwrap_err();
@@ -567,12 +565,12 @@ fn assert_violation(db: &mut NativeSqliteConnection, err: &SyncError, code: &str
 
 fn assert_compact_rollback_incident(
     db: &mut NativeSqliteConnection,
-    fx: &EngineLogFixture,
+    fx: &TestLog,
     manifest: &Arc<TransparencyTrustManifest>,
 ) {
     let rb = json!({
         "id": "doc-rb", "manifestHash": "a".repeat(64),
-        "transparencyProof": bundle_proof(fx.bundle((1, 1), (0, 0), NOW_UNIX - 10, &[], 1)),
+        "transparencyProof": bundle_proof(fx.bundle((1, 1), (0, 0), NOW_UNIX - 10, &[])),
     });
     let mut http = ScriptedHttp::new(vec![json_resp(200, &rb)]);
     let err = make_authed_client(&mut http, &FixedClock(NOW_MS), Arc::clone(manifest))
@@ -584,32 +582,30 @@ fn assert_compact_rollback_incident(
 #[test]
 fn threat_matrix_rollback_equivocation_and_stale_witness() {
     let mut db = open_db();
-    let (mut fx, manifest) = EngineLogFixture::trusted(0x41, 0x42);
+    let (mut fx, manifest) = trusted_log(0x41, 0x42);
 
     let (id1_raw, leaf1) = build_user_identity_payload("alice", [0x51; 32]);
     let idx0 = fx.append(&leaf1);
     let (mut id2_ok, leaf2) = build_user_identity_payload("bob", [0x52; 32]);
     let idx1 = fx.append(&leaf2);
-    id2_ok["transparencyProof"] =
-        bundle_proof(fx.bundle((2, 2), (0, 0), NOW_UNIX - 10, &[idx1], 2));
+    id2_ok["transparencyProof"] = bundle_proof(fx.bundle((2, 2), (0, 0), NOW_UNIX - 10, &[idx1]));
     let _ = get_verified(&mut db, &manifest, "/auth/user-identity/bob", &id2_ok).unwrap();
     assert_compact_rollback_incident(&mut db, &fx, &manifest);
 
     // Rollback (treeSize 1 < pinned 2) -> TransparencySecurityViolation + security_incidents.
     let mut rollback = id1_raw;
-    rollback["transparencyProof"] =
-        bundle_proof(fx.bundle((1, 1), (0, 0), NOW_UNIX - 10, &[idx0], 1));
+    rollback["transparencyProof"] = bundle_proof(fx.bundle((1, 1), (0, 0), NOW_UNIX - 10, &[idx0]));
     let err = get_verified(&mut db, &manifest, "/auth/user-identity/alice", &rollback).unwrap_err();
     assert_violation(&mut db, &err, "rollback");
 
     // Split-view / equivocation (forked root at treeSize 2).
-    let mut fork_fx = EngineLogFixture::new(GLOBAL_LOG, [0x41; 32], "wit-1", [0x42; 32]);
+    let mut fork_fx = wire_log(GLOBAL_LOG, 0x41, ("wit-1", 0x42));
     let (_, alt1) = build_user_identity_payload("eve1", [0x61; 32]);
     let (mut alt2_body, alt2) = build_user_identity_payload("eve2", [0x62; 32]);
     let _ = fork_fx.append(&alt1);
     let alt_idx1 = fork_fx.append(&alt2);
     alt2_body["transparencyProof"] =
-        bundle_proof(fork_fx.bundle((2, 2), (2, 2), NOW_UNIX - 5, &[alt_idx1], 2));
+        bundle_proof(fork_fx.bundle((2, 2), (2, 2), NOW_UNIX - 5, &[alt_idx1]));
     let err = get_verified(&mut db, &manifest, "/auth/user-identity/eve2", &alt2_body).unwrap_err();
     assert_violation(&mut db, &err, "equivocation");
 
@@ -618,7 +614,7 @@ fn threat_matrix_rollback_equivocation_and_stale_witness() {
     let (mut stale_body, leaf3) = build_user_identity_payload("dave", [0x54; 32]);
     let idx2 = fx.append(&leaf3);
     stale_body["transparencyProof"] =
-        bundle_proof(fx.bundle((3, 3), (2, 2), NOW_UNIX - 90_000, &[idx2], 3));
+        bundle_proof(fx.bundle((3, 3), (2, 2), NOW_UNIX - 90_000, &[idx2]));
     let err =
         get_verified(&mut db, &manifest, "/auth/user-identity/dave", &stale_body).unwrap_err();
     assert!(matches!(
@@ -631,7 +627,7 @@ fn threat_matrix_rollback_equivocation_and_stale_witness() {
 
 #[test]
 fn kek_log_dek_log_and_dek_bundles_fail_closed_on_missing_required_fields() {
-    let (_, manifest) = EngineLogFixture::trusted(0x58, 0x59);
+    let (_, manifest) = trusted_log(0x58, 0x59);
     let clock = FixedClock(NOW_MS);
     let mut db = open_db();
 

@@ -29,6 +29,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 jiff-tzdb.workspace = true
+tearleads-core = { path = "../tearleads-core", features = ["test-support"] }
 tearleads-sqlite = { path = "../tearleads-sqlite" }
 
 [lints]

@@ -9,7 +9,7 @@ use tearleads_proto::v1::{
 };
 
 use crate::encode_lower_hex;
-use crate::handlers::testing::{artifact, assert_malformed, assert_refused, rpc_call};
+use crate::handlers::testing::{artifact, assert_malformed, assert_refused, expect_case, rpc_call};
 use crate::hash::sha256_bytes;
 use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_BYTES;
 
@@ -84,27 +84,21 @@ fn verify(header: &str, evidence: &str) -> Result<VerifyWriteHeaderResponse, Err
 #[test]
 fn a_header_is_read_to_be_signed_or_as_it_was_signed() {
     use read_write_header_response::Outcome;
-    let Some(Outcome::Value(unsigned)) = read(&header(None), false).outcome else {
-        panic!("the unsigned header was refused");
-    };
+    let unsigned = expect_case!(read(&header(None), false).outcome, Outcome::Value);
     let frame = String::from_utf8(unsigned.signing_bytes).unwrap();
     assert!(frame.starts_with(r#"{"domain":"tearleads.keying.write-header-signing","payload":{"#));
     assert!(frame.contains(&unsigned.header));
     assert_eq!(unsigned.header_hash.len(), 0);
 
     let signed = header(Some("c2lnbmF0dXJl"));
-    let Some(Outcome::Value(hashed)) = read(&signed, true).outcome else {
-        panic!("the signed header was refused");
-    };
+    let hashed = expect_case!(read(&signed, true).outcome, Outcome::Value);
     assert_eq!(hashed.header_hash.len(), 32);
     assert_eq!(hashed.signing_bytes.len(), 0);
     assert!(hashed.header.contains(r#""signature":"c2lnbmF0dXJl""#));
 
     // Each is refused as the other.
     for (header, signed) in [(signed, false), (header(None), true)] {
-        let Some(Outcome::Refusal(refusal)) = read(&header, signed).outcome else {
-            panic!("a header was read as what it is not");
-        };
+        let refusal = expect_case!(read(&header, signed).outcome, Outcome::Refusal);
         assert_eq!(
             refusal.code,
             i32::from(KeyingVerificationCode::InvalidShape)
@@ -119,9 +113,7 @@ fn a_header_is_answered_beside_its_signature_or_refused_alone() {
     let accepted = verify(&signed, "{}").unwrap();
     assert_eq!(accepted.obligations.len(), 1);
     assert_eq!(accepted.obligations[0].public_key, key());
-    let Some(Outcome::Value(value)) = accepted.outcome else {
-        panic!("the header was refused");
-    };
+    let value = expect_case!(accepted.outcome, Outcome::Value);
     assert_eq!(value.header_hash.len(), 32);
 
     // Everything else is checked before the signature: a refusal names none.
@@ -150,9 +142,7 @@ fn blob_targets_that_do_not_count_their_bindings_authorize_nothing() {
     let refusal_of = |bindings: &str| {
         let answer = verify(&blob, &targets(bindings)).unwrap();
         assert_eq!(answer.obligations.len(), 0, "{bindings}");
-        let Some(Outcome::Refusal(refusal)) = answer.outcome else {
-            panic!("blob targets with bindings {bindings:?} were accepted");
-        };
+        let refusal = expect_case!(answer.outcome, Outcome::Refusal);
         refusal.message
     };
     for bindings in [

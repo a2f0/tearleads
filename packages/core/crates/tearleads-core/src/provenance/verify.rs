@@ -24,7 +24,7 @@ use crate::keying::{
 use crate::transparency::{
     DocumentContentHeadLeaf, ExpectedLogPinAnchor, TransparencyLeaf, TransparencyTrustManifest,
     TransparencyVerificationPolicy, verify_bridge_consistency,
-    verify_transparency_proof_envelope_detailed_with_cap,
+    verify_transparency_proof_envelope_with_cap,
 };
 
 const MAX_PLAINTEXT_UPDATE_BYTES: usize = 4 * 1024 * 1024;
@@ -429,7 +429,7 @@ pub fn verify_provenance_bundle_crypto(
         .iter()
         .map(|log| (log.log_id.clone(), ExpectedLogPinAnchor::default()))
         .collect();
-    let verified_tp = verify_transparency_proof_envelope_detailed_with_cap(
+    let verified_tp = verify_transparency_proof_envelope_with_cap(
         trust_manifest,
         &expected_pins,
         &bundle.transparency_proof,

@@ -9,10 +9,10 @@ use tearleads_client::ports::{HttpHeader, HttpRequest, StoragePort};
 use tearleads_client::repos::document_attribution::TransparencyProofCoords;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::transparency::{
-    Digest, MAX_ENVELOPE_INCLUSIONS, Refusal, RefusalCode, TransparencyLeaf,
-    TransparencyProofEnvelope, TransparencyTrustManifest, TransparencyVerificationPolicy,
-    VerifiedTransparencyProofEnvelope, digest_from_hex, encode_known_checkpoints_json,
-    parse_transparency_proof_envelope, verify_transparency_proof_envelope_detailed,
+    Digest, MAX_ENVELOPE_INCLUSIONS, TransparencyLeaf, TransparencyProofEnvelope,
+    TransparencyTrustManifest, TransparencyVerificationPolicy, VerifiedTransparencyProofEnvelope,
+    digest_from_hex, encode_known_checkpoints_json, parse_transparency_proof_envelope,
+    verify_transparency_proof_envelope,
 };
 
 use super::enforce::capture_all_manifest_transparency_pins_dyn;
@@ -363,7 +363,7 @@ fn pre_verify_for_overflow(
 ) -> Result<VerifiedTransparencyProofEnvelope, SyncError> {
     let req_refs: Vec<&str> = state.required_log_ids.iter().map(String::as_str).collect();
     let expected_anchors = state.in_flight.captured.expected_anchors_map();
-    match verify_transparency_proof_envelope_detailed(
+    match verify_transparency_proof_envelope(
         &state.manifest,
         &expected_anchors,
         &state.envelope,
@@ -418,21 +418,6 @@ fn build_overflow_queue(
         });
     }
     Ok(queue)
-}
-
-pub(super) fn merkle_refusal_to_sync_error(refusal: Refusal) -> SyncError {
-    let code = match refusal.code {
-        RefusalCode::Equivocation => KeyingVerificationCode::Equivocation,
-        RefusalCode::HashMismatch => KeyingVerificationCode::HashMismatch,
-        RefusalCode::InvalidShape => KeyingVerificationCode::InvalidShape,
-        RefusalCode::MissingDependency => KeyingVerificationCode::MissingDependency,
-        RefusalCode::ObjectMismatch => KeyingVerificationCode::ObjectMismatch,
-        RefusalCode::Rollback => KeyingVerificationCode::Rollback,
-    };
-    SyncError::TransparencyProofRefused(Box::new(KeyingRefusal::verification(
-        code,
-        refusal.message,
-    )))
 }
 
 pub(super) fn parse_digest_or_refuse(hex: &str, label: &str) -> Result<Digest, SyncError> {

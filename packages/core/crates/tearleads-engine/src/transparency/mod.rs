@@ -11,6 +11,7 @@ mod extract;
 mod extract_containers;
 mod extract_content_heads;
 mod extract_documents;
+mod extract_fields;
 mod extract_principals;
 mod extract_provisioning;
 mod incidents;
@@ -47,6 +48,8 @@ pub use wire::{
 };
 pub use wire_followup::TransparencyFollowupMachine;
 
+#[cfg(test)]
+mod extract_tests;
 #[cfg(test)]
 mod transparency_enforce_concurrency_tests;
 #[cfg(test)]

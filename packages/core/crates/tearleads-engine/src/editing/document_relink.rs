@@ -167,6 +167,9 @@ fn ensure_writable_relink_doc<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+/// The organization of the document, and those of the folders `next_links` that this device
+/// knows. The document may stay in others, which the user cannot see, but at least one is
+/// known, and so is each that it is newly put into.
 fn validate_relink_targets<S: StoragePort + ?Sized>(
     storage: &mut S,
     current_links: &StringSet,
@@ -187,8 +190,12 @@ fn validate_relink_targets<S: StoragePort + ?Sized>(
 
     let mut target_records = StringMap::new();
     for cid in next_links {
-        let ctr = get_container(storage, cid)?
-            .ok_or_else(|| EditingError::ContainerNotFound(cid.clone()))?;
+        let Some(ctr) = get_container(storage, cid)? else {
+            if to_link.contains(cid) {
+                return Err(EditingError::ContainerNotFound(cid.clone()));
+            }
+            continue;
+        };
         // A root made on this device has no organization until it is folded into
         // the account's one. A document that had no folder yet may go there.
         let is_local_birth_folder = !is_uploaded
@@ -210,7 +217,26 @@ fn validate_relink_targets<S: StoragePort + ?Sized>(
         }
         target_records.insert(cid.clone(), ctr);
     }
+    if target_records.is_empty() {
+        let unseen = next_links.iter().next().cloned();
+        return Err(EditingError::ContainerNotFound(unseen.unwrap_or_default()));
+    }
     Ok((expected_org, target_records))
+}
+
+/// The folder among the `known` ones that shows the document first: `target`, if there is one.
+fn resolve_known_primary(
+    target: Option<&str>,
+    existing_primary: Option<&str>,
+    known: &StringMap<ContainerRecord>,
+) -> Result<String, EditingError> {
+    if let Some(target) = target.filter(|id| !id.is_empty())
+        && !known.contains_key(target)
+    {
+        return Err(EditingError::ContainerNotFound(target.to_owned()));
+    }
+    let known = StringSet::from_iter(known.keys().cloned());
+    resolve_relink_primary(target, existing_primary, &known)
 }
 
 struct RelinkIntentWrite<'a> {
@@ -386,7 +412,7 @@ pub fn relink_document<S: StoragePort + ?Sized>(
         is_synced,
     )?;
     let primary_container_id =
-        resolve_relink_primary(input.target_container_id, existing_primary, &next_links)?;
+        resolve_known_primary(input.target_container_id, existing_primary, &target_records)?;
 
     let links_changed = !to_link.is_empty() || !to_unlink.is_empty();
     let primary_changed = existing_primary != Some(primary_container_id.as_str());

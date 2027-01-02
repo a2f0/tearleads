@@ -8,23 +8,19 @@ use tearleads_core::provenance::{
     ProvenanceBundle, parse_provenance_bundle, serialize_provenance_bundle,
 };
 use tearleads_core::transparency::{
-    TransparencyInclusionProofEntry, TransparencyLeaf, TransparencyManifestObjectKind,
-    encode_transparency_proof_envelope_json, parse_transparency_proof_envelope,
-    rfc6962_create_consistency_proof,
+    TransparencyLeaf, TransparencyManifestObjectKind, encode_transparency_proof_envelope_json,
+    parse_transparency_proof_envelope,
 };
 
 use super::export_bundle::{collect_peer_claim_authors_from_updates, encode_log_id_segment};
 use super::export_test_fixture::make_empty_export_work;
 use super::report::verify_provenance_report_to_json;
 use super::test_fixture::{
-    DOC_ID, DocManifestChainMode, FixtureOptions, ORG_ID, RevokeDevBMode, TestFixture, U1_ID,
-    build_valid_fixture, build_valid_fixture_with_options, hash_canonical_domain,
+    DOC_ID, DocManifestChainMode, FixtureOptions, LOG_ID, ORG_ID, RevokeDevBMode, TestFixture,
+    U1_ID, build_valid_fixture, build_valid_fixture_with_options, hash_canonical_domain,
     sign_canonical_domain,
 };
 use super::test_fixture_updates::access_manifest_head_leaf;
-use super::transparency_test_fixture::{
-    LOG_ID, build_inclusion_entries, sign_witnessed_checkpoint,
-};
 use super::verify::verify_provenance_bundle_offline;
 
 fn assert_offline_err(
@@ -184,26 +180,9 @@ fn tlproof_rejects_unwitnessed_leaf_tampered_witness_and_stripped_inclusion() {
     let f = build_valid_fixture(false, false);
 
     // 1. Unwitnessed leaf (witnessedCheckpoint stops before last leaf, even though currentCheckpoint includes it)
-    let cp_prev = sign_witnessed_checkpoint(
-        &f.leaves,
-        f.leaves.len() - 1,
-        &f.manifest.global_log.log_ml_dsa87_public_key,
-        &f.log_sk,
-        &f.witness_seed,
-        f.witnessed_ts_early,
-        "2026-06-01T00:01:00.000Z",
-    );
-    let all_hashes: Vec<[u8; 32]> = f
-        .leaves
-        .iter()
-        .map(|l| l.leaf_hash().expect("lh"))
-        .collect();
-    let cons: Vec<String> =
-        rfc6962_create_consistency_proof(&all_hashes, (f.leaves.len() - 1) as u64)
-            .expect("cons")
-            .iter()
-            .map(|h| encode_lower_hex(h))
-            .collect();
+    let (size, early_log) = (f.log.size(), f.log.at("2026-06-01T00:01:00.000Z"));
+    let cp_prev = early_log.checkpoint(size - 1, None, Some(f.witnessed_ts_early));
+    let cons = f.log.consistency(size - 1, size);
     assert_mutated_bundle_err(
         &f,
         |b| {
@@ -330,7 +309,7 @@ fn tlproof_rejects_stripped_document_access_manifest() {
     let swapped_json = resign_bundle_with_extra_leaf(
         &f,
         &mut swapped,
-        access_manifest_head_leaf(
+        &access_manifest_head_leaf(
             TransparencyManifestObjectKind::Document,
             DOC_ID,
             1,
@@ -496,24 +475,12 @@ fn tlproof_rejects_stripped_container_and_predecessor_access_manifests() {
 fn resign_bundle_with_extra_leaf(
     f: &TestFixture,
     bundle: &mut ProvenanceBundle,
-    extra_leaf: TransparencyLeaf,
+    extra_leaf: &TransparencyLeaf,
 ) -> String {
-    let mut leaves = f.leaves.clone();
-    leaves.push(extra_leaf);
-    let cp = sign_witnessed_checkpoint(
-        &leaves,
-        leaves.len(),
-        &f.manifest.global_log.log_ml_dsa87_public_key,
-        &f.log_sk,
-        &f.witness_seed,
-        f.witnessed_ts_final,
-        "2026-06-01T00:03:00.000Z",
-    );
-    let hashes: Vec<[u8; 32]> = leaves.iter().map(|l| l.leaf_hash().expect("lh")).collect();
+    let mut log = f.log.clone();
+    log.append(extra_leaf);
     bundle.historical_checkpoints.clear();
-    bundle.transparency_proof.logs[0].current_checkpoint = cp.clone();
-    bundle.transparency_proof.logs[0].witnessed_checkpoint = cp;
-    bundle.transparency_proof.logs[0].inclusions = build_inclusion_entries(&hashes);
+    bundle.transparency_proof.logs[0] = log.whole_bundle(f.witnessed_ts_final);
     serialize_provenance_bundle(bundle).expect("ser forged")
 }
 
@@ -579,7 +546,7 @@ fn assert_forged_manifest_rejected(
     let resigned = resign_bundle_with_extra_leaf(
         f,
         &mut bundle,
-        access_manifest_head_leaf(
+        &access_manifest_head_leaf(
             object_kind,
             input.man_object_id,
             input.man_epoch,
@@ -678,17 +645,6 @@ fn tlproof_rejects_cross_object_and_epoch_gap_manifest_predecessor() {
 #[test]
 fn tlproof_rejects_empty_document_manifests() {
     let f = build_valid_fixture(false, false);
-    let pop_leaves = vec![f.leaves[0].clone()];
-    let cp = sign_witnessed_checkpoint(
-        &pop_leaves,
-        1,
-        &f.manifest.global_log.log_ml_dsa87_public_key,
-        &f.log_sk,
-        &f.witness_seed,
-        f.witnessed_ts_final,
-        "2026-06-01T00:03:00.000Z",
-    );
-    let pop_hash = encode_lower_hex(&f.leaves[0].leaf_hash().expect("pop hash"));
     assert_mutated_bundle_err(
         &f,
         |b| {
@@ -700,18 +656,7 @@ fn tlproof_rejects_empty_document_manifests() {
             b.content_keys.clear();
             b.updates.clear();
             b.historical_checkpoints.clear();
-            let log = &mut b.transparency_proof.logs[0];
-            log.current_checkpoint = cp.clone();
-            log.witnessed_checkpoint = cp;
-            log.witness_consistency_proof.clear();
-            log.client_consistency_proof.clear();
-            log.client_witness_consistency_proof.clear();
-            log.inclusions = vec![TransparencyInclusionProofEntry {
-                leaf_hash: pop_hash,
-                leaf_index: 0,
-                audit_path: Vec::new(),
-                canonical_leaf_json: None,
-            }];
+            b.transparency_proof.logs[0] = f.log.bundle((1, 1), (0, 0), f.witnessed_ts_final, &[0]);
         },
         &["at least one verified document access manifest"],
         "bundle without any verified document manifest must fail closed",

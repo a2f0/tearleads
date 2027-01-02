@@ -179,19 +179,19 @@ fn unpinned_peer_warmup_and_purge_signers_enforce_transparency() {
     let u4 = IdentityProofFixture::new("u-purge", 115);
     let b1 = {
         let i = fx.append(&u1.leaf);
-        fx.bundle((1, 1), (0, 0), now_unix(), &[i], 1)
+        fx.bundle((1, 1), (0, 0), now_unix(), &[i])
     };
     let b2 = {
         let i = fx.append(&u2.leaf);
-        fx.bundle((2, 2), (1, 1), now_unix(), &[i], 2)
+        fx.bundle((2, 2), (1, 1), now_unix(), &[i])
     };
     let b3 = {
         let i = fx.append(&u3.leaf);
-        fx.bundle((3, 3), (2, 2), now_unix(), &[i], 3)
+        fx.bundle((3, 3), (2, 2), now_unix(), &[i])
     };
     let b4 = {
         let i = fx.append(&u4.leaf);
-        fx.bundle((4, 4), (3, 3), now_unix(), &[i], 4)
+        fx.bundle((4, 4), (3, 3), now_unix(), &[i])
     };
 
     // 1. fetch_user_identity_unpinned: refuses stripped proof, accepts valid proof without pinning user.

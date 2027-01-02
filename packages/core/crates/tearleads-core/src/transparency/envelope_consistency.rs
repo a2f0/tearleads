@@ -3,7 +3,7 @@
 
 use super::c2sp::C2spCheckpointNote;
 use super::checkpoint::check_checkpoint_pair_equivocation;
-use super::envelope_types::{map_tree_refusal, parse_digest_slice};
+use super::envelope_types::parse_digest_slice;
 use super::frame::digest_from_hex;
 use super::manifest::{GenesisSnapshotAnchor, TrustedTransparencyLog};
 use super::verify::rfc6962_verify_consistency;
@@ -25,7 +25,7 @@ fn verify_rfc6962_from_checkpoint(
         tree_size: current.tree_size,
         node_hashes,
     };
-    rfc6962_verify_consistency(prev_cp, &curr_cp, &proof).map_err(map_tree_refusal)
+    rfc6962_verify_consistency(prev_cp, &curr_cp, &proof).map_err(Into::into)
 }
 
 pub(super) fn verify_checkpoint_pair_consistency_digests(

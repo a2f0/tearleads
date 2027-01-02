@@ -10,13 +10,15 @@ use tearleads_core::transparency::{
 
 use super::extract::{
     CompactLeafObligation, ExtractedObligation, compute_access_event_hash_from_value,
-    compute_signed_bundle_hash, document_signed_bundle, opt_str, proof_refusal,
-    push_dek_bundle_leaf, push_manifest_bundle_leaf, push_policy_evidence_leaves, req_str, req_u64,
-    shape_refusal, signed_content_key_bundle,
+    compute_signed_bundle_hash, push_dek_bundle_leaf, push_document_dek_leaf,
+    push_manifest_bundle_leaf, push_policy_evidence_leaves,
 };
 use super::extract_containers::push_batch_bundles_and_policies;
 use super::extract_content_heads::{
     extract_create_content_heads, extract_pulls_content_heads, extract_sync_content_heads,
+};
+use super::extract_fields::{
+    event_str, opt_str, proof_refusal, req_str, req_u64, shape_refusal, signed_content_key_bundle,
 };
 use super::route::path_segment;
 use crate::sync::SyncError;
@@ -30,9 +32,7 @@ pub(super) fn extract_document_writer_projections(
     push_batch_bundles_and_policies(out, resp_body, leaf_index)?;
     if let Some(results) = resp_body.get("results").and_then(Value::as_array) {
         for item in results {
-            if let Some(sb) = document_signed_bundle(item, "projection") {
-                let _ = push_dek_bundle_leaf(out, sb, None, leaf_index)?;
-            }
+            push_document_dek_leaf(out, item, "projection", leaf_index)?;
         }
     }
     Ok(())
@@ -49,9 +49,7 @@ pub(super) fn extract_document_create_link(
     let doc_id = opt_str(resp_body, "id")
         .or_else(|| path_segment(path_and_query, 1))
         .map(str::to_owned);
-    let org_id = req_body
-        .and_then(|r| r.get("event"))
-        .and_then(|e| opt_str(e, "organizationId"))
+    let org_id = event_str(req_body, "organizationId")
         .or_else(|| {
             req_body
                 .and_then(signed_content_key_bundle)
@@ -256,9 +254,7 @@ pub(super) fn extract_attachment_bind(
     resp_body: &Value,
     leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
-    let org_id = req_body
-        .and_then(|r| r.get("event"))
-        .and_then(|e| opt_str(e, "organizationId"))
+    let org_id = event_str(req_body, "organizationId")
         .ok_or_else(|| shape_refusal("attachment bind request missing event.organizationId"))?;
     push_attachment_leaf(
         out,
@@ -277,8 +273,8 @@ pub(super) fn extract_attachment_bind(
         },
         leaf_index,
     )?;
-    if let Some(sb) = req_body.and_then(|r| document_signed_bundle(r, "documentSync")) {
-        let _ = push_dek_bundle_leaf(out, sb, None, leaf_index)?;
+    if let Some(req) = req_body {
+        push_document_dek_leaf(out, req, "documentSync", leaf_index)?;
     }
     super::extract_content_heads::extract_attachment_bind_content_heads(
         out,

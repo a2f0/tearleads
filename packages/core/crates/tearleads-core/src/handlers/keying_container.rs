@@ -9,25 +9,16 @@ use tearleads_proto::v1::{self as proto, ContainerKeyingServiceHandler};
 
 use crate::CoreError;
 use crate::handlers::answer::{respond, respond_owing_if_accepted};
+use crate::handlers::methods::methods;
 use crate::handlers::request::{ANSWER, invalid, path_within_one_part, whole_checkpoint_path};
 use crate::keying::container::access::{
-    self, AccessEvent, AccessEventBody, IdentityCheckpointStanding, IdentityStateHead,
-    ReferencedPrincipalHead, UnsignedAccessEvent, wire,
+    self, AccessEvent, AccessEventBody, ReferencedPrincipalHead, UnsignedAccessEvent, wire,
 };
 use crate::keying::{
-    Draft, JsValue, KeyingResult, Obligations, container, read_artifact, read_artifacts,
-    refuse_error,
+    Draft, JsValue, KeyingResult, Obligations, read_artifact, read_artifacts, refuse_error,
 };
 
 pub(super) struct ContainerKeyingHandler;
-
-/// A head as its answer carries it, refused if canonical JSON cannot say it.
-fn identity_head_answer(
-    head: &IdentityStateHead<'_>,
-) -> KeyingResult<proto::IdentityStateHeadValue> {
-    head.draft().guard(ANSWER)?;
-    Ok(head.into())
-}
 
 /// Answers `VerifyAccessEvent` for an event whose body is `body`.
 fn verify_access_event(
@@ -49,16 +40,29 @@ fn verify_access_event(
 impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
     type Error = CoreError;
 
-    fn container_access_structural_hash(
-        &self,
-        request: proto::ContainerAccessStructuralHashRequest,
-    ) -> Result<proto::ContainerAccessStructuralHashResponse, Self::Error> {
-        read_artifact(
-            request.structural.as_ref(),
-            "structural",
-            container::container_access_structural_hash,
-        )
-        .map(respond)
+    methods! {
+        normalize_container_access_event_body(NormalizeContainerAccessEventBodyRequest)
+            -> NormalizeContainerAccessEventBodyResponse = grants::normalize_body;
+        derive_container_access_manifest(DeriveContainerAccessManifestRequest)
+            -> DeriveContainerAccessManifestResponse = grants::derive_manifest;
+        verify_container_access_manifest(VerifyContainerAccessManifestRequest)
+            -> VerifyContainerAccessManifestResponse = grants::verify_manifest;
+        resolve_container_path_access(ResolveContainerPathAccessRequest)
+            -> ResolveContainerPathAccessResponse = grants::resolve_path_access;
+        normalize_container_delete_body(NormalizeContainerDeleteBodyRequest)
+            -> NormalizeContainerDeleteBodyResponse = delete::normalize_body;
+        verify_container_delete_event(VerifyContainerDeleteEventRequest)
+            -> VerifyContainerDeleteEventResponse = delete::verify_event;
+        verify_container_kek_state(VerifyContainerKekStateRequest)
+            -> VerifyContainerKekStateResponse = kek::verify_state;
+        container_kek_part_hash(ContainerKekPartHashRequest)
+            -> ContainerKekPartHashResponse = kek::part_hash;
+        derive_content_key_kek_targets(DeriveContentKeyKekTargetsRequest)
+            -> DeriveContentKeyKekTargetsResponse = kek_sealed::derive_content_key_targets;
+        measure_sealed_container_kek_keyring_part(MeasureSealedContainerKekKeyringPartRequest)
+            -> MeasureSealedContainerKekKeyringPartResponse = kek_sealed::measure_sealed_keyring_part;
+        check_container_kek_sealed_artifact(CheckContainerKekSealedArtifactRequest)
+            -> CheckContainerKekSealedArtifactResponse = kek_sealed::check_sealed_artifact;
     }
 
     fn verify_access_event(
@@ -214,155 +218,6 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
                 Err(refusal) => Outcome::Refusal(refusal.into()),
             }),
         })
-    }
-
-    fn normalize_identity_state_head(
-        &self,
-        request: proto::NormalizeIdentityStateHeadRequest,
-    ) -> Result<proto::NormalizeIdentityStateHeadResponse, Self::Error> {
-        read_artifact(request.head.as_ref(), "head", |head| {
-            identity_head_answer(&IdentityStateHead::normalize(head)?)
-        })
-        .map(respond)
-    }
-
-    fn verify_identity_state_checkpoint(
-        &self,
-        request: proto::VerifyIdentityStateCheckpointRequest,
-    ) -> Result<proto::VerifyIdentityStateCheckpointResponse, Self::Error> {
-        use proto::verify_identity_state_checkpoint_response::Outcome;
-        let head = (request.head.as_ref(), "head");
-        let local_checkpoint = (request.local_checkpoint.as_ref(), "local_checkpoint");
-        let answer = match request.checkpoint_predecessors.as_ref() {
-            Some(predecessors) => read_artifacts(
-                [
-                    head,
-                    local_checkpoint,
-                    (Some(predecessors), "checkpoint_predecessors"),
-                ],
-                |[head, local_checkpoint, predecessors]| {
-                    let head = access::verify_identity_state_checkpoint(
-                        head,
-                        local_checkpoint,
-                        predecessors,
-                    )?;
-                    identity_head_answer(&head).map(Outcome::Value)
-                },
-            )?,
-            // Without its predecessors, a head ahead of its checkpoint is
-            // answered as pending and never as accepted.
-            None => read_artifacts([head, local_checkpoint], |[head, local_checkpoint]| {
-                match access::identity_checkpoint_standing(head, local_checkpoint)? {
-                    IdentityCheckpointStanding::Settled(head) => {
-                        identity_head_answer(&head).map(Outcome::Value)
-                    }
-                    IdentityCheckpointStanding::Ahead(head, _) => {
-                        identity_head_answer(&head).map(|_| Outcome::ChainPending(true))
-                    }
-                }
-            })?,
-        };
-        Ok(proto::VerifyIdentityStateCheckpointResponse {
-            outcome: Some(answer.unwrap_or_else(|refusal| Outcome::Refusal(refusal.into()))),
-        })
-    }
-
-    fn normalize_container_access_event_body(
-        &self,
-        request: proto::NormalizeContainerAccessEventBodyRequest,
-    ) -> Result<proto::NormalizeContainerAccessEventBodyResponse, Self::Error> {
-        grants::normalize_body(&request)
-    }
-
-    fn derive_container_access_manifest(
-        &self,
-        request: proto::DeriveContainerAccessManifestRequest,
-    ) -> Result<proto::DeriveContainerAccessManifestResponse, Self::Error> {
-        grants::derive_manifest(&request)
-    }
-
-    fn container_access_part_hash(
-        &self,
-        request: proto::ContainerAccessPartHashRequest,
-    ) -> Result<proto::ContainerAccessPartHashResponse, Self::Error> {
-        grants::part_hash(&request)
-    }
-
-    fn verify_container_access_manifest(
-        &self,
-        request: proto::VerifyContainerAccessManifestRequest,
-    ) -> Result<proto::VerifyContainerAccessManifestResponse, Self::Error> {
-        grants::verify_manifest(&request)
-    }
-
-    fn resolve_container_path_access(
-        &self,
-        request: proto::ResolveContainerPathAccessRequest,
-    ) -> Result<proto::ResolveContainerPathAccessResponse, Self::Error> {
-        grants::resolve_path_access(&request)
-    }
-
-    fn normalize_container_delete_body(
-        &self,
-        request: proto::NormalizeContainerDeleteBodyRequest,
-    ) -> Result<proto::NormalizeContainerDeleteBodyResponse, Self::Error> {
-        delete::normalize_body(&request)
-    }
-
-    fn verify_container_delete_event(
-        &self,
-        request: proto::VerifyContainerDeleteEventRequest,
-    ) -> Result<proto::VerifyContainerDeleteEventResponse, Self::Error> {
-        delete::verify_event(&request)
-    }
-
-    fn verify_container_parent_edge(
-        &self,
-        request: proto::VerifyContainerParentEdgeRequest,
-    ) -> Result<proto::VerifyContainerParentEdgeResponse, Self::Error> {
-        grants::verify_parent_edge(&request)
-    }
-
-    fn verify_container_kek_state(
-        &self,
-        request: proto::VerifyContainerKekStateRequest,
-    ) -> Result<proto::VerifyContainerKekStateResponse, Self::Error> {
-        kek::verify_state(&request)
-    }
-
-    fn derive_container_kek_recipient_targets(
-        &self,
-        request: proto::DeriveContainerKekRecipientTargetsRequest,
-    ) -> Result<proto::DeriveContainerKekRecipientTargetsResponse, Self::Error> {
-        kek::derive_recipient_targets(&request)
-    }
-
-    fn container_kek_part_hash(
-        &self,
-        request: proto::ContainerKekPartHashRequest,
-    ) -> Result<proto::ContainerKekPartHashResponse, Self::Error> {
-        kek::part_hash(&request)
-    }
-
-    fn derive_content_key_kek_targets(
-        &self,
-        request: proto::DeriveContentKeyKekTargetsRequest,
-    ) -> Result<proto::DeriveContentKeyKekTargetsResponse, Self::Error> {
-        kek_sealed::derive_content_key_targets(&request)
-    }
-
-    fn measure_sealed_container_kek_keyring_part(
-        &self,
-        request: proto::MeasureSealedContainerKekKeyringPartRequest,
-    ) -> Result<proto::MeasureSealedContainerKekKeyringPartResponse, Self::Error> {
-        kek_sealed::measure_sealed_keyring_part(&request)
-    }
-
-    fn check_container_kek_sealed_artifact(
-        &self,
-        request: proto::CheckContainerKekSealedArtifactRequest,
-    ) -> Result<proto::CheckContainerKekSealedArtifactResponse, Self::Error> {
-        kek_sealed::check_sealed_artifact(&request)
     }
 }
 

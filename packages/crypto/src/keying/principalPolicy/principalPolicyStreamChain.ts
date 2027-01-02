@@ -212,6 +212,7 @@ export async function verifyOversizedPolicyChainInCore(
         currentPayload: { ciphertext: chain.currentArtifacts.ciphertext },
         currentMemberEnvelopes: chain.currentArtifacts.memberEnvelopes,
       },
+      expected: current.state,
     });
   }
   return normalizedChain;

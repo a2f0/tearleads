@@ -8,16 +8,13 @@ use tearleads_proto::v1::{
     DocumentLinkSetDerived, NormalizeDocumentAccessBodyRequest,
     NormalizeDocumentAccessBodyResponse, VerifyAttachmentEventRequest,
     VerifyAttachmentEventResponse, VerifyDocumentLinkSetManifestRequest,
-    VerifyDocumentLinkSetManifestResponse, VerifyDocumentLinkSetSnapshotRequest,
-    VerifyDocumentLinkSetSnapshotResponse, VerifyDocumentPurgeEventRequest,
+    VerifyDocumentLinkSetManifestResponse, VerifyDocumentPurgeEventRequest,
     VerifyDocumentPurgeEventResponse,
 };
 
 use crate::handlers::answer::{respond, respond_owing};
 use crate::handlers::request::{ANSWER, absent, invalid, whole_checkpoint_path, within_bytes};
-use crate::keying::container::access::{
-    check_access_manifest_local_checkpoint, verify_access_manifest_snapshot, wire as access_wire,
-};
+use crate::keying::container::access::wire as access_wire;
 use crate::keying::document::access::{
     self, AttachmentAccessEventBody, AttachmentEventInput, DerivedDocumentLinkSetManifest,
     DocumentAccessEventBody, DocumentLinkSetManifestInput, DocumentLinkSetManifestState,
@@ -138,19 +135,13 @@ pub(super) fn verify_manifest(
         [
             (request.body.as_ref(), "body"),
             (request.evidence.as_ref(), "evidence"),
-            (Some(request.paths.as_ref().unwrap_or(&absent)), "paths"),
+            (request.paths.as_ref().or(Some(&absent)), "paths"),
             (
-                Some(request.path_hashes.as_ref().unwrap_or(&absent)),
+                request.path_hashes.as_ref().or(Some(&absent)),
                 "path_hashes",
             ),
-            (
-                Some(request.manifest.as_ref().unwrap_or(&absent)),
-                "manifest",
-            ),
-            (
-                Some(local_checkpoint.unwrap_or(&absent)),
-                "local_checkpoint",
-            ),
+            (request.manifest.as_ref().or(Some(&absent)), "manifest"),
+            (local_checkpoint.or(Some(&absent)), "local_checkpoint"),
         ],
         |[
             body,
@@ -190,61 +181,6 @@ pub(super) fn verify_manifest(
     })
 }
 
-pub(super) fn verify_snapshot(
-    request: &VerifyDocumentLinkSetSnapshotRequest,
-) -> Result<VerifyDocumentLinkSetSnapshotResponse, CoreError> {
-    use tearleads_proto::v1::verify_document_link_set_snapshot_response::Outcome;
-    let checkpoint = request.checkpoint.as_ref();
-    whole_checkpoint_path(checkpoint)?;
-    if request.source.is_none() && checkpoint.is_some() {
-        return Err(invalid("a checkpoint crosses with the manifest it holds"));
-    }
-    let expected = access_wire::cited(request.expected_manifest_hash.as_ref());
-    let state = read_artifact(request.state.as_ref(), "state", |state| {
-        let derived = access::derive_document_link_set_snapshot(state, expected)?;
-        canonical_text(derived.state.draft())
-    })?;
-    let state = match state {
-        Ok(state) => state,
-        Err(refusal) => {
-            return Ok(VerifyDocumentLinkSetSnapshotResponse {
-                outcome: Some(Outcome::Refusal(refusal.into())),
-                state: String::new(),
-            });
-        }
-    };
-    let Some(source) = request.source.as_ref() else {
-        return Ok(VerifyDocumentLinkSetSnapshotResponse {
-            outcome: Some(Outcome::StateHeld(true)),
-            state: String::new(),
-        });
-    };
-    let predecessors = access_wire::links(checkpoint);
-    let answer = access_wire::read_manifest(
-        Some(source),
-        checkpoint.and_then(|path| path.local_checkpoint.as_ref()),
-        |manifest, local_checkpoint| {
-            verify_access_manifest_snapshot(&manifest, expected)?;
-            if let Some(path) = checkpoint {
-                let path = access_wire::checkpoint_path(path, local_checkpoint, &predecessors);
-                let manifest_hash = encode_lower_hex(&manifest.manifest_hash);
-                check_access_manifest_local_checkpoint(&manifest.link(&manifest_hash), &path)?;
-            }
-            Ok((&manifest).into())
-        },
-    )?;
-    Ok(match answer {
-        Ok(read) => VerifyDocumentLinkSetSnapshotResponse {
-            outcome: Some(Outcome::Value(read)),
-            state,
-        },
-        Err(refusal) => VerifyDocumentLinkSetSnapshotResponse {
-            outcome: Some(Outcome::Refusal(refusal.into())),
-            state: String::new(),
-        },
-    })
-}
-
 pub(super) fn verify_attachment_event(
     request: &VerifyAttachmentEventRequest,
 ) -> Result<VerifyAttachmentEventResponse, CoreError> {
@@ -262,9 +198,9 @@ pub(super) fn verify_attachment_event(
             (request.event.as_ref(), "event"),
             (request.body.as_ref(), "body"),
             (request.evidence.as_ref(), "evidence"),
-            (Some(request.paths.as_ref().unwrap_or(&absent)), "paths"),
+            (request.paths.as_ref().or(Some(&absent)), "paths"),
             (
-                Some(request.path_hashes.as_ref().unwrap_or(&absent)),
+                request.path_hashes.as_ref().or(Some(&absent)),
                 "path_hashes",
             ),
         ],

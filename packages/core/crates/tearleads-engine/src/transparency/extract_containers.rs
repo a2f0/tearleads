@@ -12,9 +12,11 @@ use tearleads_core::transparency::{
 };
 
 use super::extract::{
-    CompactLeafObligation, ExtractedObligation, document_signed_bundle, opt_str, proof_refusal,
-    push_dek_bundle_leaf, push_manifest_bundle_leaf, push_policy_evidence_leaves, req_str, req_u64,
-    resolve_prev_hash, shape_refusal,
+    CompactLeafObligation, ExtractedObligation, push_dek_bundle_leaf, push_document_dek_leaf,
+    push_manifest_bundle_leaf, push_policy_evidence_leaves, resolve_prev_hash,
+};
+use super::extract_fields::{
+    document_signed_bundle, event_str, opt_str, proof_refusal, req_str, req_u64, shape_refusal,
 };
 use super::route::path_segment;
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
@@ -87,9 +89,7 @@ pub(super) fn extract_container_writer_projections(
     push_batch_bundles_and_policies(out, resp_body, leaf_index)?;
     if let Some(results) = resp_body.get("results").and_then(Value::as_array) {
         for item in results {
-            if let Some(sb) = document_signed_bundle(item, "metadataDocument") {
-                let _ = push_dek_bundle_leaf(out, sb, None, leaf_index)?;
-            }
+            push_document_dek_leaf(out, item, "metadataDocument", leaf_index)?;
             if let Some(del) = item.get("deletion").filter(|v| v.is_object()) {
                 push_container_deletion_purge_leaf(out, item, del)?;
             }
@@ -260,9 +260,7 @@ pub(super) fn extract_container_mutation(
     resp_body: &Value,
     leaf_index: Option<&VerifiedEnvelopeLeafIndex>,
 ) -> Result<(), SyncError> {
-    let prev = req_body
-        .and_then(|r| r.get("event"))
-        .and_then(|e| opt_str(e, "previousManifestHash"));
+    let prev = event_str(req_body, "previousManifestHash");
     push_container_manifest_head(out, resp_body, None, prev, leaf_index)?;
     let org_id = opt_str(resp_body, "organizationId");
     push_container_manifest_heads(

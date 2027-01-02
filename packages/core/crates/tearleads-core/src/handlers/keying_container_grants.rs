@@ -3,13 +3,11 @@
 //! container access event's manifest.
 
 use tearleads_proto::v1::{
-    ContainerAccessPartHashRequest, ContainerAccessPartHashResponse, ContainerParentEdgeHeld,
     ContainerPathAccess, DeriveContainerAccessManifestRequest,
     DeriveContainerAccessManifestResponse, NormalizeContainerAccessEventBodyRequest,
     NormalizeContainerAccessEventBodyResponse, ResolveContainerPathAccessRequest,
     ResolveContainerPathAccessResponse, VerifyContainerAccessManifestRequest,
-    VerifyContainerAccessManifestResponse, VerifyContainerParentEdgeRequest,
-    VerifyContainerParentEdgeResponse,
+    VerifyContainerAccessManifestResponse,
 };
 
 use crate::CoreError;
@@ -17,8 +15,8 @@ use crate::handlers::answer::respond;
 use crate::handlers::request::{ANSWER, absent, invalid, whole_checkpoint_path, within_bytes};
 use crate::keying::container::access::{ReferencedPrincipalKey, wire as access_wire};
 use crate::keying::container::grants::{
-    self, ContainerAccessEventBody, ContainerAccessKeyState, ContainerAccessManifestInput,
-    ContainerAccessManifestState, ParentEdgeStanding, ParentHistoryPart, wire,
+    self, ContainerAccessEventBody, ContainerAccessManifestInput, ContainerAccessManifestState,
+    wire,
 };
 use crate::keying::enums::ContainerAccessLevel;
 use crate::keying::enums::ManagedPrincipalKind;
@@ -58,24 +56,6 @@ pub(super) fn derive_manifest(
         Ok(wire::derived(&derived, None))
     })
     .map(respond)
-}
-
-pub(super) fn part_hash(
-    request: &ContainerAccessPartHashRequest,
-) -> Result<ContainerAccessPartHashResponse, CoreError> {
-    use tearleads_proto::v1::container_access_part_hash_request::Part;
-    let answer = match request.part.as_ref() {
-        Some(Part::DirectGrants(grants)) => read_artifact(
-            Some(grants),
-            "direct_grants",
-            grants::container_direct_grant_root,
-        )?,
-        Some(Part::KeyState(key_state)) => read_artifact(Some(key_state), "key_state", |state| {
-            ContainerAccessKeyState::normalize(state)?.target_hash()
-        })?,
-        None => return Err(invalid("part is required")),
-    };
-    Ok(respond(answer))
 }
 
 /// The principals a request says its body's signer is a member of.
@@ -136,36 +116,29 @@ pub(super) fn verify_manifest(
         (request.event.as_ref(), "event"),
         (request.previous_manifest.as_ref(), "previous_manifest"),
         (
-            Some(request.previous_container_path.as_ref().unwrap_or(&absent)),
+            request.previous_container_path.as_ref().or(Some(&absent)),
             "previous_container_path",
         ),
         (
-            Some(request.parent_container_path.as_ref().unwrap_or(&absent)),
+            request.parent_container_path.as_ref().or(Some(&absent)),
             "parent_container_path",
         ),
         (
-            Some(
-                request
-                    .destination_parent_container_path
-                    .as_ref()
-                    .unwrap_or(&absent),
-            ),
+            request
+                .destination_parent_container_path
+                .as_ref()
+                .or(Some(&absent)),
             "destination_parent_container_path",
         ),
+        (request.manifest.as_ref().or(Some(&absent)), "manifest"),
         (
-            Some(request.manifest.as_ref().unwrap_or(&absent)),
-            "manifest",
-        ),
-        (
-            Some(
-                checkpoint
-                    .and_then(|path| path.local_checkpoint.as_ref())
-                    .unwrap_or(&absent),
-            ),
+            checkpoint
+                .and_then(|path| path.local_checkpoint.as_ref())
+                .or(Some(&absent)),
             "local_checkpoint",
         ),
         (
-            Some(request.principal_policies.as_ref().unwrap_or(&absent)),
+            request.principal_policies.as_ref().or(Some(&absent)),
             "principal_policies",
         ),
     ];
@@ -248,7 +221,7 @@ pub(super) fn resolve_path_access(
             (request.path.as_ref(), "path"),
             (request.user_id.as_ref(), "user_id"),
             (
-                Some(request.principal_policies.as_ref().unwrap_or(&absent)),
+                request.principal_policies.as_ref().or(Some(&absent)),
                 "principal_policies",
             ),
         ],
@@ -273,24 +246,4 @@ pub(super) fn resolve_path_access(
         },
     )
     .map(respond)
-}
-
-pub(super) fn verify_parent_edge(
-    request: &VerifyContainerParentEdgeRequest,
-) -> Result<VerifyContainerParentEdgeResponse, CoreError> {
-    use tearleads_proto::v1::verify_container_parent_edge_response::Outcome;
-    let part = ParentHistoryPart {
-        cited_before: request.cited_before,
-        more: request.more,
-    };
-    let answer = read_artifact(request.edge.as_ref(), "edge", |edge| {
-        grants::verify_container_parent_edge(edge, part)
-    })?;
-    Ok(VerifyContainerParentEdgeResponse {
-        outcome: Some(match answer {
-            Ok(ParentEdgeStanding::Held) => Outcome::Value(ContainerParentEdgeHeld {}),
-            Ok(ParentEdgeStanding::Pending { cited }) => Outcome::CitedPending(cited),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        }),
-    })
 }

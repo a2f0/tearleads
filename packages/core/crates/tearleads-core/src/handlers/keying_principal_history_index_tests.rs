@@ -11,7 +11,7 @@ use tearleads_proto::v1::{
 };
 
 use crate::handlers::testing::{
-    artifact, assert_malformed, assert_refused, assert_verification_refusal, rpc_call,
+    artifact, assert_malformed, assert_refused, expect_case, object_with, rpc_call,
 };
 use crate::handlers::vector_fixtures::{text, with_arguments};
 use crate::hash::sha256_bytes;
@@ -169,21 +169,13 @@ fn current_request(fields: &[(&str, &str)]) -> VerifyPrincipalPolicyCurrentReque
                 text(current, "currentState"),
                 text(state, "signature"),
             );
-            let mut held: Vec<(&str, String)> = vec![
+            let held = vec![
                 ("entry", entry),
                 ("expected", expected),
                 ("memberEnvelopes", text(current, "currentMemberEnvelopes")),
             ];
-            for (key, value) in fields {
-                held.retain(|(name, _)| name != key);
-                held.push((key, (*value).to_owned()));
-            }
-            let fields: Vec<String> = held
-                .iter()
-                .map(|(key, value)| format!(r#""{key}":{value}"#))
-                .collect();
             VerifyPrincipalPolicyCurrentRequest {
-                current: Some(artifact(&format!("{{{}}}", fields.join(",")))),
+                current: Some(object_with(held, fields)),
                 payload_ciphertext: Some(b"payload".to_vec()),
             }
         },
@@ -250,44 +242,6 @@ fn a_current_state_is_held_to_what_is_expected_and_to_its_artifacts() {
         KeyingVerificationCode::HashMismatch,
         "principal policy payload hash does not match current state",
     );
-    // A signer who is no admin, with no authority: a mutation is refused.
-    let mutation = r#"{"signerUserId":"user-b","latestAuthority":null}"#;
-    refused(
-        &current_request(&[("mutation", mutation)]),
-        KeyingVerificationCode::Unauthorized,
-        "group mutation signer is not an authority admin",
-    );
-    // An authority whose current head is no group's head authorizes no one.
-    let head = |kind: &str| {
-        format!(
-            r#"{{"principalType":"{kind}","principalId":"admins-1","version":3,"keyEpoch":1,"stateHash":"{0}","keyFingerprint":"{0}"}}"#,
-            "34".repeat(32)
-        )
-    };
-    let by_authority = |kind: &str| {
-        format!(
-            r#"{{"signerUserId":"user-x","latestAuthority":null,"externalAuthority":{{"currentHead":{0},"states":[{{"head":{0},"projection":[{{"userId":"user-x","role":"admin"}}]}}]}}}}"#,
-            head(kind)
-        )
-    };
-    assert!(matches!(
-        verify_current(&current_request(&[("mutation", &by_authority("group"))]))
-            .unwrap()
-            .outcome,
-        Some(Outcome::Order(_))
-    ));
-    refused(
-        &current_request(&[("mutation", &by_authority("organization"))]),
-        KeyingVerificationCode::InvalidShape,
-        "principal policy external authority is invalid",
-    );
-    let admin = r#"{"signerUserId":"user-admin","latestAuthority":null}"#;
-    assert!(matches!(
-        verify_current(&current_request(&[("mutation", admin)]))
-            .unwrap()
-            .outcome,
-        Some(Outcome::Order(_))
-    ));
 }
 
 #[test]
@@ -299,42 +253,12 @@ fn a_current_request_that_is_not_well_formed_is_an_rpc_error() {
             r#"{"head":{},"signature":"x"}"#,
             "expected must be an accepted state's head",
         ),
-        ("mutation", "5", "current must be an object"),
-        (
-            "mutation",
-            r#"{"signerUserId":"user-x","latestAuthority":{}}"#,
-            "latestAuthority must be a head",
-        ),
+        // A state nothing is expected of is not verified.
+        ("expected", "null", "current must be an object"),
         ("entry", "5", "current must be an object"),
     ] {
         let request = current_request(&[(field, value)]);
         assert_malformed(&verify_current(&request).unwrap_err(), message);
-    }
-    // Non-text and ill-formed mutation signers match no admin and refuse as unauthorized.
-    for request in [current_request(&[("mutation", r#"{"signerUserId":5}"#)]), {
-        let mut req = current_request(&[("mutation", r#"{"signerUserId":"\ufffd"}"#)]);
-        req.current
-            .as_mut()
-            .unwrap()
-            .notes
-            .push(tearleads_proto::v1::JsValueNote {
-                path: vec!["mutation".to_owned(), "signerUserId".to_owned()],
-                kind: tearleads_proto::v1::JsValueKind::IllFormedString as i32,
-                utf16: 0xd800_u16.to_be_bytes().to_vec(),
-            });
-        req
-    }] {
-        let outcome = verify_current(&request).unwrap().outcome;
-        match outcome {
-            Some(verify_principal_policy_current_response::Outcome::Refusal(refusal)) => {
-                assert_verification_refusal(
-                    &refusal,
-                    KeyingVerificationCode::Unauthorized,
-                    "group mutation signer is not an authority admin",
-                );
-            }
-            other => panic!("expected unauthorized refusal, got {other:?}"),
-        }
     }
     let heavy = VerifyPrincipalPolicyCurrentRequest {
         payload_ciphertext: Some(vec![0; MAX_KEYING_ARTIFACT_JSON_LENGTH + 1]),
@@ -363,23 +287,15 @@ fn bundle_request(
                 previous.trim_end_matches(']'),
                 text(args, "currentEntry")
             );
-            let mut held: Vec<(&str, String)> = vec![
+            let held = vec![
                 ("principalType", r#""group""#.to_owned()),
                 ("principalId", r#""group-1""#.to_owned()),
                 ("firstVersion", "1".to_owned()),
                 ("entries", entries),
                 ("indexFrontier", "[]".to_owned()),
             ];
-            for (key, value) in fields {
-                held.retain(|(name, _)| name != key);
-                held.push((key, (*value).to_owned()));
-            }
-            let fields: Vec<String> = held
-                .iter()
-                .map(|(key, value)| format!(r#""{key}":{value}"#))
-                .collect();
             VerifyPrincipalPolicyBundleHistoryRequest {
-                run: Some(artifact(&format!("{{{}}}", fields.join(",")))),
+                run: Some(object_with(held, fields)),
                 more,
             }
         },
@@ -395,11 +311,10 @@ fn verify_bundle(
 #[test]
 fn a_bundle_run_is_pending_until_the_last_names_the_historys_root() {
     use verify_principal_policy_bundle_history_response::Outcome;
-    let Some(Outcome::Pending(pending)) =
-        verify_bundle(&bundle_request(&[], true)).unwrap().outcome
-    else {
-        panic!("expected a pending run");
-    };
+    let pending = expect_case!(
+        verify_bundle(&bundle_request(&[], true)).unwrap().outcome,
+        Outcome::Pending
+    );
     assert_eq!(pending.entries.len(), 3);
     let frontier = pending.frontier;
     assert_eq!(frontier.iter().map(Vec::len).collect::<Vec<_>>(), [32, 32]);
@@ -412,13 +327,12 @@ fn a_bundle_run_is_pending_until_the_last_names_the_historys_root() {
     let root = append(&leaves).unwrap().root.unwrap();
     let root: [u8; 32] = root.try_into().unwrap();
     let named = format!(r#""{}""#, hex(&root));
-    let Some(Outcome::Value(accepted)) =
+    let accepted = expect_case!(
         verify_bundle(&bundle_request(&[("expectedRootHash", &named)], false))
             .unwrap()
-            .outcome
-    else {
-        panic!("expected an accepted bundle");
-    };
+            .outcome,
+        Outcome::Value
+    );
     assert_eq!(accepted.entries.len(), 3);
     // Another root than the states' is refused; a run that is the last
     // must name one, and no other may.

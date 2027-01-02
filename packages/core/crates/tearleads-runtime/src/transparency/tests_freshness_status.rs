@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use tearleads_client::repos::transparency_pins::TransparencyLogPin;
+use tearleads_core::transparency::test_log::TestLog;
 use tearleads_core::transparency::{
     TransparencyFreshnessStatus, UnwitnessedCheckpointQueue, WitnessCosignature,
     WitnessCosignatureAlgorithm, serialize_transparency_trust_manifest,
@@ -24,8 +25,8 @@ use super::freshness_state::{
     kth_freshest_timestamp_for_test as kth_freshest_timestamp,
 };
 use super::tests_proto_transparency::{
-    API_ORIGIN, LOG_ID, ProtoLogFixture, build_verified_user_identity, bundle_envelope_json,
-    deliver_json, start_import_user,
+    API_ORIGIN, LOG_ID, build_verified_user_identity, bundle_envelope_json, deliver_json,
+    leaf_proof, staging_log, start_import_user, trusting,
 };
 use crate::containers::tests_proto_containers::TestRes;
 use crate::host_bridge::{EngineHostCallbacks, format_epoch_ms_iso};
@@ -83,7 +84,7 @@ fn verified_with(entries: &[(&str, bool)]) -> VerifiedTransparencyEnforcement {
 }
 
 fn pin_from_fixture(
-    log: &mut ProtoLogFixture,
+    log: &mut TestLog,
     witness_ts: u64,
     updated_at: &str,
     log_id_override: Option<&str>,
@@ -91,7 +92,9 @@ fn pin_from_fixture(
 ) -> TransparencyLogPin {
     let (_, leaf, _) = build_verified_user_identity("u-pin", 0x77, updated_at);
     let idx = log.append(&leaf);
-    let bundle = log.bundle(idx + 1, 0, updated_at, witness_ts, idx);
+    let bundle = log
+        .at(updated_at)
+        .bundle((idx + 1, idx + 1), (0, 0), witness_ts, &[idx]);
     let mut seen = bundle.current_checkpoint;
     let mut wit = bundle.witnessed_checkpoint;
     if let Some(override_id) = log_id_override {
@@ -174,8 +177,8 @@ fn tracks_per_log_degraded_and_expired_transitions_independently() {
 
 #[test]
 fn record_pin_delta_handles_edges_sync_error_display_and_stale_replay_overrides() {
-    let mut log = ProtoLogFixture::new([0x33; 32], [0x34; 32]);
-    let manifest = log.manifest();
+    let mut log = staging_log(0x33, 0x34);
+    let manifest = trusting(&log);
     let now_unix = 1_760_000_000u64;
     let t0 = format_epoch_ms_iso(now_unix * 1_000);
     let t1 = format_epoch_ms_iso((now_unix + 5) * 1_000);
@@ -263,11 +266,11 @@ fn record_pin_delta_handles_edges_sync_error_display_and_stale_replay_overrides(
 fn record_pin_delta_preserves_sibling_shard_updates_when_another_log_expires() {
     use tearleads_core::transparency::TransparencyTrustManifest;
 
-    let mut global_log = ProtoLogFixture::new([0x21; 32], [0x22; 32]);
+    let mut global_log = staging_log(0x21, 0x22);
     let shard_id = "transparency.tearleads.com/v1/local/shards/org-s1";
-    let mut shard_log = ProtoLogFixture::new([0x23; 32], [0x24; 32]);
-    let mut manifest: TransparencyTrustManifest = global_log.manifest();
-    let mut shard_trusted = shard_log.manifest().global_log;
+    let mut shard_log = staging_log(0x23, 0x24);
+    let mut manifest: TransparencyTrustManifest = trusting(&global_log);
+    let mut shard_trusted = shard_log.trusted.clone();
     shard_trusted.log_id = shard_id.to_owned();
     let _ = manifest
         .org_shards
@@ -350,7 +353,7 @@ fn set_test_session(h: &mut ProtoHarness, token: &str) -> TestRes<u64> {
 
 fn deliver_peer_identity(
     h: &mut ProtoHarness,
-    log: &mut ProtoLogFixture,
+    log: &mut TestLog,
     peer: &str,
     seed: u8,
     prev_size: usize,
@@ -364,7 +367,12 @@ fn deliver_peer_identity(
 )> {
     let (mut body, leaf, fp) = build_verified_user_identity(peer, seed, now_iso);
     let idx = log.append(&leaf);
-    let bundle = log.bundle(idx + 1, prev_size, now_iso, witness_ts, idx);
+    let bundle = log.at(now_iso).bundle(
+        (idx + 1, idx + 1),
+        (prev_size, prev_size),
+        witness_ts,
+        &[idx],
+    );
     body["transparencyProof"] = bundle_envelope_json(&bundle);
     let (req, _) = start_import_user(h, peer, &fp)?;
     let res = deliver_json(h, req, &body)?;
@@ -374,8 +382,8 @@ fn deliver_peer_identity(
 #[test]
 fn sync_status_transitions_verified_degraded_expired_recovery_and_logout() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
-    let mut log = ProtoLogFixture::new([0x31; 32], [0x32; 32]);
-    let manifest_json = serialize_transparency_trust_manifest(&log.manifest()).unwrap();
+    let mut log = staging_log(0x31, 0x32);
+    let manifest_json = serialize_transparency_trust_manifest(&trusting(&log)).unwrap();
 
     let init = init_runtime(&mut h, Some(manifest_json))?;
     let init_status = init.status.ok_or("missing status")?;
@@ -426,7 +434,9 @@ fn sync_status_transitions_verified_degraded_expired_recovery_and_logout() -> Te
     );
 
     // 3. Fresh witness lag (30s <= 15m) at the already-pinned treeSize=2: recovers to Verified.
-    let b2_fresh = log.bundle(2, 2, &now_iso, now_unix - 30, idx2);
+    let b2_fresh = log
+        .at(&now_iso)
+        .bundle((2, 2), (2, 2), now_unix - 30, &[idx2]);
     body2["transparencyProof"] = bundle_envelope_json(&b2_fresh);
     let (req3, _) = start_import_user(&mut h, "u-peer-2", &fp2)?;
     let s3 = deliver_json(&mut h, req3, &body2)?
@@ -519,12 +529,12 @@ fn lane_runtime_gate_expiry_does_not_leak_into_later_fresh_response() -> TestRes
     let (host, mut state, actor) = setup_authed_engine(true);
     let now_ms = host.now_ms();
     let (now_unix, now_iso) = (now_ms / 1_000, format_epoch_ms_iso(now_ms));
-    let mut fx = ProtoLogFixture::new([0x85; 32], [0x86; 32]);
+    let mut fx = staging_log(0x85, 0x86);
     state
         .sync
         .as_mut()
         .unwrap()
-        .set_transparency_manifest(Some(fx.manifest()));
+        .set_transparency_manifest(Some(trusting(&fx)));
     let mut h = ProtoHarness { host, state };
 
     // 1. Trigger a DocumentSync lane HTTP op (/documents/writer-projections/query)
@@ -560,8 +570,7 @@ fn lane_runtime_gate_expiry_does_not_leak_into_later_fresh_response() -> TestRes
             "failure": { "status": 404, "code": "document_not_found", "error": "not found" }
         }],
     });
-    proj_resp["transparencyProof"] =
-        bundle_envelope_json(&fx.bundle(1, 0, &now_iso, now_unix - 90_000, idx_root));
+    proj_resp["transparencyProof"] = leaf_proof(&fx, (1, 0, idx_root), &now_iso, now_unix - 90_000);
     let expired_status = deliver_json(&mut h, proj_req_id, &proj_resp)?
         .status
         .ok_or("missing expired lane status")?;
@@ -581,8 +590,7 @@ fn lane_runtime_gate_expiry_does_not_leak_into_later_fresh_response() -> TestRes
     let (mut peer_body, peer_leaf, peer_fp) =
         build_verified_user_identity("u-fresh-after-lane", 0x91, &now_iso);
     let idx_peer = fx.append(&peer_leaf);
-    peer_body["transparencyProof"] =
-        bundle_envelope_json(&fx.bundle(2, 1, &now_iso, now_unix - 30, idx_peer));
+    peer_body["transparencyProof"] = leaf_proof(&fx, (2, 1, idx_peer), &now_iso, now_unix - 30);
     let (req_fresh, _) = start_import_user(&mut h, "u-fresh-after-lane", &peer_fp)?;
     let recovered = deliver_json(&mut h, req_fresh, &peer_body)?
         .status
@@ -603,8 +611,8 @@ fn lane_runtime_gate_expiry_does_not_leak_into_later_fresh_response() -> TestRes
 fn sync_init_handover_preserves_freshness_for_same_origin_user_and_resets_on_change() -> TestRes<()>
 {
     let mut h = ProtoHarness::open_migrated()?;
-    let mut log = ProtoLogFixture::new([0x35; 32], [0x36; 32]);
-    let manifest_json = serialize_transparency_trust_manifest(&log.manifest()).unwrap();
+    let mut log = staging_log(0x35, 0x36);
+    let manifest_json = serialize_transparency_trust_manifest(&trusting(&log)).unwrap();
     let _ = init_runtime(&mut h, Some(manifest_json.clone()))?;
     let now_ms = set_test_session(&mut h, "tok-handover")?;
     let now_unix = now_ms / 1_000;
@@ -641,8 +649,8 @@ fn sync_init_handover_preserves_freshness_for_same_origin_user_and_resets_on_cha
     );
 
     // 3. Same origin + same user + DIFFERENT manifest clears stale freshness.
-    let other_log = ProtoLogFixture::new([0x71; 32], [0x72; 32]);
-    let other_manifest_json = serialize_transparency_trust_manifest(&other_log.manifest()).unwrap();
+    let other_log = staging_log(0x71, 0x72);
+    let other_manifest_json = serialize_transparency_trust_manifest(&trusting(&other_log)).unwrap();
     let s_new_manifest = init_runtime(&mut h, Some(other_manifest_json))?
         .status
         .ok_or("missing status")?;
@@ -716,8 +724,8 @@ fn background_enrollment_workflow_expiry_updates_sync_status_via_deliver_workflo
     use crate::auth::enrollment_retry::EnrollmentRetryEvent;
 
     let mut h = ProtoHarness::open_migrated()?;
-    let mut log = ProtoLogFixture::new([0x37; 32], [0x38; 32]);
-    let manifest_json = serialize_transparency_trust_manifest(&log.manifest()).unwrap();
+    let mut log = staging_log(0x37, 0x38);
+    let manifest_json = serialize_transparency_trust_manifest(&trusting(&log)).unwrap();
     let _ = init_runtime(&mut h, Some(manifest_json))?;
     let now_ms = set_test_session(&mut h, "tok-bg-wf")?;
     let now_unix = now_ms / 1_000;
@@ -737,8 +745,7 @@ fn background_enrollment_workflow_expiry_updates_sync_status_via_deliver_workflo
     // Start a real remote workflow and route its completion through the background
     // `enrollment_retry` branch of `deliver_workflow` (which discards the result and
     // returns `None` to `sync_runtime_http`).
-    body_bg1["transparencyProof"] =
-        bundle_envelope_json(&log.bundle(1, 1, &now_iso, now_unix - 90_000, idx_bg1));
+    body_bg1["transparencyProof"] = leaf_proof(&log, (1, 1, idx_bg1), &now_iso, now_unix - 90_000);
     let (req_id, _) = start_import_user(&mut h, "u-bg-1", &fp_bg1)?;
     {
         let rt = h.state.sync.as_mut().unwrap();

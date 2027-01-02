@@ -49,9 +49,7 @@ fn an_attachment_event_is_answered_beside_its_signature() {
     let accepted = call(&attachment("blob-1", linked));
     assert_eq!(accepted.obligations.len(), 1);
     assert_eq!(accepted.obligations[0].public_key, vec![7_u8; 2592]);
-    let Some(Outcome::Value(value)) = accepted.outcome else {
-        panic!("the binding was refused");
-    };
+    let value = expect_case!(accepted.outcome, Outcome::Value);
     assert!(value.body.contains(r#""slotId":"slot-1""#));
     assert_eq!(value.event.unwrap().event_hash.len(), 32);
 
@@ -140,10 +138,10 @@ fn a_body_is_normalized_as_the_events_it_is_named_of() {
             &NormalizeDocumentAccessBodyRequest { body },
         )
     };
-    let Some(Outcome::Json(json)) = call(Some(Body::LinkSet(artifact(BODY)))).unwrap().outcome
-    else {
-        panic!("the link body was refused");
-    };
+    let json = expect_case!(
+        call(Some(Body::LinkSet(artifact(BODY)))).unwrap().outcome,
+        Outcome::Json
+    );
     assert!(json.starts_with(r#"{"blobRewraps":[],"containerId":"container-1""#));
     // The same body is no attachment's and no purge's.
     for body in [

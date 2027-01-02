@@ -9,8 +9,10 @@ use tearleads_client::repos::tombstone_holds::{
     ContainerDocumentTombstoneHold, delete_tombstone_hold, list_shown_document_container_links,
     list_tombstone_holds_of_document, save_tombstone_hold,
 };
+use tearleads_core::canonical::StringSet;
 
 use super::evidence::{PlacementEvidence, next_head_read_delay_ms};
+use crate::editing::document_relink_intent::first_known_folder;
 use crate::sync::crawl::containers_types::parse_iso8601_utc_nanos;
 
 /// What `hold` says about a folder that a note is linked to.
@@ -76,7 +78,8 @@ pub(super) fn wait_for_next_read_ms(
     Some(elapsed.map_or(0, |elapsed| (delay - elapsed).max(0)))
 }
 
-/// Shows a note first in a folder that shows it at all. Without one it is in
+/// Shows a note first in a folder that shows it at all, if possible in one that this device
+/// knows. Without one it is in
 /// Recovery, and comes back from there once a folder shows it again.
 pub(super) fn show_in_a_shown_folder<S: StoragePort + ?Sized>(
     tx: &mut S,
@@ -87,14 +90,12 @@ pub(super) fn show_in_a_shown_folder<S: StoragePort + ?Sized>(
     let Some(note) = get_document_projection(tx, local_id)? else {
         return Ok(());
     };
-    let shown = list_shown_document_container_links(tx, document_id)?;
+    let shown = StringSet::from_iter(list_shown_document_container_links(tx, document_id)?);
     let main = note.container_id.filter(|folder| !folder.is_empty());
-    let next = main
-        .as_ref()
-        .filter(|main| shown.contains(main))
-        .or_else(|| shown.first());
-    if next != main.as_ref() {
-        update_document_projection_container(tx, local_id, next.map(String::as_str), now_iso)?;
+    let next = first_known_folder(tx, main.as_deref(), None, &shown)?;
+    let next = Some(next).filter(|folder| !folder.is_empty());
+    if next != main {
+        update_document_projection_container(tx, local_id, next.as_deref(), now_iso)?;
     }
     Ok(())
 }

@@ -130,15 +130,11 @@ export type ContainerKekParentBinding = Pick<
   "containerId" | "containerKeyEpochId" | "keyEpochHash"
 >;
 
-export interface DeriveContainerKekRecipientTargetsInput {
+export interface VerifyContainerKekStateInput {
   readonly containerManifest: VerifiedContainerAccessManifest;
   readonly parentKekState?: ContainerKekParentBinding | null;
   readonly principalPolicies?: readonly PrincipalPolicyAuthorization[];
   readonly userRecipientKeys?: readonly ContainerUserRecipientKey[];
-}
-
-export interface VerifyContainerKekStateInput
-  extends DeriveContainerKekRecipientTargetsInput {
   readonly keyEpoch: ContainerKeyEpoch;
   readonly wraps: readonly ContainerKeyWrap[];
   readonly containerManifestHistory?: readonly VerifiedContainerAccessManifest[];

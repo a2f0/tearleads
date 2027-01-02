@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/core/v1/keying_container_kek.proto.
  */
 export const file_tearleads_core_v1_keying_container_kek: GenFile = /*@__PURE__*/
-  fileDesc("Cix0ZWFybGVhZHMvY29yZS92MS9rZXlpbmdfY29udGFpbmVyX2tlay5wcm90bxIRdGVhcmxlYWRzLmNvcmUudjEiuQIKHlZlcmlmeUNvbnRhaW5lcktla1N0YXRlUmVxdWVzdBIyCglrZXlfZXBvY2gYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SLgoFd3JhcHMYAiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SPAoTdXNlcl9yZWNpcGllbnRfa2V5cxgDIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhIxCghldmlkZW5jZRgEIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhIlChhjb250YWluZXJfa2V5X3B1YmxpY19rZXkYBSABKAlIAIgBAUIbChlfY29udGFpbmVyX2tleV9wdWJsaWNfa2V5InIKH1ZlcmlmeUNvbnRhaW5lcktla1N0YXRlUmVzcG9uc2USDwoFdmFsdWUYASABKAlIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUinAEKKURlcml2ZUNvbnRhaW5lcktla1JlY2lwaWVudFRhcmdldHNSZXF1ZXN0EjwKE3VzZXJfcmVjaXBpZW50X2tleXMYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SMQoIZXZpZGVuY2UYAiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24ifQoqRGVyaXZlQ29udGFpbmVyS2VrUmVjaXBpZW50VGFyZ2V0c1Jlc3BvbnNlEg8KBXZhbHVlGAEgASgJSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIpkEChtDb250YWluZXJLZWtQYXJ0SGFzaFJlcXVlc3QSNAoJa2V5X2Vwb2NoGAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uSAASPAoRcmVjaXBpZW50X3RhcmdldHMYAiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABI8ChFwdWJsaWNfY29tbWl0bWVudBgDIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbkgAEkcKHGRvY3VtZW50X2NvbnRlbnRfa2V5X3RhcmdldHMYBCABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABJDChhibG9iX2NvbnRlbnRfa2V5X3RhcmdldHMYBSABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABI/ChRibG9iX2FjY2Vzc19tYW5pZmVzdBgGIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbkgAEjIKB2tleXJpbmcYByABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABI9ChJwcmVkZWNlc3Nvcl9icmlkZ2UYCCABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IAEIGCgRwYXJ0InAKHENvbnRhaW5lcktla1BhcnRIYXNoUmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIpUBCiFEZXJpdmVDb250ZW50S2V5S2VrVGFyZ2V0c1JlcXVlc3QSMwoIZG9jdW1lbnQYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABIvCgRibG9iGAIgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uSABCCgoIZXZpZGVuY2UidQoiRGVyaXZlQ29udGVudEtleUtla1RhcmdldHNSZXNwb25zZRIPCgV2YWx1ZRgBIAEoCUgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSJkCh1TZWFsZWRDb250YWluZXJLZWtLZXlyaW5nVGV4dBIPCgdpbnZhbGlkGAEgASgIEg0KBWxvb3NlGAIgASgIEhIKCmNoYXJhY3RlcnMYAyABKA0SDwoHcGFkZGluZxgEIAEoDSJ9CitNZWFzdXJlU2VhbGVkQ29udGFpbmVyS2VrS2V5cmluZ1BhcnRSZXF1ZXN0EgwKBHRleHQYASABKAkSQAoGYmVmb3JlGAIgASgLMjAudGVhcmxlYWRzLmNvcmUudjEuU2VhbGVkQ29udGFpbmVyS2VrS2V5cmluZ1RleHQinwEKLE1lYXN1cmVTZWFsZWRDb250YWluZXJLZWtLZXlyaW5nUGFydFJlc3BvbnNlEkEKB21lYXN1cmUYASABKAsyMC50ZWFybGVhZHMuY29yZS52MS5TZWFsZWRDb250YWluZXJLZWtLZXlyaW5nVGV4dBIaCg1kZWNvZGVkX2J5dGVzGAIgASgNSACIAQFCEAoOX2RlY29kZWRfYnl0ZXMi4gIKJkNoZWNrQ29udGFpbmVyS2VrU2VhbGVkQXJ0aWZhY3RSZXF1ZXN0EjIKB2tleXJpbmcYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABI9ChJwcmVkZWNlc3Nvcl9icmlkZ2UYAiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABI4Cg1zZWFsZWRfbGVuZ3RoGAMgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uSAASGwoRa2V5cmluZ19rZXlfZXBvY2gYBCABKAFIABJOCg9zZWFsZWRfaW5fcGFydHMYBSABKAsyMC50ZWFybGVhZHMuY29yZS52MS5TZWFsZWRDb250YWluZXJLZWtLZXlyaW5nVGV4dEgBiAEBQgoKCGFydGlmYWN0QhIKEF9zZWFsZWRfaW5fcGFydHMigAEKJ0NoZWNrQ29udGFpbmVyS2VrU2VhbGVkQXJ0aWZhY3RSZXNwb25zZRIVCgtieXRlX2xlbmd0aBgBIAEoDUgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZWIGcHJvdG8z", [file_tearleads_core_v1_keying]);
+  fileDesc("Cix0ZWFybGVhZHMvY29yZS92MS9rZXlpbmdfY29udGFpbmVyX2tlay5wcm90bxIRdGVhcmxlYWRzLmNvcmUudjEiuQIKHlZlcmlmeUNvbnRhaW5lcktla1N0YXRlUmVxdWVzdBIyCglrZXlfZXBvY2gYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SLgoFd3JhcHMYAiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SPAoTdXNlcl9yZWNpcGllbnRfa2V5cxgDIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhIxCghldmlkZW5jZRgEIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhIlChhjb250YWluZXJfa2V5X3B1YmxpY19rZXkYBSABKAlIAIgBAUIbChlfY29udGFpbmVyX2tleV9wdWJsaWNfa2V5InIKH1ZlcmlmeUNvbnRhaW5lcktla1N0YXRlUmVzcG9uc2USDwoFdmFsdWUYASABKAlIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUimQQKG0NvbnRhaW5lcktla1BhcnRIYXNoUmVxdWVzdBI0CglrZXlfZXBvY2gYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABI8ChFyZWNpcGllbnRfdGFyZ2V0cxgCIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbkgAEjwKEXB1YmxpY19jb21taXRtZW50GAMgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uSAASRwocZG9jdW1lbnRfY29udGVudF9rZXlfdGFyZ2V0cxgEIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbkgAEkMKGGJsb2JfY29udGVudF9rZXlfdGFyZ2V0cxgFIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbkgAEj8KFGJsb2JfYWNjZXNzX21hbmlmZXN0GAYgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uSAASMgoHa2V5cmluZxgHIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbkgAEj0KEnByZWRlY2Vzc29yX2JyaWRnZRgIIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbkgAQgYKBHBhcnQicAocQ29udGFpbmVyS2VrUGFydEhhc2hSZXNwb25zZRIQCgZkaWdlc3QYASABKAxIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUilQEKIURlcml2ZUNvbnRlbnRLZXlLZWtUYXJnZXRzUmVxdWVzdBIzCghkb2N1bWVudBgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbkgAEi8KBGJsb2IYAiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IAEIKCghldmlkZW5jZSJ1CiJEZXJpdmVDb250ZW50S2V5S2VrVGFyZ2V0c1Jlc3BvbnNlEg8KBXZhbHVlGAEgASgJSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lImQKHVNlYWxlZENvbnRhaW5lcktla0tleXJpbmdUZXh0Eg8KB2ludmFsaWQYASABKAgSDQoFbG9vc2UYAiABKAgSEgoKY2hhcmFjdGVycxgDIAEoDRIPCgdwYWRkaW5nGAQgASgNIn0KK01lYXN1cmVTZWFsZWRDb250YWluZXJLZWtLZXlyaW5nUGFydFJlcXVlc3QSDAoEdGV4dBgBIAEoCRJACgZiZWZvcmUYAiABKAsyMC50ZWFybGVhZHMuY29yZS52MS5TZWFsZWRDb250YWluZXJLZWtLZXlyaW5nVGV4dCKfAQosTWVhc3VyZVNlYWxlZENvbnRhaW5lcktla0tleXJpbmdQYXJ0UmVzcG9uc2USQQoHbWVhc3VyZRgBIAEoCzIwLnRlYXJsZWFkcy5jb3JlLnYxLlNlYWxlZENvbnRhaW5lcktla0tleXJpbmdUZXh0EhoKDWRlY29kZWRfYnl0ZXMYAiABKA1IAIgBAUIQCg5fZGVjb2RlZF9ieXRlcyLiAgomQ2hlY2tDb250YWluZXJLZWtTZWFsZWRBcnRpZmFjdFJlcXVlc3QSMgoHa2V5cmluZxgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbkgAEj0KEnByZWRlY2Vzc29yX2JyaWRnZRgCIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbkgAEjgKDXNlYWxlZF9sZW5ndGgYAyABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABIbChFrZXlyaW5nX2tleV9lcG9jaBgEIAEoAUgAEk4KD3NlYWxlZF9pbl9wYXJ0cxgFIAEoCzIwLnRlYXJsZWFkcy5jb3JlLnYxLlNlYWxlZENvbnRhaW5lcktla0tleXJpbmdUZXh0SAGIAQFCCgoIYXJ0aWZhY3RCEgoQX3NlYWxlZF9pbl9wYXJ0cyKAAQonQ2hlY2tDb250YWluZXJLZWtTZWFsZWRBcnRpZmFjdFJlc3BvbnNlEhUKC2J5dGVfbGVuZ3RoGAEgASgNSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lYgZwcm90bzM", [file_tearleads_core_v1_keying]);
 
 /**
  * `key_epoch` is a container's key epoch and `wraps` the list of that
@@ -101,63 +101,6 @@ export const VerifyContainerKekStateResponseSchema: GenMessage<VerifyContainerKe
   messageDesc(file_tearleads_core_v1_keying_container_kek, 1);
 
 /**
- * `user_recipient_keys` is as in `VerifyContainerKekStateRequest`, and
- * `evidence` the container's manifest and its parent's key state.
- *
- * @generated from message tearleads.core.v1.DeriveContainerKekRecipientTargetsRequest
- */
-export type DeriveContainerKekRecipientTargetsRequest = Message<"tearleads.core.v1.DeriveContainerKekRecipientTargetsRequest"> & {
-  /**
-   * @generated from field: tearleads.core.v1.ArtifactJson user_recipient_keys = 1;
-   */
-  userRecipientKeys?: ArtifactJson | undefined;
-
-  /**
-   * @generated from field: tearleads.core.v1.ArtifactJson evidence = 2;
-   */
-  evidence?: ArtifactJson | undefined;
-};
-
-/**
- * Describes the message tearleads.core.v1.DeriveContainerKekRecipientTargetsRequest.
- * Use `create(DeriveContainerKekRecipientTargetsRequestSchema)` to create a new message.
- */
-export const DeriveContainerKekRecipientTargetsRequestSchema: GenMessage<DeriveContainerKekRecipientTargetsRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_container_kek, 2);
-
-/**
- * `value` is the list of who the container's key is wrapped to, in
- * canonical order, each as `VerifyContainerKekStateResponse` writes a target.
- *
- * @generated from message tearleads.core.v1.DeriveContainerKekRecipientTargetsResponse
- */
-export type DeriveContainerKekRecipientTargetsResponse = Message<"tearleads.core.v1.DeriveContainerKekRecipientTargetsResponse"> & {
-  /**
-   * @generated from oneof tearleads.core.v1.DeriveContainerKekRecipientTargetsResponse.outcome
-   */
-  outcome: {
-    /**
-     * @generated from field: string value = 1;
-     */
-    value: string;
-    case: "value";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
-     */
-    value: KeyingRefusal;
-    case: "refusal";
-  } | { case: undefined; value?: undefined };
-};
-
-/**
- * Describes the message tearleads.core.v1.DeriveContainerKekRecipientTargetsResponse.
- * Use `create(DeriveContainerKekRecipientTargetsResponseSchema)` to create a new message.
- */
-export const DeriveContainerKekRecipientTargetsResponseSchema: GenMessage<DeriveContainerKekRecipientTargetsResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_container_kek, 3);
-
-/**
  * One part of what a container's key or a content key is bound by: a key
  * epoch; a list of recipient targets; what a key epoch id commits to, an
  * object of a `containerId`, a `keyEpoch`, and a `containerKeyPublicKey`; a
@@ -227,7 +170,7 @@ export type ContainerKekPartHashRequest = Message<"tearleads.core.v1.ContainerKe
  * Use `create(ContainerKekPartHashRequestSchema)` to create a new message.
  */
 export const ContainerKekPartHashRequestSchema: GenMessage<ContainerKekPartHashRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_container_kek, 4);
+  messageDesc(file_tearleads_core_v1_keying_container_kek, 2);
 
 /**
  * `digest` is the SHA-256 of the normalized part, framed under
@@ -266,7 +209,7 @@ export type ContainerKekPartHashResponse = Message<"tearleads.core.v1.ContainerK
  * Use `create(ContainerKekPartHashResponseSchema)` to create a new message.
  */
 export const ContainerKekPartHashResponseSchema: GenMessage<ContainerKekPartHashResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_container_kek, 5);
+  messageDesc(file_tearleads_core_v1_keying_container_kek, 3);
 
 /**
  * What a document's or a blob's content key is wrapped to is derived from
@@ -301,7 +244,7 @@ export type DeriveContentKeyKekTargetsRequest = Message<"tearleads.core.v1.Deriv
  * Use `create(DeriveContentKeyKekTargetsRequestSchema)` to create a new message.
  */
 export const DeriveContentKeyKekTargetsRequestSchema: GenMessage<DeriveContentKeyKekTargetsRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_container_kek, 6);
+  messageDesc(file_tearleads_core_v1_keying_container_kek, 4);
 
 /**
  * `value` holds `targets`, each a list of its container, that container's
@@ -337,7 +280,7 @@ export type DeriveContentKeyKekTargetsResponse = Message<"tearleads.core.v1.Deri
  * Use `create(DeriveContentKeyKekTargetsResponseSchema)` to create a new message.
  */
 export const DeriveContentKeyKekTargetsResponseSchema: GenMessage<DeriveContentKeyKekTargetsResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_container_kek, 7);
+  messageDesc(file_tearleads_core_v1_keying_container_kek, 5);
 
 /**
  * What the parts of a keyring's `sealed` text read so far come to: whether
@@ -375,7 +318,7 @@ export type SealedContainerKekKeyringText = Message<"tearleads.core.v1.SealedCon
  * Use `create(SealedContainerKekKeyringTextSchema)` to create a new message.
  */
 export const SealedContainerKekKeyringTextSchema: GenMessage<SealedContainerKekKeyringText> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_container_kek, 8);
+  messageDesc(file_tearleads_core_v1_keying_container_kek, 6);
 
 /**
  * `text` is the part of a `sealed` text that follows the parts `before`
@@ -400,7 +343,7 @@ export type MeasureSealedContainerKekKeyringPartRequest = Message<"tearleads.cor
  * Use `create(MeasureSealedContainerKekKeyringPartRequestSchema)` to create a new message.
  */
 export const MeasureSealedContainerKekKeyringPartRequestSchema: GenMessage<MeasureSealedContainerKekKeyringPartRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_container_kek, 9);
+  messageDesc(file_tearleads_core_v1_keying_container_kek, 7);
 
 /**
  * `measure` is the measure after the part. `decoded_bytes` is how many
@@ -427,7 +370,7 @@ export type MeasureSealedContainerKekKeyringPartResponse = Message<"tearleads.co
  * Use `create(MeasureSealedContainerKekKeyringPartResponseSchema)` to create a new message.
  */
 export const MeasureSealedContainerKekKeyringPartResponseSchema: GenMessage<MeasureSealedContainerKekKeyringPartResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_container_kek, 10);
+  messageDesc(file_tearleads_core_v1_keying_container_kek, 8);
 
 /**
  * A sealed keyring or a predecessor bridge to hold to what one is, a sealed
@@ -484,7 +427,7 @@ export type CheckContainerKekSealedArtifactRequest = Message<"tearleads.core.v1.
  * Use `create(CheckContainerKekSealedArtifactRequestSchema)` to create a new message.
  */
 export const CheckContainerKekSealedArtifactRequestSchema: GenMessage<CheckContainerKekSealedArtifactRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_container_kek, 11);
+  messageDesc(file_tearleads_core_v1_keying_container_kek, 9);
 
 /**
  * `byte_length` says the artifact is accepted as the request holds it: a
@@ -519,5 +462,5 @@ export type CheckContainerKekSealedArtifactResponse = Message<"tearleads.core.v1
  * Use `create(CheckContainerKekSealedArtifactResponseSchema)` to create a new message.
  */
 export const CheckContainerKekSealedArtifactResponseSchema: GenMessage<CheckContainerKekSealedArtifactResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_container_kek, 12);
+  messageDesc(file_tearleads_core_v1_keying_container_kek, 10);
 
