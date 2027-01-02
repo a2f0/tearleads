@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import type {
-  DocumentHistory,
-  DocumentHistoryChange,
-  DocumentHistoryView,
-} from "@tearleads/client-sdk";
+import {
+  NO_HISTORY_CHANGE,
+  noteHistory,
+  pastNote,
+} from "../../../test/helpers/documentHistoryFixture";
 import {
   INITIAL_DOCUMENT_HISTORY,
   isCurrentDocumentVersion,
@@ -12,41 +12,8 @@ import {
   transitionDocumentHistory,
 } from "./documentHistoryMachine";
 
-const EMPTY_CHANGE: DocumentHistoryChange = {
-  attachments: { added: [], removed: [], replaced: [] },
-  fields: [],
-  kindChanged: false,
-  rows: { added: [], changed: [], removed: [] },
-  text: null,
-};
-
-function makeView(text: string): DocumentHistoryView {
-  return {
-    attachments: [],
-    documentKind: "note",
-    fieldValidationIssues: [],
-    rows: [],
-    structuredFields: {},
-    text,
-    title: text,
-  };
-}
-
-function makeHistory(stopCount: number): DocumentHistory {
-  return {
-    changeAt: () => EMPTY_CHANGE,
-    close: () => undefined,
-    stops: Array.from({ length: stopCount }, (_, index) => ({
-      committedAt: index * 1000,
-      endCounter: index + 1,
-      index,
-      peerId: "1",
-      startCounter: index,
-    })),
-    versionAt: () => [],
-    viewAt: (index) => makeView(`stop ${index}`),
-  };
-}
+const makeHistory = (stopCount: number) =>
+  noteHistory(Array.from({ length: stopCount }, () => ({})));
 
 // Exhaustive transport, clamping, playback, and guard coverage lives in
 // `cargo test -p tearleads-viewmodels` (`slices/tests_history.rs`).
@@ -110,9 +77,9 @@ test("documentHistoryMachine adapter covers every status, event, handle swap, an
   });
   expect(stepped.status === "ready" && stepped.selectedIndex).toBe(1);
   const stop1: ShownDocumentHistoryStop = {
-    change: EMPTY_CHANGE,
+    change: NO_HISTORY_CHANGE,
     index: 1,
-    view: makeView("stop 1"),
+    view: pastNote("stop 1"),
   };
   const shownStop1 = transitionDocumentHistory(stepped, {
     history: local,
@@ -133,9 +100,9 @@ test("documentHistoryMachine adapter covers every status, event, handle swap, an
   expect(withNewer.status === "ready" && withNewer.newerAvailable).toBe(true);
 
   const stop: ShownDocumentHistoryStop = {
-    change: EMPTY_CHANGE,
+    change: NO_HISTORY_CHANGE,
     index: 2,
-    view: makeView("stop 2"),
+    view: pastNote("stop 2"),
   };
   const withStop = transitionDocumentHistory(withNewer, {
     history: local,

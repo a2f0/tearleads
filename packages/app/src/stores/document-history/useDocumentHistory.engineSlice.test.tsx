@@ -1,6 +1,6 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { EngineSliceStateMap, Tearleads } from "@tearleads/client-sdk";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import {
   closeMemoryEngineHost,
   createSliceHostConfig,
@@ -8,6 +8,7 @@ import {
   EngineHostOnlyProviders,
   openMemoryEngineHost,
 } from "../../../test/helpers/engine/engineSliceTestHarness";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import {
   type EngineHostContextValue,
   useOptionalEngineHost,
@@ -18,14 +19,7 @@ import {
   useDocumentHistory,
 } from "./useDocumentHistory";
 
-const restorers: Array<() => void> = [];
-
-afterEach(() => {
-  cleanup();
-  for (const restore of restorers.splice(0)) {
-    restore();
-  }
-});
+const restorers = undoAfterEach();
 
 test("useDocumentHistory consumes live Rust document-history slice with push invalidations and falls back when closed", async () => {
   let revision = 1;
@@ -67,10 +61,7 @@ test("useDocumentHistory consumes live Rust document-history slice with push inv
     infra: { dbStatus: "idle", execSql: {} },
     state: { domainScope: {} },
   } as unknown as Runtime.RuntimeSnapshot);
-  restorers.push(
-    () => sdkSpy.mockRestore(),
-    () => runtimeSpy.mockRestore(),
-  );
+  restorers.push(sdkSpy, runtimeSpy);
 
   const captured: {
     controls: DocumentHistoryControls | null;

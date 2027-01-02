@@ -1,8 +1,5 @@
 import { expect } from "bun:test";
-import type {
-  DocumentHistoryView,
-  DocumentSummary,
-} from "@tearleads/client-sdk";
+import type { DocumentSummary } from "@tearleads/client-sdk";
 import {
   fireEvent,
   type RenderResult,
@@ -10,22 +7,15 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { useMemo } from "react";
-import { EXPLORER_LABELS } from "../../labels";
 import {
   DocumentHistoryCopy,
   useDocumentHistoryCopyControl,
-} from "./DocumentHistoryCopy";
-import type { ExplorerDocumentVersionCopy } from "./useExplorerDocumentVersionCopy";
+} from "../../../src/mini-apps/explorer/detail/history/DocumentHistoryCopy";
+import type { ExplorerDocumentVersionCopy } from "../../../src/mini-apps/explorer/detail/history/useExplorerDocumentVersionCopy";
+import { EXPLORER_LABELS } from "../../../src/mini-apps/explorer/labels";
+import { pastNote } from "../documentHistoryFixture";
 
-export const VIEW: DocumentHistoryView = {
-  attachments: [],
-  documentKind: "note",
-  fieldValidationIssues: [],
-  rows: [],
-  structuredFields: {},
-  text: "an earlier version",
-  title: "an earlier version",
-};
+export const VIEW = pastNote("an earlier version");
 
 export const DOCUMENT: DocumentSummary = {
   containerId: "folder-1",

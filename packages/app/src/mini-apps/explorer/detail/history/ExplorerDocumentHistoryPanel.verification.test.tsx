@@ -1,13 +1,17 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type {
   DocumentHistory,
-  DocumentHistoryChange,
   DocumentHistoryVerificationReport,
-  DocumentHistoryView,
   DocumentStore,
   DocumentSummary,
 } from "@tearleads/client-sdk";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
+import {
+  NO_HISTORY_CHANGE,
+  noteHistory,
+  pastNote,
+} from "../../../../../test/helpers/documentHistoryFixture";
+import { undoAfterEach } from "../../../../../test/helpers/undoAfterEach";
 import * as Registry from "../../../../document-types/registry";
 import type { DocumentHistoryVerificationState } from "../../../../stores/document-history/documentHistoryVerificationMachine";
 import * as History from "../../../../stores/document-history/useDocumentHistory";
@@ -20,28 +24,8 @@ import { ExplorerDocumentHistoryPanel } from "./ExplorerDocumentHistoryPanel";
 
 type HistoryState = ReturnType<typeof History.useDocumentHistory>["state"];
 
-const restorers: Array<() => void> = [];
-afterEach(() => {
-  cleanup();
-  for (const restore of restorers.splice(0)) restore();
-});
-
-const VIEW: DocumentHistoryView = {
-  attachments: [],
-  documentKind: "note",
-  fieldValidationIssues: [],
-  rows: [],
-  structuredFields: {},
-  text: "a past version",
-  title: "a past version",
-};
-const NO_CHANGE: DocumentHistoryChange = {
-  attachments: { added: [], removed: [], replaced: [] },
-  fields: [],
-  kindChanged: false,
-  rows: { added: [], changed: [], removed: [] },
-  text: null,
-};
+const restorers = undoAfterEach();
+const VIEW = pastNote();
 const SUMMARY: DocumentSummary = {
   containerId: "folder",
   documentId: "remote-1",
@@ -56,23 +40,10 @@ const LIVE_DOCUMENT = {
   subscribe: () => () => undefined,
 } as unknown as DocumentStore;
 
-function replay(madeAt: number): DocumentHistory {
-  return {
-    changeAt: () => NO_CHANGE,
-    close: () => undefined,
-    stops: [
-      {
-        committedAt: madeAt,
-        endCounter: 5,
-        index: 0,
-        peerId: "7",
-        startCounter: 0,
-      },
-    ],
-    versionAt: () => [],
+const replay = (madeAt: number) =>
+  noteHistory([{ committedAt: madeAt, endCounter: 5, peerId: "7" }], {
     viewAt: () => VIEW,
-  };
-}
+  });
 
 const SERVER_STORED = "2030-01-01T10:00:00.000Z";
 const VERIFIED_STORED = "2030-01-01T09:00:00.000Z";
@@ -144,7 +115,7 @@ function ready(source: "local" | "signed"): HistoryState {
     playing: false,
     run: 1,
     selectedIndex: 0,
-    shown: { change: NO_CHANGE, index: 0, view: VIEW },
+    shown: { change: NO_HISTORY_CHANGE, index: 0, view: VIEW },
     status: "ready" as const,
   };
   return source === "local"
@@ -204,7 +175,7 @@ function mount(verification: DocumentHistoryVerificationState = IDLE) {
       App: () => <div data-testid="document-at-stop" />,
     } as unknown as ReturnType<typeof Registry.getDocumentTypeDefinition>),
   ];
-  restorers.push(...spies.map((spy) => () => spy.mockRestore()));
+  restorers.push(...spies);
   const panel = () => (
     <ExplorerDocumentHistoryPanel
       attributionUserLabelResolver={(userId) => userId ?? null}

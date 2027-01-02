@@ -57,99 +57,51 @@ export const IDLE_DOCUMENT_HISTORY_RESTORE: DocumentHistoryRestoreState = {
   status: "idle",
 };
 
-function encodeRestoreState(state: DocumentHistoryRestoreState): {
-  currentFailedCount: number;
-  currentIndex: number;
-  currentRun: number;
-  currentVersionTime: string | undefined;
-  status: DocHistoryRestoreStatus;
-} {
-  switch (state.status) {
-    case "idle":
-      return {
-        currentFailedCount: 0,
-        currentIndex: 0,
-        currentRun: 0,
-        currentVersionTime: undefined,
-        status: DocHistoryRestoreStatus.IDLE,
-      };
-    case "confirming":
-      return {
-        currentFailedCount: 0,
-        currentIndex: state.index,
-        currentRun: 0,
-        currentVersionTime: state.versionTime ?? undefined,
-        status: DocHistoryRestoreStatus.CONFIRMING,
-      };
-    case "restoring":
-      return {
-        currentFailedCount: 0,
-        currentIndex: state.index,
-        currentRun: state.run,
-        currentVersionTime: undefined,
-        status: DocHistoryRestoreStatus.RESTORING,
-      };
-    case "refused":
-      return {
-        currentFailedCount: 0,
-        currentIndex: 0,
-        currentRun: 0,
-        currentVersionTime: undefined,
-        status: DocHistoryRestoreStatus.REFUSED,
-      };
-    case "attachments_partial":
-      return {
-        currentFailedCount: state.failedCount,
-        currentIndex: 0,
-        currentRun: 0,
-        currentVersionTime: undefined,
-        status: DocHistoryRestoreStatus.ATTACHMENTS_PARTIAL,
-      };
-  }
+const RESTORE_STATUS: Readonly<
+  Record<DocumentHistoryRestoreState["status"], DocHistoryRestoreStatus>
+> = {
+  attachments_partial: DocHistoryRestoreStatus.ATTACHMENTS_PARTIAL,
+  confirming: DocHistoryRestoreStatus.CONFIRMING,
+  idle: DocHistoryRestoreStatus.IDLE,
+  refused: DocHistoryRestoreStatus.REFUSED,
+  restoring: DocHistoryRestoreStatus.RESTORING,
+};
+
+const RESTORE_EVENT_KIND: Readonly<
+  Record<DocumentHistoryRestoreEvent["type"], DocHistoryRestoreEventKind>
+> = {
+  cancelled: DocHistoryRestoreEventKind.CANCELLED,
+  confirmed: DocHistoryRestoreEventKind.CONFIRMED,
+  finished: DocHistoryRestoreEventKind.FINISHED,
+  requested: DocHistoryRestoreEventKind.REQUESTED,
+  "stop-changed": DocHistoryRestoreEventKind.STOP_CHANGED,
+};
+
+function encodeRestoreState(state: DocumentHistoryRestoreState) {
+  return {
+    currentFailedCount:
+      state.status === "attachments_partial" ? state.failedCount : 0,
+    currentIndex: "index" in state ? state.index : 0,
+    currentRun: "run" in state ? state.run : 0,
+    currentVersionTime:
+      state.status === "confirming"
+        ? (state.versionTime ?? undefined)
+        : undefined,
+    status: RESTORE_STATUS[state.status],
+  };
 }
 
-function encodeRestoreEvent(event: DocumentHistoryRestoreEvent): {
-  eventFailedAttachments: number | undefined;
-  eventIndex: number;
-  eventKind: DocHistoryRestoreEventKind;
-  eventRestored: boolean;
-  eventRun: number;
-  eventVersionTime: string | undefined;
-} {
-  const base = {
-    eventFailedAttachments: undefined,
-    eventIndex: 0,
-    eventRestored: false,
-    eventRun: 0,
-    eventVersionTime: undefined,
+function encodeRestoreEvent(event: DocumentHistoryRestoreEvent) {
+  return {
+    eventFailedAttachments:
+      event.type === "finished" ? event.failedAttachments : undefined,
+    eventIndex: "index" in event ? event.index : 0,
+    eventKind: RESTORE_EVENT_KIND[event.type],
+    eventRestored: event.type === "finished" && event.restored,
+    eventRun: "run" in event ? event.run : 0,
+    eventVersionTime:
+      event.type === "requested" ? (event.versionTime ?? undefined) : undefined,
   };
-  switch (event.type) {
-    case "requested":
-      return {
-        ...base,
-        eventIndex: event.index,
-        eventKind: DocHistoryRestoreEventKind.REQUESTED,
-        eventVersionTime: event.versionTime ?? undefined,
-      };
-    case "cancelled":
-      return { ...base, eventKind: DocHistoryRestoreEventKind.CANCELLED };
-    case "confirmed":
-      return {
-        ...base,
-        eventKind: DocHistoryRestoreEventKind.CONFIRMED,
-        eventRun: event.run,
-      };
-    case "finished":
-      return {
-        ...base,
-        eventFailedAttachments: event.failedAttachments,
-        eventKind: DocHistoryRestoreEventKind.FINISHED,
-        eventRestored: event.restored,
-        eventRun: event.run,
-      };
-    case "stop-changed":
-      return { ...base, eventKind: DocHistoryRestoreEventKind.STOP_CHANGED };
-  }
 }
 
 /**

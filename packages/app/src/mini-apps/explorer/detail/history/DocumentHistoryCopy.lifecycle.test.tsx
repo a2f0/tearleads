@@ -1,7 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { act } from "react";
-import { EXPLORER_LABELS } from "../../labels";
 import {
   COPY,
   confirmCopy,
@@ -10,7 +9,8 @@ import {
   mount,
   openCopyDialog,
   versionCopy,
-} from "./DocumentHistoryCopy.testFixtures";
+} from "../../../../../test/helpers/document-history/documentHistoryCopyControl";
+import { EXPLORER_LABELS } from "../../labels";
 
 afterEach(cleanup);
 

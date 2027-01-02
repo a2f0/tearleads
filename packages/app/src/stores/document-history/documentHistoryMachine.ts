@@ -181,89 +181,49 @@ function encodeHistoryState(state: DocumentHistoryState): {
   }
 }
 
+const HISTORY_EVENT_KIND: Readonly<
+  Record<DocumentHistoryEvent["type"], DocHistoryEventKind>
+> = {
+  "local-shown": DocHistoryEventKind.LOCAL_SHOWN,
+  "newer-found": DocHistoryEventKind.NEWER_FOUND,
+  "open-failed": DocHistoryEventKind.OPEN_FAILED,
+  "open-started": DocHistoryEventKind.OPEN_STARTED,
+  opened: DocHistoryEventKind.OPENED,
+  "play-toggled": DocHistoryEventKind.PLAY_TOGGLED,
+  "replay-failed": DocHistoryEventKind.REPLAY_FAILED,
+  seeked: DocHistoryEventKind.SEEKED,
+  shown: DocHistoryEventKind.SHOWN,
+  "signed-shown": DocHistoryEventKind.SIGNED_SHOWN,
+  stepped: DocHistoryEventKind.STEPPED,
+  tick: DocHistoryEventKind.TICK,
+};
+
+/** The history that an event opens or shows, if it does either. */
+function eventHistory(event: DocumentHistoryEvent): DocumentHistory | null {
+  if (event.type === "opened") return event.history;
+  return event.type === "signed-shown" ? event.signed : null;
+}
+
 function encodeHistoryEvent(
   state: DocumentHistoryState,
   event: DocumentHistoryEvent,
 ) {
-  const base = {
-    eventDelta: 0,
-    eventHasHistory: false,
-    eventIndex: 0,
-    eventMessage: "",
-    eventRun: 0,
-    eventSameHistory: false,
-    eventShownIndex: 0,
-    eventStopsLen: 0,
+  const replayedFrom =
+    event.type === "shown" || event.type === "replay-failed"
+      ? event.history
+      : null;
+  return {
+    eventDelta: event.type === "stepped" ? event.delta : 0,
+    eventHasHistory: event.type === "opened" && event.history !== null,
+    eventIndex: event.type === "seeked" ? event.index : 0,
+    eventKind: HISTORY_EVENT_KIND[event.type],
+    eventMessage: "message" in event ? event.message : "",
+    eventRun: "run" in event ? event.run : 0,
+    eventSameHistory:
+      state.status === "ready" && replayedFrom === state.history,
+    eventShownIndex: event.type === "shown" ? event.stop.index : 0,
+    eventStopsLen: eventHistory(event)?.stops.length ?? 0,
   };
-  switch (event.type) {
-    case "open-started":
-      return {
-        ...base,
-        eventKind: DocHistoryEventKind.OPEN_STARTED,
-        eventRun: event.run,
-      };
-    case "opened":
-      return {
-        ...base,
-        eventHasHistory: event.history !== null,
-        eventKind: DocHistoryEventKind.OPENED,
-        eventRun: event.run,
-        eventStopsLen: event.history?.stops.length ?? 0,
-      };
-    case "open-failed":
-      return {
-        ...base,
-        eventKind: DocHistoryEventKind.OPEN_FAILED,
-        eventMessage: event.message,
-        eventRun: event.run,
-      };
-    case "seeked":
-      return {
-        ...base,
-        eventIndex: event.index,
-        eventKind: DocHistoryEventKind.SEEKED,
-      };
-    case "stepped":
-      return {
-        ...base,
-        eventDelta: event.delta,
-        eventKind: DocHistoryEventKind.STEPPED,
-      };
-    case "play-toggled":
-      return { ...base, eventKind: DocHistoryEventKind.PLAY_TOGGLED };
-    case "tick":
-      return { ...base, eventKind: DocHistoryEventKind.TICK };
-    case "shown":
-      return {
-        ...base,
-        eventKind: DocHistoryEventKind.SHOWN,
-        eventSameHistory:
-          state.status === "ready" && event.history === state.history,
-        eventShownIndex: event.stop.index,
-      };
-    case "replay-failed":
-      return {
-        ...base,
-        eventKind: DocHistoryEventKind.REPLAY_FAILED,
-        eventMessage: event.message,
-        eventSameHistory:
-          state.status === "ready" && event.history === state.history,
-      };
-    case "newer-found":
-      return {
-        ...base,
-        eventKind: DocHistoryEventKind.NEWER_FOUND,
-        eventRun: event.run,
-      };
-    case "signed-shown":
-      return {
-        ...base,
-        eventKind: DocHistoryEventKind.SIGNED_SHOWN,
-        eventStopsLen: event.signed.stops.length,
-      };
-    case "local-shown":
-      return { ...base, eventKind: DocHistoryEventKind.LOCAL_SHOWN };
-  }
 }
 
 function resolveShownStop(
@@ -283,10 +243,8 @@ function resolveReadyHistory(
   useEventHistory: boolean,
   restoreLocalToHistory: boolean,
 ): DocumentHistory {
-  if (useEventHistory) {
-    if (event.type === "opened" && event.history !== null) return event.history;
-    if (event.type === "signed-shown") return event.signed;
-  }
+  const opened = useEventHistory ? eventHistory(event) : null;
+  if (opened !== null) return opened;
   if (
     restoreLocalToHistory &&
     state.status === "ready" &&

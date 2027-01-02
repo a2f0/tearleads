@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type {
   DocumentHistory,
   DocumentHistoryVerification,
@@ -7,16 +7,12 @@ import type {
   DocumentHistoryVersion,
   Tearleads,
 } from "@tearleads/client-sdk";
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
+import { undoAfterEach } from "../../../test/helpers/undoAfterEach";
 import * as Runtime from "../../providers/sdk/TearleadsProvider";
 import { useDocumentHistoryVerification } from "./useDocumentHistoryVerification";
 
-const restorers: Array<() => void> = [];
-afterEach(() => {
-  cleanup();
-  for (const restore of restorers.splice(0)) restore();
-});
-
+const restorers = undoAfterEach();
 const VERSION: DocumentHistoryVersion = [{ counter: 4, peerId: "1" }];
 const REPORT: DocumentHistoryVerificationReport = {
   localVersion: VERSION,
@@ -81,7 +77,7 @@ function setup(thrownAtOnce?: Error) {
   const spy = spyOn(Runtime, "useTearleads").mockReturnValue({
     documents,
   } as unknown as Tearleads);
-  restorers.push(() => spy.mockRestore());
+  restorers.push(spy);
   const initialProps: { capture: DocumentHistory | null } = {
     capture: replay().history,
   };

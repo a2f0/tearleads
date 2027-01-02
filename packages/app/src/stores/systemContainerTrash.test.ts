@@ -3,6 +3,8 @@ import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import { resolveDeleteToTrashTarget } from "./systemContainerTrash";
 
+type ResolveInput = Parameters<typeof resolveDeleteToTrashTarget>[0];
+
 const VIEWER_ORG = "viewer-org";
 const VIEWER_ROOT = "viewer-root";
 const OWNER_ORG = "owner-org";
@@ -11,243 +13,170 @@ const CUSTOM_ORG = "custom-org";
 const CUSTOM_ROOT = "custom-root";
 const VIEWER_TRASH_SLOT = "sys_v1_ccccccccccccccccccccccccccccccccccccccccccc";
 
-// Viewer's own org tree (root, Trash, a folder) plus a foreign shared root owned
-// by owner-org with no reachable Trash — enough to exercise every branch of the
-// resolve + lazy-ensure + no-op-under-trash core.
-const baseNodes = [
-  {
-    id: VIEWER_ROOT,
-    kind: "container" as const,
-    name: "/",
-    organizationId: VIEWER_ORG,
-    parentId: null,
-    syncState: syncedContainerDocumentObjectSyncState,
-  },
-  {
-    id: "viewer-trash",
-    kind: "container" as const,
-    name: "Trash",
-    organizationId: VIEWER_ORG,
-    parentId: VIEWER_ROOT,
-    syncState: syncedContainerDocumentObjectSyncState,
-    systemSlot: VIEWER_TRASH_SLOT,
-  },
-  {
-    id: "viewer-folder",
-    kind: "container" as const,
-    name: "Notes",
-    organizationId: VIEWER_ORG,
-    parentId: VIEWER_ROOT,
-    syncState: syncedContainerDocumentObjectSyncState,
-  },
-  {
-    id: OWNER_ROOT,
-    kind: "container" as const,
-    name: "/",
-    organizationId: OWNER_ORG,
-    parentId: null,
-    syncState: syncedContainerDocumentObjectSyncState,
-  },
-  {
-    id: "owner-folder",
-    kind: "container" as const,
-    name: "Shared",
-    organizationId: OWNER_ORG,
-    parentId: OWNER_ROOT,
-    syncState: syncedContainerDocumentObjectSyncState,
-  },
-];
-
-const nodesWithCollidingCustomTrash = [
-  {
-    id: CUSTOM_ROOT,
-    kind: "container" as const,
-    name: "/",
-    organizationId: CUSTOM_ORG,
-    parentId: null,
-    syncState: syncedContainerDocumentObjectSyncState,
-  },
-  {
-    id: "custom-trash",
-    kind: "container" as const,
-    name: "Trash",
-    organizationId: CUSTOM_ORG,
-    parentId: CUSTOM_ROOT,
-    syncState: syncedContainerDocumentObjectSyncState,
-    systemSlot: VIEWER_TRASH_SLOT,
-  },
-  ...baseNodes,
-];
-
-function ensureSpy(result: { id: string } | null) {
-  let calls = 0;
+function folder(
+  id: string,
+  organizationId: string,
+  parentId: string | null,
+  name = "/",
+) {
   return {
-    ensure: () => {
-      calls += 1;
-      return Promise.resolve(result);
-    },
-    get calls() {
-      return calls;
-    },
+    id,
+    kind: "container" as const,
+    name,
+    organizationId,
+    parentId,
+    syncState: syncedContainerDocumentObjectSyncState,
   };
 }
 
-test("resolves the viewer's own Trash without lazily creating one when it exists", async () => {
-  const spy = ensureSpy({ id: "should-not-be-used" });
+// Viewer's own org tree (root, Trash, a folder) plus a foreign shared root owned
+// by owner-org with no reachable Trash — enough to exercise every branch of the
+// resolve + lazy-ensure + no-op-under-trash core.
+const VIEWER_TRASH = {
+  ...folder("viewer-trash", VIEWER_ORG, VIEWER_ROOT, "Trash"),
+  systemSlot: VIEWER_TRASH_SLOT,
+};
+const NODES_WITHOUT_TRASH = [
+  folder(VIEWER_ROOT, VIEWER_ORG, null),
+  folder("viewer-folder", VIEWER_ORG, VIEWER_ROOT, "Notes"),
+  folder(OWNER_ROOT, OWNER_ORG, null),
+  folder("owner-folder", OWNER_ORG, OWNER_ROOT, "Shared"),
+];
+const NODES = [VIEWER_TRASH, ...NODES_WITHOUT_TRASH];
 
-  expect(
-    await resolveDeleteToTrashTarget({
-      containerId: "viewer-folder",
-      currentOrganizationId: VIEWER_ORG,
-      nodes: baseNodes,
-      trashSystemSlot: VIEWER_TRASH_SLOT,
-      ensureOwnTrashContainer: spy.ensure,
-    }),
-  ).toEqual({ status: "target", trashContainerId: "viewer-trash" });
-  expect(spy.calls).toBe(0);
+// A shared org whose Trash claims the same slot as the viewer's own.
+const CUSTOM_TRASH = {
+  ...folder("custom-trash", CUSTOM_ORG, CUSTOM_ROOT, "Trash"),
+  systemSlot: VIEWER_TRASH_SLOT,
+};
+const CUSTOM_ROOT_NODE = folder(CUSTOM_ROOT, CUSTOM_ORG, null);
+
+/** Resolves for the viewer; `created` is what making their own Trash yields. */
+async function resolveTrash(
+  containerId: string,
+  nodes: ResolveInput["nodes"],
+  created: Awaited<ReturnType<ResolveInput["ensureOwnTrashContainer"]>> = {
+    id: "must-not-be-used",
+  },
+) {
+  let creations = 0;
+  const result = await resolveDeleteToTrashTarget({
+    containerId,
+    currentOrganizationId: VIEWER_ORG,
+    ensureOwnTrashContainer: async () => {
+      creations += 1;
+      return created;
+    },
+    nodes,
+    trashSystemSlot: VIEWER_TRASH_SLOT,
+  });
+  return { creations, result };
+}
+
+test("resolves the viewer's own Trash without lazily creating one when it exists", async () => {
+  expect(await resolveTrash("viewer-folder", NODES)).toEqual({
+    creations: 0,
+    result: { status: "target", trashContainerId: "viewer-trash" },
+  });
 });
 
 test("lazily creates the viewer's own Trash when none is resolved", async () => {
-  const spy = ensureSpy({ id: "lazily-created-viewer-trash" });
-  const nodesWithoutTrash = baseNodes.filter(
-    (node) => node.id !== "viewer-trash",
-  );
-
   expect(
-    await resolveDeleteToTrashTarget({
-      containerId: "viewer-folder",
-      currentOrganizationId: VIEWER_ORG,
-      nodes: nodesWithoutTrash,
-      trashSystemSlot: VIEWER_TRASH_SLOT,
-      ensureOwnTrashContainer: spy.ensure,
+    await resolveTrash("viewer-folder", NODES_WITHOUT_TRASH, {
+      id: "lazily-created-viewer-trash",
     }),
   ).toEqual({
-    status: "target",
-    trashContainerId: "lazily-created-viewer-trash",
+    creations: 1,
+    result: {
+      status: "target",
+      trashContainerId: "lazily-created-viewer-trash",
+    },
   });
-  expect(spy.calls).toBe(1);
 });
 
 test("a fresh device reports Trash as unavailable until sync instead of no-op", async () => {
   // Before the root projection verifies, ensureSystemContainer has no root to
   // hang the Trash on and resolves null; the caller must be told why.
-  const spy = ensureSpy(null);
-  const nodesWithoutTrash = baseNodes.filter(
-    (node) => node.id !== "viewer-trash",
-  );
-
   expect(
-    await resolveDeleteToTrashTarget({
-      containerId: "viewer-folder",
-      currentOrganizationId: VIEWER_ORG,
-      nodes: nodesWithoutTrash,
-      trashSystemSlot: VIEWER_TRASH_SLOT,
-      ensureOwnTrashContainer: spy.ensure,
+    await resolveTrash("viewer-folder", NODES_WITHOUT_TRASH, null),
+  ).toEqual({
+    creations: 1,
+    result: { reason: "awaiting-sync", status: "unavailable" },
+  });
+});
+
+test("a Trash the viewer cannot write to is not a target, though just created", async () => {
+  expect(
+    await resolveTrash("viewer-folder", NODES_WITHOUT_TRASH, {
+      effectiveAccessLevel: "read",
+      id: "read-only-trash",
     }),
-  ).toEqual({ status: "unavailable", reason: "awaiting-sync" });
-  expect(spy.calls).toBe(1);
+  ).toEqual({
+    creations: 1,
+    result: { reason: "trash-not-writable", status: "unavailable" },
+  });
 });
 
 test("uses the logical current org when the source is missing and Trash slots collide", async () => {
-  const spy = ensureSpy({ id: "should-not-be-used" });
-
   expect(
-    await resolveDeleteToTrashTarget({
-      containerId: "missing-source-container",
-      currentOrganizationId: VIEWER_ORG,
-      nodes: nodesWithCollidingCustomTrash,
-      trashSystemSlot: VIEWER_TRASH_SLOT,
-      ensureOwnTrashContainer: spy.ensure,
-    }),
-  ).toEqual({ status: "target", trashContainerId: "viewer-trash" });
-  expect(spy.calls).toBe(0);
+    await resolveTrash("missing-source-container", [
+      CUSTOM_ROOT_NODE,
+      CUSTOM_TRASH,
+      ...NODES,
+    ]),
+  ).toEqual({
+    creations: 0,
+    result: { status: "target", trashContainerId: "viewer-trash" },
+  });
 });
 
 test("does not select another org's Trash when the source and own Trash are missing", async () => {
-  const spy = ensureSpy(null);
-  const nodesWithoutViewerTrash = nodesWithCollidingCustomTrash.filter(
-    (node) => node.id !== "viewer-trash",
-  );
-
   expect(
-    await resolveDeleteToTrashTarget({
-      containerId: "missing-source-container",
-      currentOrganizationId: VIEWER_ORG,
-      nodes: nodesWithoutViewerTrash,
-      trashSystemSlot: VIEWER_TRASH_SLOT,
-      ensureOwnTrashContainer: spy.ensure,
-    }),
-  ).toEqual({ status: "unavailable", reason: "awaiting-sync" });
-  expect(spy.calls).toBe(1);
+    await resolveTrash(
+      "missing-source-container",
+      [CUSTOM_ROOT_NODE, CUSTOM_TRASH, ...NODES_WITHOUT_TRASH],
+      null,
+    ),
+  ).toEqual({
+    creations: 1,
+    result: { reason: "awaiting-sync", status: "unavailable" },
+  });
 });
 
 test("never falls back to the viewer's Trash for a foreign-org container with no Trash", async () => {
-  const spy = ensureSpy({ id: "must-not-be-used" });
-
-  expect(
-    await resolveDeleteToTrashTarget({
-      containerId: "owner-folder",
-      currentOrganizationId: VIEWER_ORG,
-      nodes: baseNodes,
-      trashSystemSlot: VIEWER_TRASH_SLOT,
-      ensureOwnTrashContainer: spy.ensure,
-    }),
-  ).toEqual({ status: "unavailable", reason: "foreign-trash-unverified" });
-  expect(spy.calls).toBe(0);
+  expect(await resolveTrash("owner-folder", NODES)).toEqual({
+    creations: 0,
+    result: { reason: "foreign-trash-unverified", status: "unavailable" },
+  });
 });
 
 test.each(["read", "write", "admin", undefined] as const)(
   "a shared organization's signed Trash has effective access %s",
   async (access) => {
-    const spy = ensureSpy({ id: "must-not-be-used" });
-    const customFolder = {
-      id: "custom-folder",
-      kind: "container" as const,
-      name: "Projects",
-      organizationId: CUSTOM_ORG,
-      parentId: CUSTOM_ROOT,
-      syncState: syncedContainerDocumentObjectSyncState,
-    };
-
     expect(
-      await resolveDeleteToTrashTarget({
-        containerId: "custom-folder",
-        currentOrganizationId: VIEWER_ORG,
-        nodes: [
-          customFolder,
-          ...nodesWithCollidingCustomTrash.map((node) =>
-            node.id === "custom-trash"
-              ? {
-                  ...node,
-                  effectiveAccessLevel: access,
-                  systemSlot: deriveOrganizationTrashSystemSlot(CUSTOM_ORG),
-                }
-              : node,
-          ),
-        ],
-        trashSystemSlot: VIEWER_TRASH_SLOT,
-        ensureOwnTrashContainer: spy.ensure,
-      }),
-    ).toEqual(
-      access === "write" || access === "admin"
-        ? { status: "target", trashContainerId: "custom-trash" }
-        : { status: "unavailable", reason: "trash-not-writable" },
-    );
-    expect(spy.calls).toBe(0);
+      await resolveTrash("custom-folder", [
+        folder("custom-folder", CUSTOM_ORG, CUSTOM_ROOT, "Projects"),
+        CUSTOM_ROOT_NODE,
+        {
+          ...CUSTOM_TRASH,
+          effectiveAccessLevel: access,
+          systemSlot: deriveOrganizationTrashSystemSlot(CUSTOM_ORG),
+        },
+        ...NODES,
+      ]),
+    ).toEqual({
+      creations: 0,
+      result:
+        access === "write" || access === "admin"
+          ? { status: "target", trashContainerId: "custom-trash" }
+          : { reason: "trash-not-writable", status: "unavailable" },
+    });
   },
 );
 
 test("no-ops when the document already lives under Trash", async () => {
-  const spy = ensureSpy({ id: "must-not-be-used" });
-
-  expect(
-    await resolveDeleteToTrashTarget({
-      containerId: "viewer-trash",
-      currentOrganizationId: VIEWER_ORG,
-      nodes: baseNodes,
-      trashSystemSlot: VIEWER_TRASH_SLOT,
-      ensureOwnTrashContainer: spy.ensure,
-    }),
-  ).toEqual({ status: "already-in-trash" });
-  expect(spy.calls).toBe(0);
+  expect(await resolveTrash("viewer-trash", NODES)).toEqual({
+    creations: 0,
+    result: { status: "already-in-trash" },
+  });
 });
